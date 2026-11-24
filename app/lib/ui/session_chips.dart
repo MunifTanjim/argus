@@ -9,12 +9,13 @@ import '../state/tasks.dart';
 import '../state/workspace.dart';
 import 'running_shells_sheet.dart';
 import 'running_subagents_sheet.dart';
+import 'running_workflows_sheet.dart';
 import 'session_tasks_screen.dart';
 import 'theme.dart';
 import 'workspace_screen.dart';
 
-/// The session's tasks, changed files, running subagents, and running shells,
-/// as chips above the composer. A chip shows only while its count is not zero,
+/// The session's tasks, changed files, running subagents, running shells, and
+/// running workflows, as chips above the composer. A chip shows only while its count is not zero,
 /// and opens its screen on tap.
 class SessionChips extends ConsumerStatefulWidget {
   const SessionChips({
@@ -125,6 +126,14 @@ class _SessionChipsState extends ConsumerState<SessionChips> {
           label: '${s.shells.length}',
           onTap: () =>
               showRunningShells(context, sessionId: s.id, agent: s.agent),
+        ),
+      if (s.workflows.isNotEmpty)
+        _Chip(
+          key: const Key('chip-workflows'),
+          icon: Icons.account_tree_outlined,
+          label: '${s.workflows.length}',
+          onTap: () =>
+              showRunningWorkflows(context, sessionId: s.id, agent: s.agent),
         ),
     ];
     if (widget.onHeight != null) {

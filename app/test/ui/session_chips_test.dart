@@ -17,6 +17,7 @@ Session _s({
   String status = 'idle',
   List<Map<String, dynamic>>? subagents,
   List<Map<String, dynamic>>? shells,
+  List<Map<String, dynamic>>? workflows,
 }) =>
     Session.fromJson({
       'id': _id,
@@ -27,6 +28,7 @@ Session _s({
       'tmux': {'pane_id': '%1'},
       'subagents': ?subagents,
       'shells': ?shells,
+      'workflows': ?workflows,
     });
 
 Task _task(String id, TaskStatus status) =>
@@ -42,6 +44,10 @@ const _subagents = [
 ];
 const _shells = [
   {'id': 'b1', 'tool_use_id': 't1', 'command': 'make test'},
+];
+const _workflows = [
+  {'run_id': 'wf1', 'name': 'review', 'done': 1, 'total': 3},
+  {'run_id': 'wf2', 'done': 0, 'total': 2},
 ];
 
 ProviderContainer _container({
@@ -82,6 +88,7 @@ const _tasksKey = Key('chip-tasks');
 const _changesKey = Key('chip-changes');
 const _subagentsKey = Key('chip-subagents');
 const _shellsKey = Key('chip-shells');
+const _workflowsKey = Key('chip-workflows');
 
 void main() {
   testWidgets('no counts show no chips and take no height', (t) async {
@@ -115,14 +122,16 @@ void main() {
     expect(find.byKey(_changesKey), findsNothing);
   });
 
-  testWidgets('chips keep the order tasks, changes, subagents, shells',
+  testWidgets(
+      'chips keep the order tasks, changes, subagents, shells, workflows',
       (t) async {
     final c = _container(
       tasks: [_task('1', TaskStatus.pending)],
       files: () => _files(2),
     );
-    await _pump(t, c, _s(subagents: _subagents, shells: _shells));
-    final xs = [_tasksKey, _changesKey, _subagentsKey, _shellsKey]
+    await _pump(t, c,
+        _s(subagents: _subagents, shells: _shells, workflows: _workflows));
+    final xs = [_tasksKey, _changesKey, _subagentsKey, _shellsKey, _workflowsKey]
         .map((k) => t.getTopLeft(find.byKey(k)).dx)
         .toList();
     expect(xs, [...xs]..sort());
@@ -140,6 +149,22 @@ void main() {
     await t.tap(find.byKey(_shellsKey));
     await t.pumpAndSettle();
     expect(find.text('make test'), findsOneWidget);
+  });
+
+  testWidgets('workflows chip counts runs', (t) async {
+    await _pump(t, _container(), _s(workflows: _workflows));
+    expect(
+        find.descendant(
+            of: find.byKey(_workflowsKey), matching: find.text('2')),
+        findsOneWidget);
+  });
+
+  testWidgets('tapping the workflows chip opens the sheet', (t) async {
+    await _pump(t, _container(), _s(workflows: _workflows));
+    await t.tap(find.byKey(_workflowsKey));
+    await t.pumpAndSettle();
+    expect(find.text('review · 1/3'), findsOneWidget);
+    expect(find.text('Workflow · 0/2'), findsOneWidget);
   });
 
   testWidgets('the changes count reloads when work ends', (t) async {

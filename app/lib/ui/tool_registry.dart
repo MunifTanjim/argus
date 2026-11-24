@@ -169,6 +169,7 @@ final Map<String, Map<String, ToolMeta>> toolRegistry = {
     'Task': const ToolMeta('', ToolCategory.task),
     'Agent': const ToolMeta('', ToolCategory.task),
     'Skill': const ToolMeta('', ToolCategory.skill),
+    'Workflow': const ToolMeta('', ToolCategory.other, claudeWorkflowDetail),
   },
   'opencode': {
     // Detail bodies for these are handled in tool_detail.dart.
