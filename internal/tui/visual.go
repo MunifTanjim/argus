@@ -84,7 +84,7 @@ func (m tview) copyTarget() (e transcript.Entry, agentID string, ok bool) {
 		if !ok || r.isControl() {
 			return transcript.Entry{}, "", false
 		}
-		return f.items[r.entry], f.agentID, true
+		return f.items[r.entry], f.toolAgent(), true
 	}
 	r, ok := m.cursorRow()
 	if !ok || r.isControl() {

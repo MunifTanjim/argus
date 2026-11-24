@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -395,7 +396,7 @@ func (m tview) callRow(e transcript.Entry, expanded, full bool, iw int) (string,
 		row += "  " + StyleDim.Render("↵")
 	}
 	row = truncateLine(row, iw)
-	if !expanded {
+	if !expanded || isWorkflowAgent(e) {
 		return row, chromeSpans(1)
 	}
 	var body string
@@ -608,6 +609,16 @@ func renderCompact(e transcript.Entry, width int) string {
 }
 
 func itemRow(agent string, it transcript.Entry) string {
+	if it.IsWorkflow() {
+		return workflowRow(it.Workflow.Name, it.Workflow.Status)
+	}
+	if isWorkflowScript(it) {
+		return toolIcon(agent, it.ToolName, it.ResultIsError).Render() + " " + StylePrimaryBold.Render("Script")
+	}
+	if isWorkflowAgent(it) {
+		s, _ := soleSubagent(it)
+		return Icon.Subagent.Render() + " " + StylePrimaryBold.Render(cmp.Or(s.Name, s.ID)) + "  " + StyleSecondary.Render(s.Status)
+	}
 	if it.Kind == transcript.EntrySubagent {
 		var name string
 		if isAgentRefTool(it.ToolName) {

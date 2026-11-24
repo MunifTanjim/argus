@@ -56,8 +56,10 @@ func isSpawn(e transcript.Entry) bool {
 	return e.Kind == transcript.EntrySubagent && !e.IsTeammate() && !isAgentRefTool(e.ToolName)
 }
 
+// A workflow row stands alone too, as an entry point to its page, and so does
+// the script row on that page.
 func inRun(e transcript.Entry) bool {
-	return e.Kind == transcript.EntryThinking || (e.IsToolCall() && !isSpawn(e))
+	return e.Kind == transcript.EntryThinking || (e.IsToolCall() && !isSpawn(e) && !e.IsWorkflow() && !isWorkflowScript(e))
 }
 
 // buildRows folds each maximal run of thinking/tool entries.

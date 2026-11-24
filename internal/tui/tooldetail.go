@@ -629,6 +629,44 @@ func (m model) opencodeExecuteDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// workflowDetail shows a Workflow call's script as JavaScript. A call by
+// script path or saved name shows that instead. Args follow as JSON.
+func (m model) workflowDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Script     string          `json:"script"`
+		ScriptPath string          `json:"scriptPath"`
+		Name       string          `json:"name"`
+		Args       json.RawMessage `json:"args"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+
+	var sb strings.Builder
+	switch {
+	case in.Script != "":
+		sb.WriteString(m.renderJS(in.Script, width))
+	case in.ScriptPath != "":
+		sb.WriteString(StyleSecondaryBold.Render(in.ScriptPath))
+	case in.Name != "":
+		sb.WriteString(StyleSecondaryBold.Render(in.Name))
+	case it.ToolInput != "":
+		sb.WriteString(m.renderToolText(it.ToolInput, width))
+	}
+	if len(in.Args) > 0 && string(in.Args) != "null" {
+		if sb.Len() > 0 {
+			sb.WriteString("\n" + sectionRule(width) + "\n")
+		}
+		sb.WriteString(sectionLabel("Args", false) + "\n")
+		sb.WriteString(m.renderToolText(string(in.Args), width))
+	}
+	if it.Result != "" {
+		if sb.Len() > 0 {
+			sb.WriteString("\n")
+		}
+		resultSection(&sb, it, width, m.renderToolText(it.Result, width))
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
 // opencodeSkillDetail shows only the skill id; the result is the full skill XML,
 // which the generic body would otherwise dump.
 func (m model) opencodeSkillDetail(it transcript.Entry, width int) string {

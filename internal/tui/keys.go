@@ -283,7 +283,7 @@ var visualKeys = struct {
 // sessionKeys are taken by a live transcript and the session dock before their
 // own keys.
 var sessionKeys = struct {
-	FocusPrompt, FocusTranscript, Raw, Subagents, Shells, Workspace binding
+	FocusPrompt, FocusTranscript, Raw, Subagents, Shells, Workspace, Workflows binding
 }{
 	FocusPrompt:     nm("focus prompt", "<Tab>", "prompt"),
 	FocusTranscript: nm("focus transcript", "<Tab>", "read"),
@@ -291,6 +291,7 @@ var sessionKeys = struct {
 	Subagents:       nm("open subagent", "", "subagents"),
 	Shells:          nm("open shell", "", "shells"),
 	Workspace:       nm("open workspace", "", "workspace"),
+	Workflows:       nm("open workflow", "", "workflows"),
 }
 
 // paneKeys move focus between the tree, the main pane, the files sidebar, and

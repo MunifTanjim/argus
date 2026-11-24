@@ -69,6 +69,14 @@ func (m model) fetchHistSubagent(addr histAddr, agentID string) tea.Cmd {
 	}
 }
 
+// fetchHistWorkflowFor reads a run, launched from the trace agentID ("" =
+// main), from the transcript at addr for owner.
+func (m model) fetchHistWorkflowFor(owner transcriptOwner, addr histAddr, agentID, runID string) tea.Cmd {
+	return fetchWorkflow(m.client, owner, api.MethodSessionsHistoryWorkflow, api.HistoryWorkflowParams{
+		NodeID: addr.nodeID, TranscriptPath: addr.path, Agent: addr.agent, AgentID: agentID, RunID: runID,
+	}, agentID, runID)
+}
+
 type histAddr struct{ nodeID, path, agent string }
 
 func (h historyState) addr() histAddr {
