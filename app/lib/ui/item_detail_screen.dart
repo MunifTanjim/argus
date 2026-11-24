@@ -12,6 +12,8 @@ import 'top_bar.dart';
 
 String itemTitle(Entry it, {String? agent}) {
   switch (it.kind) {
+    case EntryKind.tool when it.workflow != null:
+      return 'Workflow';
     case EntryKind.tool:
       final meta = toolMeta(agent, it.toolName);
       if (meta?.display.isNotEmpty ?? false) return meta!.display;

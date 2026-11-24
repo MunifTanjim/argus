@@ -89,8 +89,10 @@ bool _isSpawn(Entry e) =>
     !e.isTeammate &&
     !isAgentRefTool(e.toolName);
 
+/// A workflow row stands alone too, as an entry point to its page.
 bool _inRun(Entry e) =>
-    e.kind == EntryKind.thinking || (e.isToolCall && !_isSpawn(e));
+    e.kind == EntryKind.thinking ||
+    (e.isToolCall && !_isSpawn(e) && e.workflow == null);
 
 /// Folds each maximal run of thinking/tool entries. When [live] (the session
 /// is working), the newest run's last tool stays out of its fold, so what runs

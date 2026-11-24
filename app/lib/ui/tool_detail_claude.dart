@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../models/entry.dart';
+import 'code_block.dart';
 import 'theme.dart';
 import 'tool_detail_common.dart';
 
@@ -53,4 +54,30 @@ Widget claudeTaskUpdateDetail(Entry it, ArgusTokens t) {
   }
   if (rows.isEmpty) return toolGeneric(it, t);
   return Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows);
+}
+
+/// A Workflow call's script as JavaScript. A call by script path or saved
+/// name shows that instead. Args follow as JSON.
+Widget claudeWorkflowDetail(Entry it, ArgusTokens t) {
+  final m = toolInput(it);
+  final script = _str(m['script']);
+  final path = _str(m['scriptPath']);
+  final name = _str(m['name']);
+  final args = m['args'];
+  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    if (script.isNotEmpty)
+      codeBlock(script, lang: 'javascript')
+    else if (path.isNotEmpty)
+      toolHeader(path, t)
+    else if (name.isNotEmpty)
+      toolHeader(name, t)
+    else if ((it.toolInput ?? '').isNotEmpty)
+      codeBlock(it.toolInput!, lang: 'json'),
+    if (args != null) ...[
+      toolLabel('Args', t),
+      codeBlock(jsonEncode(args), lang: 'json'),
+    ],
+    if ((it.result ?? '').isNotEmpty)
+      toolResult(it, codeBlock(it.result!), t),
+  ]);
 }

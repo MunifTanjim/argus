@@ -23,6 +23,16 @@ class ItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     switch (item.kind) {
+      case EntryKind.tool when item.workflow != null:
+        final wf = item.workflow!;
+        return _row(
+          context,
+          leading: Icon(Icons.account_tree_outlined,
+              size: 14, color: context.tokens.accent),
+          label: 'Workflow ${wf.name}'.trim(),
+          labelColor: context.tokens.accent,
+          preview: wf.status,
+        );
       case EntryKind.tool:
         final err = item.resultIsError;
         final meta = toolMeta(agent, item.toolName);
