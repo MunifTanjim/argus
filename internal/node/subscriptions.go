@@ -11,6 +11,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/gitmeta"
+	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -101,15 +102,25 @@ func (d *Node) getOrCreateConnSubs(ctx context.Context, n api.Notifier) *connSub
 	return cs
 }
 
+// transcriptSession returns the session, failing when it is unknown or has no
+// transcript.
+func (d *Node) transcriptSession(id string) (session.Session, error) {
+	s, ok := d.reg.Get(id)
+	if !ok {
+		return s, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown session: " + id}
+	}
+	if s.TranscriptPath == "" {
+		return s, &api.RPCError{Code: api.CodeInvalidRequest, Message: "session has no transcript: " + id}
+	}
+	return s, nil
+}
+
 // resolveTranscriptPath returns the file to tail for a subscription: the session
 // transcript, or a subagent file when AgentID is set.
 func (d *Node) resolveTranscriptPath(p api.TranscriptSubscribeParams) (path, root, cwd string, a adapter.Adapter, err error) {
-	s, ok := d.reg.Get(p.SessionID)
-	if !ok {
-		return "", "", "", nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown session: " + p.SessionID}
-	}
-	if s.TranscriptPath == "" {
-		return "", "", "", nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "session has no transcript: " + p.SessionID}
+	s, err := d.transcriptSession(p.SessionID)
+	if err != nil {
+		return "", "", "", nil, err
 	}
 	a = d.adapterFor(s.Agent)
 	if p.AgentID == "" {
@@ -205,6 +216,7 @@ func (d *Node) handleTranscriptSubscribe(ctx context.Context, params json.RawMes
 	if err != nil {
 		return nil, err
 	}
+	entries = markStaleWorkflows(entries, d.reg.ProcStart(p.SessionID))
 	from := clampFrom(entries, p.HaveEntries)
 
 	// Task-change detection rides this subscription: only for the main session
@@ -307,6 +319,10 @@ func (d *Node) pollTranscript(ctx context.Context, n api.Notifier, subID, sessio
 	}
 	var idleSurfaced bool
 	var idleSince time.Time
+	// A run left running by an exited agent process reads as stopped.
+	markStale := func(entries []transcript.Entry) []transcript.Entry {
+		return markStaleWorkflows(entries, d.reg.ProcStart(sessionID))
+	}
 	t := time.NewTicker(transcriptPollInterval)
 	defer t.Stop()
 	for {
@@ -320,6 +336,7 @@ func (d *Node) pollTranscript(ctx context.Context, n api.Notifier, subID, sessio
 				if next, nextSt, entries, ok := d.nextTranscript(sessionID, a, path); ok {
 					d.transcripts.release(st)
 					d.log.Info("transcript.switch", "sub_id", subID, "from", path, "to", next)
+					entries = markStale(entries)
 					st, path = nextSt, next
 					if sentQueue != nil {
 						if q, ok := nextSt.Queue(); ok {
@@ -342,6 +359,7 @@ func (d *Node) pollTranscript(ctx context.Context, n api.Notifier, subID, sessio
 			if err != nil {
 				continue // transient (file rotated/locked); try next tick
 			}
+			cur = markStale(cur)
 			if driveStatus {
 				interrupted := lastTurnInterrupted(cur)
 				if interrupted && !idleSurfaced {

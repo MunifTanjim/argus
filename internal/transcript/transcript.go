@@ -49,6 +49,44 @@ type Subagent struct {
 	Trace      []Entry `json:"trace,omitempty"` // inline execution trace (history only)
 }
 
+// WorkflowRef identifies one Workflow run and its status.
+type WorkflowRef struct {
+	RunID      string `json:"runId,omitempty"`
+	ToolID     string `json:"toolId,omitempty"` // the Workflow tool_use id (tool detail fetch)
+	Name       string `json:"name,omitempty"`
+	Status     string `json:"status"` // running|completed|failed|stopped|raw
+	Remote     bool   `json:"remote,omitempty"`
+	LaunchedAt string `json:"launchedAt,omitempty"` // RFC 3339
+}
+
+// FindWorkflowRef returns the ref of runID in refs.
+func FindWorkflowRef(refs []WorkflowRef, runID string) (WorkflowRef, bool) {
+	for _, r := range refs {
+		if r.RunID == runID {
+			return r, true
+		}
+	}
+	return WorkflowRef{}, false
+}
+
+type WorkflowAgent struct {
+	ID       string `json:"id"`
+	Label    string `json:"label,omitempty"`
+	State    string `json:"state"`
+	HasTrace bool   `json:"hasTrace,omitempty"`
+}
+
+type WorkflowPhase struct {
+	Title  string          `json:"title,omitempty"`
+	Agents []WorkflowAgent `json:"agents"`
+}
+
+// WorkflowView is a Workflow run with its phases and agents.
+type WorkflowView struct {
+	WorkflowRef
+	Phases []WorkflowPhase `json:"phases"`
+}
+
 // Entry is one visible unit of the conversation timeline. Fields are used per
 // Kind.
 type Entry struct {
@@ -68,6 +106,10 @@ type Entry struct {
 	Result        string     `json:"result,omitempty"`
 	ResultIsError bool       `json:"resultIsError,omitempty"`
 	Subagents     []Subagent `json:"subagents,omitempty"`
+
+	// tool: set when the call is a Workflow run. The kind stays "tool" so
+	// older clients still render the row.
+	Workflow *WorkflowRef `json:"workflow,omitempty"`
 
 	// turn_end.
 	ModelName   string `json:"modelName,omitempty"`
@@ -123,6 +165,11 @@ func (e Entry) IsToolCall() bool {
 		return !e.IsTeammate()
 	}
 	return false
+}
+
+// IsWorkflow reports whether the entry is a Workflow tool call.
+func (e Entry) IsWorkflow() bool {
+	return e.Kind == EntryTool && e.Workflow != nil
 }
 
 // FindToolDetail returns the input and result of the tool call with toolID.

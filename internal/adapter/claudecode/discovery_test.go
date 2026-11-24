@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MunifTanjim/argus/internal/gittree"
 	"github.com/MunifTanjim/argus/internal/registry"
@@ -311,7 +312,7 @@ func TestBuildDiscovered(t *testing.T) {
 		"ttys002": {server: session.TmuxServerDefault, paneID: "%0", sessionName: "s", currentPath: "/repo"},
 	}
 	entries := []procSession{
-		{PID: 100, SessionID: "tmux-1", Entrypoint: "cli", Cwd: "/x"},
+		{PID: 100, SessionID: "tmux-1", Entrypoint: "cli", Cwd: "/x", StartedAt: 1795895014836},
 		{PID: 200, SessionID: "vs-1", Entrypoint: "claude-vscode", Cwd: "/x"},
 		{PID: 300, SessionID: "ext-1", Entrypoint: "cli", Cwd: "/x"}, // tty but no pane
 		{PID: 999, SessionID: "dead-1", Entrypoint: "cli"},           // pid not alive
@@ -335,6 +336,12 @@ func TestBuildDiscovered(t *testing.T) {
 	}
 	if _, ok := by["dead-1"]; ok {
 		t.Error("dead-1 (pid absent from procs) should be skipped")
+	}
+	if got := by["tmux-1"].ProcStart; !got.Equal(time.UnixMilli(1795895014836)) {
+		t.Errorf("tmux-1 ProcStart = %v", got)
+	}
+	if !by["vs-1"].ProcStart.IsZero() {
+		t.Errorf("vs-1 has no startedAt, got ProcStart %v", by["vs-1"].ProcStart)
 	}
 }
 

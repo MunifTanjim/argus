@@ -121,6 +121,9 @@ func buildDiscovered(procs map[int]string, paneByTTY map[string]paneInfo, entrie
 		if projDir != "" {
 			d.TranscriptPath = transcriptPathFor(projDir, sid)
 		}
+		if ps.StartedAt > 0 {
+			d.ProcStart = time.UnixMilli(ps.StartedAt)
+		}
 		out = append(out, d)
 	}
 

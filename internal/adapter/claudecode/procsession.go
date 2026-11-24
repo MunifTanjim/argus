@@ -20,6 +20,8 @@ type procSession struct {
 	Name      string `json:"name"`
 	Status    string `json:"status"`
 	Version   string `json:"version"`
+	// StartedAt is when the process started, in Unix milliseconds.
+	StartedAt int64 `json:"startedAt"`
 	// Entrypoint is how the session launched ("cli" or "claude-vscode"); the
 	// authoritative frontend signal.
 	Entrypoint string `json:"entrypoint"`

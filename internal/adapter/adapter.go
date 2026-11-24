@@ -136,6 +136,55 @@ type TaskSource interface {
 	TaskActivityCount(entries []transcript.Entry) (count int, hasTaskTool bool)
 }
 
+// WorkflowSource is an optional adapter capability for agents with a Workflow
+// tool: scripted multi-agent runs whose state lives beside the transcript.
+type WorkflowSource interface {
+	// NewWorkflowTracker follows a transcript's Workflow launches
+	// incrementally: the session transcript at rootPath or, with agentID, that
+	// subagent's file. finished: history read, so unended runs read "stopped".
+	NewWorkflowTracker(rootPath, agentID string, finished bool) WorkflowTracker
+	// ReadWorkflow returns the run's view. ref carries the launch's resolved
+	// status; rootPath is the session transcript. A run with no readable state
+	// (remote, still pending, or nothing on disk) reads as ref with no phases.
+	ReadWorkflow(rootPath string, ref transcript.WorkflowRef) (transcript.WorkflowView, error)
+}
+
+// FindWorkflow scans one transcript (session or, with agentID, a subagent
+// file) for a run id. finished: history read.
+func FindWorkflow(ws WorkflowSource, rootPath, agentID, runID string, finished bool) (transcript.WorkflowRef, bool, error) {
+	refs, err := ws.NewWorkflowTracker(rootPath, agentID, finished).Refresh()
+	if err != nil {
+		return transcript.WorkflowRef{}, false, err
+	}
+	ref, ok := transcript.FindWorkflowRef(refs, runID)
+	return ref, ok, nil
+}
+
+// ErrUnknownWorkflow reports a run id that no transcript launch names.
+var ErrUnknownWorkflow = errors.New("unknown workflow")
+
+// ReadHistoryWorkflow finds runID in a finished session's transcript (or,
+// with agentID, a subagent file) and reads its view. With no such run it
+// returns an error that wraps ErrUnknownWorkflow.
+func ReadHistoryWorkflow(ws WorkflowSource, rootPath, agentID, runID string) (transcript.WorkflowView, error) {
+	ref, found, err := FindWorkflow(ws, rootPath, agentID, runID, true)
+	if err != nil {
+		return transcript.WorkflowView{}, err
+	}
+	if !found {
+		return transcript.WorkflowView{}, fmt.Errorf("%w: %s", ErrUnknownWorkflow, runID)
+	}
+	return ws.ReadWorkflow(rootPath, ref)
+}
+
+// WorkflowTracker incrementally follows a transcript's Workflow launches. Not
+// safe for concurrent use.
+type WorkflowTracker interface {
+	// Refresh returns every launch in order with fold-resolved status (live:
+	// unended → "running").
+	Refresh() ([]transcript.WorkflowRef, error)
+}
+
 // Responder answers a pending interaction by an outbound action, for adapters
 // that do not park a blocking hook call (for example an HTTP-service agent).
 // The node type-asserts this on the session's adapter when no parked decision
