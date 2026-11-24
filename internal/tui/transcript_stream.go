@@ -144,7 +144,7 @@ func (m tview) toolOnScreen(e transcript.Entry, agentID string) bool {
 	}
 	for i := range m.transcript.detailStack {
 		f := &m.transcript.detailStack[i]
-		if f.agentID != agentID {
+		if f.toolAgent() != agentID {
 			continue
 		}
 		for j, it := range f.items {

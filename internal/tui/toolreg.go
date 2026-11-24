@@ -93,6 +93,7 @@ var toolRegistry = map[string]map[string]toolMeta{
 		"Task":            {"", catTask, nil},  // ItemSubagent: subagent view
 		"Agent":           {"", catTask, nil},  // ItemSubagent: subagent view
 		"Skill":           {"", catSkill, nil}, // ItemSubagent: subagent view
+		"Workflow":        {"", catOther, (model).workflowDetail},
 	},
 	agentCodex: {
 		"exec_command":             {"Exec Command", catBash, (model).execCommandDetail},

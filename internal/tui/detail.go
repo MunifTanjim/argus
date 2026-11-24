@@ -39,6 +39,24 @@ type detailFrame struct {
 	subagentName   string
 	subagentStatus string
 	subagentInput  string
+
+	// A workflow page: the run it lists, the trace that launched it ("" =
+	// main), and its header.
+	workflowRunID   string
+	workflowAgentID string
+	workflowName    string
+	workflowStatus  string
+	workflowTick    string // token of the pending poll ("" = none)
+	workflowFailing bool   // the last fetch failed: later failures do not flash
+}
+
+// toolAgent is the trace that holds the frame's tool rows: a workflow page's
+// script row is the Workflow call in the trace that launched the run.
+func (f *detailFrame) toolAgent() string {
+	if f.workflowRunID != "" {
+		return f.workflowAgentID
+	}
+	return f.agentID
 }
 
 func (f *detailFrame) isExpanded(i int) bool {
@@ -112,7 +130,7 @@ func (m tview) toggleFrameRun(f *detailFrame, r displayRow) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, dr := range rows {
 		if dr.kind == entryRow && dr.run.key == r.run.key && f.isExpanded(dr.entry) {
-			cmds = append(cmds, m.fetchToolBodyCmd(f.items[dr.entry], f.agentID))
+			cmds = append(cmds, m.fetchToolBodyCmd(f.items[dr.entry], f.toolAgent()))
 		}
 	}
 	return tea.Batch(cmds...)
@@ -134,6 +152,13 @@ func soleSubagent(it transcript.Entry) (transcript.Subagent, bool) {
 
 // drillable reports whether entering an item opens a meaningful sub-trace.
 func drillable(it transcript.Entry) bool {
+	if isWorkflowScript(it) {
+		return true
+	}
+	if it.IsWorkflow() {
+		_, ok := workflowRef(it)
+		return ok
+	}
 	s, ok := soleSubagent(it)
 	return ok && s.HasTrace
 }
@@ -146,9 +171,11 @@ func drillLabel(agent string, e transcript.Entry) string {
 		return "Output"
 	case transcript.EntrySubagent:
 		return subagentLabel(e)
-	default:
-		return toolDisplayName(agent, e.ToolName)
 	}
+	if isWorkflowScript(e) {
+		return "Script"
+	}
+	return toolDisplayName(agent, e.ToolName)
 }
 
 func (m tview) enterDetail() tea.Cmd {
@@ -161,6 +188,9 @@ func (m tview) enterDetail() tea.Cmd {
 }
 
 func (m tview) drillEntry(e transcript.Entry, agentID string) tea.Cmd {
+	if ref, ok := workflowRef(e); ok {
+		return m.drillWorkflow(ref.RunID, agentID)
+	}
 	if s, ok := soleSubagent(e); ok && s.HasTrace && !s.IsTeammate {
 		return m.drillTrace(e, s)
 	}
@@ -226,6 +256,14 @@ func (m tview) drillRunning(r session.RunningSubagent) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// drillRunningWorkflow opens a running workflow's page as the only frame.
+func (m tview) drillRunningWorkflow(r session.RunningWorkflow) tea.Cmd {
+	cmds := m.closeFrames()
+	m.historyView = histDetail
+	cmds = append(cmds, m.drillWorkflow(r.RunID, ""))
+	return tea.Batch(cmds...)
+}
+
 // drillShell opens a running shell's Bash call as the only frame.
 func (m tview) drillShell(r session.RunningShell) tea.Cmd {
 	cmds := m.closeFrames()
@@ -246,7 +284,9 @@ func (m model) detailable(e transcript.Entry) bool {
 	switch e.Kind {
 	case transcript.EntryThinking, transcript.EntryText:
 		return strings.TrimSpace(e.Text) != ""
-	case transcript.EntryTool, transcript.EntrySkill, transcript.EntrySubagent:
+	case transcript.EntrySubagent:
+		return !isWorkflowAgent(e) || drillable(e)
+	case transcript.EntryTool, transcript.EntrySkill:
 		return true
 	case transcript.EntryUser:
 		return e.Text != ""
@@ -370,7 +410,7 @@ func (m tview) actDetailExpand(tea.KeyPressMsg) tea.Cmd {
 	if !f.isExpanded(r.entry) {
 		f.toggle(r.entry)
 		m.ensureDetailVisible()
-		return m.fetchToolBodyCmd(f.items[r.entry], f.agentID)
+		return m.fetchToolBodyCmd(f.items[r.entry], f.toolAgent())
 	}
 	return nil
 }
@@ -432,7 +472,7 @@ func (m tview) actDetailDrill(tea.KeyPressMsg) tea.Cmd {
 	if !m.c.m.detailable(f.items[r.entry]) {
 		return nil
 	}
-	return m.drillEntry(f.items[r.entry], f.agentID)
+	return m.drillEntry(f.items[r.entry], f.toolAgent())
 }
 
 func (m tview) actDetailHalfDown(tea.KeyPressMsg) tea.Cmd {
@@ -527,6 +567,12 @@ func (m tview) detailBreadcrumb() string {
 }
 
 func (f *detailFrame) detailHeaderText(width int) string {
+	if f.workflowRunID != "" {
+		if f.workflowName == "" && f.workflowStatus == "" {
+			return ""
+		}
+		return hardWrap(workflowHeader(f.workflowName, f.workflowStatus), width)
+	}
 	if f.subagentType == "" && f.subagentName == "" && f.subagentStatus == "" && f.subagentInput == "" {
 		return ""
 	}
