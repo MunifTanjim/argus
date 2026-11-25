@@ -1,6 +1,8 @@
 package registry
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/MunifTanjim/argus/internal/session"
@@ -330,17 +332,23 @@ func TestReconcileSessionsCrossServerLiveness(t *testing.T) {
 // A /clear keeps the pane but swaps AgentSessionID + transcript path: discovery
 // must reset the stale summary and drop the superseded claude id from the index.
 func TestReconcileSessionsTranscriptSwapResetsSummaryAndClaudeIndex(t *testing.T) {
+	// The old transcript exists; the new one is not written yet, as right after /clear.
+	dir := t.TempDir()
+	oldPath, newPath := filepath.Join(dir, "c0.jsonl"), filepath.Join(dir, "c1.jsonl")
+	if err := os.WriteFile(oldPath, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	r := New()
 	r.ReconcileSessions("claude", []DiscoveredSession{{
 		AgentSessionID: "c0", HasPane: true, Server: session.TmuxServerDefault,
 		PaneID: "%0", Frontend: session.FrontendTmux,
-		TranscriptPath: "/tmp/c0.jsonl", Summary: &session.Summary{Task: "pre-clear"},
+		TranscriptPath: oldPath, Summary: &session.Summary{Task: "pre-clear"},
 	}})
 	// /clear on the same pane: new claude id + transcript, no fresh summary yet.
 	r.ReconcileSessions("claude", []DiscoveredSession{{
 		AgentSessionID: "c1", HasPane: true, Server: session.TmuxServerDefault,
 		PaneID: "%0", Frontend: session.FrontendTmux,
-		TranscriptPath: "/tmp/c1.jsonl",
+		TranscriptPath: newPath,
 	}})
 	s, ok := r.Get("default:%0")
 	if !ok {
@@ -349,7 +357,7 @@ func TestReconcileSessionsTranscriptSwapResetsSummaryAndClaudeIndex(t *testing.T
 	if s.Summary != nil {
 		t.Fatalf("transcript swap must reset the stale summary, got %+v", s.Summary)
 	}
-	if s.TranscriptPath != "/tmp/c1.jsonl" || s.AgentSessionID != "c1" {
+	if s.TranscriptPath != newPath || s.AgentSessionID != "c1" {
 		t.Fatalf("swap not applied: %+v", s)
 	}
 	if _, ok := r.index.findByAgentSession("c0"); ok {
@@ -357,5 +365,42 @@ func TestReconcileSessionsTranscriptSwapResetsSummaryAndClaudeIndex(t *testing.T
 	}
 	if id, ok := r.index.findByAgentSession("c1"); !ok || id != s.ID {
 		t.Errorf("new claude id should resolve to the record: %q %v", id, ok)
+	}
+}
+
+// A scan's guess for the same transcript in another project dir must not replace
+// the existing file (for example a hook-supplied path) while the guess does not
+// exist; a guess that exists still applies.
+func TestReconcileSessionsKeepsExistingTranscript(t *testing.T) {
+	dir := t.TempDir()
+	write := func(sub string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, sub, "c0.jsonl")
+		if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	disc := func(path string) []DiscoveredSession {
+		return []DiscoveredSession{{
+			AgentSessionID: "c0", HasPane: true, Server: session.TmuxServerDefault,
+			PaneID: "%0", Frontend: session.FrontendTmux, TranscriptPath: path,
+		}}
+	}
+	existing := write("started-in")
+	r := New()
+	r.ReconcileSessions("claude", disc(existing))
+	r.ReconcileSessions("claude", disc(filepath.Join(dir, "cwd", "c0.jsonl")))
+	if s, _ := r.Get("default:%0"); s.TranscriptPath != existing {
+		t.Fatalf("missing guess replaced an existing transcript: %q", s.TranscriptPath)
+	}
+
+	other := write("other")
+	r.ReconcileSessions("claude", disc(other))
+	if s, _ := r.Get("default:%0"); s.TranscriptPath != other {
+		t.Fatalf("existing guess must apply: %q", s.TranscriptPath)
 	}
 }

@@ -337,3 +337,43 @@ func TestBuildDiscovered(t *testing.T) {
 		t.Error("dead-1 (pid absent from procs) should be skipped")
 	}
 }
+
+// TestBuildDiscoveredResumedInOtherDir: the transcript is found in the project dir
+// where the session started, not the one for its current cwd.
+func TestBuildDiscoveredResumedInOtherDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	want := filepath.Join(home, ".claude", "projects", "-repo--worktrees-feature", "resumed-1.jsonl")
+	mkfile(t, want)
+
+	procs := map[int]string{100: ""}
+	entries := []procSession{{PID: 100, SessionID: "resumed-1", Entrypoint: "cli", Cwd: "/repo"}}
+	got := buildDiscovered(procs, nil, entries)
+	if len(got) != 1 || got[0].TranscriptPath != want {
+		t.Fatalf("transcript path: want %q, got %+v", want, got)
+	}
+}
+
+// TestTranscriptPathForEdgeCases: projDir's own file wins over a sibling's, and an
+// ambiguous sibling match keeps projDir's path instead of guessing.
+func TestTranscriptPathForEdgeCases(t *testing.T) {
+	projects := t.TempDir()
+	projDir := filepath.Join(projects, "-repo")
+	write := func(dir, sid string) string {
+		p := filepath.Join(dir, sid+".jsonl")
+		mkfile(t, p)
+		return p
+	}
+
+	own := write(projDir, "both")
+	write(filepath.Join(projects, "-other"), "both")
+	if got := transcriptPathFor(projDir, "both"); got != own {
+		t.Errorf("own project dir must win: want %q, got %q", own, got)
+	}
+
+	write(filepath.Join(projects, "-a"), "twice")
+	write(filepath.Join(projects, "-b"), "twice")
+	if got, want := transcriptPathFor(projDir, "twice"), filepath.Join(projDir, "twice.jsonl"); got != want {
+		t.Errorf("ambiguous sibling match: want %q, got %q", want, got)
+	}
+}

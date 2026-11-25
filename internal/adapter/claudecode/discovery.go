@@ -119,7 +119,7 @@ func buildDiscovered(procs map[int]string, paneByTTY map[string]paneInfo, entrie
 			d.Frontend = frontendFor(ps.Entrypoint, false)
 		}
 		if projDir != "" {
-			d.TranscriptPath = filepath.Join(projDir, sid+".jsonl")
+			d.TranscriptPath = transcriptPathFor(projDir, sid)
 		}
 		out = append(out, d)
 	}
@@ -273,4 +273,36 @@ func SetRunPSForTest(fn func() (string, error)) (restore func()) {
 	prev := runPS
 	runPS = fn
 	return func() { runPS = prev }
+}
+
+// transcriptPathFor returns sid's transcript: projDir's file, else a unique match in
+// a sibling project dir (see findTranscripts), else projDir's not-yet-written path.
+func transcriptPathFor(projDir, sid string) string {
+	if sid != "" {
+		if matches := findTranscripts(projDir, sid+".jsonl"); len(matches) == 1 {
+			return matches[0]
+		}
+	}
+	return filepath.Join(projDir, sid+".jsonl")
+}
+
+// findTranscripts globs pattern in projDir and, only if nothing matches there, in
+// its sibling project dirs. Observed with worktree resumes: a session resumed from
+// another directory keeps writing to the project dir where it started.
+func findTranscripts(projDir, pattern string) []string {
+	if matches, _ := filepath.Glob(filepath.Join(projDir, pattern)); len(matches) > 0 {
+		return matches
+	}
+	// One Glob per dir, not Glob("*/"+pattern): that form lists every dir's
+	// files even when pattern is a literal name, which needs only an Lstat.
+	root := filepath.Dir(projDir)
+	entries, _ := os.ReadDir(root)
+	var matches []string
+	for _, e := range entries {
+		if e.IsDir() {
+			m, _ := filepath.Glob(filepath.Join(root, e.Name(), pattern))
+			matches = append(matches, m...)
+		}
+	}
+	return matches
 }

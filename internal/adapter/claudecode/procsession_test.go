@@ -63,8 +63,16 @@ func TestEffectiveSessionIDFollowsParkedJob(t *testing.T) {
 		t.Fatalf("parked -> transcript glob: got %q", got)
 	}
 
-	// No sibling and no transcript: fall back to the raw sessionId.
-	if got := effectiveSessionID(interactive, []procSession{interactive}, t.TempDir()); got != "old-full-id" {
+	// Transcript in a sibling project dir (session resumed from another directory).
+	projects := t.TempDir()
+	mkfile(t, filepath.Join(projects, "-started-in", "newpre-full-id.jsonl"))
+	if got := effectiveSessionID(interactive, []procSession{interactive}, filepath.Join(projects, "-cwd")); got != "newpre-full-id" {
+		t.Fatalf("parked -> sibling transcript glob: got %q", got)
+	}
+
+	// No sibling and no transcript: fall back to the raw sessionId. A fresh parent
+	// keeps the transcripts above out of the sibling search.
+	if got := effectiveSessionID(interactive, []procSession{interactive}, filepath.Join(t.TempDir(), "-empty")); got != "old-full-id" {
 		t.Fatalf("unresolvable parked job should fall back: got %q", got)
 	}
 }
