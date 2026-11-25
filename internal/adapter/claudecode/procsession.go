@@ -49,14 +49,14 @@ func effectiveSessionID(ps procSession, all []procSession, projDir string) strin
 }
 
 // transcriptIDByPrefix resolves a job-id prefix to a full session id by matching
-// the transcript filename. ok is false unless exactly one transcript matches, so
-// an ambiguous prefix falls back rather than guessing.
+// the transcript filename (see findTranscripts). ok is false unless exactly one
+// transcript matches, so an ambiguous prefix falls back rather than guessing.
 func transcriptIDByPrefix(projDir, prefix string) (string, bool) {
 	if projDir == "" || prefix == "" {
 		return "", false
 	}
-	matches, err := filepath.Glob(filepath.Join(projDir, prefix+"*.jsonl"))
-	if err != nil || len(matches) != 1 {
+	matches := findTranscripts(projDir, prefix+"*.jsonl")
+	if len(matches) != 1 {
 		return "", false
 	}
 	return strings.TrimSuffix(filepath.Base(matches[0]), ".jsonl"), true

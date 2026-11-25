@@ -5,6 +5,7 @@
 package registry
 
 import (
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/util"
 )
 
 // defaultEndedGrace is how long a scan is barred from re-creating a session an
@@ -292,7 +294,9 @@ func (r *Registry) ReconcileSessions(agent string, found []DiscoveredSession) {
 		if f.Repo != "" && !(paneOnly && s.Repo != "") {
 			s.Repo = f.Repo
 		}
-		setTranscriptPath(s, f.TranscriptPath)
+		if !keepExistingTranscript(s.TranscriptPath, f.TranscriptPath) {
+			setTranscriptPath(s, f.TranscriptPath)
+		}
 		if f.Summary != nil {
 			s.Summary = f.Summary
 		}
@@ -423,6 +427,21 @@ func setTranscriptPath(s *session.Session, path string) {
 	}
 	s.TranscriptPath = path
 	s.Summary = nil
+}
+
+// keepExistingTranscript reports whether a scan's discovered path must not replace
+// cur. Discovery can guess the wrong project dir for a session, so a guess for the
+// same file (session id) in another dir that does not exist never replaces a path
+// that does. A new file name (/clear) always applies, written yet or not.
+func keepExistingTranscript(cur, discovered string) bool {
+	if cur == discovered || filepath.Base(cur) != filepath.Base(discovered) {
+		return false
+	}
+	if ok, _ := util.FileExists(discovered); ok {
+		return false
+	}
+	ok, _ := util.FileExists(cur)
+	return ok
 }
 
 // applyStatusHint seeds a transcript-derived status onto a still-provisional session
