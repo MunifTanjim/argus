@@ -23,8 +23,8 @@ See [Single Machine](/guide/single-machine) for the node it connects to,
   sessions to the workspace of the session you have open.
 - **Transcript**: the full conversation, with foldable sections and tool-call details.
 - **Live screen**: a session's terminal. You can type into it.
-- **History**: past projects and sessions. You can resume a session if its
-  directory still exists. In History, `/` filters only the sessions that are
+- **History**: past projects and sessions, on Home or in a workspace or
+  project. You can resume a session if its directory still exists. In History, `/` filters only the sessions that are
   loaded. Press `m` to load more.
 - **Terminals**: shells on a node or in a workspace.
 
@@ -318,8 +318,8 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `settings unpin` |  | settings | `P` |  |
 | `sidebar narrower` |  | changes, file-tree, node, project, project-tree, sidebar-sessions, workspace | `<C-w><lt>` |  |
 | `sidebar wider` |  | changes, file-tree, node, project, project-tree, sidebar-sessions, workspace | `<C-w>>` |  |
-| `tab next` | `client.pane.tab.next` | changes, file-tree, history, home, logs, node, project-tree, session-dock, settings, sidebar-sessions, terminals, workspace | `<Right>` `gt` |  |
-| `tab prev` | `client.pane.tab.previous` | changes, file-tree, history, home, logs, node, project-tree, session-dock, settings, sidebar-sessions, terminals, workspace | `<Left>` `gT` |  |
+| `tab next` | `client.pane.tab.next` | changes, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, terminals, workspace | `<Right>` `gt` |  |
+| `tab prev` | `client.pane.tab.previous` | changes, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, terminals, workspace | `<Left>` `gT` |  |
 | `terminal kill` |  | terminals |  | `dd` |
 | `terminal rename` |  | terminals |  | `r` |
 | `terminal spawn` |  | terminals |  | `a` |

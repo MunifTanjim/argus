@@ -155,11 +155,8 @@ func (m model) mainRow() string {
 	case summaryComp:
 		return b.id
 	case historyComp:
-		switch {
-		case b.ws != "":
-			return b.ws
-		case b.projectID != "":
-			return b.projectID
+		if r := b.row(); r != "" {
+			return r
 		}
 	case terminalsComp:
 		if !b.onHome() {
@@ -168,6 +165,9 @@ func (m model) mainRow() string {
 	case transcriptComp:
 		if b.live {
 			return m.sessionRow(b.sessionID)
+		}
+		if h, ok := m.scopedHistoryUnder(); ok {
+			return h.row()
 		}
 	case screenComp:
 		if b.row != "" {
@@ -282,6 +282,8 @@ func isRowPane(comp component) bool {
 		return true
 	case terminalsComp:
 		return !b.onHome()
+	case historyComp:
+		return b.scoped()
 	}
 	return false
 }
@@ -297,6 +299,12 @@ func (m model) rowGone() bool {
 	case summaryComp:
 		_, ok := b.row(&ctx{m: &m})
 		return !ok
+	case historyComp:
+		return m.historyRowGone(b, listed)
+	case transcriptComp:
+		if h, ok := m.scopedHistoryUnder(); ok && !b.live {
+			return m.historyRowGone(h, listed)
+		}
 	case terminalsComp:
 		switch {
 		case b.ws != "":
@@ -305,6 +313,18 @@ func (m model) rowGone() bool {
 			return false
 		}
 		_, ok := m.left.tree.row(b.nodeID)
+		return !ok
+	}
+	return false
+}
+
+// historyRowGone reports whether the tree row of scoped History h is gone.
+func (m model) historyRowGone(h historyComp, listed map[string]bool) bool {
+	switch {
+	case h.ws != "":
+		return !listed[h.ws]
+	case h.projectID != "":
+		_, ok := summaryComp{kind: rowProject, id: h.projectID}.row(&ctx{m: &m})
 		return !ok
 	}
 	return false

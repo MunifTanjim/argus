@@ -166,9 +166,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case projectsTreeMsg:
 		res, cmd := m.updateTree(msg)
 		res, file := res.(model).updateFile(msg)
+		res, hist := res.(model).updateHistory(msg)
 		mm := res.(model)
 		mm.reorder() // project and workspace sections read the tree
-		return mm, tea.Batch(cmd, file)
+		return mm, tea.Batch(cmd, file, hist)
 	case projectsActionMsg:
 		if msg.reloadChanges && msg.err == nil {
 			m.right.changes.reload()
