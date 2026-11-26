@@ -69,6 +69,12 @@ func (h historyComp) click(c *ctx, t hitTarget, focused bool) (component, tea.Cm
 			}
 			return h, nil
 		}
+		if h.projectID != "" {
+			if projTab(t.index) != projTabHistory {
+				openProjectSummary(c, h.projectID)
+			}
+			return h, nil
+		}
 		if c.m.homeTabAt(t.index) == tabHistory {
 			return h, nil
 		}
@@ -212,13 +218,18 @@ func (h historyComp) sessionsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 		h.filter, cmd = h.filter.start(h.sessQuery)
 	case m.matches(msg, k.Back) && h.sessQuery != "":
 		h = h.setQuery("")
-	case h.ws != "" && m.matches(msg, k.Back):
+	case m.matches(msg, k.Back) && h.ws != "" && len(h.projects) <= 1:
 		h.leave(c)
+	case h.scoped() && m.matches(msg, historyProjectsKeys.Refresh):
+		// Back to the folder fetch, so the folder opens again once it lists.
+		h.all, h.projects, h.sessions, h.err = nil, nil, nil, nil
+		h.inProject, h.loading = false, false
+		cmd = m.fetchHistProjects()
 	case m.matches(msg, k.Back):
 		h.inProject = false
-	case h.ws != "" && m.matches(msg, listKeys.TabPrev):
+	case h.scoped() && m.matches(msg, listKeys.TabPrev):
 		cmd = h.stepTab(c, -1)
-	case h.ws != "" && m.matches(msg, listKeys.TabNext):
+	case h.scoped() && m.matches(msg, listKeys.TabNext):
 		cmd = h.stepTab(c, 1)
 	default:
 		return h, nil, false
@@ -253,16 +264,16 @@ func (h historyComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 	switch msg := msg.(type) {
 	case histProjectsMsg:
 		h.all, h.err = groupProjectsByNode(msg.projects), msg.err
-		h.projects = c.m.scopeFolders(h, h.all)
-		if n := len(h.shownProjects()); h.projCursor >= n {
-			h.projCursor = max(0, n-1)
-		}
-		// A workspace has one folder at most: its History is that folder's
-		// sessions.
-		if h.ws != "" && !h.inProject && len(h.projects) == 1 {
-			return h.openProject(c)
+		return h.rescope(c)
+	case projectsTreeMsg:
+		// The tree names the scope's folders.
+		if h.scoped() && h.all != nil {
+			return h.rescope(c)
 		}
 	case histSessionsMsg:
+		if msg.projectDir != h.project.ProjectDir {
+			break
+		}
 		h.loading = false
 		if msg.err != nil {
 			h.err = msg.err
@@ -282,6 +293,20 @@ func (h historyComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 	return h, nil
 }
 
+// rescope picks the scope's folders from all.
+func (h historyComp) rescope(c *ctx) (component, tea.Cmd) {
+	h.projects = c.m.scopeFolders(h, h.all)
+	if n := len(h.shownProjects()); h.projCursor >= n {
+		h.projCursor = max(0, n-1)
+	}
+	// A workspace has one folder at most: its History is that folder's
+	// sessions.
+	if h.ws != "" && !h.inProject && len(h.projects) == 1 {
+		return h.openProject(c)
+	}
+	return h, nil
+}
+
 func (h historyComp) view(c *ctx, w, ht int) string {
 	if h.inProject {
 		return h.sessionsView(c, w, ht)
@@ -290,8 +315,8 @@ func (h historyComp) view(c *ctx, w, ht int) string {
 }
 
 func (h historyComp) footer(c *ctx) []binding {
-	if h.ws != "" && h.inProject {
-		return append([]binding{listKeys.TabNext}, h.sessionsFooter()...)
+	if h.scoped() && h.inProject {
+		return append([]binding{listKeys.TabNext}, append(h.sessionsFooter(), historyProjectsKeys.Refresh)...)
 	}
 	if !h.inProject {
 		return []binding{listKeys.TabNext, historyProjectsKeys.Bottom, projectsKeys.Filter,
@@ -416,13 +441,13 @@ func (h historyComp) projectsView(c *ctx, w, ht int) string {
 	prevNode := ""
 	for i, p := range shown {
 		card := historyProjectRow(p, i == h.projCursor, c.m.mainFocused(), cardW)
-		if i == 0 || p.NodeID != prevNode {
+		if !h.scoped() && (i == 0 || p.NodeID != prevNode) {
 			card = historyNodeHeader(p) + "\n" + card
 		}
 		prevNode = p.NodeID
 		cards[i] = card
 	}
-	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-projects", cards, h.projCursor, max(1, ht-4))
+	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-projects", cards, h.projCursor, max(1, ht-3-lipgloss.Height(title)))
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
 
@@ -430,7 +455,7 @@ func (h historyComp) sessionsView(c *ctx, w, ht int) string {
 	m := c.m
 	cardW := historyWidth(w)
 	title := headerStyle.Render("history · "+h.project.Label) + dimStyle.Render("  "+truncate(h.project.Cwd, 50)) + h.filterTitle()
-	if h.ws != "" {
+	if h.scoped() {
 		title = h.tabsHeader(c, centerGutter(cardW, w)) + h.filterTitle() + "\n" + h.scopeLine(c)
 	}
 	backHint := m.keyTextOn(h.section(), historySessionsKeys.Back) + " back"
@@ -453,7 +478,7 @@ func (h historyComp) sessionsView(c *ctx, w, ht int) string {
 	for i, s := range shown {
 		cards[i] = historySessionRow(s, i == h.sessCursor, c.m.mainFocused(), cardW, showAgent)
 	}
-	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-sessions", cards, h.sessCursor, max(1, ht-4))
+	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-sessions", cards, h.sessCursor, max(1, ht-3-lipgloss.Height(title)))
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
 
@@ -479,8 +504,8 @@ func (m model) updateHistory(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (h historyComp) commands(*ctx) []binding {
-	if h.ws != "" && h.inProject {
-		return bindingsOf(historySessionsKeys, transcriptKeys.Export, listKeys.Filter, listKeys.TabPrev, listKeys.TabNext)
+	if h.scoped() && h.inProject {
+		return bindingsOf(historySessionsKeys, transcriptKeys.Export, listKeys.Filter, listKeys.TabPrev, listKeys.TabNext, historyProjectsKeys.Refresh)
 	}
 	if h.inProject {
 		return bindingsOf(historySessionsKeys, transcriptKeys.Export, listKeys.Filter)
@@ -497,12 +522,31 @@ func (h historyComp) offers(*ctx) []binding {
 
 func (h historyComp) scoped() bool { return h.ws != "" || h.projectID != "" }
 
+// row is the tree row of h's scope, "" for Home.
+func (h historyComp) row() string {
+	if h.ws != "" {
+		return h.ws
+	}
+	return h.projectID
+}
+
+// scopedHistoryUnder is the scoped History that a past session's transcript
+// was opened from.
+func (m model) scopedHistoryUnder() (historyComp, bool) {
+	if i := m.historyAt(); i >= 0 {
+		if h := m.main[i].(historyComp); h.scoped() {
+			return h, true
+		}
+	}
+	return historyComp{}, false
+}
+
 // historyScopeDirs is the node and the cleaned workspace dirs of h's scope;
 // dirs is nil for Home.
 func (m model) historyScopeDirs(h historyComp) (nodeID string, dirs map[string]bool) {
 	for _, p := range m.left.tree.data {
 		for _, w := range p.Workspaces {
-			if w.ID == h.ws || p.ID == h.projectID && !w.IsGone {
+			if w.ID == h.ws || p.ID == h.projectID {
 				if dirs == nil {
 					dirs = map[string]bool{}
 				}
@@ -549,14 +593,25 @@ func (h historyComp) scopeLine(c *ctx) string {
 		}
 		return dimStyle.Render("project · " + p.Name + "  " + dir)
 	}
+	if h.all == nil || h.err != nil {
+		return dimStyle.Render("all projects")
+	}
 	return dimStyle.Render("all projects · " + plural(len(h.projects), "folder"))
 }
 
 func (h historyComp) workspace(*ctx) string { return h.ws }
 
 func (h historyComp) paneHeader(c *ctx, w int) (string, int) {
-	if r, ok := c.m.wsRow(h.ws); ok && h.ws != "" {
-		return c.m.wsHeader(r), centerGutter(historyWidth(w), w)
+	col := centerGutter(historyWidth(w), w)
+	switch {
+	case h.ws != "":
+		if r, ok := c.m.wsRow(h.ws); ok {
+			return c.m.wsHeader(r), col
+		}
+	case h.projectID != "":
+		if r, ok := (summaryComp{kind: rowProject, id: h.projectID}).row(c); ok {
+			return c.m.rowHeader(r), col
+		}
 	}
 	return "", 0
 }
@@ -564,6 +619,10 @@ func (h historyComp) paneHeader(c *ctx, w int) (string, int) {
 func (h historyComp) tabsHeader(c *ctx, x int) string {
 	if h.ws != "" {
 		return c.m.wsTabsHeader(c, h.ws, wsTabHistory, x)
+	}
+	if h.projectID != "" {
+		c.m.hitProjTabs(c, x)
+		return c.m.projTabs(projTabHistory)
 	}
 	c.m.hitHomeTabs(c, x)
 	return c.m.homeTabs(tabHistory)
@@ -573,21 +632,31 @@ func (h historyComp) stepTab(c *ctx, d int) tea.Cmd {
 	if h.ws != "" {
 		return stepWsTab(c, h.ws, wsTabHistory, d)
 	}
+	if h.projectID != "" {
+		openProjectSummary(c, h.projectID)
+		return nil
+	}
 	return stepHomeTab(c, tabHistory, d)
 }
 
 // leave is back from the top of the History tab: to the scope's first tab.
 func (h historyComp) leave(c *ctx) {
-	if h.ws != "" {
+	switch {
+	case h.ws != "":
 		openWorkspaceSessions(c, h.ws)
-		return
+	case h.projectID != "":
+		openProjectSummary(c, h.projectID)
+	default:
+		c.replaceBase(c.m.homePane())
 	}
-	c.replaceBase(c.m.homePane())
 }
 
 func (h historyComp) emptyText() string {
-	if h.ws != "" {
+	switch {
+	case h.ws != "":
 		return "no past sessions in this workspace"
+	case h.projectID != "":
+		return "no past sessions in this project"
 	}
 	return "no past sessions found"
 }
