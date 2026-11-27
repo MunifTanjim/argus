@@ -33,7 +33,7 @@ func (f *fakeDaemon) WhoIs(ctx context.Context, addr string) (*apitype.WhoIsResp
 	if f.calls <= f.notFound {
 		return nil, local.ErrPeerNotFound
 	}
-	return &apitype.WhoIsResponse{Node: &tailcfg.Node{}}, nil
+	return &apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: "n1"}}, nil
 }
 
 func (f *fakeDaemon) Status(ctx context.Context) (*ipnstate.Status, error) {
@@ -57,7 +57,7 @@ func running() *ipnstate.Status {
 
 func TestPeerRetriesNotFound(t *testing.T) {
 	d := &fakeDaemon{notFound: 2}
-	ok, err := Peer(context.Background(), d, "100.64.0.2:1234")
+	ok, err := isPeer(context.Background(), d, "127.0.0.1:1234")
 	if err != nil || !ok {
 		t.Fatalf("got %v, %v", ok, err)
 	}
@@ -66,10 +66,24 @@ func TestPeerRetriesNotFound(t *testing.T) {
 	}
 }
 
+// TestPeerNoRetryOffLoopback: only userspace forwarding (loopback) needs the
+// retry; any other source is answered at once so it cannot hold a pre-auth
+// slot for the retry window.
+func TestPeerNoRetryOffLoopback(t *testing.T) {
+	d := &fakeDaemon{notFound: 1 << 30}
+	ok, err := isPeer(context.Background(), d, "192.168.1.5:1234")
+	if ok || err != nil {
+		t.Fatalf("got %v, %v", ok, err)
+	}
+	if d.calls != 1 {
+		t.Fatalf("calls = %d", d.calls)
+	}
+}
+
 func TestPeerGivesUp(t *testing.T) {
 	d := &fakeDaemon{notFound: 1 << 30}
 	start := time.Now()
-	ok, err := Peer(context.Background(), d, "100.64.0.2:1234")
+	ok, err := isPeer(context.Background(), d, "127.0.0.1:1234")
 	if ok || err != nil {
 		t.Fatalf("got %v, %v", ok, err)
 	}
@@ -78,9 +92,20 @@ func TestPeerGivesUp(t *testing.T) {
 	}
 }
 
+func TestPeerIdentity(t *testing.T) {
+	id, err := PeerIdentity(context.Background(), &fakeDaemon{notFound: 1}, "127.0.0.1:1234")
+	if err != nil || id != "n1" {
+		t.Fatalf("got %q, %v; want n1", id, err)
+	}
+	id, err = PeerIdentity(context.Background(), &fakeDaemon{err: errors.New("boom")}, "100.64.0.2:1234")
+	if err == nil || id != "" {
+		t.Fatalf("daemon error: got %q, %v", id, err)
+	}
+}
+
 func TestPeerOtherErrorFailsFast(t *testing.T) {
 	d := &fakeDaemon{err: errors.New("boom")}
-	ok, err := Peer(context.Background(), d, "100.64.0.2:1234")
+	ok, err := isPeer(context.Background(), d, "100.64.0.2:1234")
 	if ok || err == nil {
 		t.Fatalf("got %v, %v", ok, err)
 	}
@@ -174,4 +199,10 @@ func TestDialableIPv6(t *testing.T) {
 	if d.last != "fd7a:115c:a1e0::1" {
 		t.Fatalf("WhoIs addr = %q", d.last)
 	}
+}
+
+// isPeer reports whether remoteAddr belongs to a tailnet peer.
+func isPeer(ctx context.Context, d Daemon, remoteAddr string) (bool, error) {
+	res, err := whoIs(ctx, d, remoteAddr)
+	return res != nil, err
 }
