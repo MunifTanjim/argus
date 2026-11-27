@@ -128,9 +128,10 @@ func newRootCmd(version string) *cobra.Command {
 				}
 			}
 
-			var logs *logbuf.Buffer
+			// The Logs tab always shows the client's own log; the servers' log
+			// files only when this TUI started them.
+			logs := logbuf.New(1000)
 			if st != nil {
-				logs = logbuf.New(1000)
 				go followLog(ctx, serverLogPath(cfg.Socket, roleNode), logs)
 				if st.needsGateway() {
 					go followLog(ctx, serverLogPath(cfg.Socket, roleGateway), logs)
