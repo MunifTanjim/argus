@@ -174,14 +174,15 @@ func runStart(ctx context.Context, stop context.CancelFunc, cmd *cobra.Command, 
 		d.UseMCP(opts)
 		go d.ReconcileHooks(logger.Scoped("hooks").L, opts)
 		d.SetMasterToken(cfg.Token)
+		tn := tailnet.Local()
 		if len(cfg.P2P.Listen) > 0 || len(cfg.P2P.Advertise) > 0 {
-			d.SetP2PEndpointSource(p2pEndpointSource(cfg, tailnet.Local()))
+			d.SetP2PEndpointSource(p2pEndpointSource(cfg, tn))
 		}
+		d.SetTailnet(tn)
 		if err := connectGateway(ctx, cfg, d); err != nil {
 			return fail(cmd, err)
 		}
 		if len(cfg.P2P.Listen) > 0 {
-			d.SetTailnet(tailnet.Local())
 			d.ListenP2P(ctx, cfg.P2P.Listen)
 		}
 	}
@@ -460,8 +461,6 @@ func watchParent(r io.Reader, stop context.CancelFunc) {
 	stop()
 }
 
-// connectGateway dials an upstream gateway in the background to enroll the node as a
-// source. No-op when no --gateway is set.
 // p2pEndpointSource computes the direct URLs a node announces, asking
 // tailscaled for its addresses each time, so URLs missing while tailscaled is
 // not up yet are announced on a later uplink connect.
@@ -473,6 +472,8 @@ func p2pEndpointSource(cfg *config.Config, t tailnet.Daemon) func(context.Contex
 	}
 }
 
+// connectGateway dials an upstream gateway in the background to enroll the node as a
+// source. No-op when no --gateway is set.
 func connectGateway(ctx context.Context, cfg *config.Config, d *node.Node) error {
 	if !uplinkMode(cfg) {
 		return nil

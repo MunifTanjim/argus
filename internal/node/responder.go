@@ -209,7 +209,7 @@ func (r *relayResponder) onFrame(_ *api.Peer, f api.RelayFrame) {
 	}
 	// Direct links carry only p… ids; the relay never does.
 	if r.direct != nil {
-		if !validDirectChanID(f.Route.ChanID) {
+		if !api.ValidDirectChanID(f.Route.ChanID) {
 			r.direct.close()
 			return
 		}

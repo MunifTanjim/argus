@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -26,7 +27,10 @@ func init() {
 	p2pKeepaliveTimeout = 300 * time.Millisecond
 }
 
-func alwaysDialable(context.Context, string) bool { return true }
+func alwaysDialable(_ context.Context, host string) (netip.Addr, bool) {
+	ip, err := netip.ParseAddr(host)
+	return ip, err == nil
+}
 
 // freezeConn stops delivering reads once frozen, so the far end's pings go
 // unanswered: a half-open link.
@@ -543,9 +547,9 @@ func TestNoTCPStaysOnRelay(t *testing.T) {
 func TestNoUpgradeWhenTailnetDown(t *testing.T) {
 	s := connectP2P(t, true, nil)
 	var asked atomic.Int32
-	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: func(context.Context, string) bool {
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: func(context.Context, string) (netip.Addr, bool) {
 		asked.Add(1)
-		return false
+		return netip.Addr{}, false
 	}})
 	noPath(t, s.c.Paths(), time.Second)
 	if asked.Load() < 2 {
@@ -1158,9 +1162,9 @@ func TestPlaintextNoTokenWithoutProof(t *testing.T) {
 func TestPlaintextNoUpgradeWhenTailnetDown(t *testing.T) {
 	c, d, _ := connectPlainP2P(t, "")
 	var asked atomic.Int32
-	c.SetP2POptions(P2POptions{Enabled: true, Token: plainTestToken, dialable: func(context.Context, string) bool {
+	c.SetP2POptions(P2POptions{Enabled: true, Token: plainTestToken, dialable: func(context.Context, string) (netip.Addr, bool) {
 		asked.Add(1)
-		return false
+		return netip.Addr{}, false
 	}})
 	noPath(t, c.Paths(), time.Second)
 	if asked.Load() < 2 {
