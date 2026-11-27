@@ -5,7 +5,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"testing"
 	"time"
 
@@ -117,15 +120,15 @@ func TestPeerOtherErrorFailsFast(t *testing.T) {
 func TestDialableRequiresRunning(t *testing.T) {
 	st := running()
 	d := &fakeDaemon{status: st}
-	if !Dialable(context.Background(), d, "100.64.0.2") {
+	if _, ok := DialAddr(context.Background(), d, "100.64.0.2"); !ok {
 		t.Fatal("running peer should be dialable")
 	}
 	st.BackendState = "Stopped"
-	if Dialable(context.Background(), d, "100.64.0.2") {
+	if _, ok := DialAddr(context.Background(), d, "100.64.0.2"); ok {
 		t.Fatal("stopped backend should not be dialable")
 	}
 	d = &fakeDaemon{status: running(), notFound: 1 << 30}
-	if Dialable(context.Background(), d, "8.8.8.8") {
+	if _, ok := DialAddr(context.Background(), d, "8.8.8.8"); ok {
 		t.Fatal("non-peer should not be dialable")
 	}
 }
@@ -173,17 +176,40 @@ func withPeer() *ipnstate.Status {
 
 func TestDialableResolvesNameViaPeers(t *testing.T) {
 	d := &fakeDaemon{status: withPeer()}
-	if !Dialable(context.Background(), d, "Peer.tail.ts.net") {
-		t.Fatal("named peer should be dialable")
+	ip, ok := DialAddr(context.Background(), d, "Peer.tail.ts.net")
+	if !ok || ip.String() != "100.64.0.9" {
+		t.Fatalf("named peer: ip=%v ok=%v", ip, ok)
 	}
 	if d.last != "100.64.0.9" {
 		t.Fatalf("WhoIs addr = %q", d.last)
 	}
 }
 
+// TestPinnedClientDialsIP: the client connects to the pinned IP, not the URL
+// host, and not through a proxy from the environment, which would bypass the
+// tailnet peer check.
+func TestPinnedClientDialsIP(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("NO_PROXY", "")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, r.Host)
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	resp, err := PinnedClient(netip.MustParseAddr("127.0.0.1")).Get("http://name.invalid:" + u.Port() + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "name.invalid:"+u.Port() {
+		t.Fatalf("Host = %q", body)
+	}
+}
+
 func TestDialableUnknownName(t *testing.T) {
 	d := &fakeDaemon{status: withPeer()}
-	if Dialable(context.Background(), d, "nobody.tail.ts.net") {
+	if _, ok := DialAddr(context.Background(), d, "nobody.tail.ts.net"); ok {
 		t.Fatal("unknown name should not be dialable")
 	}
 	if d.calls != 0 {
@@ -193,7 +219,7 @@ func TestDialableUnknownName(t *testing.T) {
 
 func TestDialableIPv6(t *testing.T) {
 	d := &fakeDaemon{status: running()}
-	if !Dialable(context.Background(), d, "fd7a:115c:a1e0::1") {
+	if _, ok := DialAddr(context.Background(), d, "fd7a:115c:a1e0::1"); !ok {
 		t.Fatal("ipv6 peer should be dialable")
 	}
 	if d.last != "fd7a:115c:a1e0::1" {

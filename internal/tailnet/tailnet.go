@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -71,25 +73,49 @@ func whoIs(ctx context.Context, d Daemon, remoteAddr string) (*apitype.WhoIsResp
 	}
 }
 
-// Dialable reports whether tailscaled is running and host is a tailnet peer.
-// host is an IP or a MagicDNS name; names are resolved against the tailnet's
-// peer list, not system DNS. It is a single-shot dial-time gate: no retry, and
-// a daemon error reads as not dialable.
-func Dialable(ctx context.Context, d Daemon, host string) bool {
+// DialAddr returns the tailnet IP to dial for host when tailscaled is running
+// and host is a tailnet peer. host is an IP or a MagicDNS name; names are
+// resolved against the tailnet's peer list, not system DNS, so callers must
+// dial the returned IP (see PinnedClient) rather than host. It is a
+// single-shot dial-time gate: no retry, and a daemon error reads as not
+// dialable.
+func DialAddr(ctx context.Context, d Daemon, host string) (netip.Addr, bool) {
 	st, err := d.Status(ctx)
 	if err != nil || st == nil || st.BackendState != "Running" {
-		return false
+		return netip.Addr{}, false
 	}
-	addr := host
-	if _, err := netip.ParseAddr(host); err != nil {
-		ip, ok := peerIP(st, host)
-		if !ok {
-			return false
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		var ok bool
+		if ip, ok = peerIP(st, host); !ok {
+			return netip.Addr{}, false
 		}
-		addr = ip.String()
 	}
-	_, err = d.WhoIs(ctx, addr)
-	return err == nil
+	if _, err := d.WhoIs(ctx, ip.String()); err != nil {
+		return netip.Addr{}, false
+	}
+	return ip, true
+}
+
+// PinnedClient returns an http.Client without proxy or redirects whose
+// connections all go to ip, keeping each URL's port. The URL host still
+// names the request and TLS server, so a checked tailnet IP is what gets
+// dialed even when system DNS would resolve the name elsewhere.
+func PinnedClient(ip netip.Addr) *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	var d net.Dialer
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		_, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		return d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	return &http.Client{
+		Transport:     t,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 func peerIP(st *ipnstate.Status, name string) (netip.Addr, bool) {
