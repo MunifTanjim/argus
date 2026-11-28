@@ -104,7 +104,10 @@ Widget _grid(BuildContext context, List<CustomTableRow> rows,
       for (var c = 0; c < natural.length; c++)
         c: natural[c] <= floor
             ? const IntrinsicColumnWidth()
-            : FlexColumnWidth(natural[c]),
+            // Flex alone splits space by natural width, so a long cell in one
+            // column can squeeze the others far below the floor.
+            : MaxColumnWidth(FixedColumnWidth(floor + 2 * _cellPadding),
+                FlexColumnWidth(natural[c])),
     },
     defaultVerticalAlignment: TableCellVerticalAlignment.middle,
     border: TableBorder.all(width: 1, color: scheme.onSurface),
