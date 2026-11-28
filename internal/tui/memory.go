@@ -115,6 +115,19 @@ func (m model) listedWorkspaces() map[string]bool {
 	return out
 }
 
+// workspaceListed reports whether the tree lists workspace ws. Before the
+// tree loads, every workspace counts as listed.
+func (m model) workspaceListed(ws string) bool {
+	listed := m.listedWorkspaces()
+	return ws != "" && (listed == nil || listed[ws])
+}
+
+// sessionWorkspace is the workspace of session id, if the tree lists it.
+func (m model) sessionWorkspace(id string) (string, bool) {
+	ws := m.sessions[id].WorkspaceID
+	return ws, m.workspaceListed(ws)
+}
+
 // forgetBack drops the session of a live transcript that back took off the main
 // pane from the memory of its row.
 func (m *model) forgetBack(popped component) {

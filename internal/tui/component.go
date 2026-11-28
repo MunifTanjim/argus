@@ -110,6 +110,7 @@ const (
 	actGoToRow
 	actRunNamed
 	actLeaveSession
+	actOpenWorkspace
 )
 
 type action struct {
@@ -185,6 +186,17 @@ func (c *ctx) leaveSession(ws string) {
 	c.actions = append(c.actions, action{kind: actLeaveSession, id: ws})
 }
 
+// openSessionWorkspace shows the workspace view of the live session. A session
+// with no listed workspace stays open.
+func openSessionWorkspace(c *ctx) {
+	ws, ok := c.m.sessionWorkspace(c.m.liveSessionID())
+	if !ok {
+		c.setFlash("session workspace is not listed")
+		return
+	}
+	c.actions = append(c.actions, action{kind: actOpenWorkspace, id: ws})
+}
+
 // toggleActiveOnly switches the session lists between all sessions and the
 // active and awaiting-input ones.
 func (c *ctx) toggleActiveOnly() { c.actions = append(c.actions, action{kind: actToggleActiveOnly}) }
@@ -221,6 +233,14 @@ func (s backStack) top() component {
 		return nil
 	}
 	return s[len(s)-1]
+}
+
+// under is the component below the top, which back shows.
+func (s backStack) under() component {
+	if len(s) < 2 {
+		return nil
+	}
+	return s[len(s)-2]
 }
 
 func (s backStack) push(c component) backStack { return append(s[:len(s):len(s)], c) }
@@ -308,20 +328,19 @@ func (m *model) apply(c *ctx) tea.Cmd {
 			cmds = append(cmds, m.openRow(a.id))
 		case actLeaveSession:
 			// Back pops to the view under the session if that view lists it:
-			// Home, or the session's workspace. A session with no listed
-			// workspace also pops to a view that is not a tree row's pane.
-			var under component
-			if n := len(m.main); n > 1 {
-				under = m.main[n-2]
-			}
-			listed := m.listedWorkspaces()
-			noWS := a.id == "" || listed != nil && !listed[a.id]
-			pop := noWS && under != nil && !isRowPane(under)
+			// Home, or the session's workspace, even if the tree no longer lists
+			// it. A session with no listed workspace also pops to a view that is
+			// not a tree row's pane.
+			under := m.main.under()
+			listed := m.workspaceListed(a.id)
+			var pop bool
 			switch u := under.(type) {
 			case homeComp:
 				pop = true
 			case workspaceComp:
-				pop = pop || u.ws == a.id
+				pop = u.ws == a.id
+			default:
+				pop = !listed && under != nil && !isRowPane(under)
 			}
 			if pop {
 				cmds = append(cmds, m.popMain(c))
@@ -331,15 +350,16 @@ func (m *model) apply(c *ctx) tea.Cmd {
 			// with no listed workspace. openRow(homeRowID) does not fit: it
 			// skips a live session that already maps to the Home row, and
 			// restores the view Home remembers, which can be this session.
-			root := func() component { return workspaceComp{ws: a.id} }
-			if noWS {
+			if listed {
+				cmds = append(cmds, m.showWorkspace(c, a.id))
+			} else {
 				home := m.homePane()
 				m.left.tree.cursor = 0
-				root = func() component { return home }
-			} else {
-				m.left.tree.revealRow(a.id)
+				cmds = append(cmds, m.resetMain(func() component { return home }))
 			}
-			cmds = append(cmds, m.resetMain(root))
+			m.focused = mainPane
+		case actOpenWorkspace:
+			cmds = append(cmds, m.showWorkspace(c, a.id))
 			m.focused = mainPane
 		case actFocusTree:
 			m.focusTree()
@@ -426,6 +446,16 @@ func (m *model) resetMain(root func() component) tea.Cmd {
 		m.main = backStack{root()}
 	})
 	return tea.Batch(append(cmds, m.apply(c))...)
+}
+
+// showWorkspace shows workspace ws. If the view under the top is ws, it pops to
+// that view, so that the back stack does not keep a second copy of it.
+func (m *model) showWorkspace(c *ctx, ws string) tea.Cmd {
+	if u, ok := m.main.under().(workspaceComp); ok && u.ws == ws {
+		return m.popMain(c)
+	}
+	m.left.tree.revealRow(ws)
+	return m.resetMain(func() component { return workspaceComp{ws: ws} })
 }
 
 func (m *model) enterMain(comp component) {

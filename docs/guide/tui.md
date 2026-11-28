@@ -284,6 +284,7 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `open shell` |  | session-dock, transcript |  |  |
 | `open subagent` |  | session-dock, transcript |  |  |
 | `open tmux-pane` |  | home, workspace |  | `O` |
+| `open workspace` | `session.workspace.open` | session-dock, transcript |  |  |
 | `prev` |  | changes, file-tree, history, home, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, workspace | `<Up>` `k` |  |
 | `prev diff-file` |  | file |  | `[f` |
 | `prev prompt` |  | transcript | `{` |  |

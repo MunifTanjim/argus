@@ -22,10 +22,16 @@ var actions = map[string]builtinAction{
 	"client.pane.focus_previous": {paneKeys.Prev, focusChanged},
 	"client.pane.tab.next":       {listKeys.TabNext, tabChanged},
 	"client.pane.tab.previous":   {listKeys.TabPrev, tabChanged},
+
+	"session.workspace.open": {sessionKeys.Workspace, leftSession},
 }
 
 func focusChanged(before, after model) bool {
 	return after.focused != before.focused
+}
+
+func leftSession(before, after model) bool {
+	return before.inSession() && !after.inSession()
 }
 
 func tabChanged(before, after model) bool {

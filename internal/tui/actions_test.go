@@ -1,8 +1,11 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/MunifTanjim/argus/internal/session"
 )
@@ -135,5 +138,75 @@ func TestInvokeTabActionWithOneTabIsNotDone(t *testing.T) {
 		if _, ok, err := invokeOK(m, action); err != nil || ok {
 			t.Errorf("%s: ok=%v err=%v", action, ok, err)
 		}
+	}
+}
+
+func TestInvokeOpenWorkspacePopsToTheWorkspaceUnderTheSession(t *testing.T) {
+	m := workspaceSession(nil)
+	m, ok, err := invokeOK(m, "session.workspace.open")
+	w, isWS := m.baseComp().(workspaceComp)
+	if err != nil || !ok || !isWS || w.ws != "n1:w1" || len(m.main) != 1 {
+		t.Fatalf("ok=%v err=%v base=%T main=%d", ok, err, m.baseComp(), len(m.main))
+	}
+}
+
+func TestInvokeOpenWorkspaceFromHomeShowsTheWorkspace(t *testing.T) {
+	m := homeTestModel()
+	m.sessions["n1:s1"] = session.Session{ID: "n1:s1", WorkspaceID: "n1:w1", Status: session.StatusWorking}
+	mm, _ := m.enterSession("n1:s1")
+	m, ok, err := invokeOK(mm, "session.workspace.open")
+	w, isWS := m.baseComp().(workspaceComp)
+	if err != nil || !ok || !isWS || w.ws != "n1:w1" || len(m.main) != 1 {
+		t.Fatalf("ok=%v err=%v base=%T main=%d", ok, err, m.baseComp(), len(m.main))
+	}
+	if got := m.left.tree.cursorRowID(); got != "n1:w1" {
+		t.Errorf("tree cursor = %q, want n1:w1", got)
+	}
+}
+
+func TestInvokeOpenWorkspaceWithNoListedWorkspaceStays(t *testing.T) {
+	for _, tc := range []struct {
+		name, ws string
+		loaded   bool
+	}{
+		{"no workspace", "", false},
+		{"unlisted workspace", "n1:gone", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := homeTestModel()
+			m.left.tree.loaded = tc.loaded
+			m.sessions["n1:s1"] = session.Session{ID: "n1:s1", WorkspaceID: tc.ws, Status: session.StatusWorking}
+			mm, _ := m.enterSession("n1:s1")
+			if slices.ContainsFunc(mm.commandSet(), func(b binding) bool { return b.name == sessionKeys.Workspace.name }) {
+				t.Error("open workspace is offered")
+			}
+			m, ok, err := invokeOK(mm, "session.workspace.open")
+			if err != nil || ok || !m.inSession() || m.flash == "" {
+				t.Fatalf("ok=%v err=%v inSession=%v flash=%q", ok, err, m.inSession(), m.flash)
+			}
+		})
+	}
+}
+
+func TestInvokeOpenWorkspaceOutsideASession(t *testing.T) {
+	if _, _, err := wideWorkspace().invokeAction("session.workspace.open"); err == nil {
+		t.Fatal("workspace view: err = nil")
+	}
+}
+
+func TestInvokeOpenWorkspaceFromTheDock(t *testing.T) {
+	m := withFocus(workspaceSession(&session.Interaction{Kind: session.InteractionPermission}), sessionDock)
+	m, ok, err := invokeOK(m, "session.workspace.open")
+	if _, isWS := m.baseComp().(workspaceComp); err != nil || !ok || !isWS || m.focused != mainPane {
+		t.Fatalf("ok=%v err=%v base=%T focus=%v", ok, err, m.baseComp(), m.focused)
+	}
+}
+
+func TestCommandLineOpenWorkspace(t *testing.T) {
+	m := workspaceSession(nil)
+	m = typeKeys(m, ":open workspace")
+	m, _ = upd(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if w, ok := m.baseComp().(workspaceComp); !ok || w.ws != "n1:w1" {
+		t.Fatalf("base = %T, want the n1:w1 workspace", m.baseComp())
 	}
 }

@@ -112,6 +112,9 @@ func (t transcriptComp) commands(c *ctx) []binding {
 		if len(s.Shells) > 0 {
 			out = append(out, sessionKeys.Shells)
 		}
+		if _, ok := c.m.sessionWorkspace(t.sessionID); ok {
+			out = append(out, sessionKeys.Workspace)
+		}
 	}
 	if t.historyView == histDetail {
 		return bindingsOf(append(out, detailKeys)...)
@@ -263,6 +266,9 @@ func (m tview) liveKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case m.c.m.matches(msg, sessionKeys.Shells):
 		openRunning(m.c, runningShells)
+		return nil
+	case m.c.m.matches(msg, sessionKeys.Workspace):
+		openSessionWorkspace(m.c)
 		return nil
 	}
 	if m.c.m.matches(msg, transcriptKeys.Back) {
