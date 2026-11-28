@@ -253,7 +253,7 @@ func (m model) wsTabsHeader(c *ctx, ws string, active wsTab, x int) string {
 func openWsTab(c *ctx, ws string, t wsTab) tea.Cmd {
 	switch t {
 	case wsTabHistory:
-		return openWorkspaceHistory(c, ws)
+		return openHistory(c, historyComp{ws: ws})
 	case wsTabTerminals:
 		return openWorkspaceTerminals(c, ws)
 	}
@@ -264,11 +264,6 @@ func openWsTab(c *ctx, ws string, t wsTab) tea.Cmd {
 func stepWsTab(c *ctx, ws string, from wsTab, d int) tea.Cmd {
 	n := c.m.wsTabCount(ws)
 	return openWsTab(c, ws, wsTab((int(from)+d+n)%n))
-}
-
-func openWorkspaceHistory(c *ctx, ws string) tea.Cmd {
-	c.replaceBase(historyComp{ws: ws})
-	return c.m.fetchHistProjects()
 }
 
 func (m model) wsHasTerminals(ws string) bool {
@@ -305,7 +300,15 @@ func openProjectSummary(c *ctx, projectID string) {
 	c.replaceBase(summaryComp{kind: rowProject, id: projectID})
 }
 
-func openProjectHistory(c *ctx, projectID string) tea.Cmd {
-	c.replaceBase(historyComp{projectID: projectID})
-	return c.m.fetchHistProjects()
+func openProjTab(c *ctx, projectID string, t projTab) tea.Cmd {
+	if t == projTabHistory {
+		return openHistory(c, historyComp{projectID: projectID})
+	}
+	openProjectSummary(c, projectID)
+	return nil
+}
+
+func stepProjTab(c *ctx, projectID string, from projTab, d int) tea.Cmd {
+	n := len(projTabLabels)
+	return openProjTab(c, projectID, projTab((int(from)+d+n)%n))
 }

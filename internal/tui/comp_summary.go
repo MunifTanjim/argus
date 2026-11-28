@@ -73,8 +73,11 @@ func (s summaryComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd,
 		}
 		return s, openWakelockPicker(c, s.id, label), true
 	}
-	if s.kind == rowProject && (c.m.matches(msg, listKeys.TabNext) || c.m.matches(msg, listKeys.TabPrev)) {
-		return s, openProjectHistory(c, s.id), true
+	if s.kind == rowProject && c.m.matches(msg, listKeys.TabNext) {
+		return s, stepProjTab(c, s.id, projTabWorkspaces, 1), true
+	}
+	if s.kind == rowProject && c.m.matches(msg, listKeys.TabPrev) {
+		return s, stepProjTab(c, s.id, projTabWorkspaces, -1), true
 	}
 	if !c.m.matches(msg, projectsKeys.Back) {
 		return s, nil, false
@@ -115,8 +118,8 @@ func (s summaryComp) click(c *ctx, t hitTarget, _ bool) (component, tea.Cmd) {
 	if s.kind == rowNode && t.kind == hitTab && nodeTab(t.index) == nodeTabTerminals {
 		return s, openNodeTerminals(c, s.id)
 	}
-	if s.kind == rowProject && t.kind == hitTab && projTab(t.index) == projTabHistory {
-		return s, openProjectHistory(c, s.id)
+	if s.kind == rowProject && t.kind == hitTab && projTab(t.index) != projTabWorkspaces {
+		return s, openProjTab(c, s.id, projTab(t.index))
 	}
 	return s, nil
 }
@@ -137,11 +140,7 @@ func (m model) rowHeader(r projectsRow) string {
 		return m.paneHeadStyle().Render(r.label)
 	}
 	pr, _ := m.findProject(r.id)
-	dir := pr.Root
-	if dir == "" {
-		dir = pr.Dir
-	}
-	return m.paneHeadStyle().Render(pr.Name) + projectLabel("", pr.Hidden, pr.Pinned) + dimStyle.Render("  "+dir)
+	return m.paneHeadStyle().Render(pr.Name) + projectLabel("", pr.Hidden, pr.Pinned) + dimStyle.Render("  "+projectDir(pr))
 }
 
 func rowSummary(c *ctx, r projectsRow, w int) string {

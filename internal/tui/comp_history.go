@@ -42,8 +42,10 @@ func (h historyComp) close(*ctx) tea.Cmd        { return nil }
 func (h historyComp) layer() layer              { return baseLayer }
 func (h historyComp) pageStep(c *ctx) int       { return c.m.listPageStep() }
 
-func openHistory(c *ctx) tea.Cmd {
-	c.replaceBase(historyComp{})
+// openHistory opens h as the History tab: Home's when h is zero, else the
+// scope's.
+func openHistory(c *ctx, h historyComp) tea.Cmd {
+	c.replaceBase(h)
 	return c.m.fetchHistProjects()
 }
 
@@ -63,22 +65,7 @@ func (h historyComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd,
 
 func (h historyComp) click(c *ctx, t hitTarget, focused bool) (component, tea.Cmd) {
 	if t.kind == hitTab {
-		if h.ws != "" {
-			if wsTab(t.index) != wsTabHistory {
-				return h, openWsTab(c, h.ws, wsTab(t.index))
-			}
-			return h, nil
-		}
-		if h.projectID != "" {
-			if projTab(t.index) != projTabHistory {
-				openProjectSummary(c, h.projectID)
-			}
-			return h, nil
-		}
-		if c.m.homeTabAt(t.index) == tabHistory {
-			return h, nil
-		}
-		return h, switchHomeTab(c, c.m.homeTabAt(t.index))
+		return h, h.clickTab(c, t.index)
 	}
 	if h.inProject {
 		switch {
@@ -315,21 +302,21 @@ func (h historyComp) view(c *ctx, w, ht int) string {
 }
 
 func (h historyComp) footer(c *ctx) []binding {
-	if h.scoped() && h.inProject {
-		return append([]binding{listKeys.TabNext}, append(h.sessionsFooter(), historyProjectsKeys.Refresh)...)
-	}
 	if !h.inProject {
 		return []binding{listKeys.TabNext, historyProjectsKeys.Bottom, projectsKeys.Filter,
 			clearFilterKey(historyProjectsKeys.Back, h.projQuery != ""), historyProjectsKeys.Refresh, projectsKeys.Help}
 	}
-	return h.sessionsFooter()
-}
-
-func (h historyComp) sessionsFooter() []binding {
-	binds := []binding{historySessionsKeys.Bottom, historySessionsKeys.Resume, transcriptKeys.Export, listKeys.Filter,
-		clearFilterKey(historySessionsKeys.Back, h.sessQuery != "")}
+	var binds []binding
+	if h.scoped() {
+		binds = append(binds, listKeys.TabNext)
+	}
+	binds = append(binds, historySessionsKeys.Bottom, historySessionsKeys.Resume, transcriptKeys.Export, listKeys.Filter,
+		clearFilterKey(historySessionsKeys.Back, h.sessQuery != ""))
 	if h.hasMore {
 		binds = append(binds, historySessionsKeys.More)
+	}
+	if h.scoped() {
+		binds = append(binds, historyProjectsKeys.Refresh)
 	}
 	return binds
 }
@@ -422,7 +409,7 @@ func (h historyComp) filterTitle() string {
 func (h historyComp) projectsView(c *ctx, w, ht int) string {
 	m := c.m
 	cardW := historyWidth(w)
-	title := h.tabsHeader(c, centerGutter(cardW, w)) + h.filterTitle() + "\n" + h.scopeLine(c)
+	title := h.title(c, cardW, w)
 	backHint := m.keyTextOn(h.section(), historyProjectsKeys.Back) + " back"
 	if h.err != nil {
 		return centerBlock(title+"\n\n"+dimStyle.Render("error: "+h.err.Error())+"\n\n"+dimStyle.Render(backHint), cardW, w)
@@ -447,17 +434,25 @@ func (h historyComp) projectsView(c *ctx, w, ht int) string {
 		prevNode = p.NodeID
 		cards[i] = card
 	}
-	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-projects", cards, h.projCursor, max(1, ht-3-lipgloss.Height(title)))
+	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-projects", cards, h.projCursor, historyListHeight(title, ht))
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
+
+// title is the tabs and scope line, or the folder's name in Home's folder.
+func (h historyComp) title(c *ctx, cardW, w int) string {
+	if h.inProject && !h.scoped() {
+		return headerStyle.Render("history · "+h.project.Label) + dimStyle.Render("  "+truncate(h.project.Cwd, 50)) + h.filterTitle()
+	}
+	return h.tabsHeader(c, centerGutter(cardW, w)) + h.filterTitle() + "\n" + h.scopeLine(c)
+}
+
+// historyListHeight is the card list's height under title, in a view ht high.
+func historyListHeight(title string, ht int) int { return max(1, ht-3-lipgloss.Height(title)) }
 
 func (h historyComp) sessionsView(c *ctx, w, ht int) string {
 	m := c.m
 	cardW := historyWidth(w)
-	title := headerStyle.Render("history · "+h.project.Label) + dimStyle.Render("  "+truncate(h.project.Cwd, 50)) + h.filterTitle()
-	if h.scoped() {
-		title = h.tabsHeader(c, centerGutter(cardW, w)) + h.filterTitle() + "\n" + h.scopeLine(c)
-	}
+	title := h.title(c, cardW, w)
 	backHint := m.keyTextOn(h.section(), historySessionsKeys.Back) + " back"
 	if h.err != nil {
 		return centerBlock(title+"\n\n"+dimStyle.Render("error: "+h.err.Error())+"\n\n"+dimStyle.Render(backHint), cardW, w)
@@ -478,7 +473,7 @@ func (h historyComp) sessionsView(c *ctx, w, ht int) string {
 	for i, s := range shown {
 		cards[i] = historySessionRow(s, i == h.sessCursor, c.m.mainFocused(), cardW, showAgent)
 	}
-	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-sessions", cards, h.sessCursor, max(1, ht-3-lipgloss.Height(title)))
+	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-sessions", cards, h.sessCursor, historyListHeight(title, ht))
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
 
@@ -504,11 +499,12 @@ func (m model) updateHistory(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (h historyComp) commands(*ctx) []binding {
-	if h.scoped() && h.inProject {
-		return bindingsOf(historySessionsKeys, transcriptKeys.Export, listKeys.Filter, listKeys.TabPrev, listKeys.TabNext, historyProjectsKeys.Refresh)
-	}
 	if h.inProject {
-		return bindingsOf(historySessionsKeys, transcriptKeys.Export, listKeys.Filter)
+		out := bindingsOf(historySessionsKeys, transcriptKeys.Export, listKeys.Filter)
+		if h.scoped() {
+			out = append(out, listKeys.TabPrev, listKeys.TabNext, historyProjectsKeys.Refresh)
+		}
+		return out
 	}
 	return bindingsOf(historyProjectsKeys, listKeys.TabPrev, listKeys.TabNext, projectsKeys.Filter)
 }
@@ -541,20 +537,24 @@ func (m model) scopedHistoryUnder() (historyComp, bool) {
 	return historyComp{}, false
 }
 
-// historyScopeDirs is the node and the cleaned workspace dirs of h's scope;
-// dirs is nil for Home.
+// historyScopeDirs is the node and the cleaned workspace dirs of scoped
+// History h.
 func (m model) historyScopeDirs(h historyComp) (nodeID string, dirs map[string]bool) {
-	for _, p := range m.left.tree.data {
-		for _, w := range p.Workspaces {
-			if w.ID == h.ws || p.ID == h.projectID {
-				if dirs == nil {
-					dirs = map[string]bool{}
-				}
-				nodeID, dirs[filepath.Clean(w.Dir)] = p.NodeID, true
-			}
+	dirs = map[string]bool{}
+	if h.ws != "" {
+		w, ok := m.findWorkspace(h.ws)
+		if !ok {
+			return "", dirs
 		}
+		p, _ := m.findProject(m.projectOfWorkspace(h.ws))
+		dirs[filepath.Clean(w.Dir)] = true
+		return p.NodeID, dirs
 	}
-	return nodeID, dirs
+	p, _ := m.findProject(h.projectID)
+	for _, w := range p.Workspaces {
+		dirs[filepath.Clean(w.Dir)] = true
+	}
+	return p.NodeID, dirs
 }
 
 // scopeFolders keeps the folders of all that are exactly a dir of h's scope,
@@ -577,21 +577,15 @@ func (m model) scopeFolders(h historyComp, all []session.HistoryProject) []sessi
 func (h historyComp) scopeLine(c *ctx) string {
 	switch {
 	case h.ws != "":
-		for _, p := range c.m.left.tree.data {
-			for _, w := range p.Workspaces {
-				if w.ID == h.ws {
-					return dimStyle.Render("workspace · " + p.Name + " › " + filepath.Base(w.Dir) + "  " + w.Dir)
-				}
-			}
+		w, ok := c.m.findWorkspace(h.ws)
+		if !ok {
+			return dimStyle.Render("workspace")
 		}
-		return dimStyle.Render("workspace")
+		p, _ := c.m.findProject(c.m.projectOfWorkspace(h.ws))
+		return dimStyle.Render("workspace · " + p.Name + " › " + filepath.Base(w.Dir) + "  " + w.Dir)
 	case h.projectID != "":
 		p, _ := c.m.findProject(h.projectID)
-		dir := p.Root
-		if dir == "" {
-			dir = p.Dir
-		}
-		return dimStyle.Render("project · " + p.Name + "  " + dir)
+		return dimStyle.Render("project · " + p.Name + "  " + projectDir(p))
 	}
 	if h.all == nil || h.err != nil {
 		return dimStyle.Render("all projects")
@@ -629,14 +623,29 @@ func (h historyComp) tabsHeader(c *ctx, x int) string {
 }
 
 func (h historyComp) stepTab(c *ctx, d int) tea.Cmd {
-	if h.ws != "" {
+	switch {
+	case h.ws != "":
 		return stepWsTab(c, h.ws, wsTabHistory, d)
-	}
-	if h.projectID != "" {
-		openProjectSummary(c, h.projectID)
-		return nil
+	case h.projectID != "":
+		return stepProjTab(c, h.projectID, projTabHistory, d)
 	}
 	return stepHomeTab(c, tabHistory, d)
+}
+
+func (h historyComp) clickTab(c *ctx, i int) tea.Cmd {
+	switch {
+	case h.ws != "":
+		if wsTab(i) != wsTabHistory {
+			return openWsTab(c, h.ws, wsTab(i))
+		}
+	case h.projectID != "":
+		if projTab(i) != projTabHistory {
+			return openProjTab(c, h.projectID, projTab(i))
+		}
+	case c.m.homeTabAt(i) != tabHistory:
+		return switchHomeTab(c, c.m.homeTabAt(i))
+	}
+	return nil
 }
 
 // leave is back from the top of the History tab: to the scope's first tab.
