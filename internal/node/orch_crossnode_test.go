@@ -177,6 +177,9 @@ func TestCrossNodeReplyReachesParent(t *testing.T) {
 	if err != nil || !ok || m.From != crossParent || m.To != crossChild || m.ReplyTo != res.MessageID {
 		t.Fatalf("answer on b = %+v ok=%v err=%v", m, ok, err)
 	}
+	if got.Depth != 2 || m.Depth != 3 {
+		t.Fatalf("depths: reply on a = %d, answer on b = %d", got.Depth, m.Depth)
+	}
 	if st := msgState(t, cp.a, res.MessageID); st != api.MessageReplied {
 		t.Fatalf("a's copy of the reply = %s", st)
 	}

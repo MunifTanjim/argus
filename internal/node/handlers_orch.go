@@ -676,7 +676,7 @@ func (d *Node) reply(ctx context.Context, caller callerRef, messageID, text stri
 	if orig.From == owner {
 		state = api.MessageDelivered
 	}
-	m, err := d.insertReply(ctx, caller, orig, text, state)
+	m, err := d.insertReply(ctx, caller, orig, text, state, "to continue, use the send_message tool or argus session send")
 	if err != nil {
 		return api.OrchSendResult{}, err
 	}
@@ -688,8 +688,12 @@ func (d *Node) reply(ctx context.Context, caller callerRef, messageID, text stri
 
 // insertReply stores the caller's reply to orig in state and marks orig
 // replied. A reply to a sender on another node is queued for that node, which
-// delivers it once it is back.
-func (d *Node) insertReply(ctx context.Context, caller callerRef, orig api.Message, text string, state api.MessageState) (api.Message, error) {
+// delivers it once it is back. If orig ends its reply chain, insertReply fails
+// with an error that ends with limitHint.
+func (d *Node) insertReply(ctx context.Context, caller callerRef, orig api.Message, text string, state api.MessageState, limitHint string) (api.Message, error) {
+	if orch.ChainEnded(orig) {
+		return api.Message{}, fmt.Errorf("%s cannot be replied to: the reply chain limit is reached; %s", orig.ID, limitHint)
+	}
 	if to := orig.From; to.Node == d.id && !reservedKey(to.Key) {
 		if _, live := d.sessionForKey(to.Key); !live {
 			return api.Message{}, fmt.Errorf("the sender of %s is not running; the reply cannot be delivered", orig.ID)
@@ -702,7 +706,7 @@ func (d *Node) insertReply(ctx context.Context, caller callerRef, orig api.Messa
 	}
 	reply := api.Message{
 		Kind: api.MessageReply, From: caller.Actor, FromLabel: caller.Label,
-		To: orig.From, Body: text, ReplyTo: orig.ID, State: state,
+		To: orig.From, Body: text, ReplyTo: orig.ID, Depth: orig.Depth + 1, State: state,
 	}
 	var m api.Message
 	var open bool

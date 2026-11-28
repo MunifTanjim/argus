@@ -41,6 +41,7 @@ type OrchMessage struct {
 	RequestHash    string
 	CreatedAt      int64
 	UpdatedAt      int64
+	Depth          int64
 }
 
 type OrchPeerOutbox struct {

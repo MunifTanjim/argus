@@ -49,6 +49,9 @@ type Message struct {
 	To        Actor  `json:"to"`
 	Body      string `json:"body"`
 	ReplyTo   string `json:"reply_to,omitempty"`
+	// Depth is the message's position in its reply chain: 1 for a message that
+	// is not a reply, and one more than the original for a reply.
+	Depth int `json:"depth,omitempty"`
 	// Child is the child session a notice is about.
 	Child       *Actor               `json:"child,omitempty"`
 	Interaction *session.Interaction `json:"interaction,omitempty"` // interaction messages

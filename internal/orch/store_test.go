@@ -461,6 +461,47 @@ func TestReceiveKeepsSender(t *testing.T) {
 	}
 }
 
+func TestReceiveWithoutDepth(t *testing.T) {
+	s, _ := newTestStore(t)
+	s.SetNodeID("home")
+	ctx := context.Background()
+	at := time.Unix(1_700_000_000, 0)
+	peer := api.Actor{Node: "b", Key: "opencode:x"}
+	local := api.Actor{Node: "home", Key: "claude:a"}
+	receive := func(m api.Message) api.Message {
+		t.Helper()
+		m.From, m.To, m.State, m.CreatedAt, m.UpdatedAt = peer, local, api.MessageQueued, at, at
+		if _, err := s.Receive(ctx, m); err != nil {
+			t.Fatalf("Receive %s: %v", m.ID, err)
+		}
+		back, ok, err := s.Get(ctx, m.ID)
+		if err != nil || !ok {
+			t.Fatalf("Get %s: ok=%v err=%v", m.ID, ok, err)
+		}
+		return back
+	}
+
+	if got := receive(api.Message{ID: "b:m-1", Kind: api.MessageText, Body: "hi"}).Depth; got != 1 {
+		t.Fatalf("text depth = %d, want 1", got)
+	}
+	orig, err := s.Insert(ctx, api.Message{Kind: api.MessageReply, From: local, To: peer, Body: "a", ReplyTo: "b:m-1", Depth: 2, State: api.MessageDelivered})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := receive(api.Message{ID: "b:m-2", Kind: api.MessageReply, ReplyTo: orig.ID, Body: "b"}).Depth; got != 3 {
+		t.Fatalf("reply to a known message: depth = %d, want 3", got)
+	}
+	if got := receive(api.Message{ID: "b:m-3", Kind: api.MessageReply, ReplyTo: "b:m-unknown", Body: "c"}).Depth; got != 1 {
+		t.Fatalf("reply to an unknown message: depth = %d, want 1", got)
+	}
+	if got := receive(api.Message{ID: "b:m-4", Kind: api.MessageReply, ReplyTo: orig.ID, Depth: 2, Body: "d"}).Depth; got != 2 {
+		t.Fatalf("sent depth: depth = %d, want 2", got)
+	}
+	if got := receive(api.Message{ID: "b:m-5", Kind: api.MessageReply, ReplyTo: orig.ID, Depth: -5, Body: "e"}).Depth; got != 3 {
+		t.Fatalf("negative depth: depth = %d, want 3", got)
+	}
+}
+
 func TestReleaseInteractionNeedsSameActor(t *testing.T) {
 	s, _ := newTestStore(t)
 	ctx := context.Background()

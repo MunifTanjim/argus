@@ -45,7 +45,7 @@ func (d *Node) handleMessageSend(ctx context.Context, params json.RawMessage) (a
 	if orig.To != owner {
 		return nil, errors.New("only messages to the owner can be answered here")
 	}
-	m, err := d.insertReply(ctx, callerRef{Actor: owner}, orig, p.Text, api.MessageQueued)
+	m, err := d.insertReply(ctx, callerRef{Actor: owner}, orig, p.Text, api.MessageQueued, "send a new message instead")
 	if err != nil {
 		return nil, err
 	}
