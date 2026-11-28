@@ -61,6 +61,28 @@ void main() {
     expect(find.textContaining('h1:', findRichText: true), findsNWidgets(2));
   });
 
+  testWidgets('markdownTable keeps every grid column at least the floor wide',
+      (tester) async {
+    const short = 'twenty character col';
+    final long = List.filled(40, 'word').join(' ');
+    final md = ['| a | b |', '|---|---|', '| $short | $long |'].join('\n');
+    await pumpAt(tester, md, 400);
+    expect(find.byType(Table), findsOneWidget);
+    final style = tester.widget<DefaultTextStyle>(find
+        .ancestor(
+            of: find.byType(Table), matching: find.byType(DefaultTextStyle))
+        .first);
+    final floor = (TextPainter(
+      text: TextSpan(text: '0' * tableMinColumnChars, style: style.style),
+      textDirection: TextDirection.ltr,
+    )..layout())
+        .width;
+    final cell = tester.getSize(find.ancestor(
+        of: find.textContaining(short, findRichText: true),
+        matching: find.byType(Padding)).first);
+    expect(cell.width, greaterThanOrEqualTo(floor));
+  });
+
   testWidgets('markdownTable keeps a single column as a grid', (tester) async {
     await pumpAt(tester, table(1, 1), 200);
     expect(find.byType(Table), findsOneWidget);
