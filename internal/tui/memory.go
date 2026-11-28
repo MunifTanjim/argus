@@ -302,7 +302,10 @@ func (m model) rowGone() bool {
 	case historyComp:
 		return m.historyRowGone(b, listed)
 	case transcriptComp:
-		if h, ok := m.scopedHistoryUnder(); ok && !b.live {
+		if b.live {
+			return false
+		}
+		if h, ok := m.scopedHistoryUnder(); ok {
 			return m.historyRowGone(h, listed)
 		}
 	case terminalsComp:
@@ -324,7 +327,7 @@ func (m model) historyRowGone(h historyComp, listed map[string]bool) bool {
 	case h.ws != "":
 		return !listed[h.ws]
 	case h.projectID != "":
-		_, ok := summaryComp{kind: rowProject, id: h.projectID}.row(&ctx{m: &m})
+		_, ok := m.findProject(h.projectID)
 		return !ok
 	}
 	return false

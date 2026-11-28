@@ -223,7 +223,7 @@ func switchHomeTab(c *ctx, t homeTab) tea.Cmd {
 	case tabSessions:
 		c.replaceBase(c.m.homePane())
 	case tabHistory:
-		return openHistory(c)
+		return openHistory(c, historyComp{})
 	case tabTerminals:
 		return openTerminals(c)
 	case tabLogs:

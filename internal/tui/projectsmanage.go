@@ -11,6 +11,14 @@ import (
 
 func (m model) findProject(id string) (api.ProjectNode, bool) { return m.left.tree.findProject(id) }
 
+// projectDir is the dir that names p: its root, else its dir.
+func projectDir(p api.ProjectNode) string {
+	if p.Root != "" {
+		return p.Root
+	}
+	return p.Dir
+}
+
 func (m model) forgetProjectCmd(projectID string) tea.Cmd {
 	client := m.client
 	name := "project"
