@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	replyFooter = "Reply to a message with the argus `reply_to_message` tool (message_id is the message's id), or: argus session reply <id> \"<answer>\""
-	taskFooter  = "Do the task yourself. Spawn no argus sessions unless the task says to.\n" +
+	replyFooter     = "You can reply to an argus message with the argus `reply_to_message` tool (message_id is the message's id), or with the command: `argus session reply <message-id> \"<answer>\"`"
+	replyOnlyFooter = "Reply to a message with kind=\"reply\" only when it needs an answer. A reply chain has a limit."
+	taskFooter      = "Do the task yourself. Spawn no argus sessions unless the task says to.\n" +
 		"When a task is done, report the result with the argus `reply_to_message` tool (message_id is the task's id), or: argus session reply <id> \"<result>\""
 	respondFooter = "Answer a question with the argus `respond_to_interaction` tool (message_id is the message's id), or:"
 	respondLines  = respondFooter + "\n" +
@@ -34,16 +35,36 @@ func questionNotice(id, body string) orch.Delivery {
 
 func TestRenderPromptReply(t *testing.T) {
 	got := orch.RenderPrompt([]orch.Delivery{{
-		Msg:  api.Message{ID: "m-1a2b3c4d", Kind: api.MessageReply, ReplyTo: "m-00000001", Body: "All tests pass."},
+		Msg:  api.Message{ID: "m-1a2b3c4d", Kind: api.MessageReply, ReplyTo: "m-00000001", Depth: 2, Body: "All tests pass."},
 		From: "worker-api", FromSession: "home:argus:%5",
 	}})
 	want := `<argus-message id="m-1a2b3c4d" kind="reply" from="worker-api" session="home:argus:%5" reply-to="m-00000001">
 All tests pass.
 </argus-message>
 
-` + replyFooter
+` + replyFooter + "\n" + replyOnlyFooter
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRenderPromptReplyAtChainEndHasNoFooter(t *testing.T) {
+	got := orch.RenderPrompt([]orch.Delivery{{
+		Msg:  api.Message{ID: "m-4", Kind: api.MessageReply, ReplyTo: "m-3", Depth: orch.MaxReplyDepth, Body: "Thanks.", From: api.Actor{Key: api.ActorOwner}},
+		From: "owner",
+	}})
+	if !strings.HasSuffix(got, "Thanks.\n</argus-message>") {
+		t.Fatalf("got:\n%s", got)
+	}
+}
+
+func TestRenderPromptTextAndReplyFooters(t *testing.T) {
+	got := orch.RenderPrompt([]orch.Delivery{
+		{Msg: api.Message{ID: "m-1", Kind: api.MessageText, Depth: 1, Body: "q"}, From: "owner"},
+		{Msg: api.Message{ID: "m-2", Kind: api.MessageReply, ReplyTo: "m-0", Depth: 3, Body: "a"}, From: "owner"},
+	})
+	if !strings.HasSuffix(got, "</argus-message>\n\n"+replyFooter+"\n"+replyOnlyFooter) {
+		t.Fatalf("got:\n%s", got)
 	}
 }
 
@@ -105,7 +126,7 @@ func TestRenderPromptGroups(t *testing.T) {
 	if n := strings.Count(got, "</argus-message>\n\n<argus-message "); n != 2 {
 		t.Errorf("want 2 block separators with one empty line, got %d:\n%s", n, got)
 	}
-	if !strings.HasSuffix(got, "</argus-message>\n\n"+replyFooter+"\n"+respondLines) {
+	if !strings.HasSuffix(got, "</argus-message>\n\n"+replyFooter+"\n"+replyOnlyFooter+"\n"+respondLines) {
 		t.Errorf("footer:\n%s", got)
 	}
 	if n := strings.Count(got, replyFooter); n != 1 {

@@ -139,7 +139,7 @@ WHERE to_node = ?2 AND to_key = ?3
 RETURNING
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 `
 
 type FailQueuedOrchMessagesParams struct {
@@ -177,6 +177,7 @@ func (q *Queries) FailQueuedOrchMessages(ctx context.Context, arg FailQueuedOrch
 			&i.RequestHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Depth,
 		); err != nil {
 			return nil, err
 		}
@@ -256,7 +257,7 @@ const getOrchMessage = `-- name: GetOrchMessage :one
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message WHERE id = ?
 `
 
@@ -283,6 +284,7 @@ func (q *Queries) GetOrchMessage(ctx context.Context, id string) (OrchMessage, e
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Depth,
 	)
 	return i, err
 }
@@ -291,7 +293,7 @@ const getOrchMessageByRequest = `-- name: GetOrchMessageByRequest :one
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message WHERE from_node = ? AND from_key = ? AND request_id = ?
 `
 
@@ -324,6 +326,7 @@ func (q *Queries) GetOrchMessageByRequest(ctx context.Context, arg GetOrchMessag
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Depth,
 	)
 	return i, err
 }
@@ -333,8 +336,8 @@ INSERT INTO orch_message (
     id, kind, from_node, from_key, from_label,
     to_node, to_key, body,
     reply_to, child_node, child_key, interaction, state, answered_by_node, answered_by_key,
-    request_id, request_hash, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    request_id, request_hash, created_at, updated_at, depth
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertOrchMessageParams struct {
@@ -357,6 +360,7 @@ type InsertOrchMessageParams struct {
 	RequestHash    string
 	CreatedAt      int64
 	UpdatedAt      int64
+	Depth          int64
 }
 
 func (q *Queries) InsertOrchMessage(ctx context.Context, arg InsertOrchMessageParams) error {
@@ -380,6 +384,7 @@ func (q *Queries) InsertOrchMessage(ctx context.Context, arg InsertOrchMessagePa
 		arg.RequestHash,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.Depth,
 	)
 	return err
 }
@@ -450,7 +455,7 @@ const listOrchMessages = `-- name: ListOrchMessages :many
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message ORDER BY created_at DESC, id DESC LIMIT ?
 `
 
@@ -483,6 +488,7 @@ func (q *Queries) ListOrchMessages(ctx context.Context, limit int64) ([]OrchMess
 			&i.RequestHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Depth,
 		); err != nil {
 			return nil, err
 		}
@@ -501,7 +507,7 @@ const openOrchInteractions = `-- name: OpenOrchInteractions :many
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message
 WHERE child_node = ? AND child_key = ? AND kind = 'interaction' AND state IN ('queued', 'delivered')
 ORDER BY created_at, id
@@ -541,6 +547,7 @@ func (q *Queries) OpenOrchInteractions(ctx context.Context, arg OpenOrchInteract
 			&i.RequestHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Depth,
 		); err != nil {
 			return nil, err
 		}
@@ -673,7 +680,7 @@ const queuedOrchMessages = `-- name: QueuedOrchMessages :many
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message
 WHERE to_node = ? AND to_key = ? AND state = 'queued'
 ORDER BY rowid
@@ -713,6 +720,7 @@ func (q *Queries) QueuedOrchMessages(ctx context.Context, arg QueuedOrchMessages
 			&i.RequestHash,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Depth,
 		); err != nil {
 			return nil, err
 		}
@@ -759,8 +767,8 @@ INSERT INTO orch_message (
     id, kind, from_node, from_key, from_label,
     to_node, to_key, body,
     reply_to, child_node, child_key, interaction, state, answered_by_node, answered_by_key,
-    request_id, request_hash, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)
+    request_id, request_hash, created_at, updated_at, depth
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?)
 ON CONFLICT (id) DO NOTHING
 `
 
@@ -782,6 +790,7 @@ type ReceiveOrchMessageParams struct {
 	AnsweredByKey  string
 	CreatedAt      int64
 	UpdatedAt      int64
+	Depth          int64
 }
 
 func (q *Queries) ReceiveOrchMessage(ctx context.Context, arg ReceiveOrchMessageParams) (int64, error) {
@@ -803,6 +812,7 @@ func (q *Queries) ReceiveOrchMessage(ctx context.Context, arg ReceiveOrchMessage
 		arg.AnsweredByKey,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.Depth,
 	)
 	if err != nil {
 		return 0, err
@@ -923,7 +933,7 @@ const unrepliedOrchTask = `-- name: UnrepliedOrchTask :one
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message
 WHERE to_node = ? AND to_key = ? AND kind = 'task' AND state = 'delivered'
 ORDER BY created_at DESC, id DESC
@@ -958,6 +968,7 @@ func (q *Queries) UnrepliedOrchTask(ctx context.Context, arg UnrepliedOrchTaskPa
 		&i.RequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Depth,
 	)
 	return i, err
 }

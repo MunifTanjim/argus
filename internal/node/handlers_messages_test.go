@@ -114,6 +114,60 @@ func TestOwnerReplyQueuesToSender(t *testing.T) {
 	}
 }
 
+func TestReplyDepthGrowsAlongChain(t *testing.T) {
+	d, _ := deliverNode(t)
+	a := apiSession(d, "a", session.StatusIdle, nil)
+	b := apiSession(d, "b", session.StatusIdle, nil)
+	m, err := d.send(t.Context(), d.localCallerRef(a), d.agentID(b), "q", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := d.orch.Get(t.Context(), m.MessageID); got.Depth != 1 {
+		t.Fatalf("send depth = %d", got.Depth)
+	}
+	callers := []session.Session{b, a, b}
+	id := m.MessageID
+	for i, c := range callers {
+		r, err := d.reply(t.Context(), d.localCallerRef(c), id, "x")
+		if err != nil {
+			t.Fatalf("reply %d: %v", i+1, err)
+		}
+		if got, _, _ := d.orch.Get(t.Context(), r.MessageID); got.Depth != i+2 {
+			t.Fatalf("reply %d depth = %d", i+1, got.Depth)
+		}
+		id = r.MessageID
+	}
+	_, err = d.reply(t.Context(), d.localCallerRef(a), id, "thanks")
+	if err == nil || !strings.Contains(err.Error(), "the reply chain limit is reached") {
+		t.Fatalf("err = %v", err)
+	}
+	if msgState(t, d, id) == api.MessageReplied {
+		t.Fatal("rejected reply marked the original replied")
+	}
+}
+
+func TestOwnerCannotReplyAtChainEnd(t *testing.T) {
+	d, _ := deliverNode(t)
+	b := apiSession(d, "b", session.StatusIdle, nil)
+	m1, _ := ownerSend(t, d, api.OwnerSendParams{SessionID: d.agentID(b), Text: "q"})
+	r1, err := d.reply(t.Context(), d.localCallerRef(b), m1.MessageID, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := ownerSend(t, d, api.OwnerSendParams{ReplyTo: r1.MessageID, Text: "why?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r3, err := d.reply(t.Context(), d.localCallerRef(b), r2.MessageID, "because")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ownerSend(t, d, api.OwnerSendParams{ReplyTo: r3.MessageID, Text: "thanks"})
+	if err == nil || !strings.Contains(err.Error(), "the reply chain limit is reached") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestAgentReplyToOwnerNotifies(t *testing.T) {
 	d, _ := deliverNode(t)
 	b := apiSession(d, "b", session.StatusIdle, nil)

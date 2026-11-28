@@ -3,37 +3,37 @@ INSERT INTO orch_message (
     id, kind, from_node, from_key, from_label,
     to_node, to_key, body,
     reply_to, child_node, child_key, interaction, state, answered_by_node, answered_by_key,
-    request_id, request_hash, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    request_id, request_hash, created_at, updated_at, depth
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ReceiveOrchMessage :execrows
 INSERT INTO orch_message (
     id, kind, from_node, from_key, from_label,
     to_node, to_key, body,
     reply_to, child_node, child_key, interaction, state, answered_by_node, answered_by_key,
-    request_id, request_hash, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?)
+    request_id, request_hash, created_at, updated_at, depth
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: GetOrchMessage :one
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message WHERE id = ?;
 
 -- name: GetOrchMessageByRequest :one
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message WHERE from_node = ? AND from_key = ? AND request_id = ?;
 
 -- name: QueuedOrchMessages :many
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message
 WHERE to_node = ? AND to_key = ? AND state = 'queued'
 ORDER BY rowid;
@@ -70,13 +70,13 @@ WHERE to_node = sqlc.arg(to_node) AND to_key = sqlc.arg(to_key)
 RETURNING
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at;
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth;
 
 -- name: OpenOrchInteractions :many
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message
 WHERE child_node = ? AND child_key = ? AND kind = 'interaction' AND state IN ('queued', 'delivered')
 ORDER BY created_at, id;
@@ -85,7 +85,7 @@ ORDER BY created_at, id;
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message
 WHERE to_node = ? AND to_key = ? AND kind = 'task' AND state = 'delivered'
 ORDER BY created_at DESC, id DESC
@@ -95,7 +95,7 @@ LIMIT 1;
 SELECT
     id, kind, from_node, from_key, from_label, to_node, to_key, body, reply_to,
     child_node, child_key, interaction, state, answered_by_node,
-    answered_by_key, request_id, request_hash, created_at, updated_at
+    answered_by_key, request_id, request_hash, created_at, updated_at, depth
 FROM orch_message ORDER BY created_at DESC, id DESC LIMIT ?;
 
 -- name: ExpireOrchMessages :execrows

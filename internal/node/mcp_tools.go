@@ -179,7 +179,7 @@ func mcpTools() []mcpTool {
 			Tool: mcphttp.Tool{
 				Name: "reply_to_message",
 				Description: "Reply to a message that was delivered to you, such as a task from the agent that spawned you or a message from another agent. message_id is the ID shown in that message, such as home:m-7f3a09c1. " +
-					"Only the message's recipient can reply. The call returns once the reply is queued. A task closes when you reply to it.",
+					"Only the message's recipient can reply. A reply chain has a limit, and the last reply cannot be replied to. The call returns once the reply is queued. A task closes when you reply to it.",
 			},
 			props: []mcpProp{required("message_id", "string"), required("text", "string")}, needsCaller: true, needsOrch: true,
 			run: withArgs(func(ctx context.Context, d *Node, caller callerRef, p api.OrchReplyParams) (any, error) {

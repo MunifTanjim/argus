@@ -91,6 +91,8 @@ never wait. The recipient receives the message as a new prompt once it can take
 one, and any reply arrives later as a new prompt in your own session.
 
 reply answers a message by its ID: use the ID shown in the prompt you received.
+A reply chain holds at most 4 messages. reply fails on the 4th message of a
+chain: to continue, send a new message.
 respond answers a question from a child session; the message names the exact
 form to use. Permission prompts and plans go to the user in the child's
 session, and respond cannot answer them.

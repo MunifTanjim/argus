@@ -19,6 +19,15 @@ import (
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
+// MaxReplyDepth is the most messages a reply chain can hold. A message at this
+// depth cannot be replied to, so two agents cannot answer each other forever.
+const MaxReplyDepth = 4
+
+// ChainEnded reports whether m is the last message its reply chain can hold.
+func ChainEnded(m api.Message) bool {
+	return m.Depth >= MaxReplyDepth
+}
+
 // NewID returns a message ID of the form nodeID:m- and 16 hex characters.
 func NewID(nodeID string) string {
 	var b [8]byte
@@ -81,6 +90,7 @@ func (s *Store) insert(ctx context.Context, q *gen.Queries, m api.Message, req R
 	if m.ID == "" {
 		m.ID = s.newID()
 	}
+	m.Depth = max(m.Depth, 1)
 	m.CreatedAt = s.now()
 	m.UpdatedAt = m.CreatedAt
 	interaction, err := encodeInteraction(m)
@@ -109,6 +119,7 @@ func (s *Store) insert(ctx context.Context, q *gen.Queries, m api.Message, req R
 		RequestHash:    req.Hash,
 		CreatedAt:      m.CreatedAt.UnixNano(),
 		UpdatedAt:      m.UpdatedAt.UnixNano(),
+		Depth:          int64(m.Depth),
 	})
 	if err != nil {
 		return api.Message{}, fmt.Errorf("orch: insert: %w", err)
@@ -119,6 +130,13 @@ func (s *Store) insert(ctx context.Context, q *gen.Queries, m api.Message, req R
 // Receive stores a message another node created, keeping its ID and
 // timestamps, and reports whether it was new: a message with the same ID is left as is.
 func (s *Store) Receive(ctx context.Context, m api.Message) (bool, error) {
+	if m.Depth <= 0 {
+		d, err := s.receivedDepth(ctx, m)
+		if err != nil {
+			return false, err
+		}
+		m.Depth = d
+	}
 	interaction, err := encodeInteraction(m)
 	if err != nil {
 		return false, err
@@ -143,11 +161,29 @@ func (s *Store) Receive(ctx context.Context, m api.Message) (bool, error) {
 		AnsweredByKey:  answeredKey,
 		CreatedAt:      m.CreatedAt.UnixNano(),
 		UpdatedAt:      m.UpdatedAt.UnixNano(),
+		Depth:          int64(m.Depth),
 	})
 	if err != nil {
 		return false, fmt.Errorf("orch: receive: %w", err)
 	}
 	return n > 0, nil
+}
+
+// receivedDepth gives a depth to a message from a node older than reply depth,
+// which sends none. A reply continues the chain of its original when this node
+// has the original, so such a node cannot restart the chain with each reply.
+func (s *Store) receivedDepth(ctx context.Context, m api.Message) (int, error) {
+	if m.Kind != api.MessageReply || m.ReplyTo == "" {
+		return 1, nil
+	}
+	orig, ok, err := s.Get(ctx, m.ReplyTo)
+	if err != nil {
+		return 0, fmt.Errorf("orch: receive: %w", err)
+	}
+	if !ok {
+		return 1, nil
+	}
+	return orig.Depth + 1, nil
 }
 
 // actorCols splits an optional actor into its node and key columns.
@@ -615,6 +651,7 @@ func toMessage(r gen.OrchMessage) (api.Message, error) {
 		AnsweredBy: colsActor(r.AnsweredByNode, r.AnsweredByKey),
 		CreatedAt:  time.Unix(0, r.CreatedAt),
 		UpdatedAt:  time.Unix(0, r.UpdatedAt),
+		Depth:      int(r.Depth),
 	}
 	if r.Interaction != "" {
 		var in session.Interaction

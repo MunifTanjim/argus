@@ -1582,6 +1582,7 @@ Message {
   from_label?:  string            // label of a session sender, recorded at creation
   body:         string
   reply_to?:    string
+  depth?:       number            // position in the reply chain: 1 for a message that is not a reply
   child?:       Actor             // interaction, turn_ended, interaction_ended: the child the message is about
   interaction?: Interaction       // interaction messages
   state:        "queued" | "delivered" | "replied" | "withdrawn" | "failed"
@@ -1619,6 +1620,19 @@ created the message.
 
 `message.send` fails if the recipient is not running, or if the sender of
 `reply_to` is not running. A queued message fails when its recipient ends.
+
+A reply chain holds at most 4 messages. A message that is not a reply has
+depth 1, and a reply has the depth of its original plus one.
+`orch.message.reply`, the agent tool `reply_to_message`, and `message.send`
+with `reply_to` all fail on a message of depth 4. To continue, the sender sends
+a new message. This rule stops two agents from replying to each other without
+end. A node that does not know depth sends none. The receiving node gives such
+a reply the depth of its original plus one, if it has the original, and gives
+every other such message depth 1.
+
+The prompt hints follow the depth. A text message gets the reply hint. A reply
+at depth 2 or 3 gets the reply hint and a line that says to reply only when an
+answer is necessary. A reply at depth 4 gets no reply hint.
 
 Delivery is at least once. The node types a message into the prompt, then
 marks it `delivered`. If the node fails between the two steps, for example on

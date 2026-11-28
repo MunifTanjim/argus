@@ -21,8 +21,9 @@ const (
 
 	taskFooter = "Do the task yourself. Spawn no argus sessions unless the task says to.\n" +
 		"When a task is done, report the result with the argus `reply_to_message` tool (message_id is the task's id), or: argus session reply <id> \"<result>\""
-	replyFooter   = "Reply to a message with the argus `reply_to_message` tool (message_id is the message's id), or: argus session reply <id> \"<answer>\""
-	respondFooter = "Answer a question with the argus `respond_to_interaction` tool (message_id is the message's id), or:\n" +
+	replyFooter     = "You can reply to an argus message with the argus `reply_to_message` tool (message_id is the message's id), or with the command: `argus session reply <message-id> \"<answer>\"`"
+	replyOnlyFooter = "Reply to a message with kind=\"reply\" only when it needs an answer. A reply chain has a limit."
+	respondFooter   = "Answer a question with the argus `respond_to_interaction` tool (message_id is the message's id), or:\n" +
 		"  argus session respond <id> deny [--reason \"<text>\"]\n" +
 		"  argus session respond <id> --answer \"<question>=<option label>\""
 )
@@ -33,14 +34,20 @@ var attrEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"
 // <argus-message> block per delivery, then the hint lines the blocks need.
 func RenderPrompt(ds []Delivery) string {
 	blocks := make([]string, 0, len(ds))
-	var task, reply, respond bool
+	var task, reply, replyOnly, respond bool
 	for _, d := range ds {
 		blocks = append(blocks, block(d))
 		switch d.Msg.Kind {
 		case api.MessageTask:
 			task = true
-		case api.MessageText, api.MessageReply:
+		case api.MessageText:
 			reply = true
+		case api.MessageReply:
+			// A reply that can still be answered gets the hint with a warning
+			// not to answer by habit. A reply that ends its chain gets none.
+			if !ChainEnded(d.Msg) {
+				reply, replyOnly = true, true
+			}
 		case api.MessageInteraction:
 			respond = respond || d.Msg.Interaction.ParentCanAnswer()
 		}
@@ -51,6 +58,9 @@ func RenderPrompt(ds []Delivery) string {
 	}
 	if reply {
 		footer = append(footer, replyFooter)
+	}
+	if replyOnly {
+		footer = append(footer, replyOnlyFooter)
 	}
 	if respond {
 		footer = append(footer, respondFooter)
