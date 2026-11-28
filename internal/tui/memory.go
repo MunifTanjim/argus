@@ -148,26 +148,20 @@ func (m *model) forgetBack(popped component) {
 	}
 }
 
+// scopedTab is a tab that a tree row or Home scopes; row is homeRowID for Home.
+type scopedTab interface{ row() string }
+
 func (m model) mainRow() string {
-	switch b := m.baseComp().(type) {
+	switch b := m.contextComp().(type) {
 	case workspaceComp:
 		return b.ws
 	case summaryComp:
 		return b.id
-	case historyComp:
-		if r := b.row(); r != "" {
-			return r
-		}
-	case terminalsComp:
-		if !b.onHome() {
-			return b.row()
-		}
+	case scopedTab:
+		return b.row()
 	case transcriptComp:
 		if b.live {
 			return m.sessionRow(b.sessionID)
-		}
-		if h, ok := m.scopedHistoryUnder(); ok {
-			return h.row()
 		}
 	case screenComp:
 		if b.row != "" {
@@ -280,10 +274,8 @@ func isRowPane(comp component) bool {
 	switch b := comp.(type) {
 	case workspaceComp, summaryComp:
 		return true
-	case terminalsComp:
-		return !b.onHome()
-	case historyComp:
-		return b.scoped()
+	case scopedTab:
+		return b.row() != homeRowID
 	}
 	return false
 }
@@ -293,7 +285,7 @@ func (m model) rowGone() bool {
 	if listed == nil {
 		return false
 	}
-	switch b := m.baseComp().(type) {
+	switch b := m.contextComp().(type) {
 	case workspaceComp:
 		return !listed[b.ws]
 	case summaryComp:
@@ -301,13 +293,6 @@ func (m model) rowGone() bool {
 		return !ok
 	case historyComp:
 		return m.historyRowGone(b, listed)
-	case transcriptComp:
-		if b.live {
-			return false
-		}
-		if h, ok := m.scopedHistoryUnder(); ok {
-			return m.historyRowGone(h, listed)
-		}
 	case terminalsComp:
 		switch {
 		case b.ws != "":

@@ -24,8 +24,9 @@ See [Single Machine](/guide/single-machine) for the node it connects to,
 - **Transcript**: the full conversation, with foldable sections and tool-call details.
 - **Live screen**: a session's terminal. You can type into it.
 - **History**: past projects and sessions, on Home or in a workspace or
-  project. You can resume a session if its directory still exists. In History, `/` filters only the sessions that are
-  loaded. Press `m` to load more.
+  project. You can resume a session if its directory still exists. In
+  History, `/` filters only the sessions that are loaded. Press `m` to load
+  more.
 - **Terminals**: shells on a node or in a workspace.
 
 ## Sessions

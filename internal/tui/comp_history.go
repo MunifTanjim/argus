@@ -2,6 +2,7 @@ package tui
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -32,6 +33,7 @@ type historyComp struct {
 	hasMore       bool
 	loading       bool
 	pendingExport bool
+	reopen        bool // a refresh left project's sessions: open them again once the folders list
 }
 
 func (h historyComp) section() string           { return "history" }
@@ -208,9 +210,10 @@ func (h historyComp) sessionsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 	case m.matches(msg, k.Back) && h.ws != "" && len(h.projects) <= 1:
 		h.leave(c)
 	case h.scoped() && m.matches(msg, historyProjectsKeys.Refresh):
-		// Back to the folder fetch, so the folder opens again once it lists.
+		// Back to the folder fetch: rescope opens the folder again if it
+		// still lists.
 		h.all, h.projects, h.sessions, h.err = nil, nil, nil, nil
-		h.inProject, h.loading = false, false
+		h.inProject, h.loading, h.reopen = false, false, true
 		cmd = m.fetchHistProjects()
 	case m.matches(msg, k.Back):
 		h.inProject = false
@@ -258,7 +261,7 @@ func (h historyComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 			return h.rescope(c)
 		}
 	case histSessionsMsg:
-		if msg.projectDir != h.project.ProjectDir {
+		if msg.nodeID != h.project.NodeID || msg.projectDir != h.project.ProjectDir {
 			break
 		}
 		h.loading = false
@@ -280,11 +283,23 @@ func (h historyComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 	return h, nil
 }
 
-// rescope picks the scope's folders from all.
+// rescope picks the scope's folders from all. The open folder closes if it
+// left the scope, and the folder a refresh left opens again if it is still in
+// it.
 func (h historyComp) rescope(c *ctx) (component, tea.Cmd) {
 	h.projects = c.m.scopeFolders(h, h.all)
+	if h.inProject && folderIndex(h.projects, h.project) < 0 {
+		h.inProject, h.sessions, h.loading = false, nil, false
+	}
 	if n := len(h.shownProjects()); h.projCursor >= n {
 		h.projCursor = max(0, n-1)
+	}
+	if h.reopen {
+		h.reopen = false
+		if i := folderIndex(h.shownProjects(), h.project); i >= 0 {
+			h.projCursor = i
+			return h.openProject(c)
+		}
 	}
 	// A workspace has one folder at most: its History is that folder's
 	// sessions.
@@ -516,25 +531,36 @@ func (h historyComp) offers(*ctx) []binding {
 	return sectionOffers[h.section()].keys
 }
 
-func (h historyComp) scoped() bool { return h.ws != "" || h.projectID != "" }
-
-// row is the tree row of h's scope, "" for Home.
-func (h historyComp) row() string {
-	if h.ws != "" {
-		return h.ws
-	}
-	return h.projectID
+// folderIndex is the index of folder p in ps, or -1.
+func folderIndex(ps []session.HistoryProject, p session.HistoryProject) int {
+	return slices.IndexFunc(ps, func(q session.HistoryProject) bool {
+		return q.NodeID == p.NodeID && q.ProjectDir == p.ProjectDir
+	})
 }
 
-// scopedHistoryUnder is the scoped History that a past session's transcript
-// was opened from.
-func (m model) scopedHistoryUnder() (historyComp, bool) {
-	if i := m.historyAt(); i >= 0 {
-		if h := m.main[i].(historyComp); h.scoped() {
-			return h, true
+func (h historyComp) scoped() bool { return h.ws != "" || h.projectID != "" }
+
+// row is the tree row of h's scope, homeRowID for Home.
+func (h historyComp) row() string {
+	switch {
+	case h.ws != "":
+		return h.ws
+	case h.projectID != "":
+		return h.projectID
+	}
+	return homeRowID
+}
+
+// contextComp is the component that owns the pane's row context: the History
+// that a past session's transcript was opened from, else the base component.
+func (m model) contextComp() component {
+	b := m.baseComp()
+	if t, ok := b.(transcriptComp); ok && !t.live {
+		if i := m.historyAt(); i >= 0 {
+			return m.main[i]
 		}
 	}
-	return historyComp{}, false
+	return b
 }
 
 // historyScopeDirs is the node and the cleaned workspace dirs of scoped
@@ -542,11 +568,10 @@ func (m model) scopedHistoryUnder() (historyComp, bool) {
 func (m model) historyScopeDirs(h historyComp) (nodeID string, dirs map[string]bool) {
 	dirs = map[string]bool{}
 	if h.ws != "" {
-		w, ok := m.findWorkspace(h.ws)
+		p, w, ok := m.workspaceOf(h.ws)
 		if !ok {
 			return "", dirs
 		}
-		p, _ := m.findProject(m.projectOfWorkspace(h.ws))
 		dirs[filepath.Clean(w.Dir)] = true
 		return p.NodeID, dirs
 	}
@@ -577,14 +602,16 @@ func (m model) scopeFolders(h historyComp, all []session.HistoryProject) []sessi
 func (h historyComp) scopeLine(c *ctx) string {
 	switch {
 	case h.ws != "":
-		w, ok := c.m.findWorkspace(h.ws)
+		p, w, ok := c.m.workspaceOf(h.ws)
 		if !ok {
 			return dimStyle.Render("workspace")
 		}
-		p, _ := c.m.findProject(c.m.projectOfWorkspace(h.ws))
 		return dimStyle.Render("workspace · " + p.Name + " › " + filepath.Base(w.Dir) + "  " + w.Dir)
 	case h.projectID != "":
 		p, _ := c.m.findProject(h.projectID)
+		if h.inProject {
+			return dimStyle.Render("project · " + p.Name + " › " + filepath.Base(h.project.Cwd) + "  " + h.project.Cwd)
+		}
 		return dimStyle.Render("project · " + p.Name + "  " + projectDir(p))
 	}
 	if h.all == nil || h.err != nil {
@@ -615,8 +642,7 @@ func (h historyComp) tabsHeader(c *ctx, x int) string {
 		return c.m.wsTabsHeader(c, h.ws, wsTabHistory, x)
 	}
 	if h.projectID != "" {
-		c.m.hitProjTabs(c, x)
-		return c.m.projTabs(projTabHistory)
+		return c.m.projTabsHeader(c, projTabHistory, x)
 	}
 	c.m.hitHomeTabs(c, x)
 	return c.m.homeTabs(tabHistory)

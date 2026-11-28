@@ -84,6 +84,7 @@ type readFileMsg struct {
 	err               error
 }
 type histSessionsMsg struct {
+	nodeID     string
 	projectDir string
 	offset     int
 	page       session.HistorySessionPage
