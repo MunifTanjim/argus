@@ -118,7 +118,7 @@ func TestWorkspaceHistoryEmpty(t *testing.T) {
 
 func TestWorkspaceHistoryBackAndTabs(t *testing.T) {
 	m := wsHistory(t, histFolder("n1", "/repo"))
-	m, _ = upd(m, histSessionsMsg{projectDir: "pd/repo", page: historyPage()})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "pd/repo", page: historyPage()})
 	m = typeKeys(m, "/first")
 	m = pressKeys(m, keyMsg("enter"), keyMsg("esc"))
 	if h, ok := m.baseComp().(historyComp); !ok || h.sessQuery != "" {
@@ -215,8 +215,8 @@ func TestProjectHistoryDrillAndBack(t *testing.T) {
 	if h := m.baseComp().(historyComp); !h.inProject || h.project.Cwd != "/repo" {
 		t.Fatalf("<CR>: want /repo's sessions, got inProject=%v %q", h.inProject, h.project.Cwd)
 	}
-	if out := ansi.Strip(mainView(m)); !strings.Contains(out, "Workspaces   History") {
-		t.Errorf("a folder's sessions lack the project tabs:\n%s", out)
+	if out := ansi.Strip(mainView(m)); !strings.Contains(out, "Workspaces   History") || !strings.Contains(out, "project · argus › repo  /repo") {
+		t.Errorf("a folder's sessions lack the project tabs or the folder's name:\n%s", out)
 	}
 	if b, ok := typeKeys(m, "gT").baseComp().(summaryComp); !ok || b.id != "n1:p1" {
 		t.Errorf("gT on a folder's sessions: base = %T, want n1:p1's summary", b)
@@ -267,7 +267,7 @@ func TestScopedHistoryListsFitThePane(t *testing.T) {
 	}
 	home := withHistoryProjects(homeTestModel(), many...)
 	ws := wsHistory(t, histFolder("n1", "/repo"))
-	ws, _ = upd(ws, histSessionsMsg{projectDir: "pd/repo", page: page})
+	ws, _ = upd(ws, histSessionsMsg{nodeID: "n1", projectDir: "pd/repo", page: page})
 	for name, m := range map[string]model{"Home": home, "workspace": ws} {
 		m = typeKeys(m, "G")
 		if got, max := lipgloss.Height(mainView(m)), m.bodyHeight()-footerRows; got > max {
@@ -278,7 +278,7 @@ func TestScopedHistoryListsFitThePane(t *testing.T) {
 
 func TestWorkspaceHistoryRefreshes(t *testing.T) {
 	m := wsHistory(t, histFolder("n1", "/repo"))
-	m, _ = upd(m, histSessionsMsg{projectDir: "pd/repo", page: historyPage()})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "pd/repo", page: historyPage()})
 	m, cmd := typeKeysCmd(m, "gr")
 	if h := m.baseComp().(historyComp); cmd == nil || h.all != nil || h.inProject {
 		t.Fatalf("gr on workspace History: cmd=%v all=%v inProject=%v, want a fresh folder fetch", cmd != nil, h.all, h.inProject)
@@ -291,7 +291,7 @@ func TestWorkspaceHistoryRefreshes(t *testing.T) {
 
 func TestScopedHistoryTranscriptKeepsTheScope(t *testing.T) {
 	m := wsHistory(t, histFolder("n1", "/repo"))
-	m, _ = upd(m, histSessionsMsg{projectDir: "pd/repo", page: historyPage()})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "pd/repo", page: historyPage()})
 	m = pressKeys(m, keyMsg("enter"))
 	if _, ok := m.baseComp().(transcriptComp); !ok {
 		t.Fatalf("<CR>: base = %T, want the past session's transcript", m.baseComp())
@@ -306,7 +306,7 @@ func TestScopedHistoryTranscriptKeepsTheScope(t *testing.T) {
 
 func TestScopedHistoryLeavesWithItsRow(t *testing.T) {
 	m := wsHistory(t, histFolder("n1", "/repo"))
-	m, _ = upd(m, histSessionsMsg{projectDir: "pd/repo", page: historyPage()})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "pd/repo", page: historyPage()})
 	p := m.left.tree.data[0]
 	p.Workspaces = p.Workspaces[1:]
 	m, _ = upd(m, projectsTreeMsg{tree: []api.ProjectNode{p}})
@@ -323,7 +323,7 @@ func TestScopedHistoryLeavesWithItsRow(t *testing.T) {
 
 func TestScopedHistoryIgnoresAnotherFoldersSessions(t *testing.T) {
 	m := wsHistory(t, histFolder("n1", "/repo"))
-	m, _ = upd(m, histSessionsMsg{projectDir: "pd/repo-feat", page: historyPage()})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "pd/repo-feat", page: historyPage()})
 	if h := m.baseComp().(historyComp); len(h.sessions) != 0 || !h.loading {
 		t.Errorf("a late reply for another folder showed: sessions=%d loading=%v", len(h.sessions), h.loading)
 	}
@@ -356,12 +356,63 @@ func TestScopedHistoryFollowsTreeChanges(t *testing.T) {
 
 func TestScopedHistoryTranscriptLeavesWithItsRow(t *testing.T) {
 	m := wsHistory(t, histFolder("n1", "/repo"))
-	m, _ = upd(m, histSessionsMsg{projectDir: "pd/repo", page: historyPage()})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "pd/repo", page: historyPage()})
 	m = pressKeys(m, keyMsg("enter"))
 	p := m.left.tree.data[0]
 	p.Workspaces = p.Workspaces[1:]
 	m, _ = upd(m, projectsTreeMsg{tree: []api.ProjectNode{p}})
 	if viewOf(m) != viewHome {
 		t.Errorf("n1:w1 gone under a past transcript: view = %v (base %T), want Home", viewOf(m), m.baseComp())
+	}
+}
+
+func TestProjectHistoryRefreshReopensTheFolder(t *testing.T) {
+	folders := []session.HistoryProject{histFolder("n1", "/repo"), histFolder("n1", "/repo-feat")}
+	m := projectHistory(t, folders...)
+	m = typeKeys(m, "j")
+	m = pressKeys(m, keyMsg("enter"))
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "pd/repo-feat", page: historyPage()})
+	m, cmd := typeKeysCmd(m, "gr")
+	if h := m.baseComp().(historyComp); cmd == nil || h.all != nil {
+		t.Fatalf("gr on a folder's sessions: cmd=%v all=%v, want a fresh folder fetch", cmd != nil, h.all)
+	}
+	mm, _ := m.updateHistory(histProjectsMsg{projects: folders})
+	if h := mm.(model).baseComp().(historyComp); !h.inProject || h.project.Cwd != "/repo-feat" || !h.loading {
+		t.Errorf("after the refresh: inProject=%v folder=%q loading=%v, want /repo-feat's sessions again", h.inProject, h.project.Cwd, h.loading)
+	}
+}
+
+func TestProjectHistoryRefreshWithTheFolderGone(t *testing.T) {
+	m := projectHistory(t, histFolder("n1", "/repo"), histFolder("n1", "/repo-feat"))
+	m = typeKeys(m, "j")
+	m = pressKeys(m, keyMsg("enter"))
+	m = typeKeys(m, "gr")
+	mm, _ := m.updateHistory(histProjectsMsg{projects: []session.HistoryProject{histFolder("n1", "/repo")}})
+	if h := mm.(model).baseComp().(historyComp); h.inProject || h.reopen {
+		t.Errorf("refresh without the folder: inProject=%v reopen=%v, want the folder list", h.inProject, h.reopen)
+	}
+}
+
+func TestProjectHistoryClosesAFolderThatLeftTheScope(t *testing.T) {
+	m := projectHistory(t, histFolder("n1", "/repo"), histFolder("n1", "/repo-feat"))
+	m = typeKeys(m, "j")
+	m = pressKeys(m, keyMsg("enter"))
+	if h := m.baseComp().(historyComp); !h.inProject || h.project.Cwd != "/repo-feat" {
+		t.Fatalf("<CR>: want /repo-feat's sessions, got inProject=%v %q", h.inProject, h.project.Cwd)
+	}
+	p := m.left.tree.data[0]
+	p.Workspaces = slices.DeleteFunc(slices.Clone(p.Workspaces), func(w api.WorkspaceNode) bool { return w.Dir == "/repo-feat" })
+	m, _ = upd(m, projectsTreeMsg{tree: []api.ProjectNode{p}})
+	h, ok := m.baseComp().(historyComp)
+	if !ok || h.inProject || len(h.projects) != 1 {
+		t.Errorf("folder left the scope: base = %T inProject=%v folders=%v, want the folder list of [/repo]", m.baseComp(), h.inProject, folderCwds(h.projects))
+	}
+}
+
+func TestHistoryIgnoresSessionsFromAnotherNode(t *testing.T) {
+	m := wsHistory(t, histFolder("n1", "/repo"))
+	m, _ = upd(m, histSessionsMsg{nodeID: "n2", projectDir: "pd/repo", page: historyPage()})
+	if h := m.baseComp().(historyComp); len(h.sessions) != 0 || !h.loading {
+		t.Errorf("a reply from another node showed: sessions=%d loading=%v", len(h.sessions), h.loading)
 	}
 }

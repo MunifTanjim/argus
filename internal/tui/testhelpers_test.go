@@ -237,7 +237,7 @@ func withHistoryProjects(m model, ps ...session.HistoryProject) model {
 func withHistorySessions(m model, p session.HistoryProject, page session.HistorySessionPage) model {
 	m = withHistoryProjects(m, p)
 	mm, _ := m.baseKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-	mm, _ = mm.(model).updateHistory(histSessionsMsg{projectDir: p.ProjectDir, page: page})
+	mm, _ = mm.(model).updateHistory(histSessionsMsg{nodeID: p.NodeID, projectDir: p.ProjectDir, page: page})
 	return mm.(model)
 }
 

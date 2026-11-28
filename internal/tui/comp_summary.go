@@ -101,8 +101,7 @@ func (s summaryComp) view(c *ctx, w, _ int) string {
 		body = c.m.nodeTabs(nodeTabProjects) + "\n\n" + body
 	}
 	if s.kind == rowProject {
-		c.m.hitProjTabs(c, centerGutter(cardW, w))
-		body = c.m.projTabs(projTabWorkspaces) + "\n\n" + body
+		body = c.m.projTabsHeader(c, projTabWorkspaces, centerGutter(cardW, w)) + "\n\n" + body
 	}
 	return centerBlock(body, cardW, w)
 }

@@ -34,7 +34,7 @@ func (m model) fetchHistSessions(nodeID, projectDir string, offset int) tea.Cmd 
 		err := client.Call(api.MethodSessionsHistorySessions, api.HistorySessionsParams{
 			NodeID: nodeID, ProjectDir: projectDir, Limit: histPageSize, Offset: offset,
 		}, &page)
-		return histSessionsMsg{projectDir: projectDir, offset: offset, page: page, err: err}
+		return histSessionsMsg{nodeID: nodeID, projectDir: projectDir, offset: offset, page: page, err: err}
 	}
 }
 

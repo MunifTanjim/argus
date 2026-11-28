@@ -264,7 +264,7 @@ type paneHeader interface {
 }
 
 func (m model) paneTitle() (header string, col int) {
-	p, ok := m.baseComp().(paneHeader)
+	p, ok := m.contextComp().(paneHeader)
 	if !ok || m.paneCovered() {
 		return "", 0
 	}

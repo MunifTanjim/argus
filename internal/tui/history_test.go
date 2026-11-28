@@ -99,7 +99,7 @@ func TestHistoryReplyForAnOldProjectIsDropped(t *testing.T) {
 	if h := historyOf(m); h.project.ProjectDir != "/b" || !h.loading {
 		t.Fatalf("enter should open b and load it: project=%q loading=%v", h.project.ProjectDir, h.loading)
 	}
-	m, _ = upd(m, histSessionsMsg{projectDir: "/a", page: histPage("a1")})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "/a", page: histPage("a1")})
 	if h := historyOf(m); len(h.sessions) != 0 || !h.loading {
 		t.Errorf("the reply for a landed in b's list: sessions=%v loading=%v", h.sessions, h.loading)
 	}
@@ -126,13 +126,13 @@ func TestHistoryTranscriptRoundTripKeepsTheSessions(t *testing.T) {
 	m := typeKeys(testModel(), "gt")
 	m, _ = upd(m, histProjectsMsg{projects: historyProjectsAB()})
 	m, _ = upd(m, keyMsg("enter"))
-	m, _ = upd(m, histSessionsMsg{projectDir: "/a", page: histPage("s1", "s2")})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "/a", page: histPage("s1", "s2")})
 	m = typeKeys(m, "j")
 	m, _ = upd(m, keyMsg("enter"))
 	if viewOf(m) != viewHistoryTranscript || trOf(m).history.openSession.SessionID != "s2" {
 		t.Fatalf("enter should open s2: view=%v open=%q", viewOf(m), trOf(m).history.openSession.SessionID)
 	}
-	m, _ = upd(m, histSessionsMsg{projectDir: "/a", offset: 2, page: histPage("s3")})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "/a", offset: 2, page: histPage("s3")})
 	m, _ = upd(m, keyMsg("esc"))
 	h := historyOf(m)
 	if viewOf(m) != viewHistorySessions || h.sessCursor != 1 || len(h.sessions) != 3 {
@@ -173,7 +173,7 @@ func TestHistorySessionFilterAndLoadMore(t *testing.T) {
 		{SessionID: "s2", Title: "add history filter", TranscriptPath: "/t/s2"},
 		{SessionID: "s3", FirstMessage: "Filter the logs", TranscriptPath: "/t/s3"},
 	}}
-	m, _ = upd(m, histSessionsMsg{projectDir: "/a", page: page})
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "/a", page: page})
 	m = typeKeys(m, "/filter")
 	m, _ = upd(m, keyMsg("enter"))
 	m = typeKeys(m, "j")
@@ -190,7 +190,7 @@ func TestHistorySessionFilterAndLoadMore(t *testing.T) {
 	if sm, ok := cmd().(histSessionsMsg); !ok || sm.offset != 3 {
 		t.Errorf("load more should start after all loaded sessions: %#v", sm)
 	}
-	m, _ = upd(m, histSessionsMsg{projectDir: "/a", offset: 3, page: session.HistorySessionPage{Items: []session.HistorySession{
+	m, _ = upd(m, histSessionsMsg{nodeID: "n1", projectDir: "/a", offset: 3, page: session.HistorySessionPage{Items: []session.HistorySession{
 		{SessionID: "s4", Title: "filter again", TranscriptPath: "/t/s4"},
 	}}})
 	if shown := historyOf(m).shownSessions(); len(shown) != 3 {

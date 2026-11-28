@@ -559,7 +559,7 @@ type workspaceView interface {
 
 // currentWorkspace is the workspace the right sidebar shows.
 func (m model) currentWorkspace() string {
-	if v, ok := m.baseComp().(workspaceView); ok {
+	if v, ok := m.contextComp().(workspaceView); ok {
 		return v.workspace(&ctx{m: &m})
 	}
 	return ""

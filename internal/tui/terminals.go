@@ -292,9 +292,12 @@ const (
 
 var projTabLabels = []string{"Workspaces", "History"}
 
-func (m model) projTabs(active projTab) string { return m.tabLine(projTabLabels, int(active)) }
-
-func (m model) hitProjTabs(c *ctx, x int) { c.hitTabs(x, 0, 3, projTabLabels...) }
+// projTabsHeader is the project's tab line; x is the tabs' column, for their
+// click zones.
+func (m model) projTabsHeader(c *ctx, active projTab, x int) string {
+	c.hitTabs(x, 0, 3, projTabLabels...)
+	return m.tabLine(projTabLabels, int(active))
+}
 
 func openProjectSummary(c *ctx, projectID string) {
 	c.replaceBase(summaryComp{kind: rowProject, id: projectID})
