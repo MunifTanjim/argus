@@ -472,18 +472,13 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
         ),
       );
     } else {
-      // Empty, the box is one row: the input and the mic. Text brings the
-      // toolbar with the model and Send; focus alone does not, so a tap on
-      // the field does not make the box jump.
-      final compact = _text.text.isEmpty;
+      // Always expanded: the input, then the toolbar with the model and
+      // Send, even while the field is empty.
       body = VoiceInputField(
         controller: _text,
         onChanged: _onChanged,
-        // Over the placeholder in the input row, or in the toolbar left of
-        // Send.
-        micInset: compact
-            ? const EdgeInsets.only(right: _toolbarEdge)
-            : const EdgeInsets.only(right: _toolbarEdge + _slot),
+        // In the toolbar, left of Send.
+        micInset: const EdgeInsets.only(right: _toolbarEdge + _slot),
         field: (micSlot) => AnimatedSize(
           duration: const Duration(milliseconds: 150),
           curve: Curves.easeOut,
@@ -495,21 +490,11 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
               if (widget.queue.isNotEmpty) _queueList(widget.queue),
               // Keyed, so the field keeps its state (focus, keyboard) as the
               // rows around it come and go.
-              ConstrainedBox(
+              KeyedSubtree(
                 key: const ValueKey('composer-input-row'),
-                constraints: BoxConstraints(minHeight: compact ? _slot : 0),
-                child: Row(
-                  children: [
-                    Expanded(child: _input(compact: compact)),
-                    if (compact && micSlot != null)
-                      Padding(
-                        padding: const EdgeInsets.only(right: _toolbarEdge),
-                        child: micSlot,
-                      ),
-                  ],
-                ),
+                child: _input(),
               ),
-              if (!compact) _toolbar(s, micSlot),
+              _toolbar(s, micSlot),
             ],
           ),
         ),
@@ -598,23 +583,21 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     );
   }
 
-  // The same space above the text in both states. Empty, the text is
-  // centered and one line fills the row's 48 dp; with text, the toolbar's
-  // row starts right below it.
-  Widget _input({required bool compact}) => TextField(
+  // The toolbar's row starts right below the text.
+  Widget _input() => TextField(
     controller: _text,
     focusNode: _focus,
     minLines: 1,
     maxLines: 6,
     textCapitalization: TextCapitalization.sentences,
     onChanged: _onChanged,
-    decoration: InputDecoration(
+    decoration: const InputDecoration(
       hintText: 'Reply',
       border: InputBorder.none,
       enabledBorder: InputBorder.none,
       focusedBorder: InputBorder.none,
       isDense: true,
-      contentPadding: EdgeInsets.fromLTRB(12, 12, 12, compact ? 12 : 0),
+      contentPadding: EdgeInsets.fromLTRB(12, 12, 12, 0),
     ),
   );
 
