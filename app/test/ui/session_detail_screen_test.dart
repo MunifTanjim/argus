@@ -887,7 +887,7 @@ void main() {
     await tester.pump();
     expect(find.byTooltip('Wait for idle to send'), findsOneWidget);
     final send = tester
-        .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.arrow_upward));
+        .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.send));
     expect(send.onPressed, isNull);
   });
 

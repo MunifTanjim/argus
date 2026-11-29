@@ -556,6 +556,8 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,
+            // A pending prompt reads left to right; plain status sits right.
+            textAlign: trailing == null ? TextAlign.right : TextAlign.left,
             style: mono.copyWith(color: color, fontSize: 11),
           ),
         ),
@@ -710,7 +712,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
           iconSize: 18,
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-          icon: const Icon(Icons.arrow_upward),
+          icon: const Icon(Icons.send),
           onPressed: _canSend ? _send : null,
         ),
       ),

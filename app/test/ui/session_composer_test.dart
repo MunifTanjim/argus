@@ -275,17 +275,17 @@ void main() {
     await t.pump();
     await t.pump(const Duration(milliseconds: 200));
     final send = t.widget<IconButton>(
-        find.widgetWithIcon(IconButton, Icons.arrow_upward));
+        find.widgetWithIcon(IconButton, Icons.send));
     expect(send.onPressed, isNull);
     // A tooltip, not a helper line that would push the input up.
     expect(find.text('Wait for idle to send'), findsNothing);
     expect(find.byTooltip('Wait for idle to send'), findsOneWidget);
     final field = t.getRect(find.byType(TextField));
     final button =
-        t.getRect(find.widgetWithIcon(IconButton, Icons.arrow_upward));
+        t.getRect(find.widgetWithIcon(IconButton, Icons.send));
     expect(button.top, greaterThanOrEqualTo(field.bottom),
         reason: 'Send sits in the toolbar below the input');
-    await t.tap(find.widgetWithIcon(IconButton, Icons.arrow_upward));
+    await t.tap(find.widgetWithIcon(IconButton, Icons.send));
     await t.pump(const Duration(milliseconds: 500));
     expect(find.text('Wait for idle to send'), findsOneWidget,
         reason: 'a tap on the disabled button shows why');
@@ -303,7 +303,7 @@ void main() {
     await t.enterText(find.byType(TextField), 'early');
     await t.pump();
     final send = t.widget<IconButton>(
-        find.widgetWithIcon(IconButton, Icons.arrow_upward));
+        find.widgetWithIcon(IconButton, Icons.send));
     expect(send.onPressed, isNull);
     expect(find.byTooltip('Wait for idle to send'), findsOneWidget);
     expect(find.text('Starting…'), findsOneWidget);
@@ -672,7 +672,7 @@ void main() {
     // Let the box grow to show Send: one frame starts the animation.
     await t.pump();
     await t.pump(const Duration(milliseconds: 200));
-    await t.tap(find.byIcon(Icons.arrow_upward));
+    await t.tap(find.byIcon(Icons.send));
     await t.pump();
     expect(repo.inputs, [
       ['n:%1', 'steer']
@@ -901,7 +901,7 @@ void main() {
       t,
     ) async {
       await _pump(t, _s(summary: summary), _Recording());
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+      expect(find.byIcon(Icons.send), findsOneWidget);
       expect(find.text('Opus 5.5 · high'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
     });
@@ -920,7 +920,7 @@ void main() {
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField), '');
       await t.pumpAndSettle();
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+      expect(find.byIcon(Icons.send), findsOneWidget);
     });
 
     testWidgets('a sent prompt keeps the toolbar', (t) async {
@@ -929,7 +929,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Send'));
       await t.pumpAndSettle();
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+      expect(find.byIcon(Icons.send), findsOneWidget);
     });
 
     testWidgets('the text field keeps its state as text comes and goes', (
@@ -954,7 +954,7 @@ void main() {
       );
       expect(find.byKey(const Key('composer-status')), findsOneWidget);
       expect(find.text('queued one'), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+      expect(find.byIcon(Icons.send), findsOneWidget);
       await t.pumpWidget(const SizedBox()); // stop the timer
     });
   });
@@ -1044,6 +1044,6 @@ void main() {
         container: container);
     await t.pump();
     expect(find.byKey(const Key('voice-input')), findsNothing);
-    expect(find.byIcon(Icons.arrow_upward), findsNothing);
+    expect(find.byIcon(Icons.send), findsNothing);
   });
 }
