@@ -91,4 +91,4 @@ jobs:
           packageName: dev.muniftanjim.argus
           releaseFiles: app/build/app/outputs/bundle/release/app-release.aab
           track: ${{ inputs.track }}
-          status: completed
+          status: draft
