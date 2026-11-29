@@ -213,26 +213,16 @@ void main() {
     expect(find.text('next task'), findsNothing);
   });
 
-  testWidgets(
-    'the empty box is even, and typing keeps the space above the text',
-    (t) async {
-      await _pump(t, _s(), _Recording());
-      double gap() =>
-          t.getTopLeft(find.byType(EditableText)).dy -
-          t.getTopLeft(find.byKey(const Key('composer-box'))).dy;
-      final empty = gap();
-      // Empty, the text sits in the middle of the box.
-      expect(
-        t.getBottomLeft(find.byKey(const Key('composer-box'))).dy -
-            t.getBottomLeft(find.byType(EditableText)).dy,
-        empty,
-      );
-      await t.enterText(find.byType(TextField), 'next task');
-      await t.pumpAndSettle();
-      expect(gap(), empty);
-    },
-  );
-
+  testWidgets('typing keeps the space above the text', (t) async {
+    await _pump(t, _s(), _Recording());
+    double gap() =>
+        t.getTopLeft(find.byType(EditableText)).dy -
+        t.getTopLeft(find.byKey(const Key('composer-box'))).dy;
+    final empty = gap();
+    await t.enterText(find.byType(TextField), 'next task');
+    await t.pumpAndSettle();
+    expect(gap(), empty);
+  });
 
   testWidgets('the model chip has even space to its left, top, and bottom', (
     t,
@@ -904,54 +894,47 @@ void main() {
     await t.pumpWidget(const SizedBox()); // stop the timer
   });
 
-  group('compact when empty', () {
+  group('always expanded', () {
     final summary = {'model_name': 'Opus 5.5', 'effort': 'high'};
 
-    testWidgets('an empty input hides Send and the model chip', (t) async {
+    testWidgets('an empty input still shows Send and the model chip', (
+      t,
+    ) async {
       await _pump(t, _s(summary: summary), _Recording());
-      expect(find.byIcon(Icons.arrow_upward), findsNothing);
-      expect(find.text('Opus 5.5 · high'), findsNothing);
+      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+      expect(find.text('Opus 5.5 · high'), findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
     });
 
-    testWidgets('typing expands to the toolbar', (t) async {
+    testWidgets('typing does not change the box height', (t) async {
       await _pump(t, _s(summary: summary), _Recording());
-      final compact = t.getSize(find.byType(SessionComposer)).height;
+      final before = t.getSize(find.byType(SessionComposer)).height;
       await t.enterText(find.byType(TextField), 'hi');
       await t.pumpAndSettle();
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
-      expect(find.text('Opus 5.5 · high'), findsOneWidget);
-      expect(t.getSize(find.byType(SessionComposer)).height,
-          greaterThan(compact));
+      expect(t.getSize(find.byType(SessionComposer)).height, before);
     });
 
-    testWidgets('focus alone does not expand', (t) async {
-      await _pump(t, _s(summary: summary), _Recording());
-      await t.tap(find.byType(TextField));
-      await t.pumpAndSettle();
-      expect(find.byIcon(Icons.arrow_upward), findsNothing);
-    });
-
-    testWidgets('clearing the input returns to compact', (t) async {
+    testWidgets('clearing the input keeps the toolbar', (t) async {
       await _pump(t, _s(summary: summary), _Recording());
       await t.enterText(find.byType(TextField), 'hi');
       await t.pumpAndSettle();
       await t.enterText(find.byType(TextField), '');
       await t.pumpAndSettle();
-      expect(find.byIcon(Icons.arrow_upward), findsNothing);
+      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
     });
 
-    testWidgets('a sent prompt returns to compact', (t) async {
+    testWidgets('a sent prompt keeps the toolbar', (t) async {
       await _pump(t, _s(summary: summary), _Recording());
       await t.enterText(find.byType(TextField), 'hi');
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Send'));
       await t.pumpAndSettle();
-      expect(find.byIcon(Icons.arrow_upward), findsNothing);
+      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
     });
 
-    testWidgets('the text field keeps its state when the box expands',
-        (t) async {
+    testWidgets('the text field keeps its state as text comes and goes', (
+      t,
+    ) async {
       await _pump(t, _s(summary: summary), _Recording());
       await t.showKeyboard(find.byType(TextField));
       final before = t.state(find.byType(EditableText));
@@ -960,12 +943,18 @@ void main() {
       expect(t.state(find.byType(EditableText)), same(before));
     });
 
-    testWidgets('the status strip and the queue stay in compact', (t) async {
-      await _pump(t, _s(status: 'working', canPrompt: true), _Recording(),
-          queue: [const QueuedPrompt(text: 'queued one')]);
+    testWidgets('the status strip and the queue show with the toolbar', (
+      t,
+    ) async {
+      await _pump(
+        t,
+        _s(status: 'working', canPrompt: true),
+        _Recording(),
+        queue: [const QueuedPrompt(text: 'queued one')],
+      );
       expect(find.byKey(const Key('composer-status')), findsOneWidget);
       expect(find.text('queued one'), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_upward), findsNothing);
+      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
       await t.pumpWidget(const SizedBox()); // stop the timer
     });
   });
