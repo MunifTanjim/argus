@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.1.5](https://github.com/MunifTanjim/argus/compare/0.1.4...0.1.5) (2026-11-29)
+
+
+### Features
+
+* **node:** limit reply chain depth ([e4c9188](https://github.com/MunifTanjim/argus/commit/e4c918878e3c7cdcc4800239a79c2e2d9944d150))
+* **node:** name pr workspaces after head branch ([f004dbe](https://github.com/MunifTanjim/argus/commit/f004dbe7f9fa359657880a9e97a98906093f8cff))
+* track claude workflow runs ([6b6c0c6](https://github.com/MunifTanjim/argus/commit/6b6c0c688618798e3d2e866d15156eb529b99ae0))
+* **tui:** add project history tab ([6351286](https://github.com/MunifTanjim/argus/commit/6351286fefc874d21d8044009a6ef39ba2c196f1))
+* **tui:** add workspace history tab ([cfeb1ce](https://github.com/MunifTanjim/argus/commit/cfeb1ce04434d4acea6ad9c70b662bc416b13bcc))
+* **tui:** open the workspace of a session ([d9a95dc](https://github.com/MunifTanjim/argus/commit/d9a95dc6048eaf620631a70654757c27419fe58a))
+* **tui:** scope history folders ([1b61440](https://github.com/MunifTanjim/argus/commit/1b61440d7c31566e180a4e58ed87d049e335d168))
+* **tui:** show claude workflow runs ([9cd9aed](https://github.com/MunifTanjim/argus/commit/9cd9aedfe044308685223330ad96ef26dc9f53c7))
+
+
+### Bug Fixes
+
+* **claude:** find transcript of session resumed elsewhere ([e35d089](https://github.com/MunifTanjim/argus/commit/e35d089c6dcc8a943940c531ef17c9f03393dea1))
+* **claude:** show narration blocks as text ([81d86f0](https://github.com/MunifTanjim/argus/commit/81d86f041f0545b6b086f0624cf0509f23e134f7))
+* **tui:** go back from a session to a view that lists it ([9cd852a](https://github.com/MunifTanjim/argus/commit/9cd852a429b5f59d333e1a5240a07b89a646cbd3))
+* **tui:** link every row of a wrapped url ([e6b3885](https://github.com/MunifTanjim/argus/commit/e6b38854f793e9f416dfcbb356bbce8eef0e7765))
+* **tui:** sync scoped history folder and context ([fa50576](https://github.com/MunifTanjim/argus/commit/fa505762904c6305818d95c3c6052b258fbbe726))
+
 ## [0.1.4](https://github.com/MunifTanjim/argus/compare/0.1.3...0.1.4) (2026-11-21)
 
 
