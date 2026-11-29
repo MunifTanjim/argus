@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/glamour/v2"
+	"charm.land/glamour/v2/ansi"
+	"charm.land/glamour/v2/styles"
 	lipgloss "charm.land/lipgloss/v2"
-	"github.com/charmbracelet/glamour"
-	"github.com/charmbracelet/glamour/ansi"
-	"github.com/charmbracelet/glamour/styles"
 	uv "github.com/charmbracelet/ultraviolet"
 	xansi "github.com/charmbracelet/x/ansi"
 
@@ -97,6 +97,9 @@ func glamourStyleConfig(hasDark bool) ansi.StyleConfig {
 	cfg.Document.Color = nil
 	zero := uint(0)
 	cfg.Document.Margin = &zero
+	// The bundled styles pad code spans with U+00A0, which a copied selection
+	// carries into the clipboard; a shell then reads "\u00a0go" as the command.
+	cfg.Code.Prefix, cfg.Code.Suffix = " ", " "
 	return cfg
 }
 
