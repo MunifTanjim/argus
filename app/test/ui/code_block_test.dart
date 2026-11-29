@@ -182,7 +182,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
             body: appMarkdown('see [docs](https://argus.muniftanjim.dev)'))));
-    await tester.tap(find.text('docs'));
+    await tester.tapOnText(find.textRange.ofSubstring('docs'));
     await tester.pumpAndSettle();
 
     expect(find.text('https://argus.muniftanjim.dev'), findsOneWidget);
@@ -199,7 +199,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
             body: appMarkdown('see [docs](https://argus.muniftanjim.dev)'))));
-    await tester.tap(find.text('docs'));
+    await tester.tapOnText(find.textRange.ofSubstring('docs'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Open link'));
     await tester.pumpAndSettle();
@@ -223,11 +223,40 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
             body: appMarkdown('see [docs](https://argus.muniftanjim.dev)'))));
-    await tester.tap(find.text('docs'));
+    await tester.tapOnText(find.textRange.ofSubstring('docs'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Copy link'));
     await tester.pumpAndSettle();
 
     expect(copied, ['https://argus.muniftanjim.dev']);
+  });
+
+  testWidgets('tapping a bare URL opens it like a markdown link',
+      (tester) async {
+    final tapped = <String>[];
+    final original = openExternalUrl;
+    openExternalUrl = (url) async => tapped.add(url);
+    addTearDown(() => openExternalUrl = original);
+
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: appMarkdown('see https://argus.muniftanjim.dev/docs.'))));
+    await tester
+        .tapOnText(find.textRange.ofSubstring('https://argus.muniftanjim.dev/docs'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open link'));
+    await tester.pumpAndSettle();
+
+    expect(tapped, ['https://argus.muniftanjim.dev/docs']);
+  });
+
+  testWidgets('a URL inside inline code is not linked', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: appMarkdown('run `curl https://argus.muniftanjim.dev`'))));
+    await tester.tapOnText(find.textRange.ofSubstring('argus.muniftanjim.dev'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Open link'), findsNothing);
   });
 }
