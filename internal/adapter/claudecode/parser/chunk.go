@@ -29,6 +29,7 @@ type DisplayItem struct {
 	ToolSummary string // "main.go" for Read, "go test" for Bash
 	ToolResult  string
 	ToolError   bool
+	GitOp       *GitOp    // the git operation the call performed, when Claude Code recorded one
 	DurationMs  int64     // tool_use -> tool_result timestamp delta
 	Timestamp   time.Time // when the item was written (ItemQueuedPrompt only)
 

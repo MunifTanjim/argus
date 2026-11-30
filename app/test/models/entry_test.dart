@@ -165,6 +165,21 @@ void main() {
         toolInput: '{"a":1}',
         result: 'out',
       ),
+      const Entry(
+        id: 'e6',
+        kind: EntryKind.tool,
+        gitOp: GitOp(
+          kind: 'pr',
+          number: 142,
+          url: 'https://github.com/o/r/pull/142',
+          action: 'created',
+        ),
+      ),
+      const Entry(
+        id: 'e7',
+        kind: EntryKind.tool,
+        gitOp: GitOp(kind: 'push', branch: 'fix/a'),
+      ),
     ];
     for (final e in entries) {
       final j = e.toJson();
@@ -177,6 +192,39 @@ void main() {
       );
     }
     expect(entries[0].toJson()['kind'], 'turn_end');
+  });
+
+  test('gitOp: a PR and a push parse; absent stays null', () {
+    final pr = Entry.fromJson({
+      'id': 'a',
+      'kind': 'tool',
+      'gitOp': {
+        'kind': 'pr',
+        'number': 142,
+        'url': 'https://github.com/o/r/pull/142',
+        'action': 'created',
+      },
+    });
+    expect(pr.gitOp?.kind, 'pr');
+    expect(pr.gitOp?.number, 142);
+    expect(pr.gitOp?.action, 'created');
+
+    final push = Entry.fromJson({
+      'id': 'b',
+      'kind': 'tool',
+      'gitOp': {'kind': 'push', 'branch': 'fix/a'},
+    });
+    expect(push.gitOp?.branch, 'fix/a');
+    expect(Entry.fromJson({'id': 'c', 'kind': 'tool'}).gitOp, isNull);
+  });
+
+  test('withToolBody keeps the gitOp', () {
+    const e = Entry(
+      id: 'a',
+      kind: EntryKind.tool,
+      gitOp: GitOp(kind: 'pr', number: 1, action: 'created'),
+    );
+    expect(e.withToolBody(const ToolDetail(result: 'x')).gitOp?.number, 1);
   });
 }
 
@@ -218,6 +266,11 @@ void expectSameEntry(Entry a, Entry b, {bool withBody = true}) {
   expect(a.workflow?.name, b.workflow?.name);
   expect(a.workflow?.status, b.workflow?.status);
   expect(a.workflow?.remote, b.workflow?.remote);
+  expect(a.gitOp?.kind, b.gitOp?.kind);
+  expect(a.gitOp?.number, b.gitOp?.number);
+  expect(a.gitOp?.url, b.gitOp?.url);
+  expect(a.gitOp?.action, b.gitOp?.action);
+  expect(a.gitOp?.branch, b.gitOp?.branch);
   expect(a.argusMessages.length, b.argusMessages.length);
   for (var i = 0; i < a.argusMessages.length; i++) {
     final x = a.argusMessages[i], y = b.argusMessages[i];

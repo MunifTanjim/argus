@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
 // writeSession writes a parent transcript plus a linked subagent file laid out
@@ -221,5 +223,39 @@ func TestFindToolDetail(t *testing.T) {
 	// Unknown subagent → not found (resolved file doesn't exist).
 	if _, ok, err := FindToolDetail(path, "missing", "T1"); ok || err != nil {
 		t.Errorf("FindToolDetail(agent=missing) ok=%v err=%v, want false/nil", ok, err)
+	}
+}
+
+func TestReadTranscriptViewGitOperation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "33333333-3333-3333-3333-333333333333.jsonl")
+	session := `{"type":"user","uuid":"u1","timestamp":"2026-06-12T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"open the pr"}]}}
+{"type":"assistant","uuid":"a1","timestamp":"2026-06-12T10:00:01Z","message":{"role":"assistant","model":"claude-opus-4-8","stop_reason":"tool_use","content":[{"type":"tool_use","id":"T1","name":"Bash","input":{"command":"gh pr create"}},{"type":"tool_use","id":"T2","name":"Bash","input":{"command":"gh pr create"}},{"type":"tool_use","id":"T3","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","uuid":"u2","toolUseResult":{"stdout":"https://github.com/o/r/pull/7","gitOperation":{"pr":{"number":7,"url":"https://github.com/o/r/pull/7","action":"created"}}},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"T1","content":"https://github.com/o/r/pull/7"}]}}
+{"type":"user","uuid":"u3","toolUseResult":{"gitOperation":{"pr":{"number":7,"url":"https://github.com/o/r/pull/7","action":"created"}}},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"T2","content":"a pull request for branch x into main already exists:\nhttps://github.com/o/r/pull/7"}]}}
+{"type":"user","uuid":"u4","toolUseResult":{"stdout":"a"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"T3","content":"a"}]}}
+{"type":"assistant","uuid":"a2","timestamp":"2026-06-12T10:00:05Z","message":{"role":"assistant","model":"claude-opus-4-8","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}
+`
+	if err := os.WriteFile(path, []byte(session), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	view, err := ReadTranscriptView(path)
+	if err != nil {
+		t.Fatalf("ReadTranscriptView: %v", err)
+	}
+	got := map[string]*transcript.GitOp{}
+	for _, e := range view.Entries {
+		if e.Kind == EntryTool {
+			got[e.ToolID] = e.GitOp
+		}
+	}
+	if g := got["T1"]; g == nil || g.Kind != "pr" || g.Number != 7 || g.Action != "created" {
+		t.Errorf("T1 GitOp = %+v, want PR 7 created", g)
+	}
+	if g := got["T2"]; g == nil || g.Action != "existing" {
+		t.Errorf("T2 GitOp = %+v, want PR 7 existing (output says it already exists)", g)
+	}
+	if g := got["T3"]; g != nil {
+		t.Errorf("T3 GitOp = %+v, want none", g)
 	}
 }

@@ -35,6 +35,17 @@ type ContentBlock struct {
 	TeammateColor string          // teammate only: team color name
 	TeammateIdle  bool            // teammate only: idle_notification ("went idle / done")
 	DisplayPath   string          // memory_load only: path shown in the "Loaded X" pill
+	GitOp         *GitOp          // tool_result only: the git operation Claude Code recorded for the call
+}
+
+// GitOp is a git or GitHub operation a Bash call performed, as Claude Code
+// records it in the result line's toolUseResult.gitOperation.
+type GitOp struct {
+	Kind   string // "pr" or "push"
+	Number int    // pr: the pull request number
+	URL    string // pr: its URL
+	Action string // pr: "created", "edited" or "existing"
+	Branch string // push: the branch pushed
 }
 
 // AIMsg represents assistant responses and internal flow messages (tool results).
