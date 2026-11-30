@@ -47,6 +47,9 @@ class AppearancePrefs {
   final bool verboseTranscript;
   final GroupSummaryStyle groupSummary;
 
+  /// Hide the agent/model/context/tokens line on session cards.
+  final bool hideSessionCardMeta;
+
   const AppearancePrefs({
     this.palette = ArgusPaletteId.gruvbox,
     this.mode = ThemeMode.dark,
@@ -57,6 +60,7 @@ class AppearancePrefs {
     this.statusStyle = StatusStyle.stripe,
     this.verboseTranscript = false,
     this.groupSummary = GroupSummaryStyle.icons,
+    this.hideSessionCardMeta = false,
   });
 
   AppearancePrefs copyWith({
@@ -69,6 +73,7 @@ class AppearancePrefs {
     StatusStyle? statusStyle,
     bool? verboseTranscript,
     GroupSummaryStyle? groupSummary,
+    bool? hideSessionCardMeta,
   }) => AppearancePrefs(
     palette: palette ?? this.palette,
     mode: mode ?? this.mode,
@@ -79,6 +84,7 @@ class AppearancePrefs {
     statusStyle: statusStyle ?? this.statusStyle,
     verboseTranscript: verboseTranscript ?? this.verboseTranscript,
     groupSummary: groupSummary ?? this.groupSummary,
+    hideSessionCardMeta: hideSessionCardMeta ?? this.hideSessionCardMeta,
   );
 }
 
@@ -97,6 +103,7 @@ class AppearanceStore {
   static const _statusStyleKey = 'appearance.statusStyle';
   static const _verboseTranscriptKey = 'appearance.verboseTranscript';
   static const _groupSummaryKey = 'appearance.groupSummary';
+  static const _hideSessionCardMetaKey = 'appearance.hideSessionCardMeta';
 
   static T _enumOr<T extends Enum>(List<T> values, String? raw, T fallback) {
     for (final v in values) {
@@ -125,6 +132,7 @@ class AppearanceStore {
       statusStyle,
       verboseTranscript,
       groupSummary,
+      hideSessionCardMeta,
     ] = await Future.wait([
       _kv.read(_paletteKey),
       _kv.read(_modeKey),
@@ -135,6 +143,7 @@ class AppearanceStore {
       _kv.read(_statusStyleKey),
       _kv.read(_verboseTranscriptKey),
       _kv.read(_groupSummaryKey),
+      _kv.read(_hideSessionCardMetaKey),
     ]);
     return AppearancePrefs(
       palette: _enumOr(ArgusPaletteId.values, palette, d.palette),
@@ -146,6 +155,7 @@ class AppearanceStore {
       statusStyle: _enumOr(StatusStyle.values, statusStyle, d.statusStyle),
       verboseTranscript: verboseTranscript == 'true',
       groupSummary: _enumOr(GroupSummaryStyle.values, groupSummary, d.groupSummary),
+      hideSessionCardMeta: hideSessionCardMeta == 'true',
     );
   }
 
@@ -161,6 +171,8 @@ class AppearanceStore {
       _kv.write(_verboseTranscriptKey, v ? 'true' : 'false');
   Future<void> setGroupSummary(GroupSummaryStyle v) =>
       _kv.write(_groupSummaryKey, v.name);
+  Future<void> setHideSessionCardMeta(bool v) =>
+      _kv.write(_hideSessionCardMetaKey, v ? 'true' : 'false');
 }
 
 final appearanceStoreProvider =
@@ -176,6 +188,7 @@ enum _Pref {
   statusStyle,
   verboseTranscript,
   groupSummary,
+  hideSessionCardMeta,
 }
 
 class AppearanceController extends Notifier<AppearancePrefs> {
@@ -213,6 +226,9 @@ class AppearanceController extends Notifier<AppearancePrefs> {
             ? c.verboseTranscript
             : l.verboseTranscript,
         groupSummary: t(_Pref.groupSummary) ? c.groupSummary : l.groupSummary,
+        hideSessionCardMeta: t(_Pref.hideSessionCardMeta)
+            ? c.hideSessionCardMeta
+            : l.hideSessionCardMeta,
       );
     } catch (_) {
       // Keep the default on read failure (e.g. secure storage unavailable).
@@ -284,6 +300,12 @@ class AppearanceController extends Notifier<AppearancePrefs> {
     _touched.add(_Pref.groupSummary);
     state = state.copyWith(groupSummary: v);
     return _persist((s) => s.setGroupSummary(v));
+  }
+
+  Future<void> setHideSessionCardMeta(bool v) {
+    _touched.add(_Pref.hideSessionCardMeta);
+    state = state.copyWith(hideSessionCardMeta: v);
+    return _persist((s) => s.setHideSessionCardMeta(v));
   }
 }
 
