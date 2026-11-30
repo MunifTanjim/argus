@@ -524,28 +524,34 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                 // Pairs wrap, not overflow: a run of every kind is wider
                 // than a narrow phone.
                 Flexible(
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 2,
-                    children: [
-                      for (final (icon, n) in [
-                        if (summary.thinking > 0)
-                          (Icons.lightbulb_outline, summary.thinking),
-                        for (final (g, n) in summary.groups)
-                          (runGroupIcon(g), n),
-                        if (summary.failed > 0)
-                          (Icons.error_outline, summary.failed),
-                      ])
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+                  child: summary.words.isNotEmpty
+                      // What the run did, in words ("Created PR #142, ran ls").
+                      ? Text(
+                          summary.words,
+                          key: const Key('run-words'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: style,
+                        )
+                      // A run of thinking alone has no words: its icon.
+                      : Wrap(
+                          spacing: 10,
+                          runSpacing: 2,
                           children: [
-                            Icon(icon, size: 12, color: t.textDim),
-                            const SizedBox(width: 2),
-                            Text('$n', style: style),
+                            for (final (icon, n) in [
+                              if (summary.thinking > 0)
+                                (Icons.lightbulb_outline, summary.thinking),
+                            ])
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(icon, size: 12, color: t.textDim),
+                                  const SizedBox(width: 2),
+                                  Text('$n', style: style),
+                                ],
+                              ),
                           ],
                         ),
-                    ],
-                  ),
                 ),
               ],
             ),

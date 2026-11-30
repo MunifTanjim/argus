@@ -198,4 +198,58 @@ void main() {
     expect(_text([_tool('bash', preview: cmd)], agent: 'opencode'),
         'ran ${'a' * 29}😀…');
   });
+
+  Entry git(GitOp op) => Entry(
+        id: 'g${_n++}',
+        kind: EntryKind.tool,
+        toolName: 'Bash',
+        gitOp: op,
+      );
+
+  const created = GitOp(kind: 'pr', number: 142, action: 'created');
+
+  group('git operations', () {
+    test('a created PR reads as itself and leaves the command count', () {
+      final run = [git(created), _tool('Bash', preview: 'ls')];
+      expect(_text(run), 'created PR #142, ran ls');
+      // The icons still count both calls.
+      expect(summarizeRun(run, agent: 'claude').groups, [(RunGroup.bash, 2)]);
+    });
+
+    test('a run of only a git operation has no command phrase', () {
+      expect(_text([git(created)]), 'created PR #142');
+    });
+
+    test('edited, existing and pushed PRs and branches', () {
+      expect(_text([git(const GitOp(kind: 'pr', number: 139, action: 'edited'))]),
+          'edited PR #139');
+      expect(
+          _text([git(const GitOp(kind: 'pr', number: 143, action: 'existing'))]),
+          'PR #143 already open');
+      expect(_text([git(const GitOp(kind: 'push', branch: 'fix/app-a'))]),
+          'pushed fix/app-a');
+    });
+
+    test('the same operation twice is one phrase', () {
+      expect(_text([git(created), git(created)]), 'created PR #142');
+    });
+
+    test('an unknown action or empty push reads as a plain command', () {
+      expect(_text([git(const GitOp(kind: 'pr', number: 1, action: 'merged'))]),
+          'ran a command');
+      expect(_text([git(const GitOp(kind: 'push'))]), 'ran a command');
+    });
+
+    test('words: capitalized, without "thought"', () {
+      final run = [_thinking, git(created), _tool('Bash')];
+      expect(summarizeRun(run, agent: 'claude').words,
+          'Created PR #142, ran a command');
+      expect(summarizeRun([_thinking], agent: 'claude').words, '');
+      expect(
+          summarizeRun([git(created), _tool('Bash', failed: true)],
+                  agent: 'claude')
+              .words,
+          'Created PR #142, ran a command, 1 failed');
+    });
+  });
 }

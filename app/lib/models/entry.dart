@@ -121,6 +121,42 @@ class ArgusMessage {
   };
 }
 
+/// A git or GitHub operation a tool call performed: a pull request created,
+/// edited or found already open (kind `pr`), or a branch pushed (kind `push`).
+class GitOp {
+  final String kind;
+  final int number;
+  final String url;
+
+  /// For a pull request: `created`, `edited` or `existing`.
+  final String action;
+  final String branch;
+
+  const GitOp({
+    this.kind = '',
+    this.number = 0,
+    this.url = '',
+    this.action = '',
+    this.branch = '',
+  });
+
+  factory GitOp.fromJson(Map<String, dynamic> j) => GitOp(
+    kind: j['kind'] as String? ?? '',
+    number: j['number'] as int? ?? 0,
+    url: j['url'] as String? ?? '',
+    action: j['action'] as String? ?? '',
+    branch: j['branch'] as String? ?? '',
+  );
+
+  Map<String, dynamic> toJson() => {
+    'kind': kind,
+    if (number != 0) 'number': number,
+    if (url.isNotEmpty) 'url': url,
+    if (action.isNotEmpty) 'action': action,
+    if (branch.isNotEmpty) 'branch': branch,
+  };
+}
+
 /// Teammates are also modeled as subagents (with [isTeammate] set).
 class Subagent {
   final String id;
@@ -226,6 +262,7 @@ class Entry {
   final String? inputPreview;
   final String? result;
   final bool resultIsError;
+  final GitOp? gitOp;
   final List<Subagent> subagents;
   // workflow
   final WorkflowRef? workflow;
@@ -262,6 +299,7 @@ class Entry {
     this.inputPreview,
     this.result,
     this.resultIsError = false,
+    this.gitOp,
     this.subagents = const [],
     this.workflow,
     this.modelName,
@@ -304,6 +342,9 @@ class Entry {
     inputPreview: j['inputPreview'] as String?,
     result: j['result'] as String?,
     resultIsError: j['resultIsError'] as bool? ?? false,
+    gitOp: j['gitOp'] == null
+        ? null
+        : GitOp.fromJson(j['gitOp'] as Map<String, dynamic>),
     subagents:
         (j['subagents'] as List?)
             ?.map((e) => Subagent.fromJson(e as Map<String, dynamic>))
@@ -350,6 +391,7 @@ class Entry {
     if (subagents.isNotEmpty)
       'subagents': subagents.map((s) => s.toJson()).toList(),
     if (workflow != null) 'workflow': workflow!.toJson(),
+    if (gitOp != null) 'gitOp': gitOp!.toJson(),
     if (modelName != null) 'modelName': modelName,
     if (modelColor != null) 'modelColor': modelColor,
     'usage': usage.toJson(),
@@ -384,6 +426,7 @@ class Entry {
     inputPreview: inputPreview,
     result: d.result,
     resultIsError: d.resultIsError,
+    gitOp: gitOp,
     subagents: subagents,
   );
 }
