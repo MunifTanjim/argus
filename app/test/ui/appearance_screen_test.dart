@@ -47,6 +47,7 @@ void main() {
       'Corner radius',
       'Status style',
       'Interface font',
+      'Show model on cards',
       'Verbose transcript',
       'Gruvbox',
       'Catppuccin',
@@ -113,16 +114,27 @@ void main() {
     expect(find.text('Verbose transcript'), findsOneWidget);
     expect(find.text('Collapse tool calls'), findsNothing);
     expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Verbose transcript')).value,
       isFalse,
     );
 
     await tester.tap(find.text('Verbose transcript'));
     await tester.pumpAndSettle();
     expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      tester.widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'Verbose transcript')).value,
       isTrue,
     );
     expect(kv.m['appearance.verboseTranscript'], 'true');
+  });
+
+  testWidgets('card meta toggle persists, on by default', (tester) async {
+    final kv = await _pump(tester);
+    final tile = find.widgetWithText(SwitchListTile, 'Show model on cards');
+    expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+
+    await tester.tap(find.text('Show model on cards'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+    expect(kv.m['appearance.showCardMeta'], 'false');
   });
 }

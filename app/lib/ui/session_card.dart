@@ -18,6 +18,7 @@ class SessionCard extends StatelessWidget {
     this.onLongPress,
     this.showNode = false,
     this.showAgent = false,
+    this.showMeta = true,
   });
 
   final Session session;
@@ -31,6 +32,10 @@ class SessionCard extends StatelessWidget {
 
   final bool showAgent;
 
+  /// Show the meta line (agent, model, context, tokens). Hiding it gives the
+  /// card extra vertical padding so it doesn't sit cramped.
+  final bool showMeta;
+
   @override
   Widget build(BuildContext context) {
     if (context.tokens.statusStyle != StatusStyle.filled) {
@@ -40,9 +45,12 @@ class SessionCard extends StatelessWidget {
     final (surface, border) = s.status == SessionStatus.awaitingInput
         ? (context.tokens.waitingSurface, context.tokens.waitingBorder)
         : (context.tokens.surface, context.tokens.line);
-    final meta = sessionMetaParts(s, context.tokens, agent: false);
+    final meta = showMeta
+        ? sessionMetaParts(s, context.tokens, agent: false)
+        : const <(String, Color)>[];
     return StatusCardFrame(
       session: s,
+      vPad: showMeta ? 12 : 16,
       color: sessionColor(s, context.tokens),
       surface: surface,
       shape: RoundedRectangleBorder(
@@ -109,7 +117,7 @@ class SessionCard extends StatelessWidget {
       session: s,
       color: color,
       surface: t.surface,
-      vPad: 9,
+      vPad: showMeta ? 9 : 15,
       onTap: onTap,
       onLongPress: onLongPress,
       child: Column(
@@ -121,7 +129,7 @@ class SessionCard extends StatelessWidget {
             style: mono.copyWith(
               color: dim ? t.textDim : t.text,
               fontSize: 13,
-              fontWeight: FontWeight.w500,
+              fontWeight: FontWeight.w600,
             ),
             // No agent badge: the meta line leads with the agent.
             trailing: [
@@ -130,21 +138,30 @@ class SessionCard extends StatelessWidget {
             ],
           ),
           if (task != null) ...[
-            const SizedBox(height: 3),
+            SizedBox(height: showMeta ? 3 : 4),
             Text(
               task,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: t.textDim, fontSize: 12),
+              // Idle and dead cards stay fully dim; live ones read a step
+              // brighter so the task isn't lost beside the title.
+              style: TextStyle(
+                color: dim
+                    ? t.textDim
+                    : Color.lerp(t.textDim, t.textSecondary, 0.5),
+                fontSize: 12.5,
+              ),
             ),
           ],
-          const SizedBox(height: 3),
-          _metaLine(
-            sessionMetaParts(s, t, agent: true),
-            t,
-            sep: ' · ',
-            style: mono.copyWith(fontSize: 11),
-          ),
+          if (showMeta) ...[
+            const SizedBox(height: 3),
+            _metaLine(
+              sessionMetaParts(s, t, agent: true),
+              t,
+              sep: ' · ',
+              style: mono.copyWith(fontSize: 11),
+            ),
+          ],
         ],
       ),
     );

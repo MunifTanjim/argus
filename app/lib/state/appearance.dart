@@ -42,6 +42,9 @@ class AppearancePrefs {
   /// Expand thinking/tool runs in the transcript by default.
   final bool verboseTranscript;
 
+  /// Show the agent/model/context/tokens line on session cards.
+  final bool showCardMeta;
+
   const AppearancePrefs({
     this.palette = ArgusPaletteId.gruvbox,
     this.mode = ThemeMode.dark,
@@ -51,6 +54,7 @@ class AppearancePrefs {
     this.radius = CornerRadius.medium,
     this.statusStyle = StatusStyle.stripe,
     this.verboseTranscript = false,
+    this.showCardMeta = true,
   });
 
   AppearancePrefs copyWith({
@@ -62,6 +66,7 @@ class AppearancePrefs {
     CornerRadius? radius,
     StatusStyle? statusStyle,
     bool? verboseTranscript,
+    bool? showCardMeta,
   }) => AppearancePrefs(
     palette: palette ?? this.palette,
     mode: mode ?? this.mode,
@@ -71,6 +76,7 @@ class AppearancePrefs {
     radius: radius ?? this.radius,
     statusStyle: statusStyle ?? this.statusStyle,
     verboseTranscript: verboseTranscript ?? this.verboseTranscript,
+    showCardMeta: showCardMeta ?? this.showCardMeta,
   );
 }
 
@@ -88,6 +94,7 @@ class AppearanceStore {
   static const _radiusKey = 'appearance.radius';
   static const _statusStyleKey = 'appearance.statusStyle';
   static const _verboseTranscriptKey = 'appearance.verboseTranscript';
+  static const _showCardMetaKey = 'appearance.showCardMeta';
 
   static T _enumOr<T extends Enum>(List<T> values, String? raw, T fallback) {
     for (final v in values) {
@@ -115,6 +122,7 @@ class AppearanceStore {
       radius,
       statusStyle,
       verboseTranscript,
+      showCardMeta,
     ] = await Future.wait([
       _kv.read(_paletteKey),
       _kv.read(_modeKey),
@@ -124,6 +132,7 @@ class AppearanceStore {
       _kv.read(_radiusKey),
       _kv.read(_statusStyleKey),
       _kv.read(_verboseTranscriptKey),
+      _kv.read(_showCardMetaKey),
     ]);
     return AppearancePrefs(
       palette: _enumOr(ArgusPaletteId.values, palette, d.palette),
@@ -134,6 +143,8 @@ class AppearanceStore {
       radius: _enumOr(CornerRadius.values, radius, d.radius),
       statusStyle: _enumOr(StatusStyle.values, statusStyle, d.statusStyle),
       verboseTranscript: verboseTranscript == 'true',
+      // On unless explicitly turned off.
+      showCardMeta: showCardMeta != 'false',
     );
   }
 
@@ -147,6 +158,8 @@ class AppearanceStore {
       _kv.write(_statusStyleKey, v.name);
   Future<void> setVerboseTranscript(bool v) =>
       _kv.write(_verboseTranscriptKey, v ? 'true' : 'false');
+  Future<void> setShowCardMeta(bool v) =>
+      _kv.write(_showCardMetaKey, v ? 'true' : 'false');
 }
 
 final appearanceStoreProvider =
@@ -161,6 +174,7 @@ enum _Pref {
   radius,
   statusStyle,
   verboseTranscript,
+  showCardMeta,
 }
 
 class AppearanceController extends Notifier<AppearancePrefs> {
@@ -197,6 +211,7 @@ class AppearanceController extends Notifier<AppearancePrefs> {
         verboseTranscript: t(_Pref.verboseTranscript)
             ? c.verboseTranscript
             : l.verboseTranscript,
+        showCardMeta: t(_Pref.showCardMeta) ? c.showCardMeta : l.showCardMeta,
       );
     } catch (_) {
       // Keep the default on read failure (e.g. secure storage unavailable).
@@ -262,6 +277,12 @@ class AppearanceController extends Notifier<AppearancePrefs> {
     _touched.add(_Pref.verboseTranscript);
     state = state.copyWith(verboseTranscript: v);
     return _persist((s) => s.setVerboseTranscript(v));
+  }
+
+  Future<void> setShowCardMeta(bool v) {
+    _touched.add(_Pref.showCardMeta);
+    state = state.copyWith(showCardMeta: v);
+    return _persist((s) => s.setShowCardMeta(v));
   }
 }
 
