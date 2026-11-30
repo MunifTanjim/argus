@@ -231,6 +231,11 @@ void main() {
   Finder inKey(String key, Finder f) =>
       find.descendant(of: find.byKey(ValueKey(key)), matching: f);
 
+  // A folded run's summary is its words, on one text.
+  void expectWords(String key, String words) {
+    expect(inKey(key, find.text(words)), findsOneWidget, reason: words);
+  }
+
   // Each icon is dim and has its own count next to it.
   void expectIcons(
       WidgetTester tester, String key, List<(IconData, int)> icons) {
@@ -244,22 +249,22 @@ void main() {
     }
   }
 
-  testWidgets('default: runs collapsed to icons, words for readers', (
+  testWidgets('default: runs collapsed to icons and words', (
     tester,
   ) async {
     final sem = tester.ensureSemantics();
     await tester.pumpWidget(_feed({}));
     await tester.pumpAndSettle();
-    expectIcons(tester, 'run:h',
-        [(Icons.lightbulb_outline, 1), (Icons.play_arrow, 2)]);
+    expectWords('run:h', 'Used 2 other tools');
     expect(inKey('run:h', find.byIcon(Icons.chevron_right)), findsOneWidget);
     expect(find.bySemanticsLabel('thought, used 2 other tools'),
         findsOneWidget);
     expect(find.byKey(const ValueKey('run:f')), findsOneWidget);
-    expectIcons(tester, 'run:f', [(Icons.play_arrow, 1)]);
-    expectIcons(tester, 'run:e', [(Icons.school_outlined, 1)]);
+    expectWords('run:f', 'Used ZZGamma');
+    expectWords('run:e', 'Used skill x');
+    // Thinking alone has no words: its icon stands in.
     expectIcons(tester, 'run:k', [(Icons.lightbulb_outline, 1)]);
-    expect(find.text('used ZZGamma'), findsNothing); // words only for readers
+    expect(find.text('Used ZZGamma'), findsOneWidget); // the words, on screen
     expect(find.text('ZZAlpha'), findsNothing);
     expect(find.text('Thinking'), findsNothing);
     expect(find.text('prose'), findsOneWidget);
@@ -275,7 +280,7 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('run-top:h')), findsOneWidget);
     expect(inKey('run-top:h', find.byIcon(Icons.expand_more)), findsOneWidget);
-    expectIcons(tester, 'run-top:h', [(Icons.lightbulb_outline, 1), (Icons.play_arrow, 2)]);
+    expectWords('run-top:h', 'Used 2 other tools');
     expect(
       find.bySemanticsLabel('collapse, thought, used 2 other tools'),
       findsNWidgets(2), // header and footer read the same
@@ -288,7 +293,7 @@ void main() {
       inKey('run-bottom:h', find.byIcon(Icons.expand_less)),
       findsOneWidget,
     );
-    expectIcons(tester, 'run-bottom:h', [(Icons.lightbulb_outline, 1), (Icons.play_arrow, 2)]);
+    expectWords('run-bottom:h', 'Used 2 other tools');
     expect(find.textContaining('collapse'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('run-bottom:h')));
@@ -310,7 +315,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ZZAlpha'), findsOneWidget);
     expect(find.text('ZZGamma'), findsOneWidget);
-    expectIcons(tester, 'run-top:h', [(Icons.lightbulb_outline, 1), (Icons.play_arrow, 2)]);
+    expectWords('run-top:h', 'Used 2 other tools');
     for (final k in ['h', 'e', 'f', 'k']) {
       expect(find.byKey(ValueKey('run-bottom:$k')), findsOneWidget);
     }
@@ -437,7 +442,7 @@ void main() {
     expect(find.text('Show less'), findsOneWidget);
   });
 
-  testWidgets('a failed tool adds a dim failure icon and count', (
+  testWidgets('a failed tool adds its count to the words', (
     tester,
   ) async {
     await tester.pumpWidget(const ProviderScope(
@@ -458,13 +463,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expectIcons(tester, 'run:a',
-        [(Icons.play_arrow, 1), (Icons.error_outline, 1)]);
-    expect(
-      tester.getTopLeft(inKey('run:a', find.byIcon(Icons.error_outline))).dx,
-      greaterThan(
-          tester.getTopLeft(inKey('run:a', find.byIcon(Icons.play_arrow))).dx),
-    );
+    expectWords('run:a', 'Used ZZAlpha, 1 failed');
   });
 
   testWidgets('a run with every kind fits a narrow screen', (tester) async {
@@ -499,8 +498,9 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(inKey('run:h', find.byIcon(Icons.error_outline)).hitTestable(),
+    expect(inKey('run:h', find.byKey(const Key('run-words'))).hitTestable(),
         findsOneWidget);
+    expect(find.textContaining('1 failed'), findsOneWidget);
   });
 
   testWidgets('a live feed shows the newest tool as a row', (tester) async {
@@ -521,6 +521,41 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('ZZBeta'), findsOneWidget);
-    expectIcons(tester, 'run:a', [(Icons.play_arrow, 1)]);
+    expectWords('run:a', 'Used ZZAlpha');
+  });
+
+  testWidgets('a folded run says what git operation it did, in words', (
+    tester,
+  ) async {
+    const entries = [
+      Entry(id: 'u', kind: EntryKind.user, text: 'open the pr'),
+      Entry(id: 'a', kind: EntryKind.tool, toolName: 'Bash', inputPreview: 'ls'),
+      Entry(
+        id: 'b',
+        kind: EntryKind.tool,
+        toolName: 'Bash',
+        gitOp: GitOp(kind: 'pr', number: 142, action: 'created'),
+      ),
+    ];
+    await tester.pumpWidget(
+      ProviderScope(
+        child: const MaterialApp(
+          home: Scaffold(
+            body: TranscriptFeed(
+              detailRef: ToolDetailRef.live('s'),
+              entries: entries,
+              stickToBottom: false,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('run-words')), findsOneWidget);
+    expect(find.text('Created PR #142, ran ls'), findsOneWidget);
+    // Opened, the top and bottom controls keep the same words.
+    await tester.tap(find.byKey(const ValueKey('run:a')));
+    await tester.pumpAndSettle();
+    expect(find.text('Created PR #142, ran ls'), findsNWidgets(2));
   });
 }

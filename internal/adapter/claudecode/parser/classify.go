@@ -229,6 +229,10 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 	// tool_result entries where isMeta is null). extractMetaBlocks returns
 	// tool_result blocks if present, else a text fallback mergeAIBuffer ignores.
 	blocks := extractMetaBlocks(content, contentStr)
+	// One result line is one tool result; its gitOperation belongs to that block.
+	if len(blocks) == 1 && blocks[0].Type == "tool_result" {
+		blocks[0].GitOp = parseGitOp(e.ToolUseResult, blocks[0].Content)
+	}
 	return AIMsg{
 		Timestamp: ts,
 		SessionID: e.SessionID,

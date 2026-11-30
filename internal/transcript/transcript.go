@@ -87,6 +87,16 @@ type WorkflowView struct {
 	Phases []WorkflowPhase `json:"phases"`
 }
 
+// GitOp is a git or GitHub operation a tool call performed: a pull request
+// created, edited or found already open, or a branch pushed.
+type GitOp struct {
+	Kind   string `json:"kind"` // "pr" or "push"
+	Number int    `json:"number,omitempty"`
+	URL    string `json:"url,omitempty"`
+	Action string `json:"action,omitempty"` // pr: "created", "edited" or "existing"
+	Branch string `json:"branch,omitempty"` // push
+}
+
 // Entry is one visible unit of the conversation timeline. Fields are used per
 // Kind.
 type Entry struct {
@@ -105,6 +115,7 @@ type Entry struct {
 	InputPreview  string     `json:"inputPreview,omitempty"`
 	Result        string     `json:"result,omitempty"`
 	ResultIsError bool       `json:"resultIsError,omitempty"`
+	GitOp         *GitOp     `json:"gitOp,omitempty"` // tool: a git or GitHub operation the call performed
 	Subagents     []Subagent `json:"subagents,omitempty"`
 
 	// tool: set when the call is a Workflow run. The kind stays "tool" so

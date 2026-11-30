@@ -79,4 +79,37 @@ void main() {
     expect(c.subagents, isEmpty);
     expect(c.usage.context, 0);
   });
+
+  test('gitOp: a PR and a push parse; absent stays null', () {
+    final pr = Entry.fromJson({
+      'id': 'a',
+      'kind': 'tool',
+      'gitOp': {
+        'kind': 'pr',
+        'number': 142,
+        'url': 'https://github.com/o/r/pull/142',
+        'action': 'created',
+      },
+    });
+    expect(pr.gitOp?.kind, 'pr');
+    expect(pr.gitOp?.number, 142);
+    expect(pr.gitOp?.action, 'created');
+
+    final push = Entry.fromJson({
+      'id': 'b',
+      'kind': 'tool',
+      'gitOp': {'kind': 'push', 'branch': 'fix/a'},
+    });
+    expect(push.gitOp?.branch, 'fix/a');
+    expect(Entry.fromJson({'id': 'c', 'kind': 'tool'}).gitOp, isNull);
+  });
+
+  test('withToolBody keeps the gitOp', () {
+    const e = Entry(
+      id: 'a',
+      kind: EntryKind.tool,
+      gitOp: GitOp(kind: 'pr', number: 1, action: 'created'),
+    );
+    expect(e.withToolBody(const ToolDetail(result: 'x')).gitOp?.number, 1);
+  });
 }

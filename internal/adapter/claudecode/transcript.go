@@ -283,6 +283,11 @@ func fillTool(e *Entry, pit parser.DisplayItem) {
 	e.InputPreview = pit.ToolSummary
 	e.Result = pit.ToolResult
 	e.ResultIsError = pit.ToolError
+	if g := pit.GitOp; g != nil {
+		e.GitOp = &transcript.GitOp{
+			Kind: g.Kind, Number: g.Number, URL: g.URL, Action: g.Action, Branch: g.Branch,
+		}
+	}
 }
 
 func turnUsage(pc parser.Chunk) Usage {
