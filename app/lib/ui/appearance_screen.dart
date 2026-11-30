@@ -103,6 +103,12 @@ class AppearanceScreen extends ConsumerWidget {
                 },
               ),
               SwitchListTile(
+                value: prefs.hideSessionCardMeta,
+                onChanged: c.setHideSessionCardMeta,
+                title: const Text('Hide session meta on cards'),
+                subtitle: const Text('Agent, model, context and tokens'),
+              ),
+              SwitchListTile(
                 value: prefs.verboseTranscript,
                 onChanged: c.setVerboseTranscript,
                 title: const Text('Verbose transcript'),

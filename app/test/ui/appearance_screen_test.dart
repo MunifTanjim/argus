@@ -47,6 +47,7 @@ void main() {
       'Corner radius',
       'Status style',
       'Interface font',
+      'Hide session meta on cards',
       'Verbose transcript',
       'Gruvbox',
       'Catppuccin',
@@ -113,14 +114,22 @@ void main() {
     expect(find.text('Verbose transcript'), findsOneWidget);
     expect(find.text('Collapse tool calls'), findsNothing);
     expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, 'Verbose transcript'),
+          )
+          .value,
       isFalse,
     );
 
     await tester.tap(find.text('Verbose transcript'));
     await tester.pumpAndSettle();
     expect(
-      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(SwitchListTile, 'Verbose transcript'),
+          )
+          .value,
       isTrue,
     );
     expect(kv.m['appearance.verboseTranscript'], 'true');
@@ -136,5 +145,17 @@ void main() {
     await tester.tap(find.text('Text'));
     await tester.pumpAndSettle();
     expect(kv.m['appearance.groupSummary'], 'text');
+  });
+
+  testWidgets('card meta toggle persists, off by default', (tester) async {
+    final kv = await _pump(tester);
+    const label = 'Hide session meta on cards';
+    final tile = find.widgetWithText(SwitchListTile, label);
+    expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+    expect(kv.m['appearance.hideSessionCardMeta'], 'true');
   });
 }

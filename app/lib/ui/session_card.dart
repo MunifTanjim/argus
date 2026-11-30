@@ -18,6 +18,7 @@ class SessionCard extends StatelessWidget {
     this.onLongPress,
     this.showNode = false,
     this.showAgent = false,
+    this.showMeta = true,
   });
 
   final Session session;
@@ -31,6 +32,10 @@ class SessionCard extends StatelessWidget {
 
   final bool showAgent;
 
+  /// Show the meta line (agent, model, context, tokens). When hidden, a high
+  /// context moves to the right edge of the first line.
+  final bool showMeta;
+
   @override
   Widget build(BuildContext context) {
     if (context.tokens.statusStyle != StatusStyle.filled) {
@@ -40,7 +45,9 @@ class SessionCard extends StatelessWidget {
     final (surface, border) = s.status == SessionStatus.awaitingInput
         ? (context.tokens.waitingSurface, context.tokens.waitingBorder)
         : (context.tokens.surface, context.tokens.line);
-    final meta = sessionMetaParts(s, context.tokens, agent: false);
+    final meta = [
+      if (showMeta) ...sessionMetaParts(s, context.tokens, agent: false),
+    ];
     return StatusCardFrame(
       session: s,
       color: sessionColor(s, context.tokens),
@@ -66,6 +73,7 @@ class SessionCard extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
             trailing: [
+              ..._highContext(s, context.tokens),
               if (showAgent) ...[
                 const SizedBox(width: 8),
                 AgentBadge(agent: s.agent),
@@ -94,6 +102,16 @@ class SessionCard extends StatelessWidget {
     );
   }
 
+  /// A high context for the header's trailing group, when the meta line is
+  /// hidden.
+  List<Widget> _highContext(Session s, ArgusTokens t) => [
+    if (!showMeta)
+      if (_highContextPart(s, t) case (final text, final color)) ...[
+        const SizedBox(width: 8),
+        Text(text, style: mono.copyWith(color: color, fontSize: 11)),
+      ],
+  ];
+
   Widget _buildQuiet(BuildContext context) {
     final s = session;
     final t = context.tokens;
@@ -103,6 +121,7 @@ class SessionCard extends StatelessWidget {
         s.status == SessionStatus.dead ||
         s.status == SessionStatus.discovered;
     final task = s.summary?.task ?? s.interaction?.message;
+    final meta = [if (showMeta) ...sessionMetaParts(s, t, agent: true)];
 
     // Cards sit on the surface color so they stand out from the canvas.
     return StatusCardFrame(
@@ -118,13 +137,27 @@ class SessionCard extends StatelessWidget {
           SessionHeader(
             session: s,
             mark: StatusMark(status: s.status, color: color),
+            // The meta line leads with the agent; when it is hidden the agent
+            // sits beside the repo, in its own color unless the card is dim.
+            tag: showAgent && !showMeta && s.agent.isNotEmpty
+                ? Text(
+                    ' · ${agentLabel(s.agent)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono.copyWith(
+                      color: dim ? t.textDim : agentColor(s.agent, t),
+                      fontSize: 11,
+                    ),
+                  )
+                : null,
             style: mono.copyWith(
               color: dim ? t.textDim : t.text,
               fontSize: 13,
               fontWeight: FontWeight.w500,
             ),
-            // No agent badge: the meta line leads with the agent.
+            // No agent badge: the meta line or the tag names the agent.
             trailing: [
+              ..._highContext(s, t),
               ...cardTime(s, t),
               if (showNode) ...cardNode(s, t),
             ],
@@ -138,13 +171,15 @@ class SessionCard extends StatelessWidget {
               style: TextStyle(color: t.textDim, fontSize: 12),
             ),
           ],
-          const SizedBox(height: 3),
-          _metaLine(
-            sessionMetaParts(s, t, agent: true),
-            t,
-            sep: ' · ',
-            style: mono.copyWith(fontSize: 11),
-          ),
+          if (meta.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            _metaLine(
+              meta,
+              t,
+              sep: ' · ',
+              style: mono.copyWith(fontSize: 11),
+            ),
+          ],
         ],
       ),
     );
@@ -260,11 +295,23 @@ List<(String, Color)> sessionMetaParts(
     if (agent) (agentLabel(s.agent), t.textDim),
     if (sum?.modelName != null)
       (sum!.modelName!, modelColor(sum.modelColor, t)),
-    if (sum?.hasContext ?? false)
-      (fmtContextPct(sum!.contextPct), contextColor(sum.contextPct, t)),
+    if (sum?.hasContext ?? false) _contextPart(sum!.contextPct, t),
     if ((sum?.tokens ?? 0) > 0) ('${fmtTokens(sum!.tokens)} tok', t.textDim),
   ];
 }
+
+/// The context part alone, once it is high enough to need attention. It stays
+/// on a card whose meta line is hidden.
+(String, Color)? _highContextPart(Session s, ArgusTokens t) {
+  final sum = s.summary;
+  if (sum == null || !sum.hasContext || sum.contextPct < kHighContextPct) {
+    return null;
+  }
+  return _contextPart(sum.contextPct, t);
+}
+
+(String, Color) _contextPart(double pct, ArgusTokens t) =>
+    (fmtContextPct(pct), contextColor(pct, t));
 
 Widget _metaLine(
   List<(String, Color)> parts,
@@ -319,6 +366,7 @@ class SessionHeader extends StatelessWidget {
     required this.mark,
     required this.style,
     this.trailing = const [],
+    this.tag,
   });
 
   final Session session;
@@ -328,9 +376,21 @@ class SessionHeader extends StatelessWidget {
   final TextStyle style;
   final List<Widget> trailing;
 
+  /// A short label right after the first line's title. A long title gives way
+  /// to it.
+  final Widget? tag;
+
   @override
   Widget build(BuildContext context) {
     final name = session.displayName;
+    final title = Text(
+      session.displayTitle,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: name == null
+          ? style
+          : mono.copyWith(color: context.tokens.textDim, fontSize: 11),
+    );
     // The trailing group hugs the right edge and takes at most half the
     // width; a flexible node beside an expanded title would leave a gap.
     final first = LayoutBuilder(
@@ -339,14 +399,22 @@ class SessionHeader extends StatelessWidget {
           SizedBox(width: kLeadWidth, child: mark),
           const SizedBox(width: kLeadGap),
           Expanded(
-            child: Text(
-              session.displayTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: name == null
-                  ? style
-                  : mono.copyWith(color: context.tokens.textDim, fontSize: 11),
-            ),
+            child: tag == null
+                ? title
+                : LayoutBuilder(
+                    builder: (context, titleArea) => Row(
+                      children: [
+                        Flexible(child: title),
+                        // Capped so that large text can't push the title out.
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: titleArea.maxWidth * 2 / 3,
+                          ),
+                          child: tag,
+                        ),
+                      ],
+                    ),
+                  ),
           ),
           if (trailing.isNotEmpty)
             ConstrainedBox(
