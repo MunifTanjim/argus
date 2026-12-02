@@ -70,10 +70,30 @@ latest_tag() {
   fi
 }
 
+download_asset() {
+  local tag="$1" name="$2" output="$3"
+  if check_command gh; then
+    gh release download "$tag" --repo "$REPO" --pattern "$name" --output "$output" --clobber
+  else
+    fetch "https://github.com/${REPO}/releases/download/${tag}/${name}" "$output"
+  fi
+}
+
+sha256_of() {
+  if check_command sha256sum; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif check_command shasum; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    error "sha256sum or shasum is required but neither is installed."
+  fi
+}
+
 main() {
   info "Installing $BINARY_NAME..."
 
-  local os arch tag asset_name download_url install_path
+  # tmp_path and sum_path stay global: the EXIT trap runs after main returns.
+  local os arch tag asset_name install_path expected actual
 
   os="$(detect_os)"
   arch="$(detect_arch)"
@@ -91,23 +111,35 @@ main() {
 
   asset_name="${BINARY_NAME}-${tag}-${os}-${arch}"
 
+  # Download next to the target and rename over it: writing a running binary in place fails with "text file busy".
+  tmp_path="${install_path}.tmp.$$"
+  sum_path="${tmp_path}.sha256"
+  trap 'rm -f "$tmp_path" "$sum_path"' EXIT
+
   info "Downloading ${asset_name} from ${REPO}..."
-  if check_command gh; then
-    if ! gh release download "$tag" --repo "$REPO" --pattern "$asset_name" --output "$install_path" --clobber; then
-      error "Failed to download binary. Please check if the release exists and you have access."
-    fi
-  else
-    download_url="https://github.com/${REPO}/releases/download/${tag}/${asset_name}"
-    if ! fetch "$download_url" "$install_path"; then
-      error "Failed to download binary. Please check if the release exists and you have access."
-    fi
+  if ! download_asset "$tag" "$asset_name" "$tmp_path"; then
+    error "Failed to download binary. Please check if the release exists and you have access."
+  fi
+  if ! download_asset "$tag" "${asset_name}.sha256" "$sum_path"; then
+    error "Failed to download checksum for ${asset_name}."
   fi
 
-  chmod +x "$install_path"
+  expected="$(cut -d' ' -f1 "$sum_path" | tr '[:upper:]' '[:lower:]')"
+  actual="$(sha256_of "$tmp_path")"
+  if [ "${#expected}" -ne 64 ]; then
+    error "Malformed checksum file for ${asset_name}."
+  fi
+  if [ "$actual" != "$expected" ]; then
+    error "Checksum mismatch for ${asset_name}: got ${actual}, want ${expected}."
+  fi
 
-  if ! "$install_path" --version >/dev/null 2>&1; then
+  chmod +x "$tmp_path"
+
+  if ! "$tmp_path" --version >/dev/null 2>&1; then
     error "Installation verification failed"
   fi
+
+  mv -f "$tmp_path" "$install_path"
 
   success "Successfully installed $BINARY_NAME to $install_path"
 
