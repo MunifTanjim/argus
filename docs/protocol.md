@@ -321,14 +321,18 @@ direct frames.
 
 ### Roster events
 
-`node.event` has the type `added`, `online`, `offline`, `removed`, or
-`trust-changed`:
+`node.event` has the type `added`, `online`, `offline`, `removed`, `updated`,
+or `trust-changed`:
 
 - A new node produces `added`.
 - A node that reconnects within 30 seconds of a disconnect produces `online`,
   not `added`.
 - A node that disconnects produces `offline`. After 30 seconds, the gateway
   removes it and sends `removed`.
+- `updated` carries the new descriptor of an online node whose
+  `p2p_endpoints` changed on the same uplink. Channels to the node stay open.
+  A client keeps the identity key of its open channel to the node. A client
+  that does not know the type can ignore it.
 - `trust-changed` tells the client to sync the trust log. Its `node` field is
   an empty descriptor.
 
@@ -571,9 +575,19 @@ Tailscale, in every fleet mode:
   `503`, and closes the ones that are open.
 
 A node that cannot bind a listen address keeps running and binds it again in
-the background. A node works out `p2p_endpoints` before each connection to the
-gateway, so an address that Tailscale assigns after startup is announced on
-the next connection.
+the background. A node announces only the addresses that it listens on. It
+works out `p2p_endpoints` before each connection to the gateway, and again
+when it starts or stops listening on an address. If the set changed, it sends
+`node.update` on the uplink with params `{ p2p_endpoints: [...] }`, the full
+current set. An empty list clears it. The result is `null`. The node sends
+`node.update` only to a gateway that declared the `p2p` capability. The
+gateway applies it to the descriptor of the node on that uplink and sends a
+`node.event` of type `updated`. It fails with `-32600` if the uplink is not
+identified, or if a newer uplink with the same node id replaced it.
+
+The gateway keeps at most 8 endpoints from `node.identify` or `node.update`.
+It drops an endpoint that is longer than 256 bytes or is not a `ws://` or
+`wss://` URL with a host, and keeps the first 8 that remain.
 
 A node announces only the addresses that are its own Tailscale addresses or
 its MagicDNS name. It drops any other address from `p2p_endpoints`. By default,
@@ -739,6 +753,8 @@ not found, set an absolute path in the configuration.
   that fails, it uses the relay.
 - A client switches a node to the new link before it closes the old one. The
   old link has up to 5 seconds to finish its calls.
+- On a switch, transcript subscriptions and terminal attaches continue on the
+  new link without the client reopening them.
 - If a direct link drops, the client moves the node back to the relay at once.
   The calls that were in flight on the dropped link fail.
 - The roster decides. When a node goes offline or is removed, or the client

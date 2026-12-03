@@ -17,7 +17,6 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/bundle"
-	"github.com/MunifTanjim/argus/internal/client"
 	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/logbuf"
 )
@@ -28,8 +27,6 @@ type Client interface {
 	Call(method string, params, out any) error
 	Events() <-chan api.Notification
 	States() <-chan bool
-	// Paths reports each node's link; nil when the client has no direct links.
-	Paths() <-chan client.NodePath
 	Reconnect()
 	Close() error
 	// Quarantined reports whether this device is unpinned on a network that has a
@@ -39,8 +36,8 @@ type Client interface {
 }
 
 // Run connects the TUI and blocks until the user quits. gatewayURL is empty
-// when client drives a local socket. Non-nil logs (the started servers' log
-// files) are shown in the Logs tab and also receive the TUI's own log output.
+// when client drives a local socket. Non-nil logs receive the TUI's own log
+// output, including the client library's, and are shown in the Logs tab.
 // Run closes client before it returns.
 func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUIConfig, luaPath string, settings Settings) error {
 	// The client library logs warnings (e.g. a node timing out) via the standard
@@ -81,7 +78,7 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 	p := tea.NewProgram(m, tea.WithFilter(f.filter))
 	f.send = p.Send
 	go func() {
-		events, states, paths := swap.Events(), swap.States(), swap.Paths()
+		events, states, links := swap.Events(), swap.States(), swap.Links()
 		for {
 			select {
 			case ev, ok := <-events:
@@ -94,12 +91,12 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 					return
 				}
 				p.Send(connStateMsg{connected: connected})
-			case np, ok := <-paths:
+			case _, ok := <-links:
 				if !ok {
-					paths = nil
+					links = nil
 					continue
 				}
-				p.Send(nodePathMsg(np))
+				p.Send(linksChangedMsg{})
 			}
 		}
 	}()

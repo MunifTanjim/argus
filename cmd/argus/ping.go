@@ -98,7 +98,7 @@ func newPingCmd() *cobra.Command {
 				res := pingResult{Target: target, Sent: count, Received: len(rtts), Failed: count - len(rtts), Nodes: []pingNode{}}
 				var rosterErr error
 				if links != nil {
-					res.Nodes, rosterErr = awaitPingNodes(ctx, links, pingSettle)
+					res.Nodes, rosterErr = awaitPingNodes(ctx, links, pingSettle, pingUpgradeSettle)
 					if rosterErr != nil {
 						res.Error = "list nodes: " + rosterErr.Error()
 					}
@@ -137,7 +137,7 @@ func newPingCmd() *cobra.Command {
 	addClientFlags(f) // --socket / --gateway / --token, shared with the root client
 	f.IntVar(&count, "count", 5, "number of pings to send")
 	f.DurationVar(&interval, "interval", time.Second, "delay between pings")
-	f.BoolVar(&asJSON, "json", false, "output as JSON, with the link each node uses (gateway, tcp, ssh, or unknown when a node is online but its link is not settled)")
+	f.BoolVar(&asJSON, "json", false, "output as JSON, with the link each node uses (gateway, ssh, or unknown when a node is online but its link is not settled)")
 	return cmd
 }
 
@@ -176,7 +176,8 @@ type pingResult struct {
 	Error string `json:"error,omitempty"`
 }
 
-// pingNode is a node and the link its channel uses: gateway, tcp or ssh.
+// pingNode is a node and the link its channel uses: gateway or ssh (ping is
+// a one-shot client, which never dials tcp).
 type pingNode struct {
 	ID  string `json:"id"`
 	Via string `json:"via"`
@@ -188,18 +189,27 @@ const pingUnknownVia = "unknown"
 // pingSettle bounds the wait for every online node to report its link.
 const pingSettle = 3 * time.Second
 
-// nodeLinks is a gateway client that reports the link of each open node.
+// pingUpgradeSettle bounds the wait for a node's first ssh attempt, which
+// ends within the client's handshake timeout.
+const pingUpgradeSettle = 12 * time.Second
+
+// nodeLinks is a gateway client that reports the link of each open node, and
+// the nodes still on their first direct-link attempt.
 type nodeLinks interface {
 	Call(method string, params, out any) error
 	NodeVias() map[string]string
+	UpgradesPending() map[string]bool
 }
 
-// awaitPingNodes lists every node the roster reports online with its link. It
-// waits up to settle for each to have one; a node still without one is listed
-// as unknown rather than left out. A roster that cannot be listed by then is
-// returned as the error, with only the nodes that have a link.
-func awaitPingNodes(ctx context.Context, c nodeLinks, settle time.Duration) ([]pingNode, error) {
-	deadline := time.After(settle)
+// awaitPingNodes lists every node the roster reports online with its link. A
+// node opens on the relay first, so one whose first upgrade attempt is still
+// running is waited for up to upgradeSettle; a node without a link is waited
+// for up to settle. A node not settled by then is listed as unknown rather
+// than left out or reported on a link it is about to leave. A roster that
+// cannot be listed by settle is returned as the error, with only the nodes
+// that have a link.
+func awaitPingNodes(ctx context.Context, c nodeLinks, settle, upgradeSettle time.Duration) ([]pingNode, error) {
+	start := time.Now()
 	var roster api.NodesListResult
 	err := errors.New("nodes not listed")
 	for {
@@ -209,34 +219,42 @@ func awaitPingNodes(ctx context.Context, c nodeLinks, settle time.Duration) ([]p
 			roster = api.NodesListResult{}
 			err = c.Call(api.MethodNodesList, nil, &roster)
 		}
-		vias := c.NodeVias()
+		vias, pending := c.NodeVias(), c.UpgradesPending()
+		linksDue := time.Since(start) >= settle
+		upgradesDue := time.Since(start) >= upgradeSettle
+		settled := err == nil || linksDue
+		viaOf := func(id string) string {
+			switch via := vias[id]; {
+			case via == "":
+				settled = settled && linksDue
+				return pingUnknownVia
+			case pending[id]:
+				settled = settled && upgradesDue
+				return pingUnknownVia
+			default:
+				return via
+			}
+		}
 		out := []pingNode{}
-		settled := err == nil
 		seen := map[string]bool{}
 		for _, n := range roster.Nodes {
 			if !n.Online {
 				continue
 			}
 			seen[n.ID] = true
-			via := vias[n.ID]
-			if via == "" {
-				via, settled = pingUnknownVia, false
-			}
-			out = append(out, pingNode{ID: n.ID, Via: via})
+			out = append(out, pingNode{ID: n.ID, Via: viaOf(n.ID)})
 		}
 		for id, via := range vias {
 			if via != "" && !seen[id] {
-				out = append(out, pingNode{ID: id, Via: via})
+				out = append(out, pingNode{ID: id, Via: viaOf(id)})
 			}
 		}
 		slices.SortFunc(out, func(a, b pingNode) int { return strings.Compare(a.ID, b.ID) })
 		if settled {
-			return out, nil
+			return out, err
 		}
 		select {
 		case <-time.After(100 * time.Millisecond):
-		case <-deadline:
-			return out, err
 		case <-ctx.Done():
 			return out, err
 		}

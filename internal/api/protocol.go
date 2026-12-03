@@ -1252,6 +1252,9 @@ const (
 	// TermExitedEvicted: booted because the same session was opened elsewhere
 	// (single-viewer enforcement; last opener wins).
 	TermExitedEvicted = "evicted"
+	// TermExitedDetached: the client lost the node, so the attach is gone.
+	// Clients synthesize it; nodes never send it.
+	TermExitedDetached = "detached"
 )
 
 // TerminalInputParams sends input data to a terminal session.

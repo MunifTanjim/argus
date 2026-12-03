@@ -52,7 +52,7 @@ var handshakeTimeoutNs atomic.Int64
 // nodeChan is one established E2E channel to a node.
 type nodeChan struct {
 	nodeID      string
-	label       string
+	label       atomicString                // the node's roster label; refreshed by roster updates
 	identityPub []byte                      // copy of the node's Noise identity public key
 	init        *e2e.Initiator              // consumed by the read loop when msg2 arrives
 	ch          atomic.Pointer[api.Channel] // set after the handshake; read on the read loop
@@ -72,12 +72,27 @@ type nodeChan struct {
 	// routeNotes gates delivery of the channel's notifications. Off for a
 	// standby channel until its switch reconciles, and for a link being retired.
 	routeNotes atomic.Bool
-	calls      atomic.Int32                  // calls awaiting a reply on this channel
-	drained    atomic.Pointer[chan struct{}] // set by retire; closed when calls reaches 0
+	// termNotes lets terminal output through while routeNotes is off: set on a
+	// switch's new link as its attaches are replayed, before it reconciles.
+	termNotes atomic.Bool
+	calls     atomic.Int32                  // calls awaiting a reply on this channel
+	drained   atomic.Pointer[chan struct{}] // set by retire; closed when calls reaches 0
 	// replaces is the link a standby channel was opened to replace; swapLink
 	// installs it only while that link is still the node's.
 	replaces *nodeChan
 }
+
+// atomicString is a string read and written concurrently.
+type atomicString struct{ p atomic.Pointer[string] }
+
+func (s *atomicString) Load() string {
+	if v := s.p.Load(); v != nil {
+		return *v
+	}
+	return ""
+}
+
+func (s *atomicString) Store(v string) { s.p.Store(&v) }
 
 // useRelayLink binds nc to the gateway relay channel chanID. Its close tells the
 // gateway to drop the relay (best effort, off the caller's goroutine) and removes
@@ -149,8 +164,13 @@ type E2EClient struct {
 	byChanID map[string]*nodeChan
 	pending  map[uint64]*pendingCall
 	nextReq  uint64
-	subNode  map[string]string // sub_id  -> nodeID (transcript.subscribe)
-	termNode map[string]string // term_id -> nodeID (terminal.open)
+	subs     map[string]*handle // sub_id  -> transcript.subscribe
+	terms    map[string]*handle // term_id -> terminal.open
+	// termOpens are the terminal.open calls awaiting their reply, by term_id.
+	termOpens map[string]*termOpen
+	// relink is closed, and cleared, when a node's link changes or a handle
+	// closes, waking calls waiting for a node's next link (see awaitRelink).
+	relink chan struct{}
 
 	// Per-node session mirror, kept so the client can synthesize the events a node
 	// that went away can no longer send. nodeSessions maps nodeID -> stamped session
@@ -195,8 +215,11 @@ type E2EClient struct {
 	p2p       P2POptions
 	desc      map[string]api.NodeDescriptor
 	upgrading map[string]*upgradeRun
-	p2pWarned map[string]bool // endpoints and errors already logged
+	p2pLogged map[string]string // last p2p message logged, by key (see logChanged)
 	paths     chan NodePath
+	// retryInterval is p2pRetryInterval, taken at construction; changed only
+	// before SetP2POptions.
+	retryInterval time.Duration
 }
 
 // NewE2EClientWithGate is NewE2EClientWithIdentity plus a caller-owned quarantine
@@ -217,10 +240,12 @@ func newE2EClientWithGate(conn net.Conn, static e2e.KeyPair, genesisHash []byte,
 		pending:       map[uint64]*pendingCall{},
 		desc:          map[string]api.NodeDescriptor{},
 		upgrading:     map[string]*upgradeRun{},
-		p2pWarned:     map[string]bool{},
+		p2pLogged:     map[string]string{},
 		paths:         make(chan NodePath, 256),
-		subNode:       map[string]string{},
-		termNode:      map[string]string{},
+		retryInterval: p2pRetryInterval,
+		subs:          map[string]*handle{},
+		terms:         map[string]*handle{},
+		termOpens:     map[string]*termOpen{},
 		nodeSessions:  map[string]map[string]session.Session{},
 		offlineTimers: map[string]*time.Timer{},
 		opening:       map[string]chan struct{}{},
@@ -413,11 +438,13 @@ func (m *E2EClient) openIfEligible(nd api.NodeDescriptor) error {
 	m.mu.Lock()
 	if _, open := m.byNode[nd.ID]; open {
 		m.mu.Unlock()
+		m.refreshDesc(nd)
 		return nil
 	}
 	if inflight, ok := m.opening[nd.ID]; ok {
 		m.mu.Unlock()
 		<-inflight
+		m.refreshDesc(nd)
 		return nil
 	}
 	done := make(chan struct{})
@@ -470,7 +497,8 @@ func (m *E2EClient) openRelay(nd api.NodeDescriptor, pub []byte, standby bool) (
 		return nil, err
 	}
 	if m.plaintext {
-		nc := &nodeChan{nodeID: nd.ID, label: nd.Label, hs: make(chan error, 1), standby: standby}
+		nc := &nodeChan{nodeID: nd.ID, hs: make(chan error, 1), standby: standby}
+		nc.label.Store(nd.Label)
 		m.useRelayLink(nc, res.ChanID)
 		nc.routeNotes.Store(!standby)
 		nc.ch.Store(api.NewPlainChannel(res.ChanID))
@@ -487,7 +515,8 @@ func (m *E2EClient) openRelay(nd api.NodeDescriptor, pub []byte, standby bool) (
 	if err != nil {
 		return nil, err
 	}
-	nc := &nodeChan{nodeID: nd.ID, label: nd.Label, identityPub: append([]byte(nil), pub...), init: init, hs: make(chan error, 1), standby: standby}
+	nc := &nodeChan{nodeID: nd.ID, identityPub: append([]byte(nil), pub...), init: init, hs: make(chan error, 1), standby: standby}
+	nc.label.Store(nd.Label)
 	m.useRelayLink(nc, res.ChanID)
 	nc.routeNotes.Store(!standby)
 	m.mu.Lock()
@@ -506,6 +535,8 @@ func (m *E2EClient) openRelay(nd api.NodeDescriptor, pub []byte, standby bool) (
 	return nc, nil
 }
 
+var errHandshakeTimeout = errors.New("handshake timeout")
+
 // handshake sends msg1 on nc's link and waits for the read loop to finish it.
 func (m *E2EClient) handshake(nc *nodeChan, chanID string, msg1 []byte) error {
 	frame, err := api.MarshalHandshakeFrame(chanID, msg1)
@@ -523,7 +554,7 @@ func (m *E2EClient) handshake(nc *nodeChan, chanID string, msg1 []byte) error {
 	case <-nc.done:
 		return fmt.Errorf("channel closed during handshake")
 	case <-time.After(time.Duration(handshakeTimeoutNs.Load())):
-		return fmt.Errorf("handshake timeout")
+		return errHandshakeTimeout
 	}
 }
 
@@ -636,11 +667,14 @@ func (m *E2EClient) onRelayFrame(src *api.Peer, f api.RelayFrame) {
 	}
 }
 
+// terminalNote marks the notifications an attach produces.
+var terminalNote = map[string]bool{api.MethodTerminalOutput: true, api.MethodTerminalExited: true}
+
 // deliverNote stamps a node notification arriving on nc and hands it to the
 // event stream, unless nc does not route notifications now. It runs on nc's
 // read loop and never blocks.
 func (m *E2EClient) deliverNote(nc *nodeChan, n api.Notification) {
-	if !nc.routeNotes.Load() {
+	if !nc.routeNotes.Load() && !(nc.termNotes.Load() && terminalNote[n.Method]) {
 		return
 	}
 	params := n.Params
@@ -661,12 +695,21 @@ func (m *E2EClient) deliverNote(nc *nodeChan, n api.Notification) {
 	}
 	switch n.Method {
 	case api.MethodSessionEvent:
-		params = stampEvent(params, nc.nodeID, nc.label)
+		params = stampEvent(params, nc.nodeID, nc.label.Load())
 		m.trackSessionEvent(nc.nodeID, params)
 	case api.MethodTasksChanged:
 		params = stampTasksChanged(params, nc.nodeID)
 	case api.MethodTerminalChanged:
 		params, _ = json.Marshal(api.TerminalChanged{NodeID: nc.nodeID})
+	case api.MethodTranscriptDelta:
+		m.trackDelta(params, -1)
+	case api.MethodTerminalExited:
+		if p, err := api.Decode[api.TerminalExited](params); err == nil {
+			m.mu.Lock()
+			delete(m.terms, p.TermID)
+			m.wakeRelinkLocked()
+			m.mu.Unlock()
+		}
 	}
 	select {
 	case m.events <- api.Notification{Method: n.Method, Params: params}:
@@ -690,7 +733,17 @@ func (m *E2EClient) Call(method string, params, out any) error {
 		if err != nil {
 			return err
 		}
-		return m.routeByHandle(m.termNode, id, method, params, out)
+		if method == api.MethodTerminalClose {
+			err = m.closeTerm(id, params, out)
+		} else {
+			var nc *nodeChan
+			if nc, err = m.termLink(id, method); err != nil {
+				return err
+			}
+			err = m.callChan(nc, method, params, out, nil)
+		}
+		m.trackTermCall(id, method, params)
+		return err
 	}
 	raw, err := toRaw(params)
 	if err != nil {
@@ -722,11 +775,7 @@ func (m *E2EClient) Call(method string, params, out any) error {
 		return m.peer.Call(method, raw, out)
 	case method == api.MethodTranscriptUnsubscribe:
 		id, _ := subIDFromParams(raw)
-		err := m.routeByHandle(m.subNode, id, method, raw, out)
-		m.mu.Lock()
-		delete(m.subNode, id)
-		m.mu.Unlock()
-		return err
+		return m.unsubscribe(id, raw, out)
 	case pushFanoutMethods[method]:
 		return m.fanoutPush(method, raw, out)
 	default: // gateway-native: server.info, nodes.list, ping, push.vapidKey, clients.*
@@ -815,7 +864,7 @@ func (m *E2EClient) reevaluateChannels() {
 // accumulate misses. The caller holds m.mu and closes nc after unlocking.
 func (m *E2EClient) dropNodeLocked(nc *nodeChan) {
 	delete(m.byNode, nc.nodeID)
-	delete(m.upgrading, nc.nodeID)
+	m.forgetNodeLocked(nc.nodeID)
 	if ch := nc.ch.Load(); ch != nil {
 		delete(m.byChanID, ch.ID())
 	}
@@ -823,6 +872,17 @@ func (m *E2EClient) dropNodeLocked(nc *nodeChan) {
 	delete(m.tipMiss, key)
 	delete(m.authTip, key)
 	m.sendPath(NodePath{NodeID: nc.nodeID})
+}
+
+// forgetNodeLocked drops a lost node's state: its handles, upgrade run,
+// descriptor and logged reasons. The caller holds m.mu.
+func (m *E2EClient) forgetNodeLocked(nodeID string) {
+	m.dropHandlesLocked(nodeID)
+	m.wakeRelinkLocked()
+	delete(m.upgrading, nodeID)
+	delete(m.desc, nodeID)
+	delete(m.p2pLogged, nodeID+"\x00"+viaTCP)
+	delete(m.p2pLogged, nodeID+"\x00"+viaSSH)
 }
 
 // callDone ends a call on nc and wakes a retire waiting for nc's calls to
@@ -858,7 +918,7 @@ func (m *E2EClient) fanoutSessions(method string, raw json.RawMessage, out any) 
 				log.Printf("client: warn: %s on node %s failed: %v", method, nc.nodeID, err)
 				return
 			}
-			results[i] = res{sessions: ss, nodeID: nc.nodeID, label: nc.label}
+			results[i] = res{sessions: ss, nodeID: nc.nodeID, label: nc.label.Load()}
 		}()
 	}
 	wg.Wait()
@@ -889,7 +949,7 @@ func (m *E2EClient) fanoutHistoryProjects(raw json.RawMessage, out any) error {
 			}
 			for i := range projects {
 				projects[i].NodeID = nc.nodeID
-				projects[i].NodeLabel = nc.label
+				projects[i].NodeLabel = nc.label.Load()
 			}
 			mu.Lock()
 			all = append(all, projects...)
@@ -924,7 +984,7 @@ func (m *E2EClient) fanoutTerminals(raw json.RawMessage, out any) error {
 				return
 			}
 			for _, t := range r.Terminals {
-				results[i] = append(results[i], withTerminalOrigin(t, nc.nodeID, nc.label))
+				results[i] = append(results[i], withTerminalOrigin(t, nc.nodeID, nc.label.Load()))
 			}
 		}()
 	}
@@ -964,7 +1024,7 @@ func (m *E2EClient) fanoutProjects(raw json.RawMessage, out any) error {
 				log.Printf("client: warn: project.list on node %s failed: %v", nc.nodeID, err)
 				return
 			}
-			results[i] = res{projects: r.Projects, nodeID: nc.nodeID, label: nc.label}
+			results[i] = res{projects: r.Projects, nodeID: nc.nodeID, label: nc.label.Load()}
 		}()
 	}
 	wg.Wait()
@@ -1056,31 +1116,15 @@ func (m *E2EClient) routeBySession(method string, raw json.RawMessage, out any) 
 	// Remember the handle -> node so later handle-addressed calls route correctly.
 	// A subscription is recorded before the call so an unsubscribe sent while the
 	// subscribe is in flight still reaches the node.
-	subID := ""
 	if method == api.MethodTranscriptSubscribe {
-		if subID, _ = subIDFromParams(raw); subID != "" {
-			m.mu.Lock()
-			m.subNode[subID] = nodeID
-			m.mu.Unlock()
+		if subID, _ := subIDFromParams(raw); subID != "" {
+			return m.subscribe(nodeID, subID, local, out)
 		}
 	}
-	if err := m.callNode(nodeID, method, local, out); err != nil {
-		if subID != "" {
-			m.mu.Lock()
-			delete(m.subNode, subID)
-			m.mu.Unlock()
-		}
-		return err
+	if method == api.MethodTerminalOpen {
+		return m.openTerm(nodeID, raw, local, out)
 	}
-	switch method {
-	case api.MethodTerminalOpen:
-		if id, _ := termIDFromParams(raw); id != "" {
-			m.mu.Lock()
-			m.termNode[id] = nodeID
-			m.mu.Unlock()
-		}
-	}
-	return nil
+	return m.callNode(nodeID, method, local, out)
 }
 
 func hasTerminalID(raw json.RawMessage) bool {
@@ -1103,17 +1147,10 @@ func (m *E2EClient) routeByTerminal(method string, raw json.RawMessage, out any)
 	if err != nil {
 		return err
 	}
-	if err := m.callNode(nodeID, method, local, out); err != nil {
-		return err
-	}
 	if method == api.MethodTerminalOpen {
-		if id, _ := termIDFromParams(raw); id != "" {
-			m.mu.Lock()
-			m.termNode[id] = nodeID
-			m.mu.Unlock()
-		}
+		return m.openTerm(nodeID, raw, local, out)
 	}
-	return nil
+	return m.callNode(nodeID, method, local, out)
 }
 
 func (m *E2EClient) routeByWorkspace(method string, raw json.RawMessage, out any) error {
@@ -1197,21 +1234,6 @@ func (m *E2EClient) routeByNode(method string, raw json.RawMessage, out any) err
 	return m.callNodeComposite(nodeID, method, raw, out)
 }
 
-// routeByHandle routes a terminal/transcript handle call to the node the handle
-// was opened/subscribed on.
-func (m *E2EClient) routeByHandle(table map[string]string, id, method string, params any, out any) error {
-	if id == "" {
-		return &api.RPCError{Code: api.CodeInvalidRequest, Message: method + " requires a handle id"}
-	}
-	m.mu.Lock()
-	nodeID := table[id]
-	m.mu.Unlock()
-	if nodeID == "" {
-		return &api.RPCError{Code: api.CodeInvalidRequest, Message: method + ": unknown handle " + id}
-	}
-	return m.callNode(nodeID, method, params, out)
-}
-
 func (m *E2EClient) soleNode() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1228,7 +1250,7 @@ func (m *E2EClient) nodeLabel(nodeID string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if nc := m.byNode[nodeID]; nc != nil {
-		return nc.label
+		return nc.label.Load()
 	}
 	return ""
 }
@@ -1628,7 +1650,7 @@ func (m *E2EClient) onPeerNotify(n api.Notification) {
 		return
 	}
 	switch ev.Type {
-	case api.NodeEventAdded, api.NodeEventOnline:
+	case api.NodeEventAdded, api.NodeEventOnline, api.NodeEventUpdated:
 		// Off the read loop: openRelay calls the gateway and waits for msg2, both
 		// of which are answered on this very loop.
 		go m.adoptNode(ev.Node)
@@ -1672,7 +1694,7 @@ func (m *E2EClient) loseNodeIf(nodeID string, expected *nodeChan, gone bool) {
 		m.mu.Unlock()
 		return
 	}
-	delete(m.upgrading, nodeID)
+	m.forgetNodeLocked(nodeID)
 	if nc != nil {
 		m.dropNodeLocked(nc)
 	}
