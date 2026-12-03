@@ -706,3 +706,41 @@ func TestSessionStartSetsStarted(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnEndWithRunningSubagentsStaysWorking(t *testing.T) {
+	reg, ev := subagentHookEnv("")
+	hook := func(event string, extra map[string]any) session.Session {
+		s, _ := ProcessHook(reg, ev(event, extra))
+		return s
+	}
+	running := map[string]any{"subagents": []map[string]any{{"id": "a1", "type": "general-purpose"}}}
+	none := map[string]any{"subagents": []map[string]any{}}
+	working := func(step string, s session.Session) {
+		t.Helper()
+		if s.Status != session.StatusWorking || s.Interaction != nil {
+			t.Fatalf("%s: want working with no prompt, got %v %+v", step, s.Status, s.Interaction)
+		}
+	}
+	awaiting := func(step string, s session.Session) {
+		t.Helper()
+		if s.Status != session.StatusAwaitingInput || s.Interaction == nil || s.Interaction.Kind != session.InteractionIdle {
+			t.Fatalf("%s: want awaiting input with an idle prompt, got %v %+v", step, s.Status, s.Interaction)
+		}
+	}
+
+	hook("UserPromptSubmit", nil)
+	hook("Subagents", running)
+	working("stop with a subagent running", hook("Stop", nil))
+	working("idle notification with a subagent running", hook("Notification", map[string]any{"notification_type": "idle_prompt"}))
+
+	// The subagent's hand-back starts a main turn before its set empties.
+	working("hand-back", hook("UserPromptSubmit", nil))
+	working("set empties mid-turn", hook("Subagents", none))
+	awaiting("stop after the subagents ended", hook("Stop", nil))
+
+	// A held turn end shows once the set empties with no turn started.
+	hook("UserPromptSubmit", nil)
+	hook("Subagents", running)
+	working("held stop", hook("Stop", nil))
+	awaiting("set empties while held", hook("Subagents", none))
+}

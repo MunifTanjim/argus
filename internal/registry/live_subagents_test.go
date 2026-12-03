@@ -136,3 +136,32 @@ func TestProcStartRecordedOnSessionStart(t *testing.T) {
 		t.Fatalf("a later hook moved ProcStart to %v", got)
 	}
 }
+
+func TestTurnEndHeldWhileWorkflowsRun(t *testing.T) {
+	r := New()
+	s, _ := r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Status: session.StatusWorking})
+	r.SetWorkflows(s.ID, []session.RunningWorkflow{{RunID: "wf_1"}})
+	idle := &session.Interaction{Kind: session.InteractionIdle}
+	s, _ = r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Status: session.StatusAwaitingInput, Interaction: idle, ReplaceInteraction: true, TurnEnded: true})
+	if s.Status != session.StatusWorking || s.Interaction != nil {
+		t.Fatalf("turn end with a workflow running: %v %+v", s.Status, s.Interaction)
+	}
+	events, cancel := r.Subscribe()
+	defer cancel()
+	r.SetWorkflows(s.ID, nil)
+	ev := <-events
+	if ev.Session.Status != session.StatusAwaitingInput || ev.Session.Interaction == nil || ev.Session.Interaction.Kind != session.InteractionIdle {
+		t.Fatalf("workflow end did not show the held turn end: %v %+v", ev.Session.Status, ev.Session.Interaction)
+	}
+}
+
+func TestHeldTurnEndClearedOnRemove(t *testing.T) {
+	r := New()
+	list := []session.RunningSubagent{{ID: "a1"}}
+	s, _ := r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Status: session.StatusWorking, Subagents: &list})
+	r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Status: session.StatusAwaitingInput, TurnEnded: true})
+	r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Status: session.StatusDead})
+	if _, ok := r.held[s.ID]; ok {
+		t.Fatal("the held turn end outlived its session")
+	}
+}
