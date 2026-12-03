@@ -244,7 +244,16 @@ func (d *Node) handleSessionInput(ctx context.Context, params json.RawMessage) (
 	if !ok {
 		return nil, fmt.Errorf("unknown session: %s", p.SessionID)
 	}
-	return d.sendInput(ctx, s, p)
+	res, err := d.sendInput(ctx, s, p)
+	// The agent holds argus's prompts until someone types in its pane: fill the
+	// owner's prompt in place of the draft and press Enter there, which lifts the
+	// hold. Agents' messages are not typed: they wait for the owner.
+	if errors.Is(err, api.ErrInputHeld) && s.Controllable() {
+		if f, ok := d.adapterFor(s.Agent).(adapter.PaneFiller); ok {
+			return nil, d.fillAndSubmit(ctx, s, f, p.Text)
+		}
+	}
+	return res, err
 }
 
 func (d *Node) sendInput(ctx context.Context, s session.Session, p api.InputParams) (any, error) {

@@ -27,13 +27,14 @@ type fakePrompter struct {
 	called  bool
 	gotText string
 	prompts []string
+	sendErr error
 }
 
 func (f *fakePrompter) SendPrompt(_ context.Context, _ session.Session, text string) error {
 	f.called = true
 	f.gotText = text
 	f.prompts = append(f.prompts, text)
-	return nil
+	return f.sendErr
 }
 
 type fakeNonPrompter struct{ adapter.Adapter }
@@ -1009,17 +1010,10 @@ func TestStagedShellInputIsSubmitted(t *testing.T) {
 	if _, err := d.handleSessionInput(ctx, params); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitFor(t, func() bool {
 		out, _ := tc.CapturePane(ctx, paneID, tmux.CaptureOpts{})
-		if strings.Contains(out, "GOT-ENTER") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("Enter never reached the pane")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return strings.Contains(out, "GOT-ENTER")
+	})
 }
 
 func TestControllableForFindsAgentRecord(t *testing.T) {
@@ -1071,5 +1065,57 @@ func TestResumeOfARunningPanelessSessionOpensIt(t *testing.T) {
 	}
 	if r := res.(api.ResumeResult); r.SessionID != live.ID {
 		t.Fatalf("got %#v, want SessionID=%q", r, live.ID)
+	}
+}
+
+func TestHeldInputIsFilledAndSubmittedInThePane(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	ctx := context.Background()
+	tc := tmux.New("argus-held-test")
+	t.Cleanup(func() { _ = tc.KillServer(context.Background()) })
+	paneID, err := tc.NewSession(ctx, tmux.NewSessionOpts{Name: "sh", Command: "/bin/sh -c 'read x; echo GOT-ENTER; sleep 30'"})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: tc})
+	// The agent refuses argus's prompts until someone types in its pane, as
+	// Claude does after the user stops a turn.
+	hf := &fakeFiller{fakePrompter: fakePrompter{sendErr: api.ErrInputHeld}}
+	d.adapters["opencode"] = hf
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "opencode", Server: session.TmuxServerArgus, PaneID: paneID,
+		AgentSessionID: "ses_1", Status: session.StatusIdle, Input: session.InputAPI})
+
+	// An agent's message is not typed: it waits for the owner.
+	if err := d.deliverPrompt(ctx, s, "from an agent"); !errors.Is(err, api.ErrInputHeld) {
+		t.Fatalf("held message: err = %v, want ErrInputHeld", err)
+	}
+	if hf.filled != "" {
+		t.Fatalf("an agent's message was filled: %q", hf.filled)
+	}
+
+	// The owner's prompt is filled, then submitted with a real Enter.
+	params, _ := json.Marshal(api.InputParams{SessionID: s.ID, Text: "hi", Submit: true, Prepare: true})
+	if _, err := d.handleSessionInput(ctx, params); err != nil {
+		t.Fatalf("held prompt: %v", err)
+	}
+	if !hf.called || hf.filled != "hi" {
+		t.Fatalf("called=%v filled=%q; want SendPrompt refused, then a fill", hf.called, hf.filled)
+	}
+	waitFor(t, func() bool {
+		out, _ := tc.CapturePane(ctx, paneID, tmux.CaptureOpts{})
+		return strings.Contains(out, "GOT-ENTER")
+	})
+}
+
+func TestHeldInputWithoutPaneFails(t *testing.T) {
+	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d.adapters["opencode"] = &fakeFiller{fakePrompter: fakePrompter{sendErr: api.ErrInputHeld}}
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "opencode", AgentSessionID: "ses_1",
+		Status: session.StatusIdle, Input: session.InputAPI})
+	params, _ := json.Marshal(api.InputParams{SessionID: s.ID, Text: "hi", Submit: true})
+	if _, err := d.handleSessionInput(context.Background(), params); !errors.Is(err, api.ErrInputHeld) {
+		t.Fatalf("err = %v, want ErrInputHeld", err)
 	}
 }

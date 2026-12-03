@@ -1,4 +1,4 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, PromptOrigin, Register } from 'claude-code'
 
 // How long a forwarded event may hold Claude up before going on without argusd.
 const EVENT_TIMEOUT_MS = 2000
@@ -28,6 +28,9 @@ const FINISHED = new Set(['completed', 'failed', 'killed'])
 const COMMAND_MAX = 200
 // The failure a fill acks when a dialog holds the keys (modbridge.FailBusy).
 const FAIL_BUSY = 'busy'
+// The failure a command acks when Claude refused it because the user stopped
+// the session and has sent no input since (modbridge.FailHeld).
+const FAIL_HELD = 'held'
 
 // The command kinds run handles, sent on each poll so argusd sends no other.
 const KINDS = ['prompt', 'exit', 'fill', 'shell', 'commands'] as const
@@ -81,6 +84,9 @@ let lastCost: number | undefined
 let filled: { text: string; draft: string; at: number } | undefined
 // Fills acked as accepted, not filled: argus sends no Enter for them.
 const abandoned = new Set<string>()
+// The user stopped the session and has sent no input since: Claude refuses the
+// mod's input until they do.
+let stopped = false
 // The main loop's running background shells, by task id, in start order.
 const shells = new Map<string, Shell>()
 
@@ -94,6 +100,7 @@ export const register: Register = (on, options) => {
   lastCost = undefined
   filled = undefined
   abandoned.clear()
+  stopped = false
   shells.clear()
   calls.clear()
 
@@ -112,12 +119,10 @@ export const register: Register = (on, options) => {
     .catch(($, e, next) => next(e))
   // argus's Enter submits a fill: put back the draft it replaced. Matched before
   // the settings hooks beneath run, so a slow hook cannot expire it.
-  on('prompt.submit', async ($, e, next) => {
-    const draft = await takeDraft($, e.text)
-    const result = await next(e)
-    if (draft !== undefined) await $.prompt.fill({ text: draft, mode: 'replace' }).catch(() => undefined)
-    return result
-  })
+  on('prompt.submit', async ($, e, next) => submitting($, e.origin, e.text, () => next(e)))
+    .catch(($, e, next) => next(e))
+  // The same for a slash command, which Claude runs instead of submitting.
+  on('command.run', async ($, e, next) => submitting($, e.origin, `/${e.command} ${e.args}`, () => next(e)))
     .catch(($, e, next) => next(e))
   // argusd never reads the tool's output, which can be large.
   on('classic.PostToolUse', async ($, e, next) => {
@@ -273,6 +278,13 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     endRunning($, [e.props])
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // The user stopped the session: Claude refuses the mod's input until they
+  // send some.
+  on('session.stop', async ($, e, next) => {
+    stopped = true
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -662,19 +674,35 @@ async function execute($: EngineInterface, c: Command): Promise<string> {
     } else if (c.kind === 'shell') {
       failure = await shell($, c)
     } else if (slash?.[1].includes('/')) {
-      failure = `/${slash[1]} is not a slash command, and Claude takes no prompt starting with /`
+      return `/${slash[1]} is not a slash command, and Claude takes no prompt starting with /`
     } else if (slash) {
       await $.command.run({ command: slash[1], args: slash[2] })
       if (slash[1] === 'rename') void reportRename($, slash[2])
     } else {
       const r = await $.prompt.submit({ text: c.text, asUser: true })
       if (r.drop !== undefined) failure = `prompt dropped: ${r.drop}`
+      else stopped = false // Claude took the prompt: no hold stands
     }
   } catch (err) {
     failure = String(err)
   }
   if (failure !== '') $.ui.log(`argus: ${c.kind} failed: ${failure}`, { to: 'debug' })
-  return failure
+  return failure !== '' && c.kind === 'prompt' && stopped ? FAIL_HELD : failure
+}
+
+// Runs a submission of text. Input from the user (Enter at the terminal, or
+// Remote Control) lifts the hold; the draft an argus fill of text replaced is
+// put back once it ran.
+async function submitting<R>($: EngineInterface, origin: PromptOrigin | undefined, text: string, run: () => Promise<R>): Promise<R> {
+  if (origin?.kind === 'composer' || origin?.kind === 'bridge') stopped = false
+  const draft = await takeDraft($, text)
+  const result = await run()
+  await putBack($, draft)
+  return result
+}
+
+async function putBack($: EngineInterface, draft: string | undefined): Promise<void> {
+  if (draft !== undefined) await $.prompt.fill({ text: draft, mode: 'replace' }).catch(() => undefined)
 }
 
 // Resolves with the failure, or '' once filled.
@@ -726,7 +754,7 @@ async function shell($: EngineInterface, c: Command): Promise<string> {
     entered = false
     return ''
   } finally {
-    if (!entered) await $.prompt.fill({ text: box.text, mode: 'replace' }).catch(() => undefined)
+    if (!entered) await putBack($, box.text)
   }
 }
 

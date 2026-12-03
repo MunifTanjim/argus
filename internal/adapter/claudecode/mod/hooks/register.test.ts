@@ -293,6 +293,67 @@ test('a failed or dropped command is acked with its error', OPTIONS, async ($, o
   expect(String(acks[1].error)).toContain('command.run')
 })
 
+// After the user stops the session Claude refuses the mod's input until they
+// send some: a refused command acks as held, so argusd can type it instead.
+async function refusedAfterStop($: EngineInterface, on: On, userInput?: () => Promise<unknown>) {
+  const { clock } = world(on)
+  const queue = [{ commands: [{ id: '1', kind: 'prompt', text: 'hi' }] }]
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  on('prompt.submit', ($, e) => (e.origin?.kind === 'plugin' ? { drop: 'refused' } : { text: e.text }) as never)
+  on('command.run', () => ({ text: '' }) as never)
+  on('session.stop', ($, e) => ({ isTurnRunning: e.isTurnRunning }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.session.stop({ isTurnRunning: true })
+  await userInput?.()
+  await clock.settle()
+  return sent.filter(s => s.path === '/claude/ack').map(s => s.body)
+}
+
+const NOT_HELD = [{ id: '1', error: 'prompt dropped: refused' }]
+
+test('a command refused after a stop is acked as held', OPTIONS, async ($, on) => {
+  expect(await refusedAfterStop($, on)).toEqual([{ id: '1', error: 'held' }])
+})
+
+for (const [input, send] of [
+  ['a prompt the user typed', $ => $.prompt.submit({ text: 'go on', origin: { kind: 'composer' } } as never)],
+  ['a prompt sent over Remote Control', $ => $.prompt.submit({ text: 'go on', origin: { kind: 'bridge' } } as never)],
+  ['a slash command the user typed', $ => $.command.run({ command: 'cost', args: '', origin: { kind: 'composer' } } as never)],
+] as [string, ($: EngineInterface) => Promise<unknown>][]) {
+  test(`${input} after a stop lifts the hold`, OPTIONS, async ($, on) => {
+    expect(await refusedAfterStop($, on, () => send($))).toEqual(NOT_HELD)
+  })
+}
+
+test('a slash command run after a stop leaves the hold standing', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const queue = [{ commands: [{ id: '1', kind: 'prompt', text: '/cost' }] }, { commands: [{ id: '2', kind: 'prompt', text: 'hi' }] }]
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  on('prompt.submit', ($, e) => (e.origin?.kind === 'plugin' ? { drop: 'refused' } : { text: e.text }) as never)
+  on('command.run', () => ({ text: '' }) as never)
+  on('session.stop', ($, e) => ({ isTurnRunning: e.isTurnRunning }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.session.stop({ isTurnRunning: true })
+  await clock.settle()
+  expect(sent.filter(s => s.path === '/claude/ack').map(s => s.body)).toEqual([{ id: '1', ran: true }, { id: '2', error: 'held' }])
+})
+
+test('a malformed slash command after a stop is not held', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const queue = [{ commands: [{ id: '1', kind: 'prompt', text: '/a/b' }] }]
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  on('session.stop', ($, e) => ({ isTurnRunning: e.isTurnRunning }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.session.stop({ isTurnRunning: true })
+  await clock.settle()
+  const acks = sent.filter(s => s.path === '/claude/ack').map(s => s.body)
+  expect(acks).toHaveLength(1)
+  expect(String(acks[0].error)).toContain('is not a slash command')
+})
+
 // A prompt typed over a running turn, or a command whose panel stays open,
 // resolves late: it is acked as accepted and the poll goes on.
 test('a pending command is acked after the window and the poll goes on', OPTIONS, async ($, on) => {
@@ -1101,6 +1162,15 @@ test('a submit with whitespace trimmed still puts the draft back', OPTIONS, asyn
   await runFill($, on, clock, 'steer\n')
   await $.prompt.submit({ text: 'steer' } as never)
   expect(fills).toEqual(['steer\n', 'my draft'])
+})
+
+test('a filled slash command puts the draft back once it runs', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const fills = inputBox(on, 'my draft')
+  on('command.run', () => ({ text: '' }) as never)
+  await runFill($, on, clock, '/cost')
+  await $.command.run({ command: 'cost', args: '' } as never) // argus's Enter
+  expect(fills).toEqual(['/cost', 'my draft'])
 })
 
 test('with no draft nothing is written back', OPTIONS, async ($, on) => {

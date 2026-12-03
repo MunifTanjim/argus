@@ -64,27 +64,21 @@ func (a *ccAdapter) SendShellInput(ctx context.Context, sess session.Session, te
 		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrSessionBusy)
 	}
 	_, err := a.sendMod(ctx, sess, modbridge.Command{Kind: modbridge.KindShell, Text: text})
-	if errors.Is(err, modbridge.ErrBusy) {
-		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrSessionBusy)
-	}
 	return false, err
 }
 
 // FillPrompt puts text in Claude's input box in place of the user's draft, which
 // the mod puts back once the text is submitted; the caller sends the Enter. A
-// slash command is not filled but sent as a prompt, so Claude runs it after the
-// turn.
+// slash command while a turn runs is not filled but sent as a prompt, so Claude
+// runs it after the turn.
 func (a *ccAdapter) FillPrompt(ctx context.Context, sess session.Session, text string) (bool, error) {
-	if strings.HasPrefix(text, "/") {
+	if strings.HasPrefix(text, "/") && sess.Status == session.StatusWorking {
 		return false, a.SendPrompt(ctx, sess, text)
 	}
 	if sess.InteractionPending() {
 		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrSessionBusy)
 	}
 	ran, err := a.sendMod(ctx, sess, modbridge.Command{Kind: modbridge.KindFill, Text: text})
-	if errors.Is(err, modbridge.ErrBusy) {
-		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrSessionBusy)
-	}
 	if err != nil {
 		return false, err
 	}
@@ -102,14 +96,19 @@ func (a *ccAdapter) Dismiss(ctx context.Context, sess session.Session) error {
 }
 
 // sendMod sends cmd through the session's mod and reports whether it ran, as
-// opposed to being accepted to run later.
+// opposed to being accepted to run later. The mod's refusals map to api errors.
 func (a *ccAdapter) sendMod(ctx context.Context, sess session.Session, cmd modbridge.Command) (bool, error) {
 	if a.bridge == nil || sess.AgentSessionID == "" {
 		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrNoTerminalControl)
 	}
 	ran, err := a.bridge.Send(ctx, sess.AgentSessionID, cmd)
-	if errors.Is(err, modbridge.ErrUnreachable) {
+	switch {
+	case errors.Is(err, modbridge.ErrUnreachable):
 		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrNoTerminalControl)
+	case errors.Is(err, modbridge.ErrBusy):
+		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrSessionBusy)
+	case errors.Is(err, modbridge.ErrHeld):
+		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrInputHeld)
 	}
 	return ran, err
 }

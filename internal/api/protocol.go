@@ -20,6 +20,10 @@ var ErrNoTerminalControl = errors.New("session has no terminal control")
 // when idle, while it works or waits on an answer.
 var ErrSessionBusy = errors.New("session is busy: send the prompt once its turn ends")
 
+// ErrInputHeld is returned for a prompt the agent refuses from argus until
+// someone types in its terminal, as Claude does after the user stops a turn.
+var ErrInputHeld = errors.New("the agent takes no prompt from argus until you type in its terminal")
+
 // ErrShellNeedsPane is returned for "!" bash mode input to a session without a
 // tmux pane, for an agent that takes it only as typed keys.
 var ErrShellNeedsPane = errors.New("bash mode (!) needs a tmux session")
