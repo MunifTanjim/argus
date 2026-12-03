@@ -97,10 +97,34 @@ func (a *Aggregator) AddSource(src Source) {
 	}
 	st := &srcState{src: src, stop: make(chan struct{}), online: true}
 	a.sources[src.ID()] = st
-	ev := api.NodeEvent{Type: evType, Node: descriptor(src.ID(), st)}
+	a.publishRosterLocked(api.NodeEvent{Type: evType, Node: descriptor(src.ID(), st)})
 	a.mu.Unlock()
-	a.publishRoster(ev)
 	go a.watchLiveness(st)
+}
+
+// p2pUpdater is a source whose direct URLs can change while it is connected.
+type p2pUpdater interface {
+	setP2PEndpoints(urls []string)
+}
+
+// UpdateP2PEndpoints replaces src's direct URLs and publishes an updated
+// roster event. It reports false, changing nothing, unless src is the node's
+// current, online source.
+func (a *Aggregator) UpdateP2PEndpoints(src Source, urls []string) bool {
+	u, ok := src.(p2pUpdater)
+	if !ok {
+		return false
+	}
+	a.mu.Lock()
+	st := a.sources[src.ID()]
+	if st == nil || st.src != src || !st.online {
+		a.mu.Unlock()
+		return false
+	}
+	u.setP2PEndpoints(urls)
+	a.publishRosterLocked(api.NodeEvent{Type: api.NodeEventUpdated, Node: descriptor(src.ID(), st)})
+	a.mu.Unlock()
+	return true
 }
 
 // halt stops a source's goroutine and pending removal timer. Caller holds a.mu.
@@ -132,9 +156,8 @@ func (a *Aggregator) handleGone(st *srcState) {
 	}
 	st.online = false
 	st.timer = time.AfterFunc(a.grace, func() { a.removeNode(nodeID, st) })
-	ev := api.NodeEvent{Type: api.NodeEventOffline, Node: descriptor(nodeID, st)}
+	a.publishRosterLocked(api.NodeEvent{Type: api.NodeEventOffline, Node: descriptor(nodeID, st)})
 	a.mu.Unlock()
-	a.publishRoster(ev)
 }
 
 func (a *Aggregator) removeNode(nodeID string, st *srcState) {
@@ -144,9 +167,8 @@ func (a *Aggregator) removeNode(nodeID string, st *srcState) {
 		return
 	}
 	delete(a.sources, nodeID)
-	ev := api.NodeEvent{Type: api.NodeEventRemoved, Node: descriptor(nodeID, st)}
+	a.publishRosterLocked(api.NodeEvent{Type: api.NodeEventRemoved, Node: descriptor(nodeID, st)})
 	a.mu.Unlock()
-	a.publishRoster(ev)
 }
 
 // Roster lists all known nodes (online + within-grace offline) sorted by label.
@@ -187,6 +209,13 @@ func (a *Aggregator) PublishTrustChanged() {
 func (a *Aggregator) publishRoster(ev api.NodeEvent) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.publishRosterLocked(ev)
+}
+
+// publishRosterLocked sends ev to every subscriber without blocking. Caller
+// holds a.mu, the same section that changed the roster, so subscribers see
+// events in roster order.
+func (a *Aggregator) publishRosterLocked(ev api.NodeEvent) {
 	for _, ch := range a.rosterSubs {
 		select {
 		case ch <- ev:

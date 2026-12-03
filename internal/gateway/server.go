@@ -648,6 +648,7 @@ func (s *Server) buildClientServer() *api.Server {
 func (s *Server) serveNode(conn net.Conn) {
 	var self atomic.Pointer[api.Peer]
 	var selfID atomic.Pointer[string]
+	var selfSrc atomic.Pointer[RemoteSource]
 
 	nodeDispatch := func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
@@ -681,6 +682,19 @@ func (s *Server) serveNode(conn net.Conn) {
 				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "invalid params: " + err.Error()}
 			}
 			return s.openNodeChannel(*idp, self.Load(), p.NodeID)
+		case api.MethodNodeUpdate:
+			src := selfSrc.Load()
+			if src == nil {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "node not identified"}
+			}
+			p, err := api.Decode[api.NodeUpdateParams](params)
+			if err != nil {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "invalid params: " + err.Error()}
+			}
+			if !s.agg.UpdateP2PEndpoints(src, p.P2PEndpoints) {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "uplink replaced"}
+			}
+			return nil, nil
 		case api.MethodRelayClose:
 			p, err := api.Decode[api.RelayCloseParams](params)
 			if err != nil {
@@ -737,7 +751,9 @@ func (s *Server) serveNode(conn net.Conn) {
 		return
 	}
 
-	s.agg.AddSource(NewRemoteSource(id, peer))
+	src := NewRemoteSource(id, peer)
+	s.agg.AddSource(src)
+	selfSrc.Store(src)
 	selfID.Store(&id.ID)
 	feed := &tokenFeed{}
 	if id.Capabilities.P2P {

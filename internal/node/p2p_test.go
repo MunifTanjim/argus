@@ -556,6 +556,28 @@ func TestDirectPreAuthLimits(t *testing.T) {
 		waitFor(t, func() bool { return d.directPreAuthForTest() == directPreAuthPerCaller+1 })
 	})
 	t.Run("total", func(t *testing.T) {
+		d, _, url, ft := directNode(t)
+		var conns []*api.Peer
+		defer func() {
+			for _, c := range conns {
+				c.Close()
+			}
+		}()
+		for i := 0; i < directPreAuthTotal; i++ {
+			ft.queue("node-" + strconv.Itoa(i))
+			p, err := api.DialWSPeer(context.Background(), url, "", nil, api.PeerOptions{})
+			if err != nil {
+				t.Fatalf("dial %d: %v", i, err)
+			}
+			conns = append(conns, p)
+		}
+		waitFor(t, func() bool { return d.directPreAuthForTest() == directPreAuthTotal })
+		ft.queue("node-x")
+		if got := httpStatus(t, url); got != http.StatusServiceUnavailable {
+			t.Fatalf("status past the total cap = %d, want 503", got)
+		}
+	})
+	t.Run("whois holds no slot", func(t *testing.T) {
 		d, _, _, ft := directNode(t)
 		ft.block = make(chan struct{})
 		h := d.p2pHandler()
@@ -570,12 +592,8 @@ func TestDirectPreAuthLimits(t *testing.T) {
 			}()
 		}
 		waitFor(t, func() bool { return ft.waiting.Load() == directPreAuthTotal })
-		req := httptest.NewRequest(http.MethodGet, "/p2p", nil)
-		req.RemoteAddr = "100.64.1.1:4000"
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("status past the total cap = %d, want 503", rec.Code)
+		if n := d.directPreAuthForTest(); n != 0 {
+			t.Fatalf("pre-auth slots held during WhoIs: %d", n)
 		}
 		close(ft.block)
 		wg.Wait()

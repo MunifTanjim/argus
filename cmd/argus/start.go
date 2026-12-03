@@ -175,15 +175,18 @@ func runStart(ctx context.Context, stop context.CancelFunc, cmd *cobra.Command, 
 		go d.ReconcileHooks(logger.Scoped("hooks").L, opts)
 		d.SetMasterToken(cfg.Token)
 		tn := tailnet.Local()
-		if len(cfg.P2P.Listen) > 0 || len(cfg.P2P.Advertise) > 0 {
+		if len(cfg.P2P.Listen) > 0 {
 			d.SetP2PEndpointSource(p2pEndpointSource(cfg, tn))
+		} else if len(cfg.P2P.Advertise) > 0 {
+			logger.Scoped("p2p").Warn("p2p.advertise is set without p2p.listen; announcing no direct endpoints")
 		}
 		d.SetTailnet(tn)
-		if err := connectGateway(ctx, cfg, d); err != nil {
-			return fail(cmd, err)
-		}
+		// Listen first, so the first uplink announces the addresses that bound.
 		if len(cfg.P2P.Listen) > 0 {
 			d.ListenP2P(ctx, cfg.P2P.Listen)
+		}
+		if err := connectGateway(ctx, cfg, d); err != nil {
+			return fail(cmd, err)
 		}
 	}
 
@@ -464,11 +467,11 @@ func watchParent(r io.Reader, stop context.CancelFunc) {
 // p2pEndpointSource computes the direct URLs a node announces, asking
 // tailscaled for its addresses each time, so URLs missing while tailscaled is
 // not up yet are announced on a later uplink connect.
-func p2pEndpointSource(cfg *config.Config, t tailnet.Daemon) func(context.Context) []string {
-	return func(ctx context.Context) []string {
+func p2pEndpointSource(cfg *config.Config, t tailnet.Daemon) func(context.Context, []string) []string {
+	return func(ctx context.Context, bound []string) []string {
 		tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
-		return tailnet.Advertised(tctx, t, cfg.P2P.Listen, cfg.P2P.Advertise, logger.Scoped("p2p").L)
+		return tailnet.Advertised(tctx, t, bound, cfg.P2P.Advertise, logger.Scoped("p2p").L)
 	}
 }
 
