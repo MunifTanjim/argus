@@ -50,6 +50,10 @@ class LoopbackNode {
   /// Lets a test hold one node's response open while another answers.
   Completer<void>? gate;
 
+  /// When set, a request waits for the future it returns, if any, before the
+  /// user [handler] runs. Holds single requests by method and channel.
+  Future<void>? Function(String method, String chanId)? hold;
+
   /// When set, the node waits for this gate before answering the handshake, so
   /// a test can hold its channel open while others connect.
   Completer<void>? handshakeGate;
@@ -61,6 +65,11 @@ class LoopbackNode {
 
   /// Reported as `capabilities` in the node.identify result when set.
   Map<String, Object?>? capabilities;
+
+  /// Reported by node.identify instead of [id] / the node's real identity key
+  /// when set, as a different node behind the same endpoint would.
+  String? identifyId;
+  String? identifyPub;
 
   /// Every opened request, in arrival order.
   final requests =
@@ -128,7 +137,10 @@ class LoopbackNode {
       handlerResult = (
         utf8.encode(
           jsonEncode({
-            'id': id,
+            'id': identifyId ?? id,
+            if (!plaintext)
+              'identity_pubkey':
+                  identifyPub ?? base64.encode(keyPair.publicKey),
             if (t != null) 'tip': base64.encode(t),
             if (capabilities != null) 'capabilities': capabilities,
           }),
@@ -137,6 +149,8 @@ class LoopbackNode {
       );
     } else {
       if (gate != null) await gate!.future;
+      final held = hold?.call(m.method!, chanId);
+      if (held != null) await held;
       try {
         handlerResult = (handler(m.method!, params), null);
       } catch (e) {

@@ -45,6 +45,40 @@ void main() {
     await client.close();
   });
 
+  test('a roster key change cannot keep a revoked node connected', () async {
+    final v = _tl();
+    final aKp = await keyPairFromSeed(_b(v, 'enforcement_node_a_seed'));
+    final bKp = await keyPairFromSeed(_b(v, 'enforcement_node_b_seed'));
+    final a = LoopbackNode('A', aKp, (m, p) => Uint8List.fromList(utf8.encode('null')));
+    final b = LoopbackNode('B', bKp, (m, p) => Uint8List.fromList(utf8.encode('null')));
+    final link = MultiNodeLoopbackLink({'A': a, 'B': b},
+        trustChain: _b(v, 'reeval_initial_chain'));
+
+    final client = E2EClient(link.incoming, link.send,
+        await keyPairFromSeed(_b(v, 'enforcement_client_seed')),
+        tofu: true, onTrustChainAdvance: (c) async {});
+    await client.connect();
+    await client.channelsSettled;
+    expect(client.connectedNodeIds.toSet(), {'A', 'B'});
+
+    // The gateway re-announces B with A's key, which stays authorized.
+    final adopted = client.notifications.firstWhere((m) => m.method == 'node.event');
+    link.pushNotification('node.event', {
+      'type': 'online',
+      'node': {
+        'id': 'B',
+        'identity_pubkey': base64.encode(aKp.publicKey),
+        'online': true,
+      },
+    });
+    await adopted;
+
+    link.trustChain = _b(v, 'reeval_revoke_b_chain');
+    await client.resyncNow();
+    expect(client.connectedNodeIds.toSet(), {'A'});
+    await client.close();
+  });
+
   test('re-sync with no advance keeps all channels and does not persist', () async {
     final v = _tl();
     final aKp = await keyPairFromSeed(_b(v, 'enforcement_node_a_seed'));

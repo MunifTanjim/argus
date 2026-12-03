@@ -17,6 +17,36 @@ typedef NodePath = ({String nodeId, String via});
 /// stamped with node origin. They replace the node's sessions in the view.
 typedef NodeSessions = ({String nodeId, List<Map<String, dynamic>> sessions});
 
+/// Why a node is not on a direct link: [kind] is `tcp` or `ssh`; [reason] says
+/// what failed, worded for the user.
+typedef LinkFailure = ({String kind, String reason});
+
+/// A failed direct dial, worded for the user.
+class _DialError implements Exception {
+  const _DialError(this.reason);
+  final String reason;
+
+  @override
+  String toString() => reason;
+}
+
+/// [nodeId] names the node expected on a direct link, and in E2EE [pub] is the
+/// identity key it was authenticated with; [res] is the link's node.identify
+/// result.
+void _checkIdentify(Object? res, String where, String nodeId, String? pub) {
+  final m = res is Map ? res : const {};
+  final got = m['id'];
+  if (got != nodeId) {
+    throw _DialError('$where served node "$got", expected "$nodeId"');
+  }
+  if (pub != null && m['identity_pubkey'] != pub) {
+    throw _DialError(
+      '$where served node "$nodeId" with an identity key other than the one '
+      'it was authenticated with',
+    );
+  }
+}
+
 final _rng = Random.secure();
 
 Uint8List _randomBytes(int n) =>
@@ -52,24 +82,6 @@ bool _constantTimeEquals(String a, String b) {
     d |= x[i] ^ y[i];
   }
   return d == 0;
-}
-
-/// Calls [onSwitch] each time [nodeId]'s channel moves from one link to
-/// another. A node losing its link is only recorded: the reconnect or the
-/// node's return resyncs. Null when [client] has no direct links.
-StreamSubscription<NodePath>? followNodeSwitches(
-  Object client,
-  String nodeId,
-  void Function() onSwitch,
-) {
-  if (client is! E2EClient || nodeId.isEmpty) return null;
-  var last = client.nodeVias[nodeId] ?? '';
-  return client.nodePaths.listen((p) {
-    if (p.nodeId != nodeId) return;
-    final prev = last;
-    last = p.via;
-    if (prev.isNotEmpty && p.via.isNotEmpty && p.via != prev) onSwitch();
-  });
 }
 
 /// One direct connection to a node: it carries a single channel's frames and
@@ -194,6 +206,12 @@ extension _P2P on E2EClient {
     if (!_paths.isClosed) _paths.add((nodeId: nodeId, via: via));
   }
 
+  /// Records why [nodeId] is not on a direct link, while it is on the relay.
+  void _recordFailure(String nodeId, String kind, String reason) {
+    if (_byNodeId[nodeId]?.via != viaGateway) return;
+    _setLinkFailure(nodeId, (kind: kind, reason: reason));
+  }
+
   void _logOnce(String key, String message) {
     if (_p2pWarned.add(key)) {
       developer.log(message, name: 'e2e', level: 900);
@@ -220,7 +238,7 @@ extension _P2P on E2EClient {
       _upgrading.remove(id);
       return null;
     }
-    return _roster[id];
+    return _openDescriptor(id);
   }
 
   /// Moves a relay node to a direct link, retrying every [p2pRetryInterval]
@@ -232,6 +250,9 @@ extension _P2P on E2EClient {
     // SSH needs no p2p capability on the gateway.
     if (!_gatewayP2P && !_sshEnabled) {
       _upgrading.remove(id);
+      final desc = _openDescriptor(id);
+      final why = desc == null ? null : _directEndpoints(desc).$2;
+      if (why != null) _recordFailure(id, viaTcp, why);
       return;
     }
     while (true) {
@@ -239,12 +260,15 @@ extension _P2P on E2EClient {
       if (desc == null) return;
       final gen = _wakeGen;
       final direct = await _tryUpgrade(desc);
+      // A retry asked for during an attempt that succeeded is moot.
+      if (direct != null) _retryAgain.remove(id);
       if (direct != null && !await _holdDirect(desc, direct, gen)) {
         if (_upgrading[id] == run) _upgrading.remove(id);
         return;
       }
       if (_upgradeTarget(id, run) == null) return;
-      if (gen == _wakeGen) await _waitRetry(id);
+      final again = _retryAgain.remove(id);
+      if (gen == _wakeGen && !again) await _waitRetry(id);
     }
   }
 
@@ -263,6 +287,19 @@ extension _P2P on E2EClient {
     if (_upgradeWake[id] == c) _upgradeWake.remove(id);
   }
 
+  /// Retries [id]'s upgrade now: wakes its loop, or has a running attempt
+  /// followed by another.
+  void _retryUpgradeNow(String id) {
+    final wake = _upgradeWake.remove(id);
+    if (wake != null) {
+      if (!wake.isCompleted) wake.complete();
+    } else if (_upgrading.containsKey(id)) {
+      _retryAgain.add(id);
+    } else {
+      _startUpgrade(id);
+    }
+  }
+
   void _wakeUpgrades() {
     for (final c in _upgradeWake.values.toList()) {
       if (!c.isCompleted) c.complete();
@@ -274,7 +311,11 @@ extension _P2P on E2EClient {
   Future<NodeChannel?> _tryUpgrade(NodeDescriptor desc) async {
     final ssh = await _trySsh(desc);
     if (ssh != null) return ssh;
-    final direct = await dialTcp(desc);
+    // A failed SSH attempt's reason is kept over why tcp cannot be tried.
+    final direct = await dialTcp(
+      desc,
+      keepFailure: _sshTargetFor(desc) != null,
+    );
     if (direct == null) return null;
     return await _swapLink(desc.id, direct) ? direct : null;
   }
@@ -282,20 +323,30 @@ extension _P2P on E2EClient {
   /// The direct endpoints of [desc] while it may be dialed: on the relay, the
   /// gateway and the node both p2p-capable, and a key (E2EE) or a token
   /// (plaintext) to be admitted with.
-  List<String> _directEndpoints(NodeDescriptor desc) {
+  /// The reason is set when a tcp attempt is expected but impossible; it is
+  /// null when tcp is off or the node is not on the relay. Mirrors Go
+  /// p2pEligible.
+  (List<String>, String?) _directEndpoints(NodeDescriptor desc) {
     final cur = _byNodeId[desc.id];
     if (_closed ||
         _directDialer == null ||
-        !_gatewayP2P ||
-        !desc.p2p ||
         cur == null ||
         cur.via != viaGateway) {
-      return const [];
+      return (const [], null);
     }
-    if (_plaintext ? (_p2pToken ?? '').isEmpty : desc.identityPubKey.isEmpty) {
-      return const [];
-    }
-    return desc.p2pEndpoints;
+    final String? why = switch (desc) {
+      _ when !_gatewayP2P => 'the gateway does not support direct links',
+      _ when !desc.p2p => 'the node does not support direct links',
+      // A plaintext node is admitted by the token instead of a key.
+      _ when _plaintext && (_p2pToken ?? '').isEmpty =>
+        'no gateway token to present to the node',
+      _ when !_plaintext && desc.identityPubKey.isEmpty =>
+        'the node has no identity key',
+      _ when desc.p2pEndpoints.isEmpty =>
+        'the node announces no direct endpoints',
+      _ => null,
+    };
+    return why == null ? (desc.p2pEndpoints, null) : (const <String>[], why);
   }
 
   /// Waits for [direct] to end. While it is a tcp link and the node has an SSH
@@ -310,11 +361,11 @@ extension _P2P on E2EClient {
   ) async {
     var direct = link;
     while (direct.via == viaTcp &&
-        _sshTargetFor(_roster[desc.id] ?? desc) != null) {
+        _sshTargetFor(_openDescriptor(desc.id) ?? desc) != null) {
       if (gen == _wakeGen) await _waitRetry(desc.id, until: direct.done);
       gen = _wakeGen;
       if (_closed || direct.isDone || _byNodeId[desc.id] != direct) break;
-      final ssh = await _trySsh(_roster[desc.id] ?? desc);
+      final ssh = await _trySsh(_openDescriptor(desc.id) ?? desc);
       if (ssh != null) direct = ssh;
     }
     await direct.done;
@@ -376,11 +427,29 @@ extension _P2P on E2EClient {
     } catch (_) {}
   }
 
-  Future<DirectLink> _connectDirect(String url) => _dialLink(
-    _directDialer!(url, handshakeTimeout),
-    (l) => l.close(),
-    (l) => l,
-  );
+  Future<DirectLink> _connectDirect(String url) async {
+    try {
+      return await _dialLink(
+        _directDialer!(url, handshakeTimeout),
+        (l) => l.close(),
+        (l) => l,
+      );
+    } on TimeoutException {
+      throw _DialError(
+        'connecting to $url timed out; check the tailnet ACL and the port',
+      );
+    } catch (e) {
+      throw _DialError('cannot reach $url: $e');
+    }
+  }
+
+  /// Words a failed dial of [url] for the user.
+  String _tcpFailureReason(String url, Object e) => switch (e) {
+    _DialError() => e.reason,
+    TimeoutException() =>
+      'handshake with $url timed out; check the tailnet ACL and the port',
+    _ => '$url: $e',
+  };
 
   /// Awaits [dial] within [handshakeTimeout] and wraps the connection, via
   /// [wrap], in a [DirectLink] that routes relay frames to the client.
@@ -410,6 +479,7 @@ extension _P2P on E2EClient {
     String chanId,
     Channel channel,
     DirectLink link, {
+    required String identityKey,
     String via = viaTcp,
   }) {
     late final NodeChannel nc;
@@ -418,6 +488,7 @@ extension _P2P on E2EClient {
       chanId,
       channel,
       via: via,
+      identityKey: identityKey,
       link: link,
       send: link.sendLine,
       sendBytes: link.sendBytes,
@@ -438,7 +509,9 @@ extension _P2P on E2EClient {
   }
 
   /// Connects to [url], runs the Noise handshake on a fresh direct channel and
-  /// identifies the node. The node is not switched onto it.
+  /// identifies the node, pinned to the identity key in [desc]: the one the
+  /// node's open channel was authenticated with. The node is not switched onto
+  /// it.
   Future<NodeChannel> _dialEndpoint(NodeDescriptor desc, String url) async {
     final chanId = newDirectChanId();
     final (hs, msg1) = await HandshakeState.initiate(
@@ -469,8 +542,10 @@ extension _P2P on E2EClient {
         chanId,
         Channel.noise(chanId, hs.finish(msg2)),
         link,
+        identityKey: desc.identityPubKey,
       );
       final res = await _identify(nc);
+      _checkIdentify(res, 'endpoint $url', desc.id, desc.identityPubKey);
       // No gateway on this link: the node's declaration alone decides CBOR.
       nc.cbor = E2EClient._hasCbor(res);
       _recordTip(desc, res);
@@ -506,16 +581,25 @@ extension _P2P on E2EClient {
       }, handshakeTimeout);
       final mac = chal is Map ? chal['mac'] : null;
       if (mac is! String || !_constantTimeEquals(mac, want)) {
-        throw StateError('node did not prove the token');
+        throw _DialError(
+          'endpoint $url did not prove it is node "${desc.id}" of this gateway',
+        );
       }
       await link.call('token.present', {
         'chan_id': chanId,
         'token': token,
       }, handshakeTimeout);
       if (_closed) throw StateError('client closed');
-      nc = _directChannel(desc.id, chanId, Channel.plain(chanId), link);
+      nc = _directChannel(
+        desc.id,
+        chanId,
+        Channel.plain(chanId),
+        link,
+        identityKey: desc.identityPubKey,
+      );
       // The node creates its side of the channel on the first channel frame.
       final res = await _identify(nc);
+      _checkIdentify(res, 'endpoint $url', desc.id, null);
       nc.cbor = E2EClient._hasCbor(res);
       return nc;
     } catch (_) {
@@ -529,8 +613,11 @@ extension _P2P on E2EClient {
   /// node lost and reopened meanwhile keeps its new channel. The old link
   /// stops delivering notifications at once (replies to its pending calls
   /// still route) and closes once those settle or [switchSettleTimeout]
-  /// passes. The node's sessions are reconciled from sessions.list on [next]
-  /// before the path change is reported.
+  /// passes. Terminal attaches are opened again on [next] first, holding their
+  /// input meanwhile (an open still awaiting its reply on the old link is
+  /// opened again once it lands); then the node's sessions are reconciled from
+  /// sessions.list on [next] and its subscriptions opened again, before the
+  /// path change is reported.
   Future<bool> _swapLink(String nodeId, NodeChannel next) async {
     final old = _byNodeId[nodeId];
     if (_closed || old == null || old != next.replaces) {
@@ -538,9 +625,23 @@ extension _P2P on E2EClient {
       return false;
     }
     _byNodeId[nodeId] = next;
+    _linkChanged(nodeId);
     next.replaces = null; // retired links must not stay reachable
     old.routeNotes = false;
     unawaited(_retire(old));
+    if (next.via != viaGateway) _setLinkFailure(nodeId, null);
+    // Marked before any await, so input sent from now on waits for its attach.
+    final replays = <String, ({_Handle h, Completer<bool> c})>{};
+    for (final MapEntry(key: term, value: h) in _terms.entries) {
+      if (h.nodeId != nodeId || h.open == null) continue;
+      final c = Completer<bool>();
+      // A reattach left waiting by a dead link is taken over by this one.
+      final prev = h.replay;
+      h.replay = c;
+      if (prev != null && !prev.isCompleted) prev.complete(false);
+      replays[term] = (h: h, c: c);
+    }
+    await _replayTerminals(nodeId, next, replays);
 
     // The reply is handled before any later frame on the link: notifications
     // before it are covered by the list and stay dropped, later ones are
@@ -571,6 +672,7 @@ extension _P2P on E2EClient {
         level: 900,
       );
     }
+    await _replaySubs(nodeId, next);
     // A node lost during the list has already been reported with an empty via.
     // A link that dropped meanwhile is never reported: its fallback is.
     if (_byNodeId[nodeId] == next && !next.isDone) {
@@ -597,14 +699,149 @@ extension _P2P on E2EClient {
     ));
   }
 
+  /// Opens [nodeId]'s terminal attaches in [replays] again on [next], its new
+  /// link, one by one.
+  Future<void> _replayTerminals(
+    String nodeId,
+    NodeChannel next,
+    Map<String, ({_Handle h, Completer<bool> c})> replays,
+  ) async {
+    for (final MapEntry(key: term, value: (:h, :c)) in replays.entries) {
+      await _reattach(nodeId, next, term, h, c);
+    }
+    // Terminal changes during the switch were dropped with the old link.
+    _emitNote(nodeId, 'terminal.changed', utf8.encode('{}'));
+  }
+
+  /// Opens [term]'s attach [h] again on [next] and releases its held input
+  /// through [c] once the open settles: sent on success, dropped on failure. A
+  /// failed open is logged; the handle stays for the next switch or the
+  /// caller's own resync. When [next] ended before the reply and is still the
+  /// node's link, the input keeps waiting for the replay on the fallback.
+  Future<void> _reattach(
+    String nodeId,
+    NodeChannel next,
+    String term,
+    _Handle h,
+    Completer<bool> c,
+  ) async {
+    var ok = false;
+    var died = false;
+    try {
+      final open = h.open;
+      if (open == null || _terms[term] != h) return;
+      try {
+        await _callOn(next, 'terminal.open', open);
+      } catch (e) {
+        died = _linkDied(next, e);
+        rethrow;
+      }
+      ok = true;
+      // Closed meanwhile, possibly before the replay reached the node. The id
+      // may be open again: an attach recorded since, or an open awaiting its
+      // reply on [next], is the newer one's, and a close would end it.
+      if (_terms.containsKey(term)) return;
+      if (_termOpens.any((p) => p.id == term && p.nc == next)) return;
+      await _callOn(next, 'terminal.close', {'term_id': term});
+    } catch (e) {
+      developer.log(
+        'node $nodeId: reattach $term after switch failed: $e',
+        name: 'e2e',
+        level: 900,
+      );
+    } finally {
+      final wait =
+          died &&
+          h.replay == c &&
+          _terms[term] == h &&
+          _byNodeId[nodeId] == next;
+      if (!wait) {
+        if (h.replay == c) h.replay = null;
+        if (!c.isCompleted) c.complete(ok);
+      }
+    }
+  }
+
+  /// Waits while [term]'s attach is opened again on a new link. False when
+  /// that failed, so the caller's input is dropped.
+  /// Only the handle the input is for counts: one closed and reopened under
+  /// the same id is not held by the old one's replay.
+  Future<bool> _awaitReplay(String term) async {
+    final h = _terms[term];
+    while (true) {
+      final c = h?.replay;
+      if (h == null || c == null || _terms[term] != h) return true;
+      final ok = await c.future;
+      if (_terms[term] != h) return true; // closed, or reopened meanwhile
+      // A later switch replays it again: wait for that one.
+      final again = h.replay;
+      if (again != null && again != c) continue;
+      return ok;
+    }
+  }
+
+  /// Opens [nodeId]'s subscriptions again on [next], its new link.
+  Future<void> _replaySubs(String nodeId, NodeChannel next) async {
+    for (final MapEntry(key: sub, value: h) in _subs.entries.toList()) {
+      if (h.nodeId == nodeId) await _resubscribe(nodeId, next, sub, h);
+    }
+  }
+
+  /// Opens subscription [h] again on [next] unless it was already opened
+  /// there. Its catch-up is delivered as a delta, so the caller sees no gap. A
+  /// failed open is logged; the handle stays for the next switch or the
+  /// caller's own resync.
+  Future<void> _resubscribe(
+    String nodeId,
+    NodeChannel next,
+    String sub,
+    _Handle h,
+  ) async {
+    final open = h.open;
+    if (open == null || _subs[sub] != h || h.nc == next) return;
+    h.nc = next;
+    final have = h.have;
+    try {
+      await _callOn(
+        next,
+        'transcript.subscribe',
+        {...open, 'have_entries': have},
+        inline: (r) {
+          final result = r.result;
+          if (result == null || _subs[sub] != h) return;
+          final total = _deltaTotal(E2EClient._decodeJson(result), have);
+          if (total != null) h.have = total;
+          _emitNote(nodeId, 'transcript.delta', result);
+        },
+      );
+      // Unsubscribed meanwhile, possibly before the replay reached the node.
+      // A handle reopened under the same id is the caller's; leave it.
+      if (!_subs.containsKey(sub)) {
+        await _callOn(next, 'transcript.unsubscribe', {'sub_id': sub});
+      }
+    } catch (e) {
+      developer.log(
+        'node $nodeId: resubscribe $sub after switch failed: $e',
+        name: 'e2e',
+        level: 900,
+      );
+    }
+  }
+
+  void _emitNote(String nodeId, String method, Uint8List params) {
+    if (_events.isClosed) return;
+    _events.add((method: method, params: params, nodeId: nodeId, cbor: false));
+  }
+
   /// Closes a replaced link once its pending calls settle, or after
   /// [switchSettleTimeout].
   Future<void> _retire(NodeChannel nc) async {
-    final sw = Stopwatch()..start();
-    while (!nc.isDone &&
-        _pendingOn(nc) > 0 &&
-        sw.elapsed < E2EClient.switchSettleTimeout) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+    if (!nc.isDone && nc._calls > 0) {
+      final drained = nc._drained = Completer<void>();
+      await Future.any([
+        drained.future,
+        nc.done,
+      ]).timeout(E2EClient.switchSettleTimeout, onTimeout: () {});
     }
     nc.close();
   }

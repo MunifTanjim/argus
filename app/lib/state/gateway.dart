@@ -155,6 +155,11 @@ final credentialsProvider = StateProvider<GatewayCredentials?>((ref) => null);
 /// id. A node without a link is absent.
 final nodeViasProvider = StateProvider<Map<String, String>>((ref) => const {});
 
+/// Why each node on the relay is not on a direct link, by node id.
+final nodeLinkFailuresProvider = StateProvider<Map<String, LinkFailure>>(
+  (ref) => const {},
+);
+
 /// Retries the upgrade of every node on the relay now: the retry timer is
 /// frozen while the app is in the background.
 void resumeDirectLinks(GatewayClient? client) {
@@ -169,12 +174,16 @@ Future<RpcLink> dialDirect(String url, Duration timeout) =>
 abstract interface class NodeSshPrompter {
   /// Whether to trust a node host's first-seen key: true to trust, false for
   /// an explicit decline, null when the user dismissed the prompt. Throws when
-  /// it cannot ask.
-  Future<bool?> confirmHostKey(String hostPort, String fingerprint);
+  /// it cannot ask. [node] is the node's label, or its id without one.
+  Future<bool?> confirmHostKey(
+    String node,
+    String hostPort,
+    String fingerprint,
+  );
 
   /// Tells the user a node host's pinned key changed; returns whether to
   /// forget the pinned key.
-  Future<bool> hostKeyChanged(String hostPort, String message);
+  Future<bool> hostKeyChanged(String node, String hostPort, String message);
 }
 
 final nodeSshPrompterProvider = Provider<NodeSshPrompter?>((ref) => null);
@@ -221,12 +230,17 @@ SshOpener nodeSshOpener({
     return false;
   }
 
-  Future<void> ask(String hostPort, String fingerprint, String k) async {
+  Future<void> ask(
+    String node,
+    String hostPort,
+    String fingerprint,
+    String k,
+  ) async {
     final p = prompter();
     bool? answer;
     var shown = p != null;
     try {
-      answer = await p?.confirmHostKey(hostPort, fingerprint);
+      answer = await p?.confirmHostKey(node, hostPort, fingerprint);
     } catch (_) {
       shown = false;
     }
@@ -241,9 +255,9 @@ SshOpener nodeSshOpener({
     }
   }
 
-  Future<void> report(String hostPort, String message) async {
+  Future<void> report(String node, String hostPort, String message) async {
     try {
-      if (await prompter()?.hostKeyChanged(hostPort, message) ?? false) {
+      if (await prompter()?.hostKeyChanged(node, hostPort, message) ?? false) {
         await hostKeys.forget(hostPort);
         reported.remove(hostPort);
         onTrusted();
@@ -251,9 +265,9 @@ SshOpener nodeSshOpener({
     } catch (_) {}
   }
 
-  return (target, command, timeout) async {
+  return (target, command, timeout, node) async {
     final key = await loadKey();
-    if (key == null) throw StateError('no SSH key for node links');
+    if (key == null) throw const NodeSshKeyMissingException();
     final hostPort = target.hostPort;
     try {
       return await open(
@@ -266,13 +280,13 @@ SshOpener nodeSshOpener({
           final k = '$hostPort $fingerprint';
           if (trusted.contains(k)) return true;
           if (!declined.contains(k) && !quiet(k) && asking.add(k)) {
-            unawaited(ask(hostPort, fingerprint, k));
+            unawaited(ask(node, hostPort, fingerprint, k));
           }
           return false;
         },
       );
     } on HostKeyChangedException catch (e) {
-      if (reported.add(hostPort)) unawaited(report(hostPort, e.message));
+      if (reported.add(hostPort)) unawaited(report(node, hostPort, e.message));
       rethrow;
     }
   };
@@ -364,6 +378,7 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
   final terminals = ref.read(terminalsProvider.notifier);
   final rosterRevision = ref.read(rosterRevisionProvider.notifier);
   final nodeVias = ref.read(nodeViasProvider.notifier);
+  final linkFailures = ref.read(nodeLinkFailuresProvider.notifier);
   final keyStore = ref.read(sshKeyStoreProvider);
   final hostKeys = ref.read(hostKeyStoreProvider);
   final push = ref.read(pushControllerProvider);
@@ -437,18 +452,13 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
         client.sessionReconciles.listen(
           (r) => store.mergeNode(r.nodeId, parseSessions(r.sessions)),
         );
-        client.nodePaths.listen((p) {
-          final prev = nodeVias.state[p.nodeId] ?? '';
-          nodeVias.state = {
-            for (final e in nodeVias.state.entries)
-              if (e.key != p.nodeId) e.key: e.value,
-            if (p.via.isNotEmpty) p.nodeId: p.via,
-          };
-          // The node dropped the old link's terminal attaches.
-          if (prev.isNotEmpty && p.via.isNotEmpty && p.via != prev) {
-            unawaited(terminals.load(client));
-          }
-        });
+        // A switch needs no reload: the client opens subscriptions and
+        // terminal attaches again on the new link.
+        client.nodePaths.listen((_) => nodeVias.state = client.nodeVias);
+        linkFailures.state = client.linkFailures;
+        client.linkFailureChanges.listen(
+          (_) => linkFailures.state = client.linkFailures,
+        );
       }
       // Not awaited, so an open session subscribes as soon as the link is up
       // instead of after every node's list.
@@ -508,6 +518,7 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
       equivocation.state = false;
       trustSignature.state = '';
       nodeVias.state = const {};
+      linkFailures.state = const {};
       sessionsLoading.state = false;
       store.clear();
       projects.clear();

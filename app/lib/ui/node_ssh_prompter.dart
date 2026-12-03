@@ -9,7 +9,11 @@ class DialogNodeSshPrompter implements NodeSshPrompter {
   final GlobalKey<NavigatorState> _navigatorKey;
 
   @override
-  Future<bool?> confirmHostKey(String hostPort, String fingerprint) async {
+  Future<bool?> confirmHostKey(
+    String node,
+    String hostPort,
+    String fingerprint,
+  ) async {
     final context = _navigatorKey.currentContext;
     if (context == null) throw StateError('no navigator to ask with');
     // Dismissed without a choice: null.
@@ -18,7 +22,8 @@ class DialogNodeSshPrompter implements NodeSshPrompter {
       builder: (ctx) => AlertDialog(
         title: const Text('Trust SSH host key?'),
         content: SelectableText(
-          'First connection to $hostPort for a node link.\n\n$fingerprint',
+          'First connection to $hostPort for the link to node $node.'
+          '\n\n$fingerprint',
         ),
         actions: [
           TextButton(
@@ -37,7 +42,11 @@ class DialogNodeSshPrompter implements NodeSshPrompter {
   }
 
   @override
-  Future<bool> hostKeyChanged(String hostPort, String message) async {
+  Future<bool> hostKeyChanged(
+    String node,
+    String hostPort,
+    String message,
+  ) async {
     final context = _navigatorKey.currentContext;
     if (context == null) return false;
     final forget = await showDialog<bool>(
@@ -45,8 +54,8 @@ class DialogNodeSshPrompter implements NodeSshPrompter {
       builder: (ctx) => AlertDialog(
         title: const Text('SSH host key changed'),
         content: Text(
-          '$message\n\nThe node stays on the gateway relay. Forget the key only '
-          'if you know why it changed.',
+          '$message\n\nNode $node stays on the gateway relay. Forget the key '
+          'only if you know why it changed.',
         ),
         actions: [
           TextButton(
