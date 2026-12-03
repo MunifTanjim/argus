@@ -136,6 +136,9 @@ const (
 	// token.list.changed gives a p2p-capable node the hashes of the paired client
 	// tokens, on identify and whenever the set changes.
 	MethodTokenListChanged = "token.list.changed" // gateway->node notification: TokenListChangedParams
+	// node.update replaces the caller's p2p_endpoints in the gateway roster.
+	// A node sends it only to a gateway that declared the p2p capability.
+	MethodNodeUpdate = "node.update" // node->gateway request: NodeUpdateParams; result: nil
 	// Plaintext direct admission. The client proves which token it holds
 	// without sending its hash, the node proves it knows that hash, and only
 	// then does the client send the token.
@@ -699,6 +702,12 @@ type ChannelOpenedParams struct {
 	ChanID    string `json:"chan_id"`
 	TokenHash string `json:"token_hash"`
 	NodeID    string `json:"node_id,omitempty"`
+}
+
+// NodeUpdateParams carries the node's full current set of direct URLs; empty
+// clears them.
+type NodeUpdateParams struct {
+	P2PEndpoints []string `json:"p2p_endpoints"`
 }
 
 // TokenListChangedParams carries the hashes of the paired client tokens.
@@ -1413,12 +1422,13 @@ const (
 	NodeEventOnline       = "online"
 	NodeEventOffline      = "offline"
 	NodeEventRemoved      = "removed"
+	NodeEventUpdated      = "updated"       // an online node's descriptor changed on the same uplink (node.update)
 	NodeEventTrustChanged = "trust-changed" // gateway→client: trust log changed; client should pull promptly
 )
 
 // NodeEvent is one roster change streamed to a client.
 type NodeEvent struct {
-	Type string         `json:"type"` // added | online | offline | removed | trust-changed
+	Type string         `json:"type"` // added | online | offline | removed | updated | trust-changed
 	Node NodeDescriptor `json:"node"`
 }
 

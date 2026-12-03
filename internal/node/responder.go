@@ -25,7 +25,7 @@ type chanState struct {
 	decFails     int    // consecutive decrypt failures; read-loop only, reset on success
 	clientCBOR   atomic.Bool
 	// opener is the node the gateway named as this channel's opener
-	// (relay.peer_opened). Empty for client channels. With E2EE, channelPeer
+	// (relay.peer_opened). Empty for client channels. With E2EE, checkPeer
 	// serves the channel as a peer channel only while the opening key matches
 	// that node's roster key.
 	opener  string
@@ -65,10 +65,42 @@ type relayResponder struct {
 
 	binds *bindingStore // client keys bound to their channel's token; cleared by closeAll; nil on a direct link
 
-	// direct is the direct-listener connection this responder serves, nil on
-	// the uplink. A direct responder admits by binding or roster key, carries
-	// one p… channel, and closes a peer channel instead of demoting it.
-	direct *directConn
+	// link is what differs between the uplink (relayLink) and a direct-listener
+	// connection (directLink). A direct responder admits by binding or roster
+	// key, carries one p… channel, and closes a peer channel instead of
+	// demoting it.
+	link linkPolicy
+}
+
+// linkPolicy is the part of channel admission and lifetime that depends on
+// the link a responder serves.
+type linkPolicy interface {
+	// acceptFrame reports whether an inbound frame may be handled at all.
+	acceptFrame(f api.RelayFrame) bool
+	// openChannel returns a channel for a non-handshake frame on an unknown
+	// chan id, or nil to drop the frame.
+	openChannel(chanID string) *chanState
+	// refuse runs when a handshake is rejected.
+	refuse()
+	// admit decides a handshake that passed the node-wide checks: it returns
+	// the opener record and admitting token hash the channel is created with.
+	admit(chanID string, key []byte, opened peerOpened) (peerOpened, string, bool)
+	// stillAdmitted re-checks cs once it is visible to revocations.
+	stillAdmitted(cs *chanState) bool
+	// handshakeDone runs once msg2 is on the wire.
+	handshakeDone(cs *chanState, opened peerOpened)
+	// checkPeer checks cs, a node-opened channel, on each request. It returns
+	// the peer to serve cs as, "" to serve it as a client channel, and ok false
+	// when cs was closed and must not be served.
+	checkPeer(cs *chanState) (peer string, ok bool)
+	// chanClosed runs after closeChan closed a channel.
+	chanClosed()
+	// recheck re-runs admission for live channels after a trust, roster, or
+	// quarantine change.
+	recheck()
+	// remoteCBOR reports whether the far end of the link accepts CBOR frames,
+	// given the client declared cbor on its channel.
+	remoteCBOR(peer *api.Peer) bool
 }
 
 // peerOpened is the gateway's statement of who opened a channel, held until
@@ -91,7 +123,7 @@ const (
 )
 
 func (d *Node) newRelayResponder(peers *peerPool) *relayResponder {
-	return &relayResponder{
+	r := &relayResponder{
 		d:            d,
 		peers:        peers,
 		static:       d.identity,
@@ -101,7 +133,104 @@ func (d *Node) newRelayResponder(peers *peerPool) *relayResponder {
 		peerOpened:   map[string]peerOpened{},
 		binds:        newBindingStore(d.masterTokenHash()),
 	}
+	r.link = relayLink{r}
+	return r
 }
+
+// relayLink is the linkPolicy of the gateway uplink.
+type relayLink struct{ r *relayResponder }
+
+// acceptFrame drops p… ids: only direct links carry them.
+func (l relayLink) acceptFrame(f api.RelayFrame) bool {
+	return !strings.HasPrefix(f.Route.ChanID, "p")
+}
+
+func (l relayLink) openChannel(chanID string) *chanState {
+	if l.r.d.e2ee {
+		return nil
+	}
+	return l.r.createPlain(chanID)
+}
+
+func (l relayLink) refuse() {}
+
+func (l relayLink) admit(_ string, _ []byte, opened peerOpened) (peerOpened, string, bool) {
+	return opened, "", true
+}
+
+func (l relayLink) stillAdmitted(*chanState) bool { return true }
+
+// handshakeDone binds a gateway-relayed client's key to its token. A
+// node-opened channel never binds.
+func (l relayLink) handshakeDone(cs *chanState, opened peerOpened) {
+	if opened.from == "" && opened.tokenHash != "" {
+		l.r.binds.bind(cs.clientStatic, opened.tokenHash)
+	}
+}
+
+// checkPeer checks an E2EE channel's key against the roster: a roster key
+// change for the opener demotes the live channel to client dispatch, and a
+// roster entry that arrives after the handshake promotes it.
+func (l relayLink) checkPeer(cs *chanState) (string, bool) {
+	if cs.clientStatic != nil && !l.r.peerKeyMatches(cs.opener, cs.clientStatic) {
+		if !cs.demoted.Swap(true) {
+			l.r.d.log.Warn("peer channel key does not match roster; serving as client channel", "chan", cs.ch.ID(), "node", cs.opener)
+		}
+		return "", true
+	}
+	cs.demoted.Store(false)
+	return cs.opener, true
+}
+
+func (l relayLink) chanClosed() {}
+
+// recheck drops live channels whose client is no longer authorized by the
+// current trust store. A nil/Disabled/local-disabled store closes nothing. It
+// leaves opener alone: checkPeer re-checks a peer channel's key against the
+// roster on every request, which covers a roster key change whenever it happens.
+func (l relayLink) recheck() {
+	r := l.r
+	if r.d.rejectsChannels() {
+		r.mu.Lock()
+		ids := make([]string, 0, len(r.chans))
+		for id := range r.chans {
+			ids = append(ids, id)
+		}
+		r.mu.Unlock()
+		for _, id := range ids {
+			r.d.log.Warn("closing channel: node is unpinned on a locked network", "chan", id)
+			r.closeChan(id)
+		}
+		return
+	}
+	st := r.d.trust.Load()
+	if st == nil || st.Disabled() || r.d.localDisabled() {
+		return
+	}
+	r.mu.Lock()
+	type ent struct {
+		id     string
+		client []byte
+	}
+	var live []ent
+	for id, cs := range r.chans {
+		live = append(live, ent{id, cs.clientStatic})
+	}
+	r.mu.Unlock()
+	for _, e := range live {
+		if !st.DeviceAuthorized(e.client) {
+			var fp string
+			if len(e.client) >= 8 {
+				fp = base64.StdEncoding.EncodeToString(e.client[:8])
+			}
+			r.d.log.Warn("closing channel to now-unauthorized client", "chan", e.id, "client", fp)
+			r.closeChan(e.id)
+		}
+	}
+}
+
+// remoteCBOR is the gateway's cbor declaration on this uplink.
+func (l relayLink) remoteCBOR(peer *api.Peer) bool { return peer.RemoteCBOR() }
 
 // notePeerOpened records who the gateway says opened chanID: node from, or a
 // client when from is "", with tokenHash. It runs on the uplink read loop,
@@ -162,32 +291,6 @@ func (r *relayResponder) peerKeyMatches(nodeID string, key []byte) bool {
 	return err == nil && len(want) > 0 && bytes.Equal(want, key)
 }
 
-// channelPeer returns the peer node cs serves, or "" for a client channel. An
-// E2EE channel's key is checked against the roster on every request: a roster
-// key change for the opener demotes the live relay channel to client dispatch,
-// and a roster entry that arrives after the handshake promotes it. A direct
-// peer channel is closed instead (a demoted one would get client access
-// without a token).
-func (r *relayResponder) channelPeer(cs *chanState) string {
-	if cs.opener == "" {
-		return ""
-	}
-	if r.direct != nil {
-		if r.closeIfPeerInvalid(cs) {
-			return ""
-		}
-		return cs.opener
-	}
-	if cs.clientStatic != nil && !r.peerKeyMatches(cs.opener, cs.clientStatic) {
-		if !cs.demoted.Swap(true) {
-			r.d.log.Warn("peer channel key does not match roster; serving as client channel", "chan", cs.ch.ID(), "node", cs.opener)
-		}
-		return ""
-	}
-	cs.demoted.Store(false)
-	return cs.opener
-}
-
 func (r *relayResponder) lookup(chanID string) *chanState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -208,33 +311,17 @@ func (r *relayResponder) onFrame(_ *api.Peer, f api.RelayFrame) {
 		return
 	}
 	// Direct links carry only p… ids; the relay never does.
-	if r.direct != nil {
-		if !api.ValidDirectChanID(f.Route.ChanID) {
-			r.direct.close()
-			return
-		}
-	} else if strings.HasPrefix(f.Route.ChanID, "p") {
+	if !r.link.acceptFrame(f) {
 		return
 	}
 	if f.Method == api.MethodE2EHandshake {
-		if r.direct != nil && r.direct.plaintext {
-			r.direct.close()
-			return
-		}
 		r.handshake(peer, f)
 		return
 	}
 	cs := r.lookup(f.Route.ChanID)
 	if cs == nil {
-		switch {
-		case r.direct != nil && r.direct.plaintext:
-			if cs = r.openDirectPlain(f.Route.ChanID); cs == nil {
-				return
-			}
-		case r.d.e2ee || r.direct != nil:
+		if cs = r.link.openChannel(f.Route.ChanID); cs == nil {
 			return
-		default:
-			cs = r.createPlain(f.Route.ChanID)
 		}
 	}
 	if f.ID != nil && f.Method != "" {
@@ -257,12 +344,7 @@ func (r *relayResponder) handshake(peer *api.Peer, f api.RelayFrame) {
 	// Consume the gateway's opener record whatever the outcome, so a failed
 	// handshake cannot leave it behind.
 	opened := r.takePeerOpened(f.Route.ChanID)
-	// An unadmitted direct handshake gets no reply and loses its connection.
-	reject := func() {
-		if r.direct != nil {
-			r.direct.close()
-		}
-	}
+	reject := r.link.refuse
 	msg1, err := api.HandshakeFromFrame(f)
 	if err != nil {
 		reject()
@@ -292,28 +374,16 @@ func (r *relayResponder) handshake(peer *api.Peer, f api.RelayFrame) {
 		reject()
 		return
 	}
-	// A direct channel is a peer channel by roster key, else a client channel
-	// by a binding to a valid token; it then needs a free channel slot.
-	var directHash string
-	if r.direct != nil {
-		opener, hash, ok := r.d.directAdmission(clientStatic)
-		if !ok {
-			r.d.log.Warn("rejected direct channel: key not admitted", "chan", f.Route.ChanID)
-			reject()
-			return
-		}
-		if !r.d.direct.admit(r.direct) {
-			r.d.log.Warn("rejected direct channel: no free channel slot", "chan", f.Route.ChanID)
-			reject()
-			return
-		}
-		opened, directHash = peerOpened{from: opener}, hash
+	opened, tokenHash, ok := r.link.admit(f.Route.ChanID, clientStatic, opened)
+	if !ok {
+		reject()
+		return
 	}
-	// The gateway names the opener. channelPeer also requires the opener's Noise
+	// The gateway names the opener. checkPeer also requires the opener's Noise
 	// key to be that node's roster key, and serves the channel as a client
 	// channel while it is not.
 	base, cancel := context.WithCancel(context.Background())
-	cs := &chanState{ch: api.NewChannel(f.Route.ChanID, sess), cancel: cancel, clientStatic: append([]byte(nil), clientStatic...), opener: opened.from, tokenHash: directHash}
+	cs := &chanState{ch: api.NewChannel(f.Route.ChanID, sess), cancel: cancel, clientStatic: append([]byte(nil), clientStatic...), opener: opened.from, tokenHash: tokenHash}
 	cn := &channelNotifier{r: r, cs: cs}
 	cs.ctx = api.WithNotifier(base, cn)
 	r.mu.Lock()
@@ -325,7 +395,7 @@ func (r *relayResponder) handshake(peer *api.Peer, f api.RelayFrame) {
 		cancel()
 		return
 	}
-	if directHash != "" {
+	if tokenHash != "" {
 		if b := r.d.bindings(); b != nil {
 			b.pin(cs.clientStatic)
 			cs.pins = b
@@ -335,11 +405,9 @@ func (r *relayResponder) handshake(peer *api.Peer, f api.RelayFrame) {
 	r.mu.Unlock()
 	// Re-check now that the channel is visible to revocations: one that ran
 	// during the handshake found nothing to close.
-	if r.direct != nil {
-		if !r.d.directStillAdmitted(cs) {
-			r.closeChan(f.Route.ChanID)
-			return
-		}
+	if !r.link.stillAdmitted(cs) {
+		r.closeChan(f.Route.ChanID)
+		return
 	}
 	frame, err := api.MarshalHandshakeFrame(f.Route.ChanID, msg2)
 	if err != nil {
@@ -353,21 +421,13 @@ func (r *relayResponder) handshake(peer *api.Peer, f api.RelayFrame) {
 	// Only now, with msg2 on the wire, may sealed frames follow: the client cannot
 	// open one until it has finished the handshake. A gateway-relayed client has no
 	// other way to learn the session list — there is no accept hook on this path.
-	// The handshake completed and passed the locked-mode checks: bind the client's
-	// key to its token for direct connections. A node-opened channel never binds.
-	if r.direct != nil {
-		api.ResetReadLimit(r.direct.conn)
-		if cs.opener != "" {
-			go r.watchPeerRoster(cs)
-		}
-	} else if opened.from == "" && opened.tokenHash != "" {
-		r.binds.bind(cs.clientStatic, opened.tokenHash)
-	}
+	// The handshake completed and passed the locked-mode checks.
+	r.link.handshakeDone(cs, opened)
 	r.startStream(f.Route.ChanID, cs, cn)
 }
 
 // startStream streams the registry and connection broadcasts to a client
-// channel. A channel a node opened gets neither, even while channelPeer serves
+// channel. A channel a node opened gets neither, even while checkPeer serves
 // it as a client channel: its opener only makes calls.
 func (r *relayResponder) startStream(chanID string, cs *chanState, cn *channelNotifier) {
 	if cs.opener != "" {
@@ -414,10 +474,14 @@ func (r *relayResponder) insertPlain(chanID, opener string) (*chanState, *channe
 // channel in the request's encoding.
 func (r *relayResponder) serve(cs *chanState, enc api.Encoding, id *json.RawMessage, method string, params []byte) {
 	ctx, dispatch := cs.ctx, r.dispatch
-	if p := r.channelPeer(cs); p != "" {
-		ctx, dispatch = withPeerNode(ctx, p), r.peerDispatch
-	} else if r.direct != nil && cs.opener != "" {
-		return // closed by channelPeer, never served as a client channel
+	if cs.opener != "" {
+		p, ok := r.link.checkPeer(cs)
+		if !ok {
+			return // closed by checkPeer, never served as a client channel
+		}
+		if p != "" {
+			ctx, dispatch = withPeerNode(ctx, p), r.peerDispatch
+		}
 	}
 	raw, rpcErr := api.Serve(ctx, dispatch, enc, method, params)
 	peer := r.peer.Load()
@@ -477,59 +541,13 @@ func (r *relayResponder) closeChan(chanID string) {
 	if stop != nil {
 		stop()
 	}
-	// A direct connection carries one channel; it ends with it.
-	if cs != nil && r.direct != nil {
-		r.direct.close()
+	if cs != nil {
+		r.link.chanClosed()
 	}
 }
 
-// reevaluate drops live channels whose client is no longer authorized by the
-// current trust store. A nil/Disabled/local-disabled store closes nothing. It
-// leaves opener alone: channelPeer re-checks a peer channel's key against the
-// roster on every request, which covers a roster key change whenever it happens.
-func (r *relayResponder) reevaluate() {
-	if r.direct != nil {
-		r.recheckDirect()
-		return
-	}
-	if r.d.rejectsChannels() {
-		r.mu.Lock()
-		ids := make([]string, 0, len(r.chans))
-		for id := range r.chans {
-			ids = append(ids, id)
-		}
-		r.mu.Unlock()
-		for _, id := range ids {
-			r.d.log.Warn("closing channel: node is unpinned on a locked network", "chan", id)
-			r.closeChan(id)
-		}
-		return
-	}
-	st := r.d.trust.Load()
-	if st == nil || st.Disabled() || r.d.localDisabled() {
-		return
-	}
-	r.mu.Lock()
-	type ent struct {
-		id     string
-		client []byte
-	}
-	var live []ent
-	for id, cs := range r.chans {
-		live = append(live, ent{id, cs.clientStatic})
-	}
-	r.mu.Unlock()
-	for _, e := range live {
-		if !st.DeviceAuthorized(e.client) {
-			var fp string
-			if len(e.client) >= 8 {
-				fp = base64.StdEncoding.EncodeToString(e.client[:8])
-			}
-			r.d.log.Warn("closing channel to now-unauthorized client", "chan", e.id, "client", fp)
-			r.closeChan(e.id)
-		}
-	}
-}
+// reevaluate re-runs admission for live channels (linkPolicy.recheck).
+func (r *relayResponder) reevaluate() { r.link.recheck() }
 
 type peerNodeKey struct{}
 
@@ -565,7 +583,7 @@ func (cn *channelNotifier) Notify(method string, params any) error {
 	if peer == nil {
 		return nil
 	}
-	cbor := cn.cs.clientCBOR.Load() && (cn.r.direct != nil || peer.RemoteCBOR())
+	cbor := cn.cs.clientCBOR.Load() && cn.r.link.remoteCBOR(peer)
 	enc, raw, err := api.EncodeParams(method, params, cbor)
 	if err != nil {
 		return err
