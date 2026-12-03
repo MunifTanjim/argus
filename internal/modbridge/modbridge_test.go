@@ -292,20 +292,24 @@ func equal(a, b []bool) bool {
 	return true
 }
 
-func TestAckBusyFailsTheSendWithErrBusy(t *testing.T) {
-	b := New(time.Second, time.Second, nil)
-	ctx := context.Background()
-	go func() {
-		for _, c := range b.Wait(ctx, "s1", time.Minute, nil) {
-			b.Ack(c.ID, FailBusy, false, nil)
-		}
-	}()
-	for !b.Reachable("s1") {
-		time.Sleep(time.Millisecond)
-	}
-	_, err := b.Send(ctx, "s1", Command{Kind: KindFill, Text: "steer"})
-	if !errors.Is(err, ErrBusy) {
-		t.Fatalf("err = %v, want ErrBusy", err)
+func TestAckFailureCodesFailTheSend(t *testing.T) {
+	for _, tc := range []struct {
+		failure string
+		want    error
+	}{{FailBusy, ErrBusy}, {FailHeld, ErrHeld}} {
+		t.Run(tc.failure, func(t *testing.T) {
+			b := New(time.Second, time.Second, nil)
+			ctx := context.Background()
+			go func() {
+				for _, c := range b.Wait(ctx, "s1", time.Minute, nil) {
+					b.Ack(c.ID, tc.failure, false, nil)
+				}
+			}()
+			waitFor(t, func() bool { return b.Reachable("s1") })
+			if _, err := b.Send(ctx, "s1", Command{Kind: KindPrompt, Text: "hi"}); !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }
 

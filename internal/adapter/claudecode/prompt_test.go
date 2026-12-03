@@ -278,3 +278,17 @@ func TestSendShellInputIsBusyUnderAnInteractionOrDialog(t *testing.T) {
 		t.Fatalf("dialog: err = %v, want ErrSessionBusy", err)
 	}
 }
+
+func TestSendPromptHeldByClaudeIsInputHeld(t *testing.T) {
+	a, _ := newWiredAdapter(t)
+	go func() {
+		for _, c := range a.ModBridge().Wait(context.Background(), "s1", time.Minute, nil) {
+			a.ModBridge().Ack(c.ID, modbridge.FailHeld, false, nil)
+		}
+	}()
+	waitUntil(t, func() bool { return a.ModBridge().Reachable("s1") })
+	s := session.Session{ID: "x", AgentSessionID: "s1", Status: session.StatusIdle}
+	if err := a.SendPrompt(context.Background(), s, "hi"); !errors.Is(err, api.ErrInputHeld) {
+		t.Fatalf("err = %v, want ErrInputHeld", err)
+	}
+}

@@ -294,6 +294,32 @@ test('a failed or dropped command is acked with its error', OPTIONS, async ($, o
   expect(String(acks[1].error)).toContain('command.run')
 })
 
+// After the user stops the session Claude refuses the mod's input until they
+// send some: that refusal acks as held, so argusd can type the prompt instead.
+// Any other drop fails as before.
+async function dropAfterStop($: EngineInterface, on: On, drop: string) {
+  const { clock } = world(on)
+  const queue = [{ commands: [{ id: '1', kind: 'prompt', text: 'hi' }] }]
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  on('prompt.submit', () => ({ drop }) as never)
+  on('session.stop', ($, e) => ({ isTurnRunning: e.isTurnRunning }))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await $.session.stop({ isTurnRunning: true })
+  await clock.settle()
+  return sent.filter(s => s.path === '/claude/ack').map(s => s.body)
+}
+
+test('a prompt Claude refuses after a stop is acked as held', OPTIONS, async ($, on) => {
+  const acks = await dropAfterStop($, on, 'the session was stopped and nobody has sent input since')
+  expect(acks).toEqual([{ id: '1', error: 'held' }])
+})
+
+test('a prompt a hook drops after a stop is not held', OPTIONS, async ($, on) => {
+  const acks = await dropAfterStop($, on, 'blocked by policy')
+  expect(acks).toEqual([{ id: '1', error: 'prompt dropped: blocked by policy' }])
+})
+
 // A prompt typed over a running turn, or a command whose panel stays open,
 // resolves late: it is acked as accepted and the poll goes on.
 test('a pending command is acked after the window and the poll goes on', OPTIONS, async ($, on) => {
