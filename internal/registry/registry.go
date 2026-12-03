@@ -82,6 +82,9 @@ type Registry struct {
 	// procStart is when the session's agent process started (see
 	// HookUpdate.Started and DiscoveredSession.ProcStart).
 	procStart map[string]time.Time
+	// held is the turn end a session shows once its subagents and workflows
+	// end (see HookUpdate.TurnEnded).
+	held map[string]heldTurnEnd
 
 	// decisions are pending decisions by session id, laid over the stored
 	// session by view.
@@ -102,6 +105,7 @@ func New() *Registry {
 		shells:        make(map[string][]session.RunningShell),
 		workflows:     make(map[string][]session.RunningWorkflow),
 		procStart:     make(map[string]time.Time),
+		held:          make(map[string]heldTurnEnd),
 		decisions:     make(map[string]*decisionQueue),
 	}
 }
@@ -561,6 +565,7 @@ func (r *Registry) remove(id, paneK string, finalStatus session.Status) {
 	delete(r.shells, id)
 	delete(r.workflows, id)
 	delete(r.procStart, id)
+	delete(r.held, id)
 	r.index.clear(paneK, s.AgentSessionID)
 	r.publish(EventRemoved, s)
 }
@@ -670,6 +675,7 @@ func (r *Registry) SetWorkflows(id string, list []session.RunningWorkflow) {
 	}
 	r.workflows[id] = slices.Clone(list)
 	r.overlayRunning(s)
+	r.releaseHeld(s)
 	r.publish(EventUpdated, s)
 }
 
@@ -830,6 +836,11 @@ type HookUpdate struct {
 	// replaces it (empty clears).
 	Subagents *[]session.RunningSubagent
 	Shells    *[]session.RunningShell
+	// TurnEnded marks a Status that only says the turn ended. While the session
+	// runs subagents or workflows it stays working, as they wake the agent when
+	// they end; it takes Status and Interaction once they end with no turn
+	// started in between.
+	TurnEnded bool
 	// Started marks the SessionStart of a new agent process (startup or resume,
 	// not /clear or compaction).
 	Started bool
@@ -965,16 +976,23 @@ func (r *Registry) ApplyHook(u HookUpdate) (session.Session, bool) {
 	r.clearEnded(pKey)
 	r.clearEnded(u.AgentSessionID)
 	if u.Status != "" {
-		setStatus(s, u.Status)
-		// A status decision (re)sets the pending interaction, but a bare Notification
-		// must not clobber a richer one (see mergeInteraction). Stop opts out via
-		// ReplaceInteraction.
-		if u.ReplaceInteraction {
+		delete(r.held, s.ID)
+		switch {
+		case u.TurnEnded && r.runsBackground(s.ID):
+			r.held[s.ID] = heldTurnEnd{status: u.Status, interaction: u.Interaction}
+			setStatus(s, session.StatusWorking)
+			s.Interaction = nil
+		case u.ReplaceInteraction:
+			setStatus(s, u.Status)
 			s.Interaction = u.Interaction
-		} else {
+		default:
+			// A status decision (re)sets the pending interaction, but a bare
+			// Notification must not clobber a richer one (see mergeInteraction).
+			setStatus(s, u.Status)
 			s.Interaction = mergeInteraction(s.Interaction, u.Interaction)
 		}
 	}
+	r.releaseHeld(s)
 	if before != nil && reflect.DeepEqual(*before, *s) {
 		return r.view(s), true
 	}
@@ -984,6 +1002,31 @@ func (r *Registry) ApplyHook(u HookUpdate) (session.Session, bool) {
 	}
 	r.publish(evType, s)
 	return r.view(s), true
+}
+
+// heldTurnEnd is a turn end's status and interaction, put off while the
+// session's subagents or workflows run.
+type heldTurnEnd struct {
+	status      session.Status
+	interaction *session.Interaction
+}
+
+// runsBackground reports whether the session runs subagents or workflows.
+// Caller holds r.mu.
+func (r *Registry) runsBackground(id string) bool {
+	return len(r.subagents[id]) > 0 || len(r.workflows[id]) > 0
+}
+
+// releaseHeld shows the session's held turn end once nothing runs in the
+// background. Caller holds r.mu.
+func (r *Registry) releaseHeld(s *session.Session) {
+	h, ok := r.held[s.ID]
+	if !ok || r.runsBackground(s.ID) {
+		return
+	}
+	delete(r.held, s.ID)
+	setStatus(s, h.status)
+	s.Interaction = h.interaction
 }
 
 // freeID returns id, or id with a counter suffix when a record already holds
