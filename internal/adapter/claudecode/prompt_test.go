@@ -278,3 +278,30 @@ func TestSendShellInputIsBusyUnderAnInteractionOrDialog(t *testing.T) {
 		t.Fatalf("dialog: err = %v, want ErrSessionBusy", err)
 	}
 }
+
+func TestSendPromptHeldByClaudeIsInputHeld(t *testing.T) {
+	a, _ := newWiredAdapter(t)
+	go func() {
+		for _, c := range a.ModBridge().Wait(context.Background(), "s1", time.Minute, nil) {
+			a.ModBridge().Ack(c.ID, modbridge.FailHeld, false, nil)
+		}
+	}()
+	waitUntil(t, func() bool { return a.ModBridge().Reachable("s1") })
+	s := session.Session{ID: "x", AgentSessionID: "s1", Status: session.StatusIdle}
+	if err := a.SendPrompt(context.Background(), s, "hi"); !errors.Is(err, api.ErrInputHeld) {
+		t.Fatalf("err = %v, want ErrInputHeld", err)
+	}
+}
+
+func TestFillPromptFillsASlashCommandWhenNoTurnRuns(t *testing.T) {
+	a, _ := newWiredAdapter(t)
+	got := modPoll(a, context.Background(), "s1")
+	waitUntil(t, func() bool { return a.ModBridge().Reachable("s1") })
+	s := session.Session{ID: "x", AgentSessionID: "s1", Status: session.StatusIdle}
+	if filled, err := a.FillPrompt(context.Background(), s, "/cost"); err != nil || !filled {
+		t.Fatalf("filled = %v, err = %v; want filled", filled, err)
+	}
+	if cmds := <-got; len(cmds) != 1 || cmds[0].Kind != modbridge.KindFill || cmds[0].Text != "/cost" {
+		t.Fatalf("poll got %v, want a fill of /cost", cmds)
+	}
+}
