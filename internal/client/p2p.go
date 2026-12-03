@@ -545,19 +545,21 @@ func (m *E2EClient) swapLink(nodeID string, next *nodeChan) error {
 // retire closes a replaced link once its pending calls settle, or after
 // switchSettleTimeout.
 func retire(nc *nodeChan) {
+	ch := make(chan struct{})
+	nc.drained.Store(&ch)
+	// Whoever takes ch back first owns it: a call that ended meanwhile closes
+	// it, or no call was pending.
+	if nc.calls.Load() == 0 && nc.drained.Swap(nil) != nil {
+		nc.close()
+		return
+	}
 	deadline := time.NewTimer(switchSettleTimeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(20 * time.Millisecond)
-	defer tick.Stop()
-	for nc.calls.Load() > 0 {
-		select {
-		case <-deadline.C:
-			nc.close()
-			return
-		case <-nc.done:
-			return
-		case <-tick.C:
-		}
+	select {
+	case <-ch:
+	case <-deadline.C:
+	case <-nc.done:
+		return
 	}
 	nc.close()
 }

@@ -131,7 +131,7 @@ func (m *E2EClient) dialSSH(nd api.NodeDescriptor, target string) (_ *nodeChan, 
 // protocol. A call fails at once when the link closes.
 func (m *E2EClient) callSSH(nc *nodeChan, method string, params, out any, inline func(pendingReply)) error {
 	nc.calls.Add(1)
-	defer nc.calls.Add(-1)
+	defer nc.callDone()
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeoutFor(method))
 	defer cancel()
 	go func() {

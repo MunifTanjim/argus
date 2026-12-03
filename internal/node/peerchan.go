@@ -65,6 +65,8 @@ type peerPool struct {
 	byNode map[string]*peerChan // opening or open
 	byChan map[string]*peerChan // chan_id assigned
 	closed bool
+
+	onFallback func() // test hook: runs once a dropped direct channel is replaced, before the relay open
 }
 
 // peerChan is one channel to a peer node, on the relay or on its own direct
@@ -87,6 +89,7 @@ type peerChan struct {
 	sendMu   sync.Mutex                // serializes Seal+SendRawFrame so enc nonce order == wire order
 	decFails int                       // read loop only
 	pending  map[uint64]chan peerReply // guarded by pool.mu
+	drained  chan struct{}             // closed once pending empties while retiring; guarded by pool.mu
 }
 
 type peerReply struct {
@@ -213,21 +216,24 @@ func (p *peerPool) start(nodeID string, direct bool) (*peerChan, error) {
 	}
 	p.mu.Unlock()
 	if owner {
-		// The open is shared, so it runs on the pool's context, not the caller's,
-		// and every caller, this one included, waits for it only as long as its
-		// own context allows.
-		go func() {
-			pc.err = p.open(pc, direct)
-			if pc.err != nil {
-				p.drop(pc)
-			}
-			close(pc.ready)
-			if pc.err == nil {
-				p.watchLink(pc)
-			}
-		}()
+		go p.run(pc, direct)
 	}
 	return pc, nil
+}
+
+// run opens pc, a channel just added to the pool, and then keeps it on the
+// best link. The open is shared, so it runs on the pool's context, not a
+// caller's, and every caller waits for it only as long as its own context
+// allows.
+func (p *peerPool) run(pc *peerChan, direct bool) {
+	pc.err = p.open(pc, direct)
+	if pc.err != nil {
+		p.drop(pc)
+	}
+	close(pc.ready)
+	if pc.err == nil {
+		p.watchLink(pc)
+	}
 }
 
 func (p *peerPool) newChan(nodeID string, uplink uint64) *peerChan {
@@ -429,7 +435,7 @@ func (p *peerPool) frame(pc *peerChan, f api.RelayFrame) {
 	}
 	p.mu.Lock()
 	waiter := pc.pending[id]
-	delete(pc.pending, id)
+	p.donePendingLocked(pc, id)
 	p.mu.Unlock()
 	if waiter != nil {
 		waiter <- peerReply{result: result, rpcErr: rpcErr, enc: f.Enc}
@@ -551,8 +557,18 @@ func (p *peerPool) releaseChan(chanID string) {
 
 func (p *peerPool) forget(pc *peerChan, id uint64) {
 	p.mu.Lock()
-	delete(pc.pending, id)
+	p.donePendingLocked(pc, id)
 	p.mu.Unlock()
+}
+
+// donePendingLocked drops pending call id and signals a retire waiting for
+// pc's calls to drain. The caller holds p.mu.
+func (p *peerPool) donePendingLocked(pc *peerChan, id uint64) {
+	delete(pc.pending, id)
+	if len(pc.pending) == 0 && pc.drained != nil {
+		close(pc.drained)
+		pc.drained = nil
+	}
 }
 
 // closeAll fails every pending call and empties the pool. Called when the
@@ -598,14 +614,25 @@ func (p *peerPool) holdDirect(pc *peerChan) {
 	case <-pc.gone:
 		return
 	}
+	// The relay channel takes pc's place in one step, so a call arriving now
+	// waits for it instead of opening its own channel and redialing the link
+	// that just dropped.
 	p.mu.Lock()
-	current := p.byNode[pc.nodeID] == pc && !pc.removed
+	var next *peerChan
+	if p.byNode[pc.nodeID] == pc && !pc.removed && !p.closed {
+		next = p.newChan(pc.nodeID, p.d.roster.uplink(pc.nodeID))
+		p.byNode[pc.nodeID] = next
+	}
 	p.mu.Unlock()
-	if found, _, _ := p.remove(pc); !found || !current {
+	p.remove(pc)
+	if next == nil {
 		return
 	}
+	if p.onFallback != nil {
+		p.onFallback()
+	}
 	p.d.log.Info("direct peer link dropped; falling back to the relay", "node", pc.nodeID)
-	_, _ = p.start(pc.nodeID, false)
+	go p.run(next, false)
 }
 
 // upgradeLoop retries a direct link for pc, a relay channel, while it stays
@@ -670,24 +697,21 @@ func (p *peerPool) replace(old, next *peerChan) bool {
 // retire releases pc, a replaced channel, once its pending calls settle or
 // peerRetireTimeout passes. Their replies still route to it meanwhile.
 func (p *peerPool) retire(pc *peerChan) {
-	deadline := time.NewTimer(peerRetireTimeout)
-	defer deadline.Stop()
-	tick := time.NewTicker(20 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		p.mu.Lock()
-		n := len(pc.pending)
-		p.mu.Unlock()
-		if n == 0 {
-			break
-		}
+	p.mu.Lock()
+	var drained chan struct{}
+	if len(pc.pending) > 0 {
+		drained = make(chan struct{})
+		pc.drained = drained
+	}
+	p.mu.Unlock()
+	if drained != nil {
+		deadline := time.NewTimer(peerRetireTimeout)
+		defer deadline.Stop()
 		select {
+		case <-drained:
 		case <-deadline.C:
-			p.drop(pc)
-			return
 		case <-pc.gone:
 			return
-		case <-tick.C:
 		}
 	}
 	p.drop(pc)

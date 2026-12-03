@@ -72,7 +72,8 @@ type nodeChan struct {
 	// routeNotes gates delivery of the channel's notifications. Off for a
 	// standby channel until its switch reconciles, and for a link being retired.
 	routeNotes atomic.Bool
-	calls      atomic.Int32 // calls awaiting a reply on this channel
+	calls      atomic.Int32                  // calls awaiting a reply on this channel
+	drained    atomic.Pointer[chan struct{}] // set by retire; closed when calls reaches 0
 	// replaces is the link a standby channel was opened to replace; swapLink
 	// installs it only while that link is still the node's.
 	replaces *nodeChan
@@ -824,6 +825,16 @@ func (m *E2EClient) dropNodeLocked(nc *nodeChan) {
 	m.sendPath(NodePath{NodeID: nc.nodeID})
 }
 
+// callDone ends a call on nc and wakes a retire waiting for nc's calls to
+// drain.
+func (nc *nodeChan) callDone() {
+	if nc.calls.Add(-1) == 0 {
+		if ch := nc.drained.Swap(nil); ch != nil {
+			close(*ch)
+		}
+	}
+}
+
 // fanoutSessions calls method on every node channel, stamps composite origin, merges.
 func (m *E2EClient) fanoutSessions(method string, raw json.RawMessage, out any) error {
 	chans := m.channelsSnapshot()
@@ -1266,7 +1277,7 @@ func (m *E2EClient) callChan(nc *nodeChan, method string, params, out any, inlin
 		return fmt.Errorf("client: channel to node %q not established", nodeID)
 	}
 	nc.calls.Add(1)
-	defer nc.calls.Add(-1)
+	defer nc.callDone()
 
 	enc, paramsRaw, err := api.EncodeParams(method, params, nc.cbor.Load())
 	if err != nil {
