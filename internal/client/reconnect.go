@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"errors"
-	"sort"
 	"sync"
 	"time"
 
@@ -34,7 +33,6 @@ type ReconnectingE2EClient struct {
 	states chan bool
 	paths  chan NodePath
 	kick   chan struct{}
-	via    map[string]string // last forwarded via per node; supervise goroutine only
 
 	mu  sync.Mutex
 	cur *E2EClient // nil while disconnected
@@ -80,7 +78,6 @@ func newReconnecting(ctx context.Context, dial api.Dialer, genesisHash []byte, s
 		events:      make(chan api.Notification, 256),
 		states:      make(chan bool, 8),
 		paths:       make(chan NodePath, 256),
-		via:         map[string]string{},
 		kick:        make(chan struct{}, 1),
 	}
 	cur, err := c.connectOnce()
@@ -142,10 +139,7 @@ func (c *ReconnectingE2EClient) supervise() {
 		c.mu.Lock()
 		c.cur = nil
 		c.mu.Unlock()
-		// The state goes first, so a consumer never acts on the reset paths
-		// while it still thinks the connection is up.
 		c.emitState(false)
-		c.resetPaths()
 
 		next := c.reconnect()
 		if next == nil {
@@ -164,7 +158,6 @@ func (c *ReconnectingE2EClient) forward(cur *E2EClient) {
 		case <-c.ctx.Done():
 			return
 		case <-cur.Done():
-			c.drainPaths(cur)
 			return
 		case ev := <-cur.Events():
 			select {
@@ -177,43 +170,11 @@ func (c *ReconnectingE2EClient) forward(cur *E2EClient) {
 	}
 }
 
-// drainPaths forwards the paths cur reported before it dropped, so none is
-// lost to select picking Done first.
-func (c *ReconnectingE2EClient) drainPaths(cur *E2EClient) {
-	for {
-		select {
-		case p := <-cur.Paths():
-			c.sendPath(p)
-		default:
-			return
-		}
-	}
-}
-
-// sendPath forwards p and tracks it; an empty Via (link lost) drops the node,
-// so resetPaths reports only nodes that had a link.
+// sendPath forwards p; a dropped one is covered by the next NodeVias read.
 func (c *ReconnectingE2EClient) sendPath(p NodePath) {
-	if p.Via == "" {
-		delete(c.via, p.NodeID)
-	} else {
-		c.via[p.NodeID] = p.Via
-	}
 	select {
 	case c.paths <- p:
 	default:
-	}
-}
-
-// resetPaths reports every tracked node without a link once the dropped
-// client stops forwarding; the next client reports each node as it opens.
-func (c *ReconnectingE2EClient) resetPaths() {
-	ids := make([]string, 0, len(c.via))
-	for id := range c.via {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		c.sendPath(NodePath{NodeID: id})
 	}
 }
 
@@ -288,6 +249,15 @@ func (c *ReconnectingE2EClient) NodeVias() map[string]string {
 		return cur.NodeVias()
 	}
 	return map[string]string{}
+}
+
+// UpgradesPending returns the nodes whose first direct-link attempt has not
+// finished (empty while disconnected).
+func (c *ReconnectingE2EClient) UpgradesPending() map[string]bool {
+	if cur := c.current(); cur != nil {
+		return cur.UpgradesPending()
+	}
+	return map[string]bool{}
 }
 
 // SetP2POptions sets the direct-link options for the live client and every

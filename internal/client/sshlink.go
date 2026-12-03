@@ -37,7 +37,7 @@ func (m *E2EClient) sshTargetFor(nd api.NodeDescriptor) (string, bool) {
 	m.mu.Unlock()
 	v, byLabel, ok := configFor(targets, nd)
 	if ok && byLabel != "" && shared > 1 {
-		m.logOnce("ssh-label\x00"+byLabel, "client: p2p.ssh %q matches the label of several nodes; skipping it", byLabel)
+		m.logChanged("ssh-label\x00"+byLabel, fmt.Sprintf("client: p2p.ssh %q matches the label of several nodes; skipping it", byLabel))
 		return "", false
 	}
 	return v, ok
@@ -53,7 +53,7 @@ func (m *E2EClient) trySSH(nd api.NodeDescriptor) *nodeChan {
 	}
 	nc, err := m.dialSSH(nd, target)
 	if err != nil {
-		m.logOnce(nd.ID+"\x00ssh\x00"+err.Error(), "client: node %s ssh link unavailable: %v", nd.ID, err)
+		m.logChanged(nd.ID+"\x00"+viaSSH, fmt.Sprintf("client: node %s ssh link unavailable: %v", nd.ID, err))
 		return nil
 	}
 	if err := m.swapLink(nd.ID, nc); err != nil {
@@ -87,11 +87,11 @@ func (m *E2EClient) dialSSH(nd api.NodeDescriptor, target string) (_ *nodeChan, 
 	}
 	nc := &nodeChan{
 		nodeID:      nd.ID,
-		label:       nd.Label,
 		identityPub: cur.identityPub,
 		standby:     true,
 		replaces:    cur,
 	}
+	nc.label.Store(nd.Label)
 	peer := api.NewPeer(conn, api.PeerOptions{
 		OnNotify:                  func(n api.Notification) { m.deliverNote(nc, n) },
 		KeepaliveInterval:         p2pKeepaliveInterval,

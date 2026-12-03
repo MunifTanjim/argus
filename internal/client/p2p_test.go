@@ -2,17 +2,24 @@ package client
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/ipn/ipnstate"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/clienttoken"
@@ -27,9 +34,9 @@ func init() {
 	p2pKeepaliveTimeout = 300 * time.Millisecond
 }
 
-func alwaysDialable(_ context.Context, host string) (netip.Addr, bool) {
+func alwaysDialable(_ context.Context, host string) (netip.Addr, error) {
 	ip, err := netip.ParseAddr(host)
-	return ip, err == nil
+	return ip, err
 }
 
 // freezeConn stops delivering reads once frozen, so the far end's pings go
@@ -72,14 +79,22 @@ type fakeDirect struct {
 	url    string
 	frozen atomic.Bool
 	refuse atomic.Bool
+	mute   atomic.Bool // ignore every frame: the handshake never answers
 
 	mu       sync.Mutex
 	hold     chan struct{} // when set, dials wait on it before the upgrade
 	listHold chan struct{} // when set, sessions.list replies wait on it
-	sessions []session.Session
-	conns    []*directConnState
-	dials    int
-	calls    map[string]int
+	openHold chan struct{} // when set, terminal.open replies wait on it, off the read loop
+	// openHolds, when set, hold the nth terminal.open reply on openHolds[n-1]
+	// instead of openHold.
+	openHolds []chan struct{}
+	sessions  []session.Session
+	conns     []*directConnState
+	dials     int
+	calls     map[string]int
+	params    map[string][]json.RawMessage // per method, in arrival order
+	order     []string                     // methods, in arrival order
+	replies   map[string]json.RawMessage   // per method; default echoes params
 }
 
 func newFakeDirect(t *testing.T, n *fakeNode, sessions ...session.Session) *fakeDirect {
@@ -121,6 +136,9 @@ func (d *fakeDirect) serve(w http.ResponseWriter, r *http.Request) {
 var directChanIDRe = regexp.MustCompile(`^p[0-9a-f]{16}$`)
 
 func (d *fakeDirect) onFrame(st *directConnState, p *api.Peer, f api.RelayFrame) {
+	if d.mute.Load() {
+		return
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if f.Method == api.MethodE2EHandshake {
@@ -162,11 +180,48 @@ func (d *fakeDirect) onFrame(st *directConnState, p *api.Peer, f api.RelayFrame)
 	}
 	d.mu.Lock()
 	d.calls[f.Method]++
+	d.order = append(d.order, f.Method)
+	if d.params == nil {
+		d.params = map[string][]json.RawMessage{}
+	}
+	d.params[f.Method] = append(d.params[f.Method], params)
+	reply, canned := d.replies[f.Method]
+	openHold := d.openHold
+	if n := d.calls[f.Method]; f.Method == api.MethodTerminalOpen && n <= len(d.openHolds) {
+		openHold = d.openHolds[n-1]
+	}
 	d.mu.Unlock()
+	if f.Method == api.MethodTerminalOpen && openHold != nil {
+		go func() {
+			<-openHold
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			rf, _ := st.ch.SealResponseFrame(api.EncodingJSON, f.ID, params, nil)
+			_ = p.SendRawFrame(api.EncodingJSON, rf)
+		}()
+		return
+	}
 	var result json.RawMessage
-	switch f.Method {
+	switch {
+	case canned:
+		result = reply
+	default:
+		result = d.handleDefault(f.Method, params)
+		if result == nil {
+			return
+		}
+	}
+	rf, _ := st.ch.SealResponseFrame(api.EncodingJSON, f.ID, result, nil)
+	_ = p.SendRawFrame(api.EncodingJSON, rf)
+}
+
+// handleDefault answers the methods every fake direct node serves; nil leaves
+// the request unanswered.
+func (d *fakeDirect) handleDefault(method string, params json.RawMessage) json.RawMessage {
+	var result json.RawMessage
+	switch method {
 	case api.MethodNodeIdentify:
-		result, _ = json.Marshal(api.IdentifyResult{ID: d.nodeID, Capabilities: api.NodeCapabilities{P2P: true}})
+		result, _ = json.Marshal(api.IdentifyResult{ID: d.nodeID, Capabilities: api.NodeCapabilities{P2P: true}, IdentityPubKey: base64.StdEncoding.EncodeToString(d.key.Public)})
 	case api.MethodSessionsList:
 		d.mu.Lock()
 		result, _ = json.Marshal(d.sessions)
@@ -176,12 +231,23 @@ func (d *fakeDirect) onFrame(st *directConnState, p *api.Peer, f api.RelayFrame)
 			<-hold
 		}
 	case "test.block":
-		return // never answered
+		return nil // never answered
 	default:
 		result = params
 	}
-	rf, _ := st.ch.SealResponseFrame(api.EncodingJSON, f.ID, result, nil)
-	_ = p.SendRawFrame(api.EncodingJSON, rf)
+	return result
+}
+
+func (d *fakeDirect) methods() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.order...)
+}
+
+func (d *fakeDirect) paramsOf(method string) []json.RawMessage {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]json.RawMessage(nil), d.params[method]...)
 }
 
 // notify sends a sealed notification on every live direct connection.
@@ -547,9 +613,9 @@ func TestNoTCPStaysOnRelay(t *testing.T) {
 func TestNoUpgradeWhenTailnetDown(t *testing.T) {
 	s := connectP2P(t, true, nil)
 	var asked atomic.Int32
-	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: func(context.Context, string) (netip.Addr, bool) {
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: func(context.Context, string) (netip.Addr, error) {
 		asked.Add(1)
-		return netip.Addr{}, false
+		return netip.Addr{}, errors.New("local tailscaled is not running")
 	}})
 	noPath(t, s.c.Paths(), time.Second)
 	if asked.Load() < 2 {
@@ -621,9 +687,8 @@ func TestFallbackRaceWithRosterOfflineLosesNodeOnce(t *testing.T) {
 	})
 }
 
-// Paths is complete across a reconnect: a node on tcp is reported without a
-// link when the gateway drops, then on gateway and tcp again.
-func TestReconnectReportsNoLinkThenTCP(t *testing.T) {
+// A node on tcp is reported on gateway and tcp again after a reconnect.
+func TestReconnectReportsGatewayThenTCP(t *testing.T) {
 	n, _ := p2pNode(t, "n1", session.Session{ID: "argus:%1", Agent: "claude"})
 	var mu sync.Mutex
 	var last *fakeMultiGateway
@@ -651,7 +716,6 @@ func TestReconnectReportsNoLinkThenTCP(t *testing.T) {
 	g := last
 	mu.Unlock()
 	g.peer.Close()
-	awaitPath(t, c.Paths(), NodePath{NodeID: "n1"})
 	awaitPath(t, c.Paths(), NodePath{NodeID: "n1", Via: "gateway"})
 	for {
 		select {
@@ -954,6 +1018,8 @@ type plainDirect struct {
 	peer      atomic.Pointer[api.Peer]
 	calls     map[string]int
 	sessions  []session.Session
+	// identifyID is the id node.identify answers with; "" is nodeID.
+	identifyID string
 }
 
 func newPlainDirect(t *testing.T, n *fakeNode, token string, sessions ...session.Session) *plainDirect {
@@ -1032,6 +1098,7 @@ func (d *plainDirect) onFrame(p *api.Peer, f api.RelayFrame) {
 	ch := d.ch
 	d.calls[f.Method]++
 	sessions := d.sessions
+	identifyID := d.identifyID
 	d.mu.Unlock()
 	params, err := ch.OpenParams(f)
 	if err != nil {
@@ -1040,7 +1107,11 @@ func (d *plainDirect) onFrame(p *api.Peer, f api.RelayFrame) {
 	var result json.RawMessage
 	switch f.Method {
 	case api.MethodNodeIdentify:
-		result, _ = json.Marshal(api.IdentifyResult{ID: d.nodeID, Capabilities: api.NodeCapabilities{P2P: true}})
+		id := identifyID
+		if id == "" {
+			id = d.nodeID
+		}
+		result, _ = json.Marshal(api.IdentifyResult{ID: id, Capabilities: api.NodeCapabilities{P2P: true}})
 	case api.MethodSessionsList:
 		result, _ = json.Marshal(sessions)
 	case "test.block":
@@ -1162,9 +1233,9 @@ func TestPlaintextNoTokenWithoutProof(t *testing.T) {
 func TestPlaintextNoUpgradeWhenTailnetDown(t *testing.T) {
 	c, d, _ := connectPlainP2P(t, "")
 	var asked atomic.Int32
-	c.SetP2POptions(P2POptions{Enabled: true, Token: plainTestToken, dialable: func(context.Context, string) (netip.Addr, bool) {
+	c.SetP2POptions(P2POptions{Enabled: true, Token: plainTestToken, dialable: func(context.Context, string) (netip.Addr, error) {
 		asked.Add(1)
-		return netip.Addr{}, false
+		return netip.Addr{}, errors.New("local tailscaled is not running")
 	}})
 	noPath(t, c.Paths(), time.Second)
 	if asked.Load() < 2 {
@@ -1214,5 +1285,883 @@ func TestPlaintextDropFallsBackToRelay(t *testing.T) {
 	c.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d pending replies leaked", n)
+	}
+}
+
+// A switch opens the node's subscriptions and terminal attaches again on the
+// new link: a subscription resumes from the entries already delivered and its
+// catch-up arrives as a delta; an attach keeps its id and latest size.
+func TestSwitchReplaysHandles(t *testing.T) {
+	s := connectP2P(t, true, func(n *fakeNode, d *fakeDirect) {
+		list, _ := json.Marshal([]session.Session{{ID: "argus:%1", Agent: "claude"}})
+		n.handle = func(method string, params json.RawMessage) (json.RawMessage, *api.RPCError, *fakeNote) {
+			switch method {
+			case api.MethodSessionsList:
+				return list, nil, nil
+			case api.MethodTranscriptSubscribe:
+				return json.RawMessage(`{"sub_id":"s1","from_index":0,"entries":[{},{}]}`), nil, nil
+			}
+			return params, nil, nil
+		}
+		d.replies = map[string]json.RawMessage{
+			api.MethodTranscriptSubscribe: json.RawMessage(`{"sub_id":"s1","from_index":3,"entries":[{}]}`),
+		}
+	})
+	sid := session.CompositeID("n1", "argus:%1")
+	var d api.TranscriptDelta
+	if err := s.c.Call(api.MethodTranscriptSubscribe, api.TranscriptSubscribeParams{SubID: "s1", SessionID: sid}, &d); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	s.g.sealRelayNote(s.n, api.MethodTranscriptDelta, json.RawMessage(`{"sub_id":"s1","from_index":2,"entries":[{}]}`))
+	if err := s.c.Call(api.MethodTerminalOpen, api.TerminalOpenParams{TermID: "t1", SessionID: sid, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+	if err := s.c.Call(api.MethodTerminalResize, api.TerminalResizeParams{TermID: "t1", Cols: 100, Rows: 40}, nil); err != nil {
+		t.Fatalf("terminal.resize: %v", err)
+	}
+	if err := s.c.Call(api.MethodTerminalOpen, api.TerminalOpenParams{TermID: "t2", SessionID: sid, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+	if err := s.c.Call(api.MethodTerminalClose, api.TerminalCloseParams{TermID: "t2"}, nil); err != nil {
+		t.Fatalf("terminal.close: %v", err)
+	}
+	waitUntil(t, "relay delta tracked", func() bool {
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		return s.c.subs["s1"] != nil && s.c.subs["s1"].have == 3
+	})
+
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+
+	subs := s.d.paramsOf(api.MethodTranscriptSubscribe)
+	if len(subs) != 1 {
+		t.Fatalf("resubscribes = %d, want 1", len(subs))
+	}
+	sp, _ := api.Decode[api.TranscriptSubscribeParams](subs[0])
+	if sp.SubID != "s1" || sp.SessionID != "argus:%1" || sp.HaveEntries != 3 {
+		t.Fatalf("resubscribe params = %+v", sp)
+	}
+	opens := s.d.paramsOf(api.MethodTerminalOpen)
+	if len(opens) != 1 {
+		t.Fatalf("reattaches = %d, want 1 (a closed attach is not replayed)", len(opens))
+	}
+	op, _ := api.Decode[api.TerminalOpenParams](opens[0])
+	if op.TermID != "t1" || op.SessionID != "argus:%1" || op.Cols != 100 || op.Rows != 40 {
+		t.Fatalf("reattach params = %+v", op)
+	}
+	var caughtUp, changed bool
+	for _, n := range drainEvents(s.c, 300*time.Millisecond) {
+		switch n.Method {
+		case api.MethodTranscriptDelta:
+			var got api.TranscriptDelta
+			_ = json.Unmarshal(n.Params, &got)
+			caughtUp = caughtUp || got.SubID == "s1" && got.FromIndex == 3 && len(got.Entries) == 1
+		case api.MethodTerminalChanged:
+			changed = true
+		}
+	}
+	if !caughtUp {
+		t.Error("the catch-up delta was not delivered")
+	}
+	if !changed {
+		t.Error("no terminal.changed after the switch")
+	}
+	s.c.mu.Lock()
+	have := s.c.subs["s1"].have
+	s.c.mu.Unlock()
+	if have != 4 {
+		t.Errorf("have after catch-up = %d, want 4", have)
+	}
+}
+
+// An unsubscribe or close sent while a switch is listing sessions is not
+// undone by the replay: the node is left without the handle.
+func TestSwitchSkipsHandlesClosedDuringReplay(t *testing.T) {
+	hold := make(chan struct{})
+	s := connectP2P(t, true, func(n *fakeNode, d *fakeDirect) {
+		list, _ := json.Marshal([]session.Session{{ID: "argus:%1", Agent: "claude"}})
+		n.handle = func(method string, params json.RawMessage) (json.RawMessage, *api.RPCError, *fakeNote) {
+			switch method {
+			case api.MethodSessionsList:
+				return list, nil, nil
+			case api.MethodTranscriptSubscribe:
+				return json.RawMessage(`{"sub_id":"s1","from_index":0,"entries":[{}]}`), nil, nil
+			}
+			return params, nil, nil
+		}
+		d.listHold = hold
+	})
+	sid := session.CompositeID("n1", "argus:%1")
+	if err := s.c.Call(api.MethodTranscriptSubscribe, api.TranscriptSubscribeParams{SubID: "s1", SessionID: sid}, nil); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	if err := s.c.Call(api.MethodTerminalOpen, api.TerminalOpenParams{TermID: "t1", SessionID: sid, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	waitUntil(t, "switch listing sessions", func() bool { return s.d.callCount(api.MethodSessionsList) == 1 })
+	done := make(chan error, 2)
+	go func() {
+		done <- s.c.Call(api.MethodTranscriptUnsubscribe, api.TranscriptUnsubscribeParams{SubID: "s1"}, nil)
+	}()
+	go func() { done <- s.c.Call(api.MethodTerminalClose, api.TerminalCloseParams{TermID: "t1"}, nil) }()
+	waitUntil(t, "handles forgotten", func() bool {
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		return s.c.subs["s1"] == nil && s.c.terms["t1"] == nil
+	})
+	close(hold)
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatalf("close call: %v", err)
+		}
+	}
+
+	// Whatever reached the node last for each handle must close it.
+	last := map[string]string{}
+	for _, m := range s.d.methods() {
+		switch m {
+		case api.MethodTranscriptSubscribe, api.MethodTranscriptUnsubscribe:
+			last["sub"] = m
+		case api.MethodTerminalOpen, api.MethodTerminalClose:
+			last["term"] = m
+		}
+	}
+	if last["sub"] != api.MethodTranscriptUnsubscribe || last["term"] != api.MethodTerminalClose {
+		t.Fatalf("node left with handles: methods = %v", s.d.methods())
+	}
+	for _, n := range drainEvents(s.c, 200*time.Millisecond) {
+		if n.Method == api.MethodTranscriptDelta {
+			t.Fatalf("catch-up delivered for an unsubscribed handle: %s", n.Params)
+		}
+	}
+}
+
+// captureLog sends the standard logger to a buffer for the test.
+func captureLog(t *testing.T) *syncBuffer {
+	t.Helper()
+	var logs syncBuffer
+	prev := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	return &logs
+}
+
+// A direct endpoint serving another node, or the node under a key other than
+// the one pinned for it, is closed: the node stays on the relay and the
+// reason is logged once.
+func TestTCPIdentifyMismatchStaysOnRelay(t *testing.T) {
+	cases := []struct {
+		name string
+		res  func(d *fakeDirect) api.IdentifyResult
+		want string
+	}{
+		{"node", func(d *fakeDirect) api.IdentifyResult {
+			return api.IdentifyResult{ID: "n2", IdentityPubKey: base64.StdEncoding.EncodeToString(d.key.Public)}
+		}, `served node "n2", expected "n1"`},
+		{"key", func(*fakeDirect) api.IdentifyResult {
+			return api.IdentifyResult{ID: "n1", IdentityPubKey: base64.StdEncoding.EncodeToString(mustKP(t).Public)}
+		}, `served node "n1" under an identity key other than the one pinned for it`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLog(t)
+			s := connectP2P(t, true, func(_ *fakeNode, d *fakeDirect) {
+				res, _ := json.Marshal(tc.res(d))
+				d.replies = map[string]json.RawMessage{api.MethodNodeIdentify: res}
+			})
+			s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+			waitUntil(t, "mismatch logged", func() bool { return strings.Contains(logs.String(), tc.want) })
+			waitUntil(t, "retried", func() bool { return s.d.dialCount() >= 2 })
+			noPath(t, s.c.Paths(), 100*time.Millisecond)
+			if got := s.c.NodeVias()["n1"]; got != "gateway" {
+				t.Fatalf("via = %q, want gateway", got)
+			}
+			if n := strings.Count(logs.String(), tc.want); n != 1 {
+				t.Fatalf("mismatch logged %d times, want once:\n%s", n, logs.String())
+			}
+			s.d.mu.Lock()
+			conns := append([]*directConnState(nil), s.d.conns...)
+			s.d.mu.Unlock()
+			for _, st := range conns {
+				select {
+				case <-st.peer.Done():
+				case <-time.After(5 * time.Second):
+					t.Fatal("mismatched direct link left open")
+				}
+			}
+			var list []session.Session
+			if err := s.c.Call(api.MethodSessionsList, nil, &list); err != nil || len(list) != 1 {
+				t.Fatalf("sessions.list over relay = %+v, %v", list, err)
+			}
+		})
+	}
+}
+
+func TestPlaintextIdentifyMismatchStaysOnRelay(t *testing.T) {
+	logs := captureLog(t)
+	c, d, _ := connectPlainP2P(t, "")
+	d.mu.Lock()
+	d.identifyID = "n2"
+	d.mu.Unlock()
+	c.SetP2POptions(P2POptions{Enabled: true, Token: plainTestToken, dialable: alwaysDialable})
+	want := `served node "n2", expected "n1"`
+	waitUntil(t, "mismatch logged", func() bool { return strings.Contains(logs.String(), want) })
+	noPath(t, c.Paths(), 3*p2pRetryInterval)
+	if got := c.NodeVias()["n1"]; got != "gateway" {
+		t.Fatalf("via = %q, want gateway", got)
+	}
+	if d.callCount(api.MethodSessionsList) != 0 {
+		t.Fatal("mismatched direct link used")
+	}
+}
+
+// A node not eligible for tcp logs why, once while the reason holds.
+func TestNoDirectReasonLogged(t *testing.T) {
+	cases := []struct {
+		name       string
+		gatewayP2P bool
+		mutate     func(*fakeNode, *fakeDirect)
+		want       string
+	}{
+		{"gateway", false, nil, "the gateway does not support direct links"},
+		{"capability", true, func(n *fakeNode, _ *fakeDirect) { n.p2pCap = false }, "the node does not support direct links"},
+		{"endpoints", true, func(n *fakeNode, _ *fakeDirect) { n.endpoints = nil }, "the node announces no direct endpoints"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLog(t)
+			s := connectP2P(t, tc.gatewayP2P, tc.mutate)
+			s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+			waitUntil(t, "reason logged", func() bool { return strings.Contains(logs.String(), tc.want) })
+			noPath(t, s.c.Paths(), 3*p2pRetryInterval)
+			if n := strings.Count(logs.String(), tc.want); n != 1 {
+				t.Fatalf("reason logged %d times, want once:\n%s", n, logs.String())
+			}
+		})
+	}
+	t.Run("token", func(t *testing.T) {
+		logs := captureLog(t)
+		c, _, _ := connectPlainP2P(t, "")
+		c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+		want := "no gateway token to present to the node"
+		waitUntil(t, "reason logged", func() bool { return strings.Contains(logs.String(), want) })
+	})
+	t.Run("disabled", func(t *testing.T) {
+		logs := captureLog(t)
+		s := connectP2P(t, false, nil)
+		s.c.SetP2POptions(P2POptions{Enabled: false})
+		noPath(t, s.c.Paths(), 3*p2pRetryInterval)
+		if strings.Contains(logs.String(), "direct link unavailable") {
+			t.Fatalf("p2p off logged a reason:\n%s", logs.String())
+		}
+	})
+}
+
+// A reason is logged again when it changes, not while it repeats.
+func TestLogChangedPerKey(t *testing.T) {
+	logs := captureLog(t)
+	m := &E2EClient{p2pLogged: map[string]string{}}
+	for _, msg := range []string{"a", "a", "b", "b", "a"} {
+		m.logChanged("n1\x00tcp", "reason "+msg)
+	}
+	m.logChanged("n2\x00tcp", "reason a")
+	if got := strings.Count(logs.String(), "reason a"); got != 3 {
+		t.Fatalf("reason a logged %d times, want 3:\n%s", got, logs.String())
+	}
+	if got := strings.Count(logs.String(), "reason b"); got != 1 {
+		t.Fatalf("reason b logged %d times, want 1:\n%s", got, logs.String())
+	}
+}
+
+// Input sent while a switch reattaches a terminal waits for the reattach, so
+// the node never gets input for an attach it does not have yet. Attaches are
+// replayed before the session list.
+func TestSwitchHoldsTerminalInputUntilReattached(t *testing.T) {
+	hold := make(chan struct{})
+	s := connectP2P(t, true, func(_ *fakeNode, d *fakeDirect) { d.openHold = hold })
+	sid := session.CompositeID("n1", "argus:%1")
+	if err := s.c.Call(api.MethodTerminalOpen, api.TerminalOpenParams{TermID: "t1", SessionID: sid, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	waitUntil(t, "reattach sent", func() bool { return s.d.callCount(api.MethodTerminalOpen) == 1 })
+	done := make(chan error, 2)
+	go func() {
+		done <- s.c.Call(api.MethodTerminalInput, api.TerminalInputParams{TermID: "t1", Data: []byte("x")}, nil)
+	}()
+	go func() {
+		done <- s.c.Call(api.MethodTerminalResize, api.TerminalResizeParams{TermID: "t1", Cols: 100, Rows: 30}, nil)
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if n := s.d.callCount(api.MethodTerminalInput) + s.d.callCount(api.MethodTerminalResize); n != 0 {
+		t.Fatalf("%d terminal calls reached the node before the reattach", n)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("terminal call returned before the reattach: %v", err)
+	default:
+	}
+	close(hold)
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("held terminal call: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("held terminal call not sent after the reattach")
+		}
+	}
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	order := s.d.methods()
+	idx := func(method string) int { return slices.Index(order, method) }
+	if idx(api.MethodTerminalOpen) < 0 || idx(api.MethodTerminalOpen) > idx(api.MethodTerminalInput) || idx(api.MethodTerminalOpen) > idx(api.MethodSessionsList) {
+		t.Fatalf("direct link methods = %v, want terminal.open before input and sessions.list", order)
+	}
+}
+
+// A node is pending until its first upgrade attempt ends, either way.
+func TestUpgradesPending(t *testing.T) {
+	hold := make(chan struct{})
+	s := connectP2P(t, true, func(_ *fakeNode, d *fakeDirect) { d.hold = hold })
+	if got := s.c.UpgradesPending(); len(got) != 0 {
+		t.Fatalf("pending with p2p off = %v", got)
+	}
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	waitUntil(t, "dial in flight", func() bool { return s.d.dialCount() == 1 })
+	if got := s.c.UpgradesPending(); !got["n1"] {
+		t.Fatalf("pending during the first attempt = %v", got)
+	}
+	close(hold)
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	if got := s.c.UpgradesPending(); len(got) != 0 {
+		t.Fatalf("pending on tcp = %v", got)
+	}
+
+	// Nothing to try: settles on the relay at once.
+	r := connectP2P(t, true, nil)
+	r.c.SetP2POptions(P2POptions{Enabled: true, NoTCP: true, dialable: alwaysDialable})
+	waitUntil(t, "first attempt done", func() bool { return len(r.c.UpgradesPending()) == 0 })
+	if got := r.c.NodeVias()["n1"]; got != "gateway" {
+		t.Fatalf("via = %q, want gateway", got)
+	}
+}
+
+// fakeTailscaled answers Status and WhoIs for dialAddrVia.
+type fakeTailscaled struct {
+	st     *ipnstate.Status
+	err    error
+	whoErr error
+}
+
+func (d fakeTailscaled) Status(context.Context) (*ipnstate.Status, error) { return d.st, d.err }
+
+func (d fakeTailscaled) WhoIs(context.Context, string) (*apitype.WhoIsResponse, error) {
+	if d.whoErr != nil {
+		return nil, d.whoErr
+	}
+	return &apitype.WhoIsResponse{}, nil
+}
+
+// The reason a host cannot be dialed tells the local tailscaled apart from
+// the host.
+func TestDialAddrReasons(t *testing.T) {
+	running := &ipnstate.Status{BackendState: "Running"}
+	cases := []struct {
+		name string
+		d    fakeTailscaled
+		want string
+	}{
+		{"unreachable", fakeTailscaled{err: errors.New("dial unix: no such file")}, "the local tailscaled is unreachable"},
+		{"stopped", fakeTailscaled{st: &ipnstate.Status{BackendState: "Stopped"}}, "the local tailscaled is not running (state Stopped)"},
+		{"not peer", fakeTailscaled{st: running, whoErr: errors.New("peer not found")}, "100.64.0.9 is not a peer in this tailnet"},
+		{"unknown name", fakeTailscaled{st: running}, "box.tail.ts.net is not a peer in this tailnet"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			host := "100.64.0.9"
+			if tc.name == "unknown name" {
+				host = "box.tail.ts.net"
+			}
+			_, err := dialAddrVia(context.Background(), tc.d, host)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	ip, err := dialAddrVia(context.Background(), fakeTailscaled{st: running}, "100.64.0.9")
+	if err != nil || ip.String() != "100.64.0.9" {
+		t.Fatalf("peer = %v, %v", ip, err)
+	}
+}
+
+// A direct endpoint that never answers the handshake reads as a timeout that
+// points at the tailnet ACL and the node's p2p port.
+func TestTCPHandshakeTimeoutReason(t *testing.T) {
+	prev := handshakeTimeoutNs.Load()
+	handshakeTimeoutNs.Store(int64(500 * time.Millisecond))
+	t.Cleanup(func() { handshakeTimeoutNs.Store(prev) })
+	logs := captureLog(t)
+	s := connectP2P(t, true, func(_ *fakeNode, d *fakeDirect) { d.mute.Store(true) })
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	want := "connecting to " + s.d.url + " timed out: check that the tailnet ACL"
+	waitUntil(t, "timeout logged", func() bool { return strings.Contains(logs.String(), want) })
+	if got := s.c.NodeVias()["n1"]; got != "gateway" {
+		t.Fatalf("via = %q, want gateway", got)
+	}
+}
+
+// emitDesc pushes a roster event carrying nd, as the gateway does when a
+// node's descriptor changes.
+func emitDesc(t *testing.T, g *fakeMultiGateway, nd api.NodeDescriptor) {
+	t.Helper()
+	if err := g.peer.Notify(api.MethodNodeEvent, api.NodeEvent{Type: api.NodeEventOnline, Node: nd}); err != nil {
+		t.Fatalf("node event: %v", err)
+	}
+}
+
+// A roster update that gives an open relay node endpoints upgrades it to them
+// at once, not on the next periodic retry.
+func TestEndpointUpdateUpgradesOpenNode(t *testing.T) {
+	logs := captureLog(t)
+	s := connectP2P(t, true, func(n *fakeNode, _ *fakeDirect) { n.endpoints = nil })
+	s.c.retryInterval = time.Hour
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	waitUntil(t, "no endpoints logged", func() bool { return strings.Contains(logs.String(), "announces no direct endpoints") })
+
+	nd := s.g.nodeDescriptor(s.n)
+	nd.P2PEndpoints = []string{s.d.url}
+	emitDesc(t, s.g, nd)
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	if s.d.dialCount() != 1 {
+		t.Fatalf("dials = %d, want 1", s.d.dialCount())
+	}
+	if s.g.relayOpenCount() != 1 {
+		t.Fatalf("relay opens = %d: the update reopened the node", s.g.relayOpenCount())
+	}
+}
+
+// An updated roster event refreshes an open node like online does: new
+// endpoints upgrade it without reopening the relay channel.
+func TestUpdatedEventUpgradesOpenNode(t *testing.T) {
+	logs := captureLog(t)
+	s := connectP2P(t, true, func(n *fakeNode, _ *fakeDirect) { n.endpoints = nil })
+	// Only the update's wake can upgrade it in time, not a periodic retry.
+	s.c.retryInterval = time.Hour
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	waitUntil(t, "no endpoints logged", func() bool { return strings.Contains(logs.String(), "announces no direct endpoints") })
+
+	nd := s.g.nodeDescriptor(s.n)
+	nd.P2PEndpoints = []string{s.d.url}
+	if err := s.g.peer.Notify(api.MethodNodeEvent, api.NodeEvent{Type: api.NodeEventUpdated, Node: nd}); err != nil {
+		t.Fatalf("node event: %v", err)
+	}
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	if s.g.relayOpenCount() != 1 {
+		t.Fatalf("relay opens = %d: the update reopened the node", s.g.relayOpenCount())
+	}
+}
+
+// An updated roster event for a node that is not open opens it, like online.
+func TestUpdatedEventOpensClosedNode(t *testing.T) {
+	s := connectP2P(t, true, nil)
+	s.g.emitNodeEvent(api.NodeEventOffline, s.n)
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1"})
+	nd := s.g.nodeDescriptor(s.n)
+	nd.Online = true
+	if err := s.g.peer.Notify(api.MethodNodeEvent, api.NodeEvent{Type: api.NodeEventUpdated, Node: nd}); err != nil {
+		t.Fatalf("node event: %v", err)
+	}
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "gateway"})
+}
+
+// A roster update for an open node cannot swap its identity key: the
+// descriptor keeps the key of the node's link, and the direct link is still
+// dialed and checked against it.
+func TestRosterUpdateKeepsLinkKey(t *testing.T) {
+	s := connectP2P(t, true, func(n *fakeNode, _ *fakeDirect) { n.endpoints = nil })
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	waitUntil(t, "desc recorded", func() bool {
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		_, ok := s.c.desc["n1"]
+		return ok
+	})
+	want := base64.StdEncoding.EncodeToString(s.n.key.Public)
+
+	nd := s.g.nodeDescriptor(s.n)
+	nd.IdentityPubKey = base64.StdEncoding.EncodeToString(mustKP(t).Public)
+	nd.P2PEndpoints = []string{s.d.url}
+	emitDesc(t, s.g, nd)
+	// The fake listener answers only the original key's handshake.
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	s.c.mu.Lock()
+	got := s.c.desc["n1"].IdentityPubKey
+	linkKey := base64.StdEncoding.EncodeToString(s.c.byNode["n1"].identityPub)
+	s.c.mu.Unlock()
+	if got != want || linkKey != want {
+		t.Fatalf("desc key = %s, link key = %s, want %s", got, linkKey, want)
+	}
+}
+
+// A lost node's descriptor is forgotten, so it no longer counts toward a
+// shared label.
+func TestLostNodeDescPruned(t *testing.T) {
+	s := connectP2P(t, true, nil)
+	s.c.SetP2POptions(P2POptions{Enabled: true, NoTCP: true, SSH: map[string]string{"n1-box": "ssh://box"}})
+	waitUntil(t, "desc recorded", func() bool {
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		_, ok := s.c.desc["n1"]
+		return ok
+	})
+	nd := s.g.nodeDescriptor(s.n)
+	s.c.mu.Lock()
+	s.c.desc["ghost"] = api.NodeDescriptor{ID: "ghost", Label: nd.Label}
+	s.c.mu.Unlock()
+	if _, ok := s.c.sshTargetFor(nd); ok {
+		t.Fatal("shared label matched")
+	}
+	s.c.loseNode("ghost", true)
+	if v, ok := s.c.sshTargetFor(nd); !ok || v != "ssh://box" {
+		t.Fatalf("after loss: target = %q, %v", v, ok)
+	}
+
+	s.g.emitNodeEvent(api.NodeEventRemoved, s.n)
+	waitUntil(t, "desc pruned", func() bool {
+		s.c.mu.Lock()
+		defer s.c.mu.Unlock()
+		_, ok := s.c.desc["n1"]
+		return !ok
+	})
+}
+
+// A terminal call picks its link in the same step that confirms no reattach
+// is pending: one that finds a reattach waits and then uses the link that
+// reattach targets, never the one it read before.
+func TestTermLinkPicksLinkAfterReattach(t *testing.T) {
+	s := connectP2P(t, true, nil)
+	sid := session.CompositeID("n1", "argus:%1")
+	if err := s.c.Call(api.MethodTerminalOpen, api.TerminalOpenParams{TermID: "t1", SessionID: sid, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+	next := &nodeChan{nodeID: "n1"}
+	s.c.mu.Lock()
+	old := s.c.byNode["n1"]
+	s.c.byNode["n1"] = next
+	marks := s.c.markTermReplays("n1")
+	s.c.mu.Unlock()
+	t.Cleanup(func() {
+		s.c.mu.Lock()
+		s.c.byNode["n1"] = old
+		s.c.mu.Unlock()
+	})
+	got := make(chan *nodeChan, 1)
+	go func() {
+		nc, err := s.c.termLink("t1", api.MethodTerminalInput)
+		if err != nil {
+			t.Errorf("termLink: %v", err)
+		}
+		got <- nc
+	}()
+	select {
+	case <-got:
+		t.Fatal("termLink returned while the reattach was pending")
+	case <-time.After(100 * time.Millisecond):
+	}
+	m := marks["t1"]
+	s.c.endTermReplay(m.h, m.r, false)
+	select {
+	case nc := <-got:
+		if nc != next {
+			t.Fatal("termLink returned the replaced link")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("termLink still waiting after the reattach")
+	}
+}
+
+// relayCalls counts the requests n received for method on its relay channels.
+func (g *fakeMultiGateway) relayCalls(n *fakeNode, method string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(n.encs[method])
+}
+
+// A terminal.open still awaiting its reply when a switch starts is not in the
+// replay, and its attach is on the retiring link: once the reply arrives, the
+// attach is opened again on the new link, ahead of its input.
+func TestSwitchReopensTerminalOpenInFlight(t *testing.T) {
+	s := connectP2P(t, true, func(n *fakeNode, _ *fakeDirect) {
+		n.silent = map[string]bool{api.MethodTerminalOpen: true}
+	})
+	sid := session.CompositeID("n1", "argus:%1")
+	opened := make(chan error, 1)
+	go func() {
+		opened <- s.c.Call(api.MethodTerminalOpen, api.TerminalOpenParams{TermID: "t1", SessionID: sid, Cols: 80, Rows: 24}, nil)
+	}()
+	waitUntil(t, "open sent on the relay", func() bool { return len(s.g.silentIDs(s.n)) == 1 })
+
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	if n := s.d.callCount(api.MethodTerminalOpen); n != 0 {
+		t.Fatalf("reattaches before the open's reply = %d, want 0", n)
+	}
+	s.g.replyRelay(s.n, s.g.silentIDs(s.n)[0], json.RawMessage(`null`))
+	if err := <-opened; err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+	if err := s.c.Call(api.MethodTerminalInput, api.TerminalInputParams{TermID: "t1", Data: []byte("x")}, nil); err != nil {
+		t.Fatalf("terminal.input: %v", err)
+	}
+	opens := s.d.paramsOf(api.MethodTerminalOpen)
+	if len(opens) != 1 {
+		t.Fatalf("reattaches = %d, want 1", len(opens))
+	}
+	op, _ := api.Decode[api.TerminalOpenParams](opens[0])
+	if op.TermID != "t1" || op.SessionID != "argus:%1" || op.Cols != 80 || op.Rows != 24 {
+		t.Fatalf("reattach params = %+v", op)
+	}
+	order := s.d.methods()
+	if i, j := slices.Index(order, api.MethodTerminalOpen), slices.Index(order, api.MethodTerminalInput); i < 0 || j < i {
+		t.Fatalf("direct link methods = %v, want terminal.open before input", order)
+	}
+	if n := s.g.relayCalls(s.n, api.MethodTerminalInput); n != 0 {
+		t.Fatalf("input sent on the retired relay %d times", n)
+	}
+}
+
+// A terminal closed and opened again under the same id while its replay is in
+// flight keeps the new attach: the replay's closed-meanwhile check does not
+// close it, though the reopen's reply has not arrived.
+func TestSwitchReplayKeepsReopenedTerminal(t *testing.T) {
+	replayHold, reopenHold := make(chan struct{}), make(chan struct{})
+	s := connectP2P(t, true, func(_ *fakeNode, d *fakeDirect) {
+		d.openHolds = []chan struct{}{replayHold, reopenHold}
+	})
+	sid := session.CompositeID("n1", "argus:%1")
+	open := api.TerminalOpenParams{TermID: "t1", SessionID: sid, Cols: 80, Rows: 24}
+	if err := s.c.Call(api.MethodTerminalOpen, open, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	waitUntil(t, "reattach sent", func() bool { return s.d.callCount(api.MethodTerminalOpen) == 1 })
+	if err := s.c.Call(api.MethodTerminalClose, api.TerminalCloseParams{TermID: "t1"}, nil); err != nil {
+		t.Fatalf("terminal.close: %v", err)
+	}
+	reopened := make(chan error, 1)
+	go func() { reopened <- s.c.Call(api.MethodTerminalOpen, open, nil) }()
+	waitUntil(t, "reopen sent", func() bool { return s.d.callCount(api.MethodTerminalOpen) == 2 })
+
+	close(replayHold)
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	close(reopenHold)
+	if err := <-reopened; err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	if n := s.d.callCount(api.MethodTerminalClose); n != 1 {
+		t.Fatalf("closes = %d, want 1 (the caller's): methods = %v", n, s.d.methods())
+	}
+	s.c.mu.Lock()
+	h := s.c.terms["t1"]
+	s.c.mu.Unlock()
+	if h == nil {
+		t.Fatal("reopened attach not recorded")
+	}
+}
+
+// A lost node's handles are dropped: its attaches are reported exited, later
+// calls on them fail, and none is replayed once the node comes back.
+func TestLostNodeDropsHandles(t *testing.T) {
+	s := connectP2P(t, true, func(n *fakeNode, _ *fakeDirect) {
+		list, _ := json.Marshal([]session.Session{{ID: "argus:%1", Agent: "claude"}})
+		n.handle = func(method string, params json.RawMessage) (json.RawMessage, *api.RPCError, *fakeNote) {
+			switch method {
+			case api.MethodSessionsList:
+				return list, nil, nil
+			case api.MethodTranscriptSubscribe:
+				return json.RawMessage(`{"sub_id":"s1","from_index":0,"entries":[{}]}`), nil, nil
+			}
+			return params, nil, nil
+		}
+	})
+	sid := session.CompositeID("n1", "argus:%1")
+	if err := s.c.Call(api.MethodTranscriptSubscribe, api.TranscriptSubscribeParams{SubID: "s1", SessionID: sid}, nil); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	if err := s.c.Call(api.MethodTerminalOpen, api.TerminalOpenParams{TermID: "t1", SessionID: sid, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+
+	s.g.emitNodeEvent(api.NodeEventOffline, s.n)
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1"})
+	s.c.mu.Lock()
+	terms, subs := len(s.c.terms), len(s.c.subs)
+	s.c.mu.Unlock()
+	if terms != 0 || subs != 0 {
+		t.Fatalf("after loss: %d terminal and %d subscription handles kept", terms, subs)
+	}
+	var exited bool
+	for _, n := range drainEvents(s.c, 200*time.Millisecond) {
+		if n.Method == api.MethodTerminalExited {
+			var p api.TerminalExited
+			_ = json.Unmarshal(n.Params, &p)
+			exited = exited || (p.TermID == "t1" && p.Reason == api.TermExitedDetached)
+		}
+	}
+	if !exited {
+		t.Error("no terminal.exited for the lost node's attach")
+	}
+	err := s.c.Call(api.MethodTerminalInput, api.TerminalInputParams{TermID: "t1", Data: []byte("x")}, nil)
+	if err == nil || !strings.Contains(err.Error(), "unknown handle") {
+		t.Fatalf("input on a lost attach: err = %v, want unknown handle", err)
+	}
+
+	nd := s.g.nodeDescriptor(s.n)
+	nd.Online = true
+	emitDesc(t, s.g, nd)
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "gateway"})
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	if n := s.d.callCount(api.MethodTerminalOpen) + s.d.callCount(api.MethodTranscriptSubscribe); n != 0 {
+		t.Fatalf("%d handles of the lost node replayed: methods = %v", n, s.d.methods())
+	}
+}
+
+// A call waiting on a replay fails at once when the node is lost.
+func TestLostNodeFailsTermReplayWait(t *testing.T) {
+	s := connectP2P(t, true, nil)
+	sid := session.CompositeID("n1", "argus:%1")
+	if err := s.c.Call(api.MethodTerminalOpen, api.TerminalOpenParams{TermID: "t1", SessionID: sid, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+	s.c.mu.Lock()
+	marks := s.c.markTermReplays("n1")
+	s.c.mu.Unlock()
+	got := make(chan error, 1)
+	go func() {
+		_, err := s.c.termLink("t1", api.MethodTerminalInput)
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		t.Fatalf("termLink returned while the reattach was pending: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	s.c.loseNode("n1", false)
+	select {
+	case err := <-got:
+		if err == nil {
+			t.Fatal("termLink succeeded for a lost node's attach")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("termLink still waiting after the node was lost")
+	}
+	// The replay's own end, after the loss, is a no-op.
+	m := marks["t1"]
+	s.c.endTermReplay(m.h, m.r, false)
+	if !m.r.failed {
+		t.Fatal("the loss's failure was overwritten")
+	}
+}
+
+// A roster update refreshes the label sessions are tagged with, and a switch
+// keeps it.
+func TestRosterUpdateRefreshesLabel(t *testing.T) {
+	s := connectP2P(t, true, nil)
+	nd := s.g.nodeDescriptor(s.n)
+	nd.Label = "renamed"
+	if err := s.g.peer.Notify(api.MethodNodeEvent, api.NodeEvent{Type: api.NodeEventUpdated, Node: nd}); err != nil {
+		t.Fatalf("node event: %v", err)
+	}
+	waitUntil(t, "label refreshed", func() bool { return s.c.nodeLabel("n1") == "renamed" })
+	var list []session.Session
+	if err := s.c.Call(api.MethodSessionsList, nil, &list); err != nil {
+		t.Fatalf("sessions.list: %v", err)
+	}
+	if len(list) != 1 || list[0].NodeLabel != "renamed" {
+		t.Fatalf("sessions = %+v, want label renamed", list)
+	}
+
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	if got := s.c.nodeLabel("n1"); got != "renamed" {
+		t.Fatalf("label after switch = %q", got)
+	}
+	for _, ev := range sessionEvents(t, drainEvents(s.c, 200*time.Millisecond)) {
+		if ev.Session.NodeLabel != "renamed" {
+			t.Fatalf("session tagged %q after switch", ev.Session.NodeLabel)
+		}
+	}
+	s.d.notify(api.MethodSessionEvent, registry.Event{Type: registry.EventUpdated, Session: session.Session{ID: "argus:%1", Agent: "claude", Name: "x"}})
+	ev := awaitSessionEventFor(t, s.c, "n1")
+	if ev.Session.NodeLabel != "renamed" {
+		t.Fatalf("session event tagged %q on the direct link", ev.Session.NodeLabel)
+	}
+}
+
+// A direct link dropping while an upgrade replays its handles falls back to
+// the relay, which replays them again.
+func TestFallbackDuringReplay(t *testing.T) {
+	hold := make(chan struct{})
+	s := connectP2P(t, true, func(_ *fakeNode, d *fakeDirect) { d.openHold = hold })
+	t.Cleanup(func() { close(hold) })
+	sid := session.CompositeID("n1", "argus:%1")
+	if err := s.c.Call(api.MethodTerminalOpen, api.TerminalOpenParams{TermID: "t1", SessionID: sid, Cols: 80, Rows: 24}, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	waitUntil(t, "reattach sent", func() bool { return s.d.callCount(api.MethodTerminalOpen) == 1 })
+	s.d.killAll()
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "gateway"})
+	if n := s.g.relayCalls(s.n, api.MethodTerminalOpen); n != 2 {
+		t.Fatalf("relay terminal.open = %d, want 2 (open and reattach)", n)
+	}
+	if err := s.c.Call(api.MethodTerminalInput, api.TerminalInputParams{TermID: "t1", Data: []byte("x")}, nil); err != nil {
+		t.Fatalf("terminal.input after fallback: %v", err)
+	}
+	if n := s.g.relayCalls(s.n, api.MethodTerminalInput); n != 1 {
+		t.Fatalf("relay terminal.input = %d, want 1", n)
+	}
+}
+
+// retire closes a replaced link once its in-flight calls drain, not before
+// and not only at switchSettleTimeout.
+func TestRetireWaitsForCallsToDrain(t *testing.T) {
+	closed := make(chan struct{})
+	var once sync.Once
+	nc := &nodeChan{done: make(chan struct{})}
+	nc.close = func() { once.Do(func() { close(closed) }) }
+	nc.calls.Add(2)
+	go retire(nc)
+	nc.callDone()
+	select {
+	case <-closed:
+		t.Fatal("retired with a call in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	nc.callDone()
+	select {
+	case <-closed:
+	case <-time.After(switchSettleTimeout / 2):
+		t.Fatal("not retired once its calls drained")
+	}
+
+	idle := &nodeChan{done: make(chan struct{})}
+	idleClosed := make(chan struct{})
+	idle.close = func() { close(idleClosed) }
+	retire(idle)
+	select {
+	case <-idleClosed:
+	default:
+		t.Fatal("an idle link was not retired at once")
 	}
 }

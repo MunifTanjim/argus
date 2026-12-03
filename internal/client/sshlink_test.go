@@ -515,7 +515,7 @@ func TestSSHKeepsTipState(t *testing.T) {
 
 func TestSSHAmbiguousLabelSkipped(t *testing.T) {
 	m := &E2EClient{
-		p2pWarned: map[string]bool{},
+		p2pLogged: map[string]string{},
 		desc: map[string]api.NodeDescriptor{
 			"a": {ID: "a", Label: "Box"},
 			"b": {ID: "b", Label: "box"},

@@ -83,6 +83,7 @@ type fakeFleet struct {
 	mu      sync.Mutex
 	roster  []api.NodeDescriptor
 	vias    map[string]string
+	pending map[string]bool
 	failing int // nodes.list calls left to fail
 }
 
@@ -103,6 +104,22 @@ func (f *fakeFleet) NodeVias() map[string]string {
 	return maps.Clone(f.vias)
 }
 
+func (f *fakeFleet) UpgradesPending() map[string]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.pending)
+}
+
+func (f *fakeFleet) setPending(id string, pending bool) {
+	f.mu.Lock()
+	if pending {
+		f.pending[id] = true
+	} else {
+		delete(f.pending, id)
+	}
+	f.mu.Unlock()
+}
+
 func (f *fakeFleet) set(id, via string) {
 	f.mu.Lock()
 	f.vias[id] = via
@@ -111,8 +128,9 @@ func (f *fakeFleet) set(id, via string) {
 
 func newFakeFleet() *fakeFleet {
 	return &fakeFleet{
-		roster: []api.NodeDescriptor{{ID: "c", Online: true}, {ID: "a", Online: true}, {ID: "b", Online: true}, {ID: "off"}},
-		vias:   map[string]string{},
+		roster:  []api.NodeDescriptor{{ID: "c", Online: true}, {ID: "a", Online: true}, {ID: "b", Online: true}, {ID: "off"}},
+		vias:    map[string]string{},
+		pending: map[string]bool{},
 	}
 }
 
@@ -125,7 +143,7 @@ func TestAwaitPingNodesWaitsForEveryOnlineNode(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 		f.set("c", "ssh")
 	}()
-	nodes, err := awaitPingNodes(context.Background(), f, 5*time.Second)
+	nodes, err := awaitPingNodes(context.Background(), f, 5*time.Second, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +160,7 @@ func TestAwaitPingNodesWaitsForEveryOnlineNode(t *testing.T) {
 func TestAwaitPingNodesListsUnsettledAsUnknown(t *testing.T) {
 	f := newFakeFleet()
 	f.set("a", "gateway")
-	nodes, err := awaitPingNodes(context.Background(), f, 250*time.Millisecond)
+	nodes, err := awaitPingNodes(context.Background(), f, 250*time.Millisecond, 250*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +178,7 @@ func TestAwaitPingNodesRosterError(t *testing.T) {
 	f.set("b", "tcp")
 	f.set("c", "ssh")
 	f.failing = 2
-	nodes, err := awaitPingNodes(context.Background(), f, 5*time.Second)
+	nodes, err := awaitPingNodes(context.Background(), f, 5*time.Second, 5*time.Second)
 	if err != nil {
 		t.Fatalf("err = %v after a recovered roster", err)
 	}
@@ -169,7 +187,41 @@ func TestAwaitPingNodesRosterError(t *testing.T) {
 	}
 
 	f.failing = 1 << 30
-	if _, err := awaitPingNodes(context.Background(), f, 250*time.Millisecond); err == nil {
+	if _, err := awaitPingNodes(context.Background(), f, 250*time.Millisecond, 250*time.Millisecond); err == nil {
 		t.Fatal("a roster that never lists must be an error")
+	}
+}
+
+// A node on the relay with its first upgrade attempt running is not reported
+// as gateway until the attempt ends, and is unknown if it does not end in time.
+func TestAwaitPingNodesWaitsForPendingUpgrade(t *testing.T) {
+	f := newFakeFleet()
+	f.set("a", "gateway")
+	f.set("b", "gateway")
+	f.set("c", "gateway")
+	f.setPending("b", true)
+	f.setPending("c", true)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		f.set("b", "ssh")
+		f.setPending("b", false)
+		time.Sleep(150 * time.Millisecond)
+		f.setPending("c", false) // failed: stays on the relay
+	}()
+	nodes, err := awaitPingNodes(context.Background(), f, 50*time.Millisecond, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []pingNode{{"a", "gateway"}, {"b", "ssh"}, {"c", "gateway"}}; !slices.Equal(nodes, want) {
+		t.Fatalf("nodes = %+v, want %+v", nodes, want)
+	}
+
+	f.setPending("a", true)
+	nodes, err = awaitPingNodes(context.Background(), f, 50*time.Millisecond, 250*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []pingNode{{"a", pingUnknownVia}, {"b", "ssh"}, {"c", "gateway"}}; !slices.Equal(nodes, want) {
+		t.Fatalf("nodes = %+v, want %+v", nodes, want)
 	}
 }

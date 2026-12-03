@@ -157,7 +157,7 @@ func attachTerminal(c *ctx, t api.Terminal, row string) tea.Cmd {
 	cols, rows := m.termDims()
 	emu, cur, frame := newScreenEmulator(cols, rows)
 	s := screenComp{
-		terminalID: t.ID, title: terminalTitle(t), node: nodeName(t.NodeLabel, t.NodeID), nodeID: t.NodeID, row: row,
+		terminalID: t.ID, title: terminalTitle(t), node: nodeName(t.NodeLabel, t.NodeID), row: row,
 		termID: newTermID(), term: emu, cursorState: cur, frame: frame, stop: make(chan struct{}),
 	}
 	go drainEmulator(s.term, s.stop)

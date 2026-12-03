@@ -18,7 +18,7 @@ func TestTranscriptSubRouteLifecycle(t *testing.T) {
 	routed := func(id string) bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.subNode[id] != ""
+		return c.subs[id] != nil
 	}
 	var routedDuringSubscribe bool
 	f.handle = func(method string, params json.RawMessage) (json.RawMessage, *api.RPCError, *fakeNote) {

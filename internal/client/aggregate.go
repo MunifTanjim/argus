@@ -169,17 +169,24 @@ func stringField(params json.RawMessage, field string) (string, error) {
 }
 
 func setStringField(params json.RawMessage, field, value string) (json.RawMessage, error) {
+	return setFields(params, map[string]any{field: value})
+}
+
+// setFields returns params, a JSON object, with fields set to their values.
+func setFields(params json.RawMessage, fields map[string]any) (json.RawMessage, error) {
 	m := map[string]json.RawMessage{}
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &m); err != nil {
 			return nil, err
 		}
 	}
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
+	for field, value := range fields {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		m[field] = raw
 	}
-	m[field] = raw
 	return json.Marshal(m)
 }
 
