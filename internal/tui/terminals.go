@@ -4,6 +4,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -16,13 +17,47 @@ import (
 // loadTerminalsCmd also reads server.info, so the node list that picks where a
 // terminal runs stays as fresh as the terminals.
 func (m model) loadTerminalsCmd() tea.Cmd {
-	client := m.client
-	return func() tea.Msg {
+	client, loads := m.client, m.terminalLoads
+	load := func() tea.Msg {
 		var info api.ServerInfo
 		_ = client.Call(api.MethodServerInfo, nil, &info)
 		var res api.TerminalListResult
 		err := client.Call(api.MethodTerminalList, nil, &res)
 		return terminalsMsg{list: res.Terminals, failed: res.FailedNodes, nodes: info.Nodes, err: err}
+	}
+	if loads == nil {
+		return load
+	}
+	return func() tea.Msg { return loads.run(load) }
+}
+
+// loadCoalescer runs one load at a time. A load requested while one runs is
+// folded into a single rerun after it, whose result is the one delivered.
+type loadCoalescer struct {
+	mu      sync.Mutex
+	running bool
+	again   bool
+}
+
+func (c *loadCoalescer) run(load func() tea.Msg) tea.Msg {
+	c.mu.Lock()
+	if c.running {
+		c.again = true
+		c.mu.Unlock()
+		return nil
+	}
+	c.running = true
+	c.mu.Unlock()
+	for {
+		msg := load()
+		c.mu.Lock()
+		if !c.again {
+			c.running = false
+			c.mu.Unlock()
+			return msg
+		}
+		c.again = false
+		c.mu.Unlock()
 	}
 }
 
