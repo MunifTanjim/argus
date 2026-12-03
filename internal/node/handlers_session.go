@@ -244,7 +244,22 @@ func (d *Node) handleSessionInput(ctx context.Context, params json.RawMessage) (
 	if !ok {
 		return nil, fmt.Errorf("unknown session: %s", p.SessionID)
 	}
-	return d.sendInput(ctx, s, p)
+	res, err := d.sendInput(ctx, s, p)
+	// The agent holds argus's prompts until someone types in its pane: fill the
+	// owner's prompt in place of the draft and press Enter there, which lifts the
+	// hold. Agents' messages are not typed: they wait for the owner.
+	if errors.Is(err, api.ErrInputHeld) {
+		if f, ok := d.paneFiller(s); ok {
+			return nil, d.fillAndSubmit(ctx, s, f, p.Text)
+		}
+	}
+	return res, err
+}
+
+// paneFiller returns s's agent as a PaneFiller when s has a pane to press Enter in.
+func (d *Node) paneFiller(s session.Session) (adapter.PaneFiller, bool) {
+	f, ok := d.adapterFor(s.Agent).(adapter.PaneFiller)
+	return f, ok && s.Controllable()
 }
 
 func (d *Node) sendInput(ctx context.Context, s session.Session, p api.InputParams) (any, error) {
@@ -319,7 +334,7 @@ func (d *Node) sendPromptInput(ctx context.Context, s session.Session, p api.Inp
 		}
 		return nil, d.submitInPane(ctx, s)
 	}
-	if f, ok := a.(adapter.PaneFiller); ok && s.Status == session.StatusWorking && s.Controllable() {
+	if f, ok := d.paneFiller(s); ok && s.Status == session.StatusWorking {
 		return nil, d.fillAndSubmit(ctx, s, f, p.Text)
 	}
 	pr, ok := a.(adapter.Prompter)

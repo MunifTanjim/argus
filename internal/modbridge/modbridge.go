@@ -29,6 +29,10 @@ var legacyKinds = []string{KindPrompt, KindExit, KindFill, KindShell}
 // because a dialog holds the keys.
 const FailBusy = "busy"
 
+// FailHeld is the failure the mod acks for a prompt Claude refused because the
+// user stopped the session and has sent no input since.
+const FailHeld = "held"
+
 // Command is one instruction for the mod. The mod acks it by ID once run, or
 // once accepted when it is still waiting (e.g. on a running turn).
 type Command struct {
@@ -46,6 +50,13 @@ var ErrNoAck = errors.New("claude did not confirm the command")
 
 // ErrBusy reports a command the mod refused with FailBusy.
 var ErrBusy = errors.New("claude's input is held by a dialog")
+
+// ErrHeld reports a command the mod refused with FailHeld: Claude takes no
+// input from the mod until someone types in it.
+var ErrHeld = errors.New("claude holds the mod's input since the session was stopped")
+
+// failErrs maps the failure codes the mod acks to the errors Send returns.
+var failErrs = map[string]error{FailBusy: ErrBusy, FailHeld: ErrHeld}
 
 // ErrUnsupported reports a command kind the session's mod does not run.
 var ErrUnsupported = errors.New("claude's mod does not run this command")
@@ -239,8 +250,8 @@ func (b *Bridge) Ack(id, failure string, ran bool, data json.RawMessage) {
 	if ch == nil {
 		return
 	}
-	if failure == FailBusy {
-		ch <- ack{err: ErrBusy}
+	if err, ok := failErrs[failure]; ok {
+		ch <- ack{err: err}
 		return
 	}
 	if failure != "" {

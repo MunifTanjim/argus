@@ -28,6 +28,11 @@ const FINISHED = new Set(['completed', 'failed', 'killed'])
 const COMMAND_MAX = 200
 // The failure a fill acks when a dialog holds the keys (modbridge.FailBusy).
 const FAIL_BUSY = 'busy'
+// The failure a command acks when Claude refused it because the user stopped
+// the session and has sent no input since (modbridge.FailHeld).
+const FAIL_HELD = 'held'
+// The drop reason Claude gives for that refusal.
+const DROP_STOPPED = 'the session was stopped and nobody has sent input since'
 
 // The command kinds run handles, sent on each poll so argusd sends no other.
 const KINDS = ['prompt', 'exit', 'fill', 'shell', 'commands'] as const
@@ -668,7 +673,8 @@ async function execute($: EngineInterface, c: Command): Promise<string> {
       if (slash[1] === 'rename') void reportRename($, slash[2])
     } else {
       const r = await $.prompt.submit({ text: c.text, asUser: true })
-      if (r.drop !== undefined) failure = `prompt dropped: ${r.drop}`
+      if (r.drop === DROP_STOPPED) failure = FAIL_HELD
+      else if (r.drop !== undefined) failure = `prompt dropped: ${r.drop}`
     }
   } catch (err) {
     failure = String(err)

@@ -224,9 +224,9 @@ type PromptQueuer interface {
 	QueuesPrompts(s session.Session) bool
 }
 
-// PaneFiller puts a prompt in a busy session's own input box, for the node to
-// submit with Enter in its pane. filled is false when the agent took the prompt
-// another way and needs no Enter.
+// PaneFiller puts a prompt in a session's own input box, for the node to submit
+// with Enter in its pane: while the session is busy, or holds argus's prompts.
+// filled is false when the agent took the prompt another way and needs no Enter.
 type PaneFiller interface {
 	FillPrompt(ctx context.Context, sess session.Session, text string) (filled bool, err error)
 }
