@@ -17,7 +17,14 @@ import '../transport/jsonrpc.dart'
     show RpcError, RpcMessage, cborToDart, encodeRequest, jsonSafe;
 import '../transport/rpc_client.dart';
 import '../transport/ssh_bridge.dart'
-    show NodeBridge, SshNodeTarget, defaultNodeSshCommand, parseSshNodeTarget;
+    show
+        HostKeyDeclinedException,
+        NodeBridge,
+        NodeSshKeyMissingException,
+        SshNodeTarget,
+        defaultNodeSshCommand,
+        parseSshNodeTarget;
+import '../transport/ssh_tunnel.dart' show SshTunnelException;
 import '../util/id.dart' show newHexId;
 import 'aggregate.dart';
 import 'bytes.dart' show bytesEqual, hexDecode, hexEncode;
@@ -61,6 +68,19 @@ class NodeDescriptor {
   /// Direct URLs the node accepts clients on. Gateway-forgeable: a hint for
   /// where to dial; admission still authenticates the node.
   final List<String> p2pEndpoints;
+
+  /// This descriptor with [key] as its identity key.
+  NodeDescriptor _withIdentityKey(String key) => key == identityPubKey
+      ? this
+      : NodeDescriptor(
+          id: id,
+          label: label,
+          identityPubKey: key,
+          online: online,
+          lockDisabled: lockDisabled,
+          p2p: p2p,
+          p2pEndpoints: p2pEndpoints,
+        );
 }
 
 /// Tracks consecutive unreconciled ticks for a single node's tip.
@@ -80,6 +100,7 @@ class NodeChannel {
     this.chanId,
     this.channel, {
     required this.via,
+    required this.identityKey,
     required Object link,
     required void Function(String line) send,
     void Function(Uint8List framed)? sendBytes,
@@ -96,6 +117,11 @@ class NodeChannel {
 
   /// The link this channel travels on: `gateway`, `tcp` or `ssh`.
   final String via;
+
+  /// The base64 identity key the node's first channel was opened with, carried
+  /// across link switches. Trust re-checks, the Noise pin of a direct dial and
+  /// the SSH identity check use it, never the gateway's later roster.
+  final String identityKey;
 
   // Frames are accepted only from this link.
   final Object _link;
@@ -114,6 +140,18 @@ class NodeChannel {
 
   /// The link a pending switch replaces.
   NodeChannel? replaces;
+
+  // Calls awaiting a reply on this channel; [_drained] completes when it
+  // reaches zero while the link is retiring.
+  int _calls = 0;
+  Completer<void>? _drained;
+
+  void _callDone() {
+    if (--_calls == 0) {
+      _drained?.complete();
+      _drained = null;
+    }
+  }
 
   /// Completes once the link has ended, closed by the client or dropped.
   Future<void> get done => _done.future;
@@ -143,6 +181,54 @@ typedef _Pending = ({
   NodeChannel nc,
   void Function(({Uint8List? result, RpcError? error}) r)? inline,
 });
+
+/// A transcript subscription or terminal attach on a node. The node ties both
+/// to the channel, so a link switch replays the open on the new link with the
+/// same id.
+class _Handle {
+  _Handle(this.nodeId, [this.open]);
+
+  final String nodeId;
+
+  /// Node-local open params; null until the open succeeds.
+  Map<String, dynamic>? open;
+
+  /// Transcript entries the caller holds (subscriptions).
+  int have = 0;
+
+  /// Set while a link switch opens the attach again on the new link; it
+  /// completes with whether that worked (terminal attaches).
+  Completer<bool>? replay;
+
+  /// The link the subscription was last opened on (subscriptions).
+  NodeChannel? nc;
+}
+
+/// A terminal.open or transcript.subscribe awaiting its reply, on the link it
+/// was last sent on.
+class _PendingOpen {
+  _PendingOpen(this.nodeId, this.id, this.nc);
+
+  final String nodeId;
+
+  /// The term id or sub id.
+  final String id;
+
+  /// Null until a channel opening to the node is registered.
+  NodeChannel? nc;
+
+  /// Set when it was closed, or its node lost, before the reply: the reply
+  /// then records no handle.
+  bool dropped = false;
+}
+
+/// The entry count after applying a delta of [d] to [base] entries.
+int? _deltaTotal(Object? d, int base) {
+  if (d is! Map) return null;
+  final from = (d['from_index'] as num?)?.toInt() ?? 0;
+  final entries = d['entries'];
+  return (from < base ? from : base) + (entries is List ? entries.length : 0);
+}
 
 typedef NodeEvent = ({
   String method,
@@ -246,6 +332,12 @@ class E2EClient implements GatewayClient {
   final _p2pWarned = <String>{};
   final _paths = StreamController<NodePath>.broadcast();
   final _reconciles = StreamController<NodeSessions>.broadcast();
+  final _linkFailures = <String, LinkFailure>{};
+  final _linkFailureChanges = StreamController<String>.broadcast();
+
+  // Nodes whose upgrade attempt was running when a retry was asked for; the
+  // loop runs one more attempt instead of waiting.
+  final _retryAgain = <String>{};
 
   /// Each node's link: on every open (gateway), switch and fallback, and an
   /// empty via when the node loses its link (roster, trust, gateway loss).
@@ -261,6 +353,25 @@ class E2EClient implements GatewayClient {
     for (final e in _byNodeId.entries) e.key: e.value.via,
   };
 
+  /// Why each node on the relay is not on a direct link: its last failed
+  /// upgrade, by node id. Cleared once the node moves onto a direct link or
+  /// loses its link.
+  Map<String, LinkFailure> get linkFailures => Map.unmodifiable(_linkFailures);
+
+  /// The id of each node whose entry in [linkFailures] changed.
+  Stream<String> get linkFailureChanges => _linkFailureChanges.stream;
+
+  void _setLinkFailure(String nodeId, LinkFailure? f) {
+    final had = _linkFailures[nodeId];
+    if (f == null) {
+      if (_linkFailures.remove(nodeId) == null) return;
+    } else {
+      if (had == f) return;
+      _linkFailures[nodeId] = f;
+    }
+    if (!_linkFailureChanges.isClosed) _linkFailureChanges.add(nodeId);
+  }
+
   /// Retries every relay node's upgrade, and SSH for nodes on tcp, now (app
   /// resume, a trusted host key).
   void retryUpgradesNow() {
@@ -270,11 +381,21 @@ class E2EClient implements GatewayClient {
 
   /// Opens and identifies a direct link to [node] on the first endpoint that
   /// admits it, without switching the node onto it. Null when the node may
-  /// not be dialed or no endpoint answered.
-  Future<NodeChannel?> dialTcp(NodeDescriptor node) async {
+  /// not be dialed or no endpoint answered; the last endpoint's failure is
+  /// recorded in [linkFailures], as is why the node cannot be dialed unless
+  /// [keepFailure] (an SSH attempt just recorded its own).
+  Future<NodeChannel?> dialTcp(
+    NodeDescriptor node, {
+    bool keepFailure = false,
+  }) async {
     final cur = _byNodeId[node.id];
+    // Pinned to the key the open channel was authenticated with.
+    if (cur != null) node = node._withIdentityKey(cur.identityKey);
+    final (endpoints, why) = _directEndpoints(node);
+    if (why != null && !keepFailure) _recordFailure(node.id, viaTcp, why);
     Object? err;
-    for (final raw in _directEndpoints(node)) {
+    var reason = '';
+    for (final raw in endpoints) {
       final u = Uri.tryParse(raw);
       if (u == null ||
           (u.scheme != 'ws' && u.scheme != 'wss') ||
@@ -283,6 +404,8 @@ class E2EClient implements GatewayClient {
           'endpoint\x00$raw',
           'node ${node.id}: ignoring direct endpoint "$raw": not a ws or wss URL',
         );
+        err ??= FormatException('not a ws or wss URL', raw);
+        reason = 'direct endpoint "$raw" is not a ws or wss URL';
         continue;
       }
       try {
@@ -293,6 +416,7 @@ class E2EClient implements GatewayClient {
         return nc;
       } catch (e) {
         err = e;
+        reason = _tcpFailureReason(raw, e);
       }
     }
     if (err != null) {
@@ -300,6 +424,7 @@ class E2EClient implements GatewayClient {
         '${node.id}\x00$err',
         'node ${node.id} direct link unavailable: $err',
       );
+      _recordFailure(node.id, viaTcp, reason);
     }
     return null;
   }
@@ -381,8 +506,12 @@ class E2EClient implements GatewayClient {
   // holds no chain and reads as an open network, so adoption must wait.
   final _trustLoaded = Completer<void>();
   final _roster = <String, NodeDescriptor>{};
-  final _subNode = <String, String>{};
-  final _termNode = <String, String>{};
+  final _subs = <String, _Handle>{}; // sub_id -> transcript.subscribe
+  final _terms = <String, _Handle>{}; // term_id -> terminal.open
+  final _termOpens = <_PendingOpen>{}; // terminal.open calls awaiting a reply
+  final _subOpens = <_PendingOpen>{}; // transcript.subscribe awaiting a reply
+  // Completes when a node's link changes or the node is lost.
+  final _linkWaits = <String, Completer<void>>{};
 
   // Tip cross-check state (mirrors Go E2EClient tip fields).
   // [_authTip] maps identity-pub hex to the tip each node reported over its
@@ -646,9 +775,33 @@ class E2EClient implements GatewayClient {
   Future<void> _adoptNode(NodeDescriptor desc) async {
     await _trustLoaded.future;
     if (_closed || !_eligible(desc)) return;
-    // An open node keeps its link; a later upgrade uses its new endpoints.
-    if (_byNodeId.containsKey(desc.id)) _roster[desc.id] = desc;
+    // An open node keeps its link and the identity key it was opened with; a
+    // later upgrade uses its new endpoints and label.
+    final old = _byNodeId.containsKey(desc.id) ? _roster[desc.id] : null;
+    if (old != null) {
+      _roster[desc.id] = desc;
+      // New endpoints are worth a retry now rather than on the next tick.
+      if (_byNodeId[desc.id]?.via == viaGateway &&
+          (old.p2p != desc.p2p ||
+              !_sameEndpoints(old.p2pEndpoints, desc.p2pEndpoints))) {
+        _retryUpgradeNow(desc.id);
+      }
+    }
     await _openNode(desc);
+  }
+
+  static bool _sameEndpoints(List<String> a, List<String> b) {
+    final x = a.toSet(), y = b.toSet();
+    return x.length == y.length && x.containsAll(y);
+  }
+
+  /// [id]'s roster descriptor carrying the identity key its channel was opened
+  /// with, while the node is open. The gateway may change the roster's key.
+  NodeDescriptor? _openDescriptor(String id) {
+    final nc = _byNodeId[id];
+    final desc = _roster[id];
+    if (nc == null || desc == null) return null;
+    return desc._withIdentityKey(nc.identityKey);
   }
 
   /// Forgets a node that left the roster or went offline: drops its channel and
@@ -657,19 +810,49 @@ class E2EClient implements GatewayClient {
   void _loseNode(String id) {
     final desc = _roster.remove(id);
     _upgrading.remove(id);
+    _retryAgain.remove(id);
     final wake = _upgradeWake.remove(id);
     if (wake != null && !wake.isCompleted) wake.complete();
+    _setLinkFailure(id, null);
+    _dropHandles(id);
     final nc = _byNodeId.remove(id);
     if (nc != null) {
       nc.close();
       _emitPath(id, '');
     }
-    if (desc != null && desc.identityPubKey.isNotEmpty) {
+    _linkChanged(id);
+    final pub = nc?.identityKey ?? desc?.identityPubKey ?? '';
+    if (pub.isNotEmpty) {
       try {
-        final key = hexEncode(base64.decode(desc.identityPubKey));
+        final key = hexEncode(base64.decode(pub));
         _authTip.remove(key);
         _tipMiss.remove(key);
       } catch (_) {}
+    }
+  }
+
+  /// Forgets [id]'s terminal attaches and subscriptions: the node tied them to
+  /// its channel, so they are not opened again if it returns. Input waiting on
+  /// a reattach fails, and each attach is reported exited as detached.
+  void _dropHandles(String id) {
+    for (final p in [..._termOpens, ..._subOpens]) {
+      if (p.nodeId == id) p.dropped = true;
+    }
+    _subs.removeWhere((_, h) => h.nodeId == id);
+    final terms = [
+      for (final MapEntry(key: term, value: h) in _terms.entries)
+        if (h.nodeId == id) (term, h),
+    ];
+    for (final (term, h) in terms) {
+      _terms.remove(term);
+      final c = h.replay;
+      h.replay = null;
+      if (c != null && !c.isCompleted) c.complete(false);
+      _emitNote(
+        id,
+        'terminal.exited',
+        utf8.encode(jsonEncode({'term_id': term, 'reason': 'detached'})),
+      );
     }
   }
 
@@ -873,10 +1056,9 @@ class E2EClient implements GatewayClient {
     final trust = _trust;
     if (trust == null || !trust.locked || trust.disabled) return;
     final drop = <String>[];
-    for (final id in _byNodeId.keys) {
-      final desc = _roster[id];
-      if (desc == null) continue;
-      final pub = base64.decode(desc.identityPubKey);
+    for (final MapEntry(key: id, value: nc) in _byNodeId.entries) {
+      if (nc.identityKey.isEmpty) continue;
+      final pub = base64.decode(nc.identityKey);
       if (!trust.deviceAuthorized(pub)) drop.add(id);
     }
     for (final id in drop) {
@@ -900,11 +1082,9 @@ class E2EClient implements GatewayClient {
         return _fanoutTerminals(params);
       case 'transcript.unsubscribe':
         final sub = stringField(params, 'sub_id');
-        try {
-          return await _routeByHandle(_subNode, sub, method, params);
-        } finally {
-          _subNode.remove(sub);
-        }
+        final p = _subOpens.where((p) => p.id == sub && !p.dropped).lastOrNull;
+        if (p != null) return _cancelOpen(p, _subs, method, params);
+        return _routeByHandle(_subs, sub, method, params);
     }
     if (terminalAddressed.contains(method) ||
         (method == 'terminal.open' && stringField(params, 'terminal_id') != null)) {
@@ -923,22 +1103,122 @@ class E2EClient implements GatewayClient {
     }
     if (nodeAddressed.contains(method)) return _routeByNode(method, params);
     if (terminalHandleAddressed.contains(method)) {
-      return _routeByHandle(
-        _termNode,
-        stringField(params, 'term_id'),
-        method,
-        params,
-      );
+      final term = stringField(params, 'term_id');
+      // Held while a link switch opens the attach again; the node knows the
+      // term id only per channel.
+      if (method != 'terminal.close' &&
+          term != null &&
+          _terms[term]?.replay != null &&
+          !await _awaitReplay(term)) {
+        throw StateError('terminal $term was not reattached after a switch');
+      }
+      if (method == 'terminal.close' && term != null && !_terms.containsKey(term)) {
+        final p = _termOpens.where((p) => p.id == term && !p.dropped).lastOrNull;
+        if (p != null) return _cancelOpen(p, _terms, method, params);
+      }
+      try {
+        return await _routeByHandle(_terms, term, method, params);
+      } finally {
+        _trackTermCall(term, method, params);
+      }
     }
     if (pushFanoutMethods.contains(method)) return _fanoutPush(method, params);
     return _gateway.call(method, params); // gateway-native passthrough
   }
 
-  Future<Object?> _callNodeDecoded(
-    String nodeId,
+  /// Cancels the open [p] awaiting its reply: the close is sent after the
+  /// open on its link, so the node closes what it opens. A link that ended
+  /// took the open with it, so nothing is sent.
+  Future<Object?> _cancelOpen(
+    _PendingOpen p,
+    Map<String, _Handle> table,
     String method,
     Object? params,
   ) async {
+    p.dropped = true;
+    final h = table[p.id];
+    if (h != null && h.nodeId == p.nodeId) _forget(table, p.id);
+    final nc = p.nc ?? await _nodeChannel(p.nodeId);
+    if (nc.isDone) return null;
+    return _callOn(nc, method, params);
+  }
+
+  /// Whether [e], failing a call on [nc], means the link ended rather than
+  /// the node refusing or the call timing out.
+  bool _linkDied(NodeChannel nc, Object e) =>
+      !_closed && nc.isDone && e is! RpcError && e is! TimeoutException;
+
+  /// Calls [method] on [p]'s link; when the link ends before the reply, waits
+  /// for the node's next link (a fallback) within the call's timeout and
+  /// sends it again there. Fails when the node is lost or [p] is dropped.
+  Future<Object?> _callOpen(
+    _PendingOpen p,
+    String method,
+    Map<String, dynamic> local, {
+    void Function(({Uint8List? result, RpcError? error}) r)? inline,
+  }) async {
+    final sw = Stopwatch()..start();
+    final limit = callTimeoutFor(method);
+    while (true) {
+      final nc = p.nc ??= await _nodeChannel(p.nodeId);
+      try {
+        return await _callOn(nc, method, local, inline: inline);
+      } catch (e) {
+        if (p.dropped || !_linkDied(nc, e)) rethrow;
+        final next = await _nextLink(p.nodeId, nc, limit - sw.elapsed);
+        if (next == null || p.dropped) rethrow;
+        p.nc = next;
+      }
+    }
+  }
+
+  /// [nodeId]'s live link other than [dead], waiting up to [wait] for one.
+  /// Null when the node is lost, the client closes, or the wait runs out.
+  Future<NodeChannel?> _nextLink(
+    String nodeId,
+    NodeChannel dead,
+    Duration wait,
+  ) async {
+    final sw = Stopwatch()..start();
+    while (true) {
+      final cur = _byNodeId[nodeId];
+      if (_closed || cur == null) return null;
+      if (cur != dead && !cur.isDone) return cur;
+      final left = wait - sw.elapsed;
+      if (left <= Duration.zero) return null;
+      final c = _linkWaits.putIfAbsent(nodeId, Completer<void>.new);
+      await c.future.timeout(left, onTimeout: () {});
+    }
+  }
+
+  /// Wakes the calls waiting for [nodeId]'s next link.
+  void _linkChanged(String nodeId) {
+    final c = _linkWaits.remove(nodeId);
+    if (c != null && !c.isCompleted) c.complete();
+  }
+
+  /// Forgets handle [id] in [table]. Input waiting on a terminal's reattach
+  /// is released, to fail on the unknown handle.
+  void _forget(Map<String, _Handle> table, String id) {
+    final h = table.remove(id);
+    final c = h?.replay;
+    if (h == null || c == null) return;
+    h.replay = null;
+    if (!c.isCompleted) c.complete(false);
+  }
+
+  Future<Object?> _callNodeDecoded(
+    String nodeId,
+    String method,
+    Object? params, {
+    void Function(({Uint8List? result, RpcError? error}) r)? inline,
+  }) async {
+    final nc = _byNodeId[nodeId] ?? await _nodeChannel(nodeId);
+    return _callOn(nc, method, params, inline: inline);
+  }
+
+  /// [nodeId]'s link, waiting for a channel opening to it to be registered.
+  Future<NodeChannel> _nodeChannel(String nodeId) async {
     var nc = _byNodeId[nodeId];
     final registering = _registering[nodeId];
     if (nc == null && registering != null) {
@@ -946,9 +1226,25 @@ class E2EClient implements GatewayClient {
       nc = _byNodeId[nodeId];
     }
     if (nc == null) throw StateError('unknown node $nodeId');
+    return nc;
+  }
+
+  /// Calls [method] on [nc] and decodes the result. [inline] sees the reply
+  /// before any later frame on the link.
+  Future<Object?> _callOn(
+    NodeChannel nc,
+    String method,
+    Object? params, {
+    void Function(({Uint8List? result, RpcError? error}) r)? inline,
+  }) async {
     final result = nc.cbor && cborMethods.contains(method)
-        ? await _callNodeCbor(nc, method, params)
-        : await callNode(nc, method, utf8.encode(jsonEncode(jsonSafe(params))));
+        ? await _callNodeCbor(nc, method, params, inline: inline)
+        : await callNode(
+            nc,
+            method,
+            utf8.encode(jsonEncode(jsonSafe(params))),
+            inline: inline,
+          );
     if (result.isEmpty) return null;
     return jsonDecode(utf8.decode(result));
   }
@@ -1049,15 +1345,12 @@ class E2EClient implements GatewayClient {
     if (!ok) {
       throw RpcError(-32600, 'terminal id is not gateway-qualified: $composite');
     }
-    final result = await _callNodeDecoded(nodeId, method, {
+    final local = {
       ...(params as Map).cast<String, dynamic>(),
       'terminal_id': localId,
-    });
-    if (method == 'terminal.open') {
-      final term = stringField(params, 'term_id');
-      if (term != null && term.isNotEmpty) _termNode[term] = nodeId;
-    }
-    return result;
+    };
+    if (method == 'terminal.open') return _openTerm(nodeId, local);
+    return _callNodeDecoded(nodeId, method, local);
   }
 
   // Ordered by node so the list does not reshuffle between loads.
@@ -1178,28 +1471,122 @@ class E2EClient implements GatewayClient {
     if (!ok) {
       throw RpcError(-32600, 'session id is not gateway-qualified: $composite');
     }
-    // A subscription is recorded before the call so an unsubscribe sent while
-    // the subscribe is in flight still reaches the node.
+    final local = rewriteSessionId(params, localId);
     final sub = method == 'transcript.subscribe'
         ? stringField(params, 'sub_id')
         : null;
-    if (sub != null && sub.isNotEmpty) _subNode[sub] = nodeId;
+    if (sub != null && sub.isNotEmpty) return _subscribe(nodeId, sub, local);
+    if (method == 'terminal.open') return _openTerm(nodeId, local);
+    return _callNodeDecoded(nodeId, method, local);
+  }
+
+  /// Opens a transcript subscription and records it, with the entry count
+  /// taken from the reply before any later delta. An unsubscribe sent
+  /// meanwhile goes to the subscribe's link. The node ties the subscription to
+  /// the link the subscribe went on: when a switch replaced that link
+  /// meanwhile, it is opened again on the current one.
+  Future<Object?> _subscribe(
+    String nodeId,
+    String sub,
+    Map<String, dynamic> local,
+  ) async {
+    final p = _PendingOpen(nodeId, sub, _byNodeId[nodeId]);
+    _subOpens.add(p);
+    final h = _Handle(nodeId);
+    final sent = (local['have_entries'] as num?)?.toInt() ?? 0;
     final Object? result;
     try {
-      result = await _callNodeDecoded(
-        nodeId,
-        method,
-        rewriteSessionId(params, localId),
+      result = await _callOpen(
+        p,
+        'transcript.subscribe',
+        local,
+        inline: (r) {
+          final result = r.result;
+          if (result == null || p.dropped) return;
+          _subs[sub] = h..nc = p.nc;
+          final total = _deltaTotal(_decodeJson(result), sent);
+          if (total == null) return;
+          h
+            ..open = local
+            ..have = total;
+        },
       );
-    } catch (_) {
-      if (sub != null) _subNode.remove(sub);
-      rethrow;
+    } finally {
+      _subOpens.remove(p);
     }
-    if (method == 'terminal.open') {
-      final term = stringField(params, 'term_id');
-      if (term != null && term.isNotEmpty) _termNode[term] = nodeId;
+    final cur = _byNodeId[nodeId];
+    if (!p.dropped && _subs[sub] == h && cur != null && cur != p.nc) {
+      unawaited(_resubscribe(nodeId, cur, sub, h));
     }
     return result;
+  }
+
+  static Object? _decodeJson(Uint8List b) {
+    try {
+      return b.isEmpty ? null : jsonDecode(utf8.decode(b));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Opens a terminal attach and records it once the node answers. The node
+  /// ties the attach to the link the open went on: when a switch replaced that
+  /// link meanwhile, the attach is opened again on the current one, holding
+  /// its input like a switch's replay.
+  Future<Object?> _openTerm(String nodeId, Map<String, dynamic> local) async {
+    final term = local['term_id'];
+    if (term is! String || term.isEmpty) {
+      return _callNodeDecoded(nodeId, 'terminal.open', local);
+    }
+    final p = _PendingOpen(nodeId, term, _byNodeId[nodeId]);
+    _termOpens.add(p);
+    final Object? result;
+    try {
+      result = await _callOpen(p, 'terminal.open', local);
+    } finally {
+      _termOpens.remove(p);
+    }
+    if (p.dropped) return result;
+    final h = _Handle(nodeId, local);
+    _terms[term] = h;
+    final cur = _byNodeId[nodeId];
+    if (cur != null && cur != p.nc) {
+      final c = h.replay = Completer<bool>();
+      unawaited(_reattach(nodeId, cur, term, h, c));
+    }
+    return result;
+  }
+
+  /// Keeps an attach's replay params current: a resize updates its size.
+  void _trackTermCall(String? term, String method, Object? params) {
+    if (term == null || method != 'terminal.resize' || params is! Map) return;
+    final h = _terms[term];
+    if (h == null) return;
+    h.open = {...?h.open, 'cols': params['cols'], 'rows': params['rows']};
+  }
+
+  /// Tracks what a delivered notification changes about the handles: a
+  /// transcript.delta advances its subscription's count, terminal.exited ends
+  /// its attach.
+  void _trackNote(String nodeId, String method, Uint8List params, bool isCbor) {
+    if (method != 'transcript.delta' && method != 'terminal.exited') return;
+    final Object? p;
+    try {
+      p = isCbor ? cborToDart(cbor.decode(params)) : _decodeJson(params);
+    } catch (_) {
+      return;
+    }
+    if (p is! Map) return;
+    if (method == 'terminal.exited') {
+      final term = p['term_id'];
+      if (term is String && _terms[term]?.nodeId == nodeId) {
+        _forget(_terms, term);
+      }
+      return;
+    }
+    final h = _subs[p['sub_id']];
+    if (h == null || h.open == null || h.nodeId != nodeId) return;
+    h.have = _deltaTotal(p, h.have) ?? h.have;
   }
 
   Future<Object?> _routeByNode(String method, Object? params) async {
@@ -1242,7 +1629,7 @@ class E2EClient implements GatewayClient {
   }
 
   Future<Object?> _routeByHandle(
-    Map<String, String> table,
+    Map<String, _Handle> table,
     String? id,
     String method,
     Object? params,
@@ -1250,7 +1637,12 @@ class E2EClient implements GatewayClient {
     if (id == null || id.isEmpty) {
       throw RpcError(-32600, '$method requires a handle id');
     }
-    final nodeId = table[id];
+    final nodeId = table[id]?.nodeId;
+    // A closing call forgets its handle before it is sent, so a link switch
+    // does not open it again behind the close.
+    if (method == 'transcript.unsubscribe' || method == 'terminal.close') {
+      _forget(table, id);
+    }
     if (nodeId == null) {
       throw RpcError(-32600, '$method: unknown handle $id');
     }
@@ -1309,7 +1701,9 @@ class E2EClient implements GatewayClient {
     final desc = _parseNodeDescriptor(nodeJson);
     // Surface the roster change to the app so views bound to the node list (e.g.
     // the settings screen) refresh without waiting for a reconnect.
-    if (evType == 'online' || evType == 'added') {
+    // updated: the node's descriptor changed (p2p endpoints) after it
+    // connected; adoption refreshes an open node and opens one that is not.
+    if (evType == 'online' || evType == 'added' || evType == 'updated') {
       // Off the read loop: adoptNode calls the gateway and awaits msg2, both of
       // which are answered on this very stream. Surface only once the channel is
       // open, so a reload on this event already reaches the new node.
@@ -1330,11 +1724,10 @@ class E2EClient implements GatewayClient {
   /// logged and left on its previously-known tip. Mirrors Go E2EClient.refreshAuthTips.
   Future<void> _refreshAuthTips() async {
     final targets = <(String, String)>[]; // (nodeId, identity-pub hex)
-    for (final nodeId in _byNodeId.keys) {
-      final desc = _roster[nodeId];
-      if (desc == null || desc.identityPubKey.isEmpty) continue;
+    for (final MapEntry(key: nodeId, value: nc) in _byNodeId.entries) {
+      if (nc.identityKey.isEmpty) continue;
       try {
-        targets.add((nodeId, hexEncode(base64.decode(desc.identityPubKey))));
+        targets.add((nodeId, hexEncode(base64.decode(nc.identityKey))));
       } catch (_) {}
     }
     await Future.wait(
@@ -1391,11 +1784,10 @@ class E2EClient implements GatewayClient {
       _knownSetTip = tip == null ? null : Uint8List.fromList(tip);
     }
     final connected = <String>{};
-    for (final nodeId in _byNodeId.keys) {
-      final desc = _roster[nodeId];
-      if (desc == null || desc.identityPubKey.isEmpty) continue;
+    for (final nc in _byNodeId.values) {
+      if (nc.identityKey.isEmpty) continue;
       try {
-        connected.add(hexEncode(base64.decode(desc.identityPubKey)));
+        connected.add(hexEncode(base64.decode(nc.identityKey)));
       } catch (_) {}
     }
     for (final entry in _authTip.entries) {
@@ -1439,7 +1831,13 @@ class E2EClient implements GatewayClient {
         .timeout(handshakeTimeout);
     final chanId = (res as Map)['chan_id'] as String;
     if (_plaintext) {
-      return _relayChannel(node.id, chanId, Channel.plain(chanId), standby);
+      return _relayChannel(
+        node.id,
+        chanId,
+        Channel.plain(chanId),
+        standby,
+        node.identityPubKey,
+      );
     }
     final pub = base64.decode(node.identityPubKey);
     final (hs, msg1) = await HandshakeState.initiate(
@@ -1461,6 +1859,7 @@ class E2EClient implements GatewayClient {
       chanId,
       Channel.noise(chanId, hs.finish(msg2)),
       standby,
+      node.identityPubKey,
     );
   }
 
@@ -1469,6 +1868,7 @@ class E2EClient implements GatewayClient {
     String chanId,
     Channel channel,
     bool standby,
+    String identityKey,
   ) {
     late final NodeChannel nc;
     nc = NodeChannel._(
@@ -1476,6 +1876,7 @@ class E2EClient implements GatewayClient {
       chanId,
       channel,
       via: viaGateway,
+      identityKey: identityKey,
       link: _gatewayLink,
       send: _send,
       sendBytes: _sendBytes,
@@ -1507,31 +1908,40 @@ class E2EClient implements GatewayClient {
         if (e.value.nc == nc) e.key,
     ];
     for (final id in ids) {
-      final c = _pending.remove(id)!.c;
+      final c = _removePending(id)!.c;
       if (!c.isCompleted) c.completeError(err);
     }
   }
 
-  int _pendingOn(NodeChannel nc) =>
-      _pending.values.where((p) => p.nc == nc).length;
+  _Pending? _removePending(String id) {
+    final p = _pending.remove(id);
+    p?.nc._callDone();
+    return p;
+  }
 
   Duration callTimeoutFor(String method) =>
       method == 'server.upgrade' ? upgradeCallTimeout : callTimeout;
 
-  Future<Uint8List> callNode(NodeChannel nc, String method, List<int> params) =>
+  Future<Uint8List> callNode(
+    NodeChannel nc,
+    String method,
+    List<int> params, {
+    void Function(({Uint8List? result, RpcError? error}) r)? inline,
+  }) =>
       _call(method, nc, (id) {
         nc.send(nc.channel.sealRequestFrame(id, method, nc.nodeId, params));
-      });
+      }, inline: inline);
 
   Future<Uint8List> _callNodeCbor(
     NodeChannel nc,
     String method,
-    Object? params,
-  ) {
+    Object? params, {
+    void Function(({Uint8List? result, RpcError? error}) r)? inline,
+  }) {
     final body = Uint8List.fromList(cbor.encode(params));
     return _call(method, nc, (id) {
       nc.sendCbor(nc.channel.sealRequestCbor(id, method, nc.nodeId, body));
-    });
+    }, inline: inline);
   }
 
   /// Registers a pending reply on [nc] for a fresh request id, then sends the
@@ -1551,11 +1961,12 @@ class E2EClient implements GatewayClient {
     final id = idn.toString();
     final c = Completer<Uint8List>();
     _pending[id] = (c: c, nc: nc, inline: inline);
+    nc._calls++;
     send(idn);
     return c.future.timeout(
       callTimeoutFor(method),
       onTimeout: () {
-        _pending.remove(id);
+        _removePending(id);
         throw TimeoutException('callNode $method timed out');
       },
     );
@@ -1605,7 +2016,7 @@ class E2EClient implements GatewayClient {
         // the genuine reply (which decrypts at the still-unadvanced nonce) resolves.
         return;
       }
-      _pending.remove(m.id);
+      _removePending(m.id!);
       p.inline?.call(r);
       if (r.error != null) {
         p.c.completeError(r.error!);
@@ -1616,7 +2027,13 @@ class E2EClient implements GatewayClient {
       try {
         // Opened even when dropped, so the channel's nonces stay in step.
         final params = nc.channel.openParams(f);
-        if (nc.routeNotes && !_events.isClosed) {
+        // sessions.list covers sessions only: a node's current link delivers
+        // output and exits of the attaches it reopened before the list.
+        final early =
+            (m.method == 'terminal.output' || m.method == 'terminal.exited') &&
+            _byNodeId[nc.nodeId] == nc;
+        if ((nc.routeNotes || early) && !_events.isClosed) {
+          _trackNote(nc.nodeId, m.method!, params, f.cbor);
           _events.add((
             method: m.method!,
             params: params,
@@ -1639,12 +2056,15 @@ class E2EClient implements GatewayClient {
     _byNodeId.clear();
     for (final id in open) {
       _emitPath(id, '');
+      _linkChanged(id);
     }
     for (final nc in chans) {
       nc.close();
     }
+    _linkFailures.clear();
     if (!_paths.isClosed) _paths.close();
     if (!_reconciles.isClosed) _reconciles.close();
+    if (!_linkFailureChanges.isClosed) _linkFailureChanges.close();
   }
 
   void _onDone() {
@@ -1665,6 +2085,9 @@ class E2EClient implements GatewayClient {
       if (!c.isCompleted) c.completeError(e);
     }
     _handshakes.clear();
+    for (final p in _pending.values) {
+      p.nc._callDone();
+    }
     _pending.clear();
   }
 

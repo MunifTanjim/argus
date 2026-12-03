@@ -1,12 +1,13 @@
 part of 'e2e_client.dart';
 
-/// Opens a node's SSH link: runs [command] on [target] and returns its stdio,
-/// within [timeout].
+/// Opens [node]'s SSH link: runs [command] on [target] and returns its stdio,
+/// within [timeout]. [node] is the node's label, or its id without one.
 typedef SshOpener =
     Future<NodeBridge> Function(
       SshNodeTarget target,
       String command,
       Duration timeout,
+      String node,
     );
 
 /// Carries one channel over a node's local-socket protocol (plain JSON-RPC,
@@ -164,16 +165,30 @@ extension _Ssh on E2EClient {
         '${desc.id}\x00ssh\x00$e',
         'node ${desc.id} ssh link unavailable: $e',
       );
+      _recordFailure(desc.id, viaSsh, _sshFailureReason(target, e));
       return null;
     }
     return await _swapLink(desc.id, nc) ? nc : null;
   }
 
+  /// Words a failed SSH dial of [target] for the user.
+  String _sshFailureReason(String target, Object e) => switch (e) {
+    _DialError() => e.reason,
+    NodeSshKeyMissingException() =>
+      'no SSH key configured for node links; pick one in the connection',
+    HostKeyDeclinedException() => 'SSH ${e.message}',
+    SshTunnelException() => e.message,
+    TimeoutException() =>
+      'SSH to $target timed out; check the host is reachable and its SSH port',
+    FormatException() => 'invalid SSH destination $target: ${e.message}',
+    _ => 'cannot reach $target over SSH: $e',
+  };
+
   /// Runs the bridge command on [target] and identifies the node over its
   /// local-socket protocol. The SSH host key authenticates the node; identify
-  /// only checks it is the node expected. Trust re-checks and tip state stay
-  /// keyed by the identity key the relay link was opened with. The node is
-  /// not switched onto the link.
+  /// only checks it is the node expected, with the identity key its open
+  /// channel was authenticated with. Trust re-checks and tip state stay keyed
+  /// by that key. The node is not switched onto the link.
   Future<NodeChannel> _dialSsh(NodeDescriptor desc, String target) async {
     final t = parseSshNodeTarget(target);
     final cur = _byNodeId[desc.id];
@@ -182,8 +197,14 @@ extension _Ssh on E2EClient {
       throw StateError('node is not on the relay or tcp');
     }
     final chanId = 's${newHexId()}';
+    final label = desc.label ?? '';
     final link = await _dialLink(
-      _sshOpener!(t, _sshCommand, handshakeTimeout),
+      _sshOpener!(
+        t,
+        _sshCommand,
+        handshakeTimeout,
+        label.isEmpty ? desc.id : label,
+      ),
       (b) => b.close(),
       (b) => _BridgeRpcLink(b, chanId),
     );
@@ -195,19 +216,26 @@ extension _Ssh on E2EClient {
         chanId,
         Channel.plain(chanId),
         link,
+        identityKey: cur.identityKey,
         via: viaSsh,
       );
-      // No cbor declared: the link carries JSON only.
-      final res = await _identify(nc, cbor: false).timeout(handshakeTimeout);
-      final gotId = res is Map ? res['id'] : null;
-      if (gotId != desc.id) {
-        throw StateError('ssh target is node "$gotId", not "${desc.id}"');
+      final Object? res;
+      try {
+        // No cbor declared: the link carries JSON only.
+        res = await _identify(nc, cbor: false).timeout(handshakeTimeout);
+      } on TimeoutException {
+        throw _DialError(
+          'SSH destination $target did not answer in time; check the remote '
+          'command',
+        );
       }
-      if (!_plaintext &&
-          (res as Map)['identity_pubkey'] != desc.identityPubKey) {
-        throw StateError("ssh target's identity key does not match the roster");
-      }
-      if (!_plaintext) _recordTip(desc, res);
+      _checkIdentify(
+        res,
+        'SSH destination $target',
+        desc.id,
+        _plaintext ? null : cur.identityKey,
+      );
+      if (!_plaintext) _recordTip(desc._withIdentityKey(cur.identityKey), res);
       nc.replaces = cur;
       return nc;
     } catch (_) {

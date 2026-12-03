@@ -90,6 +90,14 @@ abstract interface class NodeBridge {
   Future<void> close();
 }
 
+/// The profile has node SSH destinations but no key to log in with.
+class NodeSshKeyMissingException implements Exception {
+  const NodeSshKeyMissingException();
+
+  @override
+  String toString() => 'no SSH key for node links';
+}
+
 /// The user did not trust a node host's first-seen key.
 class HostKeyDeclinedException extends SshTunnelException {
   HostKeyDeclinedException(super.message);

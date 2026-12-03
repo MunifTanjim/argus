@@ -139,8 +139,16 @@ class _Prompter implements NodeSshPrompter {
   final asked = <(String, String)>[];
   final changed = <String>[];
 
+  /// The node named by each prompt, in order.
+  final nodes = <String>[];
+
   @override
-  Future<bool?> confirmHostKey(String hostPort, String fingerprint) async {
+  Future<bool?> confirmHostKey(
+    String node,
+    String hostPort,
+    String fingerprint,
+  ) async {
+    nodes.add(node);
     asked.add((hostPort, fingerprint));
     await gate?.future;
     if (fail) throw StateError('no dialog');
@@ -148,7 +156,12 @@ class _Prompter implements NodeSshPrompter {
   }
 
   @override
-  Future<bool> hostKeyChanged(String hostPort, String message) async {
+  Future<bool> hostKeyChanged(
+    String node,
+    String hostPort,
+    String message,
+  ) async {
+    nodes.add(node);
     changed.add(hostPort);
     return forget;
   }
@@ -194,8 +207,9 @@ class _SshFleet {
   Future<NodeBridge> open(
     SshNodeTarget t,
     String command,
-    Duration timeout,
-  ) async {
+    Duration timeout, [
+    String node = '',
+  ]) async {
     opened.add((target: t, command: command));
     final id = _nodeFor(t.host);
     final n = _SocketNode(
@@ -335,10 +349,13 @@ void main() {
     await f.start();
     await _until(() => prompter.asked.isNotEmpty, reason: 'asked');
     expect(prompter.asked.single, ('host-a:2222', 'SHA256:aaa'));
+    expect(prompter.nodes.single, 'A-box');
     await _settle();
     expect(f.paths, [(nodeId: 'A', via: 'gateway')]);
     expect(await hk.pinned('host-a:2222', _ed), isNull);
     expect(f.bridges, isEmpty);
+    expect(f.client.linkFailures['A']?.kind, 'ssh');
+    expect(f.client.linkFailures['A']?.reason, contains('not trusted'));
 
     // A declined key is not asked again.
     f.client.retryUpgradesNow();
@@ -492,12 +509,57 @@ void main() {
     await f.close();
   });
 
+  test('no SSH key is reported as the reason', () async {
+    final f = _SshFleet();
+    f.opener = nodeSshOpener(
+      loadKey: () async => null,
+      hostKeys: HostKeyStore(_MemKv()),
+      prompter: () => null,
+      onTrusted: () {},
+      open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
+    );
+    await f.start();
+    await _until(
+      () => f.client.linkFailures.containsKey('A'),
+      reason: 'failure',
+    );
+    expect(f.client.linkFailures['A'], (
+      kind: 'ssh',
+      reason:
+          'no SSH key configured for node links; pick one in the connection',
+    ));
+    expect(f.client.nodeVias, {'A': 'gateway'});
+    await f.close();
+  });
+
+  test('a failure clears once the node is on a direct link', () async {
+    final hk = HostKeyStore(_MemKv());
+    final prompter = _Prompter(trust: true)..gate = Completer<void>();
+    final f = _SshFleet();
+    f.opener = nodeSshOpener(
+      loadKey: () async => const SshKey('pem'),
+      hostKeys: hk,
+      prompter: () => prompter,
+      onTrusted: () => f.client.retryUpgradesNow(),
+      open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
+    );
+    await f.start();
+    await _until(
+      () => f.client.linkFailures.containsKey('A'),
+      reason: 'failure',
+    );
+    prompter.gate!.complete();
+    await _until(() => f.client.nodeVias['A'] == 'ssh', reason: 'ssh');
+    expect(f.client.linkFailures, isEmpty);
+    await f.close();
+  });
+
   testWidgets('the dialog prompter cannot ask without a navigator', (
     tester,
   ) async {
     final p = DialogNodeSshPrompter(GlobalKey<NavigatorState>());
     await expectLater(
-      p.confirmHostKey('h:22', 'SHA256:x'),
+      p.confirmHostKey('A-box', 'h:22', 'SHA256:x'),
       throwsA(isA<StateError>()),
     );
   });
@@ -511,19 +573,22 @@ void main() {
     bool? answer = true;
     var done = false;
     unawaited(
-      p.confirmHostKey('h:22', 'SHA256:x').then((a) {
+      p.confirmHostKey('A-box', 'h:22', 'SHA256:x').then((a) {
         answer = a;
         done = true;
       }),
     );
     await tester.pumpAndSettle();
     expect(find.text('Trust SSH host key?'), findsOneWidget);
+    expect(find.textContaining('node A-box'), findsOneWidget);
     await tester.tapAt(const Offset(5, 5)); // the barrier
     await tester.pumpAndSettle();
     expect(done, isTrue);
     expect(answer, isNull);
 
-    unawaited(p.confirmHostKey('h:22', 'SHA256:x').then((a) => answer = a));
+    unawaited(
+      p.confirmHostKey('A-box', 'h:22', 'SHA256:x').then((a) => answer = a),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('node-ssh-decline')));
     await tester.pumpAndSettle();
@@ -553,8 +618,11 @@ void main() {
     );
     await _until(() => prompter.changed.isNotEmpty, reason: 'surfaced');
     expect(prompter.changed, ['host-a:22']);
+    expect(prompter.nodes, ['A-box']);
     expect(prompter.asked, isEmpty);
     expect(f.client.nodeVias, {'A': 'gateway', 'B': 'ssh'});
+    expect(f.client.linkFailures['A']?.reason, contains('host key changed'));
+    expect(f.client.linkFailures.containsKey('B'), isFalse);
     expect(await hk.pinned('host-a:22', _ed), 'SHA256:old');
 
     // Surfaced once, not on every retry.
@@ -592,10 +660,12 @@ void main() {
       'type': 'upsert',
       'session': {'id': 'late'},
     });
-    await _until(() => f.events.isNotEmpty, reason: 'event');
-    expect(f.events.single.nodeId, 'A');
+    Iterable<NodeEvent> sessionEvents() =>
+        f.events.where((e) => e.method == 'session.event');
+    await _until(() => sessionEvents().isNotEmpty, reason: 'event');
+    expect(sessionEvents().single.nodeId, 'A');
     expect(
-      jsonDecode(utf8.decode(f.events.single.params)),
+      jsonDecode(utf8.decode(sessionEvents().single.params)),
       containsPair('session', {'id': 'late'}),
     );
     await f.close();
