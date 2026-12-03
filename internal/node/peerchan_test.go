@@ -561,6 +561,75 @@ func TestPeerDirectFallsBackToRelay(t *testing.T) {
 	})
 }
 
+// A call that arrives while a dropped direct channel falls back joins the
+// relay open instead of redialing the dropped link.
+func TestPeerDirectDropFallsBackRelayFirst(t *testing.T) {
+	forModes(t, func(t *testing.T, e2ee bool) {
+		dp := newDirectPair(t, e2ee, nil)
+		dp.pingDirect(t)
+		pool := dp.a.peers.Load()
+		raced := make(chan *peerChan, 1)
+		pool.onFallback = func() {
+			// What channel does for a call that arrives now.
+			pc, err := pool.start("b", true)
+			if err != nil {
+				t.Errorf("start: %v", err)
+			}
+			raced <- pc
+		}
+		dp.b.closeAllDirect()
+		var pc *peerChan
+		select {
+		case pc = <-raced:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no fallback after the direct link dropped")
+		}
+		select {
+		case <-pc.ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("fallback open never finished")
+		}
+		if pc.err != nil {
+			t.Fatalf("fallback open: %v", pc.err)
+		}
+		if pc.via != viaGateway {
+			t.Fatalf("racing call got via = %q, want %q", pc.via, viaGateway)
+		}
+		// The dropped connection winds down; a redial would keep one open.
+		waitFor(t, func() bool { return len(dp.b.directRespondersForTest()) == 0 })
+		if err := pool.call(peerCtx(t), "b", api.MethodPing, nil, nil); err != nil {
+			t.Fatalf("ping b on the relay: %v", err)
+		}
+	})
+}
+
+// A peer's node.update reaches this node as an updated roster event that keeps
+// the channel to it open.
+func TestPeerUpdateKeepsChannel(t *testing.T) {
+	forModes(t, func(t *testing.T, e2ee bool) {
+		a, b := twoNodes(t, e2ee)
+		pool := a.peers.Load()
+		if err := pool.call(peerCtx(t), "b", api.MethodPing, nil, nil); err != nil {
+			t.Fatalf("ping b: %v", err)
+		}
+		chanID := pool.chanIDForTest("b")
+		want := "ws://100.64.0.2:7800/p2p"
+		if err := b.activeUplink.Load().Call(api.MethodNodeUpdate, api.NodeUpdateParams{P2PEndpoints: []string{want}}, nil); err != nil {
+			t.Fatalf("node.update: %v", err)
+		}
+		waitFor(t, func() bool {
+			nd, _ := a.roster.get("b")
+			return len(nd.P2PEndpoints) == 1 && nd.P2PEndpoints[0] == want
+		})
+		if got := pool.chanIDForTest("b"); got != chanID {
+			t.Fatalf("channel = %q after the update, want %q kept", got, chanID)
+		}
+		if err := pool.call(peerCtx(t), "b", api.MethodPing, nil, nil); err != nil {
+			t.Fatalf("ping b after the update: %v", err)
+		}
+	})
+}
+
 func TestPeerUpgradesLater(t *testing.T) {
 	forModes(t, func(t *testing.T, e2ee bool) {
 		prev := peerUpgradeIntervalNs.Load()
