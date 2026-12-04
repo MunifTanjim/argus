@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -17,6 +18,9 @@ import (
 type cachedTranscript struct {
 	entries []transcript.Entry
 	queue   []transcript.QueuedPrompt
+	// fromDisk marks entries restored from the disk cache, not yet synced by
+	// the current subscription.
+	fromDisk bool
 }
 
 // toolBodyEntry caches one tool's on-demand-fetched body (see sessions.toolDetail).
@@ -49,6 +53,15 @@ func (r subRef) key() string {
 		return base + "/" + r.agentID
 	}
 	return base
+}
+
+// diskKey keys the disk cache: the argus session id, plus the agent id for a
+// subagent trace (the agent session id is unknown on a cold start).
+func (r subRef) diskKey() string {
+	if r.agentID != "" {
+		return r.sessionID + "/" + r.agentID
+	}
+	return r.sessionID
 }
 
 type model struct {
@@ -92,6 +105,9 @@ type model struct {
 	memory viewMemory
 
 	transcriptCache map[string]cachedTranscript // cacheKey -> last-known entries (per TUI run)
+	disk            *transcriptDisk             // nil: no disk cache
+	diskGen         map[string]int              // cacheKey -> latest debounced save
+	syncSince       map[string]time.Time        // subID -> when its catch-up was requested
 	listScroll      map[string]int              // list key -> first line shown (see itemLines.scroll)
 	render          renderCache
 
@@ -181,6 +197,8 @@ func newModel(client Client, hasDark bool, logs *logbuf.Buffer) model {
 		sessions:        make(map[string]session.Session),
 		hosts:           make(map[string]hostEntry),
 		transcriptCache: make(map[string]cachedTranscript),
+		diskGen:         make(map[string]int),
+		syncSince:       make(map[string]time.Time),
 		listScroll:      make(map[string]int),
 		completions:     make(map[string]map[byte][]api.PromptCompletion),
 		render:          newRenderCache(hasDark),

@@ -3,8 +3,11 @@ package tui
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"log"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
+	lipgloss "charm.land/lipgloss/v2"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -53,7 +56,52 @@ func (m model) resubscribeLive(sessionID string) tea.Cmd {
 	if !ok || !t.live || t.activeSub.subID == "" || (sessionID != "" && t.sessionID != sessionID) {
 		return nil
 	}
-	return m.subscribeCmd(t.activeSub, len(m.transcriptCache[t.activeSub.key()].entries))
+	return m.subscribeCmd(t.activeSub, m.haveEntries(t.activeSub))
+}
+
+// haveEntries is the have_entries count to subscribe ref with: 0 for a
+// disk-restored transcript, which the node must resend in full.
+func (m model) haveEntries(r subRef) int {
+	c := m.transcriptCache[r.key()]
+	if c.fromDisk {
+		return 0
+	}
+	return len(c.entries)
+}
+
+// saveDue bumps ref's save generation and schedules the debounced save.
+func (m model) saveDue(ref subRef) tea.Cmd {
+	if m.disk == nil {
+		return nil
+	}
+	key := ref.key()
+	m.diskGen[key]++
+	gen := m.diskGen[key]
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return diskSaveDueMsg{ref: ref, gen: gen} })
+}
+
+// diskSaveCmd writes ref's synced entries to disk, off the update loop, if no
+// newer delta has arrived since msg was scheduled.
+func (m model) diskSaveCmd(msg diskSaveDueMsg) tea.Cmd {
+	key := msg.ref.key()
+	if m.disk == nil || m.diskGen[key] != msg.gen {
+		return nil
+	}
+	c, ok := m.transcriptCache[key]
+	if !ok || c.fromDisk {
+		return nil
+	}
+	disk, entries := m.disk, c.entries
+	diskKey, agentSessionID := msg.ref.diskKey(), msg.ref.cacheKey
+	if agentSessionID == msg.ref.sessionID {
+		agentSessionID = "" // no agent session yet
+	}
+	return func() tea.Msg {
+		if err := disk.save(diskKey, agentSessionID, entries); err != nil {
+			log.Printf("transcript disk cache: %v", err)
+		}
+		return nil
+	}
 }
 
 // bindStream shows ref's cached entries at once (empty for a fresh key) and pins
@@ -61,7 +109,13 @@ func (m model) resubscribeLive(sessionID string) tea.Cmd {
 // restoreEntryCursor).
 func (m tview) bindStream(ref subRef) tea.Cmd {
 	m.activeSub = ref
-	cached := m.c.m.transcriptCache[ref.key()]
+	cached, ok := m.c.m.transcriptCache[ref.key()]
+	if !ok && ref.agentID == "" && m.c.m.disk != nil {
+		if entries, ok := m.c.m.disk.load(ref.diskKey(), m.c.m.sessions[ref.sessionID].AgentSessionID); ok {
+			cached = cachedTranscript{entries: entries, fromDisk: true}
+			m.c.m.transcriptCache[ref.key()] = cached
+		}
+	}
 	if cached.queue != nil {
 		// Not followed while unsubscribed: the catch-up delta brings it anew.
 		cached.queue = nil
@@ -70,7 +124,7 @@ func (m tview) bindStream(ref subRef) tea.Cmd {
 	m.setEntries(cached.entries)
 	m.transcript.cursor = max(0, len(m.displayRows())-1)
 	m.transcript.scroll = m.maxScroll()
-	return m.c.m.subscribeCmd(ref, len(m.transcript.entries))
+	return m.c.m.subscribeCmd(ref, m.c.m.haveEntries(ref))
 }
 
 func (m model) cacheKeyFor(sessionID string) string {
@@ -156,23 +210,70 @@ func (m tview) toolOnScreen(e transcript.Entry, agentID string) bool {
 	return false
 }
 
-// subscribeCmd opens a subscription and delivers the catch-up as a transcriptDeltaMsg.
+// syncLabelDelay is how long a catch-up runs before the dock says it is syncing.
+const syncLabelDelay = 300 * time.Millisecond
+
+// syncDueTick schedules the syncDueMsg. A var so tests can fire it at once
+// instead of waiting out the delay.
+var syncDueTick = func() tea.Cmd {
+	return tea.Tick(syncLabelDelay, func(time.Time) tea.Msg { return syncDueMsg{} })
+}
+
+// subscribeCmd opens a subscription and delivers the catch-up as a
+// transcriptDeltaMsg. The sub counts as syncing until that catch-up arrives.
 func (m model) subscribeCmd(ref subRef, haveEntries int) tea.Cmd {
+	m.syncSince[ref.subID] = clockNow()
 	client := m.client
-	return func() tea.Msg {
+	return tea.Batch(syncDueTick(), func() tea.Msg {
 		var d api.TranscriptDelta
 		err := client.Call(api.MethodTranscriptSubscribe, api.TranscriptSubscribeParams{
 			SubID: ref.subID, SessionID: ref.sessionID, AgentID: ref.agentID, HaveEntries: haveEntries,
 		}, &d)
 		if err != nil {
-			return transcriptMsg{id: ref.sessionID, err: err}
+			return transcriptMsg{id: ref.sessionID, subID: ref.subID, err: err}
 		}
 		return transcriptDeltaMsg{ref: ref, delta: d, initial: true}
+	})
+}
+
+// syncLabel is the dock's top-rule left label while the live view's catch-up
+// has run for syncLabelDelay with entries on screen; "" otherwise.
+func (m model) syncLabel() string {
+	i := m.transcriptAt(isLive)
+	if i < 0 {
+		return ""
 	}
+	t := m.main[i].(transcriptComp)
+	if len(t.transcript.entries) == 0 {
+		return "" // the pane says "loading transcript…"
+	}
+	since, ok := m.syncSince[t.activeSub.subID]
+	if !ok || clockNow().Sub(since) < syncLabelDelay {
+		return ""
+	}
+	return dimStyle.Render(spinnerFrame(m) + " Syncing…")
+}
+
+// streamLabel is the dock's top-rule left label: the subscribe error while the
+// live view shows entries despite it, else syncLabel.
+func (m model) streamLabel() string {
+	if i := m.transcriptAt(isLive); i >= 0 {
+		t := m.main[i].(transcriptComp)
+		failed := t.transcript.err != nil && len(t.transcript.entries) > 0
+		if st := t.transcript.detailStack; len(st) > 0 {
+			f := st[len(st)-1]
+			failed = f.err != nil && len(f.items) > 0
+		}
+		if failed {
+			return lipgloss.NewStyle().Foreground(ColorError).Render("Transcript unavailable")
+		}
+	}
+	return m.syncLabel()
 }
 
 // unsubscribeCmd closes a subscription (fire-and-forget).
 func (m model) unsubscribeCmd(subID string) tea.Cmd {
+	delete(m.syncSince, subID)
 	client := m.client
 	return func() tea.Msg {
 		_ = client.Call(api.MethodTranscriptUnsubscribe, api.TranscriptUnsubscribeParams{SubID: subID}, nil)

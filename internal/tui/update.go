@@ -160,6 +160,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.reorder()
 		return m, nil
 	case transcriptMsg:
+		if msg.err != nil {
+			delete(m.syncSince, msg.subID)
+		}
 		return m.updateTranscript(msg, func(t transcriptComp) bool { return t.live && t.sessionID == msg.id })
 	case histProjectsMsg, histSessionsMsg:
 		return m.updateHistory(msg)
@@ -201,6 +204,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 	case transcriptDeltaMsg:
 		return m.updateDelta(msg)
+	case diskSaveDueMsg:
+		return m, m.diskSaveCmd(msg)
+	case syncDueMsg:
+		return m, nil // Update's maybeSpin starts the syncing spinner
 	case spawnNodesMsg:
 		nodes := msg.nodes
 		if msg.err != nil { // no gateway node list (plain local node); nodeID stays empty

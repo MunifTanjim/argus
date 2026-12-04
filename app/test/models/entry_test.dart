@@ -64,9 +64,10 @@ void main() {
   });
 
   test('TranscriptDelta parses envelope', () {
-    final d = TranscriptDelta.fromJson(jsonDecode(
-            '{"sub_id":"ab","from_index":2,"entries":[$_userChunk]}')
-        as Map<String, dynamic>);
+    final d = TranscriptDelta.fromJson(
+      jsonDecode('{"sub_id":"ab","from_index":2,"entries":[$_userChunk]}')
+          as Map<String, dynamic>,
+    );
     expect(d.subId, 'ab');
     expect(d.fromIndex, 2);
     expect(d.entries.single.id, 'u1');
@@ -74,9 +75,176 @@ void main() {
 
   test('null/missing fields degrade gracefully', () {
     final c = Entry.fromJson(
-        jsonDecode('{"id":"x","kind":"weird"}') as Map<String, dynamic>);
+      jsonDecode('{"id":"x","kind":"weird"}') as Map<String, dynamic>,
+    );
     expect(c.kind, EntryKind.unknown);
     expect(c.subagents, isEmpty);
     expect(c.usage.context, 0);
   });
+
+  test('toJson round-trips through fromJson', () {
+    const trace = [Entry(id: 'tr0', kind: EntryKind.text, text: 'inner')];
+    final entries = <Entry>[
+      const Entry(
+        id: 'e1',
+        kind: EntryKind.turnEnd,
+        timestamp: '2026-06-21T00:00:00Z',
+        modelName: 'Opus 4.8',
+        modelColor: '#d3869b',
+        usage: Usage(input: 100, output: 20, cacheRead: 30, cacheCreation: 5),
+        stopReason: 'end_turn',
+        durationMs: 1234,
+        thinking: 1,
+        toolCount: 2,
+        interrupted: true,
+        hasContext: true,
+        contextPct: 42.5,
+        contextFirstPct: 40,
+        contextDeltaTokens: 12,
+      ),
+      const Entry(
+        id: 'e2',
+        kind: EntryKind.subagent,
+        toolName: 'Task',
+        toolId: 't2',
+        inputPreview: 'go',
+        resultIsError: true,
+        subagents: [
+          Subagent(
+            id: 'a1',
+            name: 'worker',
+            type: 'general',
+            desc: 'does stuff',
+            status: 'running',
+            color: 'blue',
+            isTeammate: true,
+            idle: true,
+            hasTrace: true,
+            trace: trace,
+          ),
+        ],
+      ),
+      const Entry(
+        id: 'e3',
+        kind: EntryKind.tool,
+        toolName: 'Workflow',
+        toolId: 't3',
+        workflow: WorkflowRef(
+          runId: 'r1',
+          toolId: 't3',
+          name: 'wf',
+          status: 'done',
+          remote: true,
+        ),
+      ),
+      const Entry(
+        id: 'e4',
+        kind: EntryKind.user,
+        text: 'raw',
+        signature: true,
+        summary: 's',
+        label: 'l',
+        detail: 'd',
+        isError: true,
+        argusMessages: [
+          ArgusMessage(
+            id: 'm1',
+            kind: 'request',
+            from: 'f',
+            session: 's',
+            replyTo: 'r',
+            child: 'c',
+            childSession: 'cs',
+            body: 'hi',
+          ),
+        ],
+      ),
+      const Entry(
+        id: 'e5',
+        kind: EntryKind.tool,
+        toolInput: '{"a":1}',
+        result: 'out',
+      ),
+    ];
+    for (final e in entries) {
+      final j = e.toJson();
+      expect(j.containsKey('toolInput'), isFalse);
+      expect(j.containsKey('result'), isFalse);
+      expectSameEntry(
+        Entry.fromJson(jsonDecode(jsonEncode(j)) as Map<String, dynamic>),
+        e,
+        withBody: false,
+      );
+    }
+    expect(entries[0].toJson()['kind'], 'turn_end');
+  });
+}
+
+void expectSameEntry(Entry a, Entry b, {bool withBody = true}) {
+  expect(a.id, b.id);
+  expect(a.kind, b.kind);
+  expect(a.timestamp, b.timestamp);
+  expect(a.text, b.text);
+  expect(a.signature, b.signature);
+  expect(a.toolName, b.toolName);
+  expect(a.toolId, b.toolId);
+  expect(a.inputPreview, b.inputPreview);
+  expect(a.resultIsError, b.resultIsError);
+  if (withBody) {
+    expect(a.toolInput, b.toolInput);
+    expect(a.result, b.result);
+  }
+  expect(a.modelName, b.modelName);
+  expect(a.modelColor, b.modelColor);
+  expect(a.usage.input, b.usage.input);
+  expect(a.usage.output, b.usage.output);
+  expect(a.usage.cacheRead, b.usage.cacheRead);
+  expect(a.usage.cacheCreation, b.usage.cacheCreation);
+  expect(a.stopReason, b.stopReason);
+  expect(a.durationMs, b.durationMs);
+  expect(a.thinking, b.thinking);
+  expect(a.toolCount, b.toolCount);
+  expect(a.interrupted, b.interrupted);
+  expect(a.hasContext, b.hasContext);
+  expect(a.contextPct, b.contextPct);
+  expect(a.contextFirstPct, b.contextFirstPct);
+  expect(a.contextDeltaTokens, b.contextDeltaTokens);
+  expect(a.summary, b.summary);
+  expect(a.label, b.label);
+  expect(a.detail, b.detail);
+  expect(a.isError, b.isError);
+  expect(a.workflow?.runId, b.workflow?.runId);
+  expect(a.workflow?.toolId, b.workflow?.toolId);
+  expect(a.workflow?.name, b.workflow?.name);
+  expect(a.workflow?.status, b.workflow?.status);
+  expect(a.workflow?.remote, b.workflow?.remote);
+  expect(a.argusMessages.length, b.argusMessages.length);
+  for (var i = 0; i < a.argusMessages.length; i++) {
+    final x = a.argusMessages[i], y = b.argusMessages[i];
+    expect(x.id, y.id);
+    expect(x.kind, y.kind);
+    expect(x.from, y.from);
+    expect(x.session, y.session);
+    expect(x.replyTo, y.replyTo);
+    expect(x.child, y.child);
+    expect(x.childSession, y.childSession);
+    expect(x.body, y.body);
+  }
+  expect(a.subagents.length, b.subagents.length);
+  for (var i = 0; i < a.subagents.length; i++) {
+    final x = a.subagents[i], y = b.subagents[i];
+    expect(x.id, y.id);
+    expect(x.name, y.name);
+    expect(x.type, y.type);
+    expect(x.desc, y.desc);
+    expect(x.status, y.status);
+    expect(x.color, y.color);
+    expect(x.isTeammate, y.isTeammate);
+    expect(x.idle, y.idle);
+    expect(x.hasTrace, y.hasTrace);
+    expect(x.trace.length, y.trace.length);
+    for (var k = 0; k < x.trace.length; k++) {
+      expectSameEntry(x.trace[k], y.trace[k], withBody: withBody);
+    }
+  }
 }
