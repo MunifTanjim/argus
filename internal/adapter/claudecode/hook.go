@@ -388,5 +388,9 @@ func processHook(reg *registry.Registry, ev HookEvent, p hookPayload) (session.S
 		Shells:             shells,
 		Started:            event == "SessionStart" && (p.Source == "startup" || p.Source == "resume"),
 		Cleared:            event == "SessionStart" && p.Source == "clear",
+		// Claude ends its turn while background subagents run, and they start
+		// the next one when they end. Not replace: a cleared or resumed
+		// session's start sets that too.
+		TurnEnded: replacesInteraction(event, p),
 	})
 }
