@@ -17,6 +17,7 @@ the list. Its files stay.
 
 ```sh
 argus project list
+argus project add <path>
 argus project rename <project> <name>
 argus project hide <project>      # unhide to undo
 argus project pin <project>       # unpin to undo
@@ -25,6 +26,13 @@ argus project forget <project>
 
 The `project` and `workspace` commands take `--json` to print their result as
 JSON. With `--json`, warnings go into the JSON instead of stderr.
+
+### Add a Project
+
+`argus project add <path>` adds the project that contains the path: the
+repository for a path inside git, otherwise the directory. It ignores
+`workspace.auto-adopt-dirs` and shows a hidden project again. Argus records every
+worktree of the project.
 
 ### Automatic Project Adoption
 
