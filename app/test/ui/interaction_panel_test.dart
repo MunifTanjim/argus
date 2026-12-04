@@ -126,6 +126,51 @@ void main() {
     expect(find.text('Permission requested · Exec Command'), findsOneWidget);
   });
 
+  group('model switch question', () {
+    final ix = {
+      'kind': 'permission',
+      'title': 'Switch model?',
+      'message': 'This conversation is cached for the current model. '
+          'Switching to **Opus 5.5** means the full history gets re-read.',
+      'request_id': 'r9',
+      'options': [
+        {'label': 'Yes, switch to Opus 5.5', 'value': 'allow'},
+        {'label': 'No, go back', 'value': 'deny'},
+      ],
+    };
+
+    testWidgets('shows its own heading, message and both choices',
+        (tester) async {
+      await _pumpPanel(tester, _session(ix), _RecordingControl());
+      expect(find.text('Switch model?'), findsOneWidget);
+      expect(find.text('Permission requested'), findsNothing);
+      expect(find.textContaining('cached for the current model'),
+          findsOneWidget);
+      expect(find.text('Yes, switch to Opus 5.5'), findsOneWidget);
+      expect(find.text('No, go back'), findsOneWidget);
+    });
+
+    testWidgets('yes sends allow in one tap', (tester) async {
+      final c = _RecordingControl();
+      await _pumpPanel(tester, _session(ix), c);
+      await tester.tap(find.text('Yes, switch to Opus 5.5'));
+      await tester.pumpAndSettle();
+      expect(c.respondCalls.single['option_value'], 'allow');
+      expect(c.respondCalls.single['request_id'], 'r9');
+    });
+
+    testWidgets('no sends deny in one tap, with no reason box first',
+        (tester) async {
+      final c = _RecordingControl();
+      await _pumpPanel(tester, _session(ix), c);
+      await tester.tap(find.text('No, go back'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(c.respondCalls.single['option_value'], 'deny');
+      expect(c.respondCalls.single['request_id'], 'r9');
+    });
+  });
+
   testWidgets('permission renders formatted tool detail, not raw JSON',
       (tester) async {
     final c = _RecordingControl();

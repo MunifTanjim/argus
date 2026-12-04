@@ -151,6 +151,33 @@ void main() {
       );
     });
 
+    // A tall prompt panel can squeeze the feed below a dot's height.
+    testWidgets('a track shorter than a dot does not throw', (tester) async {
+      Widget feed(double height) => ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                height: height,
+                child: TranscriptFeed(
+                  key: const ValueKey('feed'),
+                  detailRef: const ToolDetailRef.live('s'),
+                  entries: _transcript(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(feed(500));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('prompt-scrollbar-track')), findsOneWidget);
+      await tester.pumpWidget(feed(3));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('renders a tick for each prompt', (tester) async {
       await tester.pumpWidget(_feed(_transcript()));
       await tester.pumpAndSettle();

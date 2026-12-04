@@ -118,11 +118,13 @@ class _InteractionPanelState extends ConsumerState<InteractionPanel> {
     final tool = ix.toolName ?? '';
     final display = toolMeta(widget.session.agent, tool)?.display ?? '';
     final toolLabel = display.isEmpty ? tool : display;
-    final heading = kind == 'plan'
-        ? 'Plan review'
-        : (tool.isEmpty
-            ? 'Permission requested'
-            : 'Permission requested · $toolLabel');
+    final heading = (ix.title ?? '').isNotEmpty
+        ? ix.title!
+        : kind == 'plan'
+            ? 'Plan review'
+            : (tool.isEmpty
+                ? 'Permission requested'
+                : 'Permission requested · $toolLabel');
 
     final detail = <Widget>[
       Text(heading,

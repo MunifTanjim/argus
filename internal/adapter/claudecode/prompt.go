@@ -48,6 +48,11 @@ func (a *ccAdapter) SendPrompt(ctx context.Context, sess session.Session, text s
 	if sess.InteractionPending() {
 		return fmt.Errorf("%s: %w", sess.ID, api.ErrSessionBusy)
 	}
+	// A model switch asked for here, with Claude's prompt cache warm, raises a
+	// question the hook hands to argus (see ShouldBlock).
+	if isModelCommand(text) {
+		a.switches.expect(sess.AgentSessionID, time.Now())
+	}
 	_, err := a.sendMod(ctx, sess, modbridge.Command{Kind: modbridge.KindPrompt, Text: text})
 	return err
 }

@@ -38,6 +38,11 @@ type hookPayload struct {
 	Effort *string `json:"effort"`
 	// CostUSD is the Usage event's session cost so far.
 	CostUSD *float64 `json:"cost_usd"`
+	// The PreModelSwitch event's switch.
+	ToModel                string  `json:"to_model"`
+	ContextTokens          int     `json:"context_tokens"`
+	PromptCacheWarm        bool    `json:"prompt_cache_warm"`
+	EstimatedCacheWriteUSD float64 `json:"estimated_cache_write_usd"`
 	// Subagents is the Subagents event's snapshot of running subagents.
 	Subagents []session.RunningSubagent `json:"subagents"`
 	// Shells is the Shells event's snapshot of running background shells.
@@ -161,6 +166,9 @@ func eventOf(ev HookEvent, p hookPayload) string {
 // PermissionPayload returns the tool name and raw tool input from a hook event
 // (used to build the decision's updatedInput).
 func PermissionPayload(ev HookEvent) (toolName string, toolInput json.RawMessage) {
+	if EventName(ev) == modelSwitchEvent {
+		return modelSwitchTool, nil
+	}
 	var p hookPayload
 	_ = json.Unmarshal(ev.Payload, &p)
 	return p.ToolName, p.ToolInput
@@ -169,12 +177,16 @@ func PermissionPayload(ev HookEvent) (toolName string, toolInput json.RawMessage
 // PermissionPrompt builds the prompt for a PermissionRequest event and returns
 // the raising subagent's id ("" for the main thread).
 func PermissionPrompt(ev HookEvent) (*session.Interaction, string) {
-	if EventName(ev) != "PermissionRequest" {
-		return nil, ""
-	}
 	var p hookPayload
-	_ = json.Unmarshal(ev.Payload, &p)
-	return permissionInteraction(p, ev.AutoMode), p.AgentID
+	switch EventName(ev) {
+	case "PermissionRequest":
+		_ = json.Unmarshal(ev.Payload, &p)
+		return permissionInteraction(p, ev.AutoMode), p.AgentID
+	case modelSwitchEvent:
+		_ = json.Unmarshal(ev.Payload, &p)
+		return switchInteraction(p), p.AgentID
+	}
+	return nil, ""
 }
 
 // parseQuestion extracts every question (with its header + option labels) from
