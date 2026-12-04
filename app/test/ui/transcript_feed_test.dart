@@ -324,4 +324,39 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('c1')), findsOneWidget);
   });
+
+  testWidgets('a tapped message scrolled out of view keeps focus off the composer',
+      (tester) async {
+    final field = FocusNode();
+    addTearDown(field.dispose);
+    await tester.pumpWidget(ProviderScope(
+        child: MaterialApp(
+            home: Scaffold(
+                body: Column(children: [
+      Expanded(
+          child: TranscriptFeed(
+              detailRef: const ToolDetailRef.live('s'),
+              stickToBottom: false,
+              entries: [
+            for (var i = 0; i < 60; i++)
+              Entry(id: 't$i', kind: EntryKind.text, text: 'reply number $i'),
+          ])),
+      TextField(focusNode: field),
+    ])))));
+    await tester.pumpAndSettle();
+    field.requestFocus();
+    await tester.pump();
+    expect(field.hasFocus, isTrue);
+
+    await tester.tap(find.text('reply number 0'));
+    await tester.pumpAndSettle();
+    expect(field.hasFocus, isFalse);
+
+    _controller(tester).jumpTo(_controller(tester).position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(find.text('reply number 0'), findsNothing);
+    expect(field.hasFocus, isFalse);
+    final feed = FocusScope.of(tester.element(find.byType(CustomScrollView)));
+    expect(feed.hasFocus, isTrue);
+  });
 }
