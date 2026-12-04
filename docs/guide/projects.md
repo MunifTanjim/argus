@@ -35,8 +35,12 @@ default is `["~"]`, your home directory.
 Argus adopts a directory if it is a listed directory or is inside one. For a git
 project, the project root must also be inside a listed directory. A leading `~`
 is your home directory. Other entries must be absolute paths. An empty list
-turns automatic adoption off. Workspaces that you create from Argus are always
-recorded.
+turns automatic adoption off.
+
+The list limits which new projects Argus records. Once a project is recorded,
+Argus records every worktree of it, wherever the worktree is. Workspaces that
+you create from Argus are always recorded. Projects that you add yourself (see
+[Add a project](#add-a-project)) ignore the list.
 
 ```yaml
 workspace:

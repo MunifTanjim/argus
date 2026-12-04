@@ -236,10 +236,10 @@ func TestAdoptSkipsProjectOutsideAutoAdoptDirs(t *testing.T) {
 	}
 }
 
-func TestReconcileSkipsLiveWorktreeOutsideAutoAdoptDirs(t *testing.T) {
+func TestReconcileRecordsEveryWorktreeOfKnownProject(t *testing.T) {
 	ctx := context.Background()
 	r := newRegistry(t)
-	root, worktree := repoWithWorktree(t)
+	root, _ := repoWithWorktree(t)
 	setAutoAdoptDirs(t, r, root)
 
 	if _, err := r.AdoptSession(ctx, root); err != nil {
@@ -249,24 +249,186 @@ func TestReconcileSkipsLiveWorktreeOutsideAutoAdoptDirs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(projects[0].Workspaces); n != 1 {
-		t.Fatalf("want only the main workspace, got %d", n)
+	if n := len(projects[0].Workspaces); n != 2 {
+		t.Fatalf("want both worktrees, got %d workspaces", n)
 	}
+}
 
-	if _, err := r.AdoptWorkspace(ctx, worktree, "main"); err != nil {
-		t.Fatal(err)
-	}
-	projects, err = r.Snapshot(ctx)
+func snapshotProjects(t *testing.T, r *Registry) []Project {
+	t.Helper()
+	projects, err := r.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return projects
+}
+
+func TestAddProjectOutsideAutoAdoptDirs(t *testing.T) {
+	r := newRegistry(t)
+	setAutoAdoptDirs(t, r, t.TempDir())
+	root, _ := repoWithWorktree(t)
+
+	id, name, err := r.AddProject(context.Background(), root)
+	if err != nil || id == "" || name != filepath.Base(root) {
+		t.Fatalf("AddProject: id=%q name=%q err=%v", id, name, err)
+	}
+	projects := snapshotProjects(t, r)
+	if len(projects) != 1 || len(projects[0].Workspaces) != 2 {
+		t.Fatalf("want 1 project with 2 workspaces, got %+v", projects)
+	}
 	for _, w := range projects[0].Workspaces {
 		if w.IsGone {
-			t.Fatalf("adopted worktree outside auto-adopt dirs marked gone: %s", w.Dir)
+			t.Fatalf("workspace gone: %s", w.Dir)
 		}
 	}
-	if n := len(projects[0].Workspaces); n != 2 {
-		t.Fatalf("want the adopted worktree kept, got %d workspaces", n)
+}
+
+func TestAddProjectFromSubdirAndLinkedWorktree(t *testing.T) {
+	ctx := context.Background()
+	r := newRegistry(t)
+	setAutoAdoptDirs(t, r)
+	root, worktree := repoWithWorktree(t)
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	id1, _, err := r.AddProject(ctx, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, _, err := r.AddProject(ctx, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id1 != id2 {
+		t.Fatalf("ids differ: %q vs %q", id1, id2)
+	}
+	projects := snapshotProjects(t, r)
+	if len(projects) != 1 || projects[0].Kind != "git" || projects[0].Name != filepath.Base(root) {
+		t.Fatalf("unexpected projects: %+v", projects)
+	}
+}
+
+func TestAddProjectCanonicalizesPath(t *testing.T) {
+	ctx := context.Background()
+	r := newRegistry(t)
+	setAutoAdoptDirs(t, r)
+	root, _ := repoWithWorktree(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+
+	want, _, err := r.AddProject(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{root + "/", link} {
+		id, _, err := r.AddProject(ctx, p)
+		if err != nil || id != want {
+			t.Fatalf("AddProject(%s): id=%q err=%v, want %q", p, id, err, want)
+		}
+	}
+	if n := len(snapshotProjects(t, r)); n != 1 {
+		t.Fatalf("want 1 project, got %d", n)
+	}
+}
+
+func TestAddPlainProject(t *testing.T) {
+	r := newRegistry(t)
+	setAutoAdoptDirs(t, r)
+	dir := t.TempDir()
+
+	if _, _, err := r.AddProject(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	projects := snapshotProjects(t, r)
+	if len(projects) != 1 || projects[0].Kind != "plain" || projects[0].Dir != cleanDir(dir) {
+		t.Fatalf("unexpected projects: %+v", projects)
+	}
+}
+
+func TestAddProjectRejectsFileMissingAndBare(t *testing.T) {
+	ctx := context.Background()
+	r := newRegistry(t)
+	setAutoAdoptDirs(t, r)
+	base := t.TempDir()
+	file := filepath.Join(base, "f")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bare := filepath.Join(base, "bare.git")
+	git(t, base, "init", "--bare", bare)
+
+	if _, _, err := r.AddProject(ctx, file); !errors.Is(err, ErrNotDir) {
+		t.Fatalf("file: err=%v, want ErrNotDir", err)
+	}
+	if _, _, err := r.AddProject(ctx, filepath.Join(base, "missing")); err == nil {
+		t.Fatal("missing: want error")
+	}
+	if _, _, err := r.AddProject(ctx, bare); !errors.Is(err, ErrBareRepo) {
+		t.Fatalf("bare: err=%v, want ErrBareRepo", err)
+	}
+	if n := len(snapshotProjects(t, r)); n != 0 {
+		t.Fatalf("want 0 projects, got %d", n)
+	}
+}
+
+func TestAddProjectRejectsGitDir(t *testing.T) {
+	ctx := context.Background()
+	r := newRegistry(t)
+	setAutoAdoptDirs(t, r)
+	repo := t.TempDir()
+	git(t, repo, "init", "-b", "main")
+
+	for _, dir := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, ".git", "refs")} {
+		if _, _, err := r.AddProject(ctx, dir); !errors.Is(err, ErrInGitDir) {
+			t.Errorf("%s: err=%v, want ErrInGitDir", dir, err)
+		}
+	}
+	if n := len(snapshotProjects(t, r)); n != 0 {
+		t.Fatalf("want 0 projects, got %d", n)
+	}
+}
+
+func TestAddProjectAgainUnhidesAndKeepsName(t *testing.T) {
+	ctx := context.Background()
+	r := newRegistry(t)
+	setAutoAdoptDirs(t, r)
+	root, _ := repoWithWorktree(t)
+
+	id, _, err := r.AddProject(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RenameProject(ctx, id, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetProjectHidden(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	again, name, err := r.AddProject(ctx, root)
+	if err != nil || again != id || name != "x" {
+		t.Fatalf("AddProject again: id=%q name=%q err=%v", again, name, err)
+	}
+	projects := snapshotProjects(t, r)
+	if projects[0].Name != "x" || projects[0].Hidden {
+		t.Fatalf("want name x and unhidden, got %+v", projects[0])
+	}
+}
+
+func TestAdoptSessionInWorktreeOfKnownProject(t *testing.T) {
+	ctx := context.Background()
+	r := newRegistry(t)
+	root, worktree := repoWithWorktree(t)
+	setAutoAdoptDirs(t, r, root)
+
+	if id, err := r.AdoptSession(ctx, root); err != nil || id == "" {
+		t.Fatalf("AdoptSession(root): id=%q err=%v", id, err)
+	}
+	if id, err := r.AdoptSession(ctx, worktree); err != nil || id == "" {
+		t.Fatalf("AdoptSession(worktree): id=%q err=%v, want adopted", id, err)
 	}
 }
 
