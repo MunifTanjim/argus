@@ -25,8 +25,13 @@ import (
 
 func modTestNode(t *testing.T) (*Node, *httptest.Server) {
 	t.Helper()
+	return modTestNodeWith(t, map[session.TmuxServer]*tmux.Client{})
+}
+
+func modTestNodeWith(t *testing.T, clients map[session.TmuxServer]*tmux.Client) (*Node, *httptest.Server) {
+	t.Helper()
 	t.Setenv("HOME", t.TempDir()) // ProcessHook reads ~/.claude/sessions
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(clients)
 	srv := httptest.NewServer(d.modHandler())
 	t.Cleanup(srv.Close)
 	return d, srv

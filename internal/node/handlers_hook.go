@@ -23,7 +23,7 @@ func (d *Node) handleHook(ctx context.Context, params json.RawMessage) (any, err
 	if !ok {
 		return api.HookResult{}, nil
 	}
-	ev = verifyPane(ctx, a, ev)
+	ev = d.verifyPane(ctx, a, ev)
 	s, alive := d.applyHook(ctx, a, ev)
 	if alive && a.ShouldBlock(ev) {
 		return api.HookResult{Output: d.awaitDecision(ctx, a, s.ID, newID(), ev)}, nil
@@ -32,11 +32,28 @@ func (d *Node) handleHook(ctx context.Context, params json.RawMessage) (any, err
 }
 
 // verifyPane drops a pane the agent only inherited, before anything acts on it.
-func verifyPane(ctx context.Context, a adapter.Adapter, ev adapter.HookEvent) adapter.HookEvent {
-	if v, ok := a.(adapter.PaneVerifier); ok {
-		return v.VerifyPane(ctx, ev)
+func (d *Node) verifyPane(ctx context.Context, a adapter.Adapter, ev adapter.HookEvent) adapter.HookEvent {
+	v, ok := a.(adapter.PaneVerifier)
+	if !ok {
+		return ev
+	}
+	ev, dropped := v.VerifyPane(ctx, ev)
+	if dropped != nil {
+		d.releasePane(a.Agent(), *dropped)
 	}
 	return ev
+}
+
+// releasePane takes back a pane the session was given before it could be told it
+// was not its own (its first events can beat Claude's session file), and rescans
+// so the pane goes back to whoever runs in it.
+func (d *Node) releasePane(agent string, p adapter.DroppedPane) {
+	s, ok := d.reg.FindByAgentSession(agent, p.AgentSessionID)
+	if !ok || s.Tmux.PaneID != p.PaneID || s.Tmux.Server != p.Server {
+		return
+	}
+	d.reg.ClearPane(p.AgentSessionID)
+	go d.scan(context.Background())
 }
 
 // applyHook never waits on a decision.

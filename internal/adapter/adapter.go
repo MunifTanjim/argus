@@ -273,12 +273,20 @@ type SessionIDPresetter interface {
 	PresetsSessionID() bool
 }
 
+// DroppedPane is a pane a hook claimed that VerifyPane found not to be the
+// agent's own.
+type DroppedPane struct {
+	AgentSessionID string
+	Server         session.TmuxServer
+	PaneID         string
+}
+
 // PaneVerifier is an adapter that can tell the tmux pane a hook reports is not
 // the agent's own: $TMUX_PANE is inherited, so an agent started from a terminal
 // that a pane opened reports a pane it is not in. VerifyPane returns the event
-// with such a pane dropped.
+// with such a pane dropped, and the claim it dropped.
 type PaneVerifier interface {
-	VerifyPane(ctx context.Context, ev HookEvent) HookEvent
+	VerifyPane(ctx context.Context, ev HookEvent) (HookEvent, *DroppedPane)
 }
 
 // ModelLister is an adapter that offers a model choice at spawn. The ids it

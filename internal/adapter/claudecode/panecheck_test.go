@@ -40,7 +40,17 @@ func TestVerifyPane(t *testing.T) {
 	}
 	verify := func(sid, pane string) string {
 		payload, _ := json.Marshal(map[string]any{"session_id": sid})
-		return a.VerifyPane(context.Background(), adapter.HookEvent{TmuxPane: pane, TmuxSocket: "default", Payload: payload}).TmuxPane
+		out, dropped := a.VerifyPane(context.Background(), adapter.HookEvent{TmuxPane: pane, TmuxSocket: "default", Payload: payload})
+		// The dropped claim names what was refused; a kept pane drops nothing.
+		switch {
+		case out.TmuxPane == "" && pane != "":
+			if dropped == nil || dropped.AgentSessionID != sid || dropped.PaneID != pane || dropped.Server != session.TmuxServerDefault {
+				t.Errorf("%s/%s: dropped = %+v", sid, pane, dropped)
+			}
+		case dropped != nil:
+			t.Errorf("%s/%s: kept, yet dropped %+v", sid, pane, dropped)
+		}
+		return out.TmuxPane
 	}
 
 	for _, tc := range []struct{ name, sid, pane, want string }{
@@ -79,7 +89,7 @@ func TestVerifyPane(t *testing.T) {
 func TestVerifyPaneWithoutClients(t *testing.T) {
 	a := New().(*ccAdapter)
 	ev := adapter.HookEvent{TmuxPane: "%0", Payload: json.RawMessage(`{"session_id":"s"}`)}
-	if got := a.VerifyPane(context.Background(), ev); got.TmuxPane != "%0" {
+	if got, dropped := a.VerifyPane(context.Background(), ev); got.TmuxPane != "%0" || dropped != nil {
 		t.Errorf("pane = %q, want %%0", got.TmuxPane)
 	}
 }

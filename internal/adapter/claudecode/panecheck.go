@@ -97,9 +97,18 @@ func (c *paneCheck) foreign(ctx context.Context, sessionID string, server sessio
 
 // VerifyPane drops a hook's tmux pane when it is not the one Claude runs in, so
 // the session is treated as having none.
-func (a *ccAdapter) VerifyPane(ctx context.Context, ev adapter.HookEvent) adapter.HookEvent {
-	if ev.TmuxPane != "" && a.panes.foreign(ctx, decodeHook(ev).SessionID, serverFromSocket(ev.TmuxSocket), ev.TmuxPane) {
-		ev.TmuxPane, ev.TmuxSocket = "", ""
+func (a *ccAdapter) VerifyPane(ctx context.Context, ev adapter.HookEvent) (adapter.HookEvent, *adapter.DroppedPane) {
+	if ev.TmuxPane == "" {
+		return ev, nil
 	}
-	return ev
+	claim := adapter.DroppedPane{
+		AgentSessionID: decodeHook(ev).SessionID,
+		Server:         serverFromSocket(ev.TmuxSocket),
+		PaneID:         ev.TmuxPane,
+	}
+	if !a.panes.foreign(ctx, claim.AgentSessionID, claim.Server, claim.PaneID) {
+		return ev, nil
+	}
+	ev.TmuxPane, ev.TmuxSocket = "", ""
+	return ev, &claim
 }
