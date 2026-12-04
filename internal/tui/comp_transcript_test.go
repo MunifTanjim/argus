@@ -3,6 +3,8 @@ package tui
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -616,7 +618,10 @@ func TestSubagentFrameResubscribesWhenItsStreamIsLost(t *testing.T) {
 			if last.SubID != frame.subID || last.AgentID != frame.agentID || last.HaveEntries != 1 {
 				t.Fatalf("want a re-subscribe of the subagent stream %+v with have_entries 1, got %+v", frame, last)
 			}
-			m, _ = upd(m, transcriptMsg{id: "n1:s1", err: errors.New("node not back yet")})
+			m, _ = upd(m, transcriptMsg{id: "n1:s1", subID: frame.subID, err: errors.New("node not back yet")})
+			if trOf(m).transcript.err != nil {
+				t.Error("a failed subagent re-subscribe must not mark the session stream")
+			}
 			m, _ = upd(m, transcriptDeltaMsg{ref: frame, initial: true, delta: api.TranscriptDelta{
 				SubID: frame.subID, FromIndex: 1,
 				Entries: []transcript.Entry{{ID: "y", Kind: transcript.EntryText, Text: "after restart"}},
@@ -624,9 +629,207 @@ func TestSubagentFrameResubscribesWhenItsStreamIsLost(t *testing.T) {
 			if out := viewText(m); !strings.Contains(out, "before restart") || !strings.Contains(out, "after restart") {
 				t.Fatalf("the catch-up should extend the frame:\n%s", out)
 			}
-			if trOf(m).transcript.err != nil {
+			if st := trOf(m).transcript.detailStack; len(st) > 0 && st[len(st)-1].err != nil {
 				t.Error("a successful re-subscribe should clear the failed one's error")
 			}
 		})
+	}
+}
+
+func diskModel(t *testing.T, rc *recordingClient) model {
+	t.Helper()
+	m := streamModel(rc)
+	m.disk = &transcriptDisk{dir: t.TempDir(), keep: 50}
+	m.diskGen = map[string]int{}
+	return m
+}
+
+func TestBindStreamRestoresFromDisk(t *testing.T) {
+	rc := &recordingClient{}
+	m := diskModel(t, rc)
+	if err := m.disk.save("n1:s1", "", []transcript.Entry{userEntry("d1", "from disk")}); err != nil {
+		t.Fatal(err)
+	}
+	m, cmd := upd(m, resumeResultMsg{sessionID: "n1:s1"})
+	if out := viewText(m); !strings.Contains(out, "from disk") {
+		t.Fatalf("the disk transcript should show before any delta:\n%s", out)
+	}
+	runCmd(cmd)
+	subs := subscribeCalls(rc)
+	if len(subs) != 1 || subs[0].HaveEntries != 0 {
+		t.Fatalf("a disk-restored transcript must subscribe with have_entries 0, got %+v", subs)
+	}
+}
+
+func TestResubscribeAfterSyncSendsCount(t *testing.T) {
+	rc := &recordingClient{}
+	m := diskModel(t, rc)
+	if err := m.disk.save("n1:s1", "", []transcript.Entry{userEntry("d1", "from disk")}); err != nil {
+		t.Fatal(err)
+	}
+	m = resumeInto(m, "n1:s1", userEntry("l1", "one"), userEntry("l2", "two"))
+	runCmd(m.resubscribeLive(""))
+	subs := subscribeCalls(rc)
+	if last := subs[len(subs)-1]; last.HaveEntries != 2 {
+		t.Fatalf("after a delta, re-subscribe should send the synced count 2, got %+v", last)
+	}
+}
+
+func TestClearDoesNotRestorePreClearDisk(t *testing.T) {
+	rc := &recordingClient{}
+	m := diskModel(t, rc)
+	s := m.sessions["n1:s1"]
+	s.AgentSessionID = "a"
+	m.sessions["n1:s1"] = s
+	if err := m.disk.save("n1:s1", "a", []transcript.Entry{userEntry("d1", "pre clear")}); err != nil {
+		t.Fatal(err)
+	}
+	m, cmd := upd(m, resumeResultMsg{sessionID: "n1:s1"})
+	runCmd(cmd)
+	if out := viewText(m); !strings.Contains(out, "pre clear") {
+		t.Fatalf("the disk transcript should restore under its agent session:\n%s", out)
+	}
+	s.AgentSessionID = "b"
+	m, cmd = upd(m, notificationMsg(sessionEventNote(registry.EventUpdated, s)))
+	runCmd(cmd)
+	if sub := trOf(m).activeSub; sub.cacheKey != "b" {
+		t.Fatalf("/clear should move the stream to b: %+v", sub)
+	}
+	if tr := trOf(m).transcript; len(tr.entries) != 0 {
+		t.Fatalf("the resubscribed stream should start empty, got %+v", tr.entries)
+	}
+	if out := viewText(m); strings.Contains(out, "pre clear") {
+		t.Errorf("the pre-clear disk transcript must not show:\n%s", out)
+	}
+}
+
+func TestDeltaSavesAfterDebounce(t *testing.T) {
+	rc := &recordingClient{}
+	m := diskModel(t, rc)
+	s := m.sessions["n1:s1"]
+	s.AgentSessionID = "a"
+	m.sessions["n1:s1"] = s
+	m = resumeInto(m, "n1:s1", userEntry("l1", "synced"))
+	ref := trOf(m).activeSub
+	gen := m.diskGen[ref.key()]
+	if gen == 0 {
+		t.Fatal("a delta should bump the save generation")
+	}
+	m, cmd := upd(m, diskSaveDueMsg{ref: ref, gen: gen - 1})
+	runCmd(cmd)
+	if _, ok := m.disk.load("n1:s1", "a"); ok {
+		t.Fatal("a stale save tick must not write")
+	}
+	_, cmd = upd(m, diskSaveDueMsg{ref: ref, gen: gen})
+	runCmd(cmd)
+	got, ok := m.disk.load("n1:s1", "a")
+	if !ok || len(got) != 1 || got[0].Text != "synced" {
+		t.Fatalf("the current save tick should write the synced entries, got %+v ok=%v", got, ok)
+	}
+}
+
+func TestTranscriptBodyLoadingWhileSyncing(t *testing.T) {
+	m, cmd := upd(streamModel(&recordingClient{}), resumeResultMsg{sessionID: "n1:s1"})
+	if out := viewText(m); !strings.Contains(out, "loading transcript…") || strings.Contains(out, "(no transcript yet)") {
+		t.Fatalf("an empty pane with a pending catch-up should say it is loading:\n%s", out)
+	}
+	m = liveDeltas(m, cmd, nil)
+	if out := viewText(m); !strings.Contains(out, "(no transcript yet)") || strings.Contains(out, "loading transcript…") {
+		t.Fatalf("a loaded empty transcript should say so:\n%s", out)
+	}
+}
+
+func TestSubscribeErrorClearsOnlyItsSync(t *testing.T) {
+	rc := &recordingClient{}
+	m := resumeInto(streamModel(rc), "n1:s1", subagentEntry())
+	m, cmd := upd(m, keyMsg("enter"))
+	execCmd(cmd) // drill in; its catch-up is never applied, so it stays pending
+	subs := rc.subIDs(api.MethodTranscriptSubscribe)
+	if len(subs) != 2 || trOf(m).activeSub.subID != subs[1] {
+		t.Fatalf("setup: want the subagent stream active, subscribed %v", subs)
+	}
+	m.syncSince[subs[0]] = clockNow() // the session stream re-subscribing
+	m, _ = upd(m, transcriptMsg{id: "n1:s1", subID: subs[0], err: errors.New("boom")})
+	if _, ok := m.syncSince[subs[0]]; ok {
+		t.Error("the failed session stream should stop syncing")
+	}
+	if _, ok := m.syncSince[subs[1]]; !ok {
+		t.Error("the subagent stream's pending catch-up should still be syncing")
+	}
+}
+
+func TestDiskSaveUsesSubscriptionAgentSession(t *testing.T) {
+	rc := &recordingClient{}
+	m := diskModel(t, rc)
+	s := m.sessions["n1:s1"]
+	s.AgentSessionID = "a"
+	m.sessions["n1:s1"] = s
+	m = resumeInto(m, "n1:s1", userEntry("l1", "synced"))
+	ref := trOf(m).activeSub
+	s.AgentSessionID = "b" // /clear landed after the subscription opened
+	m.sessions["n1:s1"] = s
+	runCmd(m.diskSaveCmd(diskSaveDueMsg{ref: ref, gen: m.diskGen[ref.key()]}))
+	if _, ok := m.disk.load("n1:s1", "a"); !ok {
+		t.Fatal("the save should be tagged with the subscription's agent session a")
+	}
+	if _, ok := m.disk.load("n1:s1", "b"); ok {
+		t.Fatal("the save must not be tagged with the live session list's agent session b")
+	}
+}
+
+func TestDiskSaveWithoutAgentSessionIsUntagged(t *testing.T) {
+	rc := &recordingClient{}
+	m := diskModel(t, rc)
+	m = resumeInto(m, "n1:s1", userEntry("l1", "synced"))
+	ref := trOf(m).activeSub
+	runCmd(m.diskSaveCmd(diskSaveDueMsg{ref: ref, gen: m.diskGen[ref.key()]}))
+	if _, ok := m.disk.load("n1:s1", "anything"); !ok {
+		t.Fatal("an untagged save should load under any agent session")
+	}
+}
+
+func TestDiskSaveRefusesFromDiskEntry(t *testing.T) {
+	rc := &recordingClient{}
+	m := diskModel(t, rc)
+	ref := subRef{subID: "x", sessionID: "n1:s1", cacheKey: "n1:s1"}
+	m.diskGen[ref.key()] = 1
+	m.transcriptCache[ref.key()] = cachedTranscript{entries: []transcript.Entry{userEntry("d1", "disk")}, fromDisk: true}
+	if cmd := m.diskSaveCmd(diskSaveDueMsg{ref: ref, gen: 1}); cmd != nil {
+		t.Fatal("a from-disk entry must not be saved")
+	}
+	if _, err := os.Stat(m.disk.path("n1:s1")); !os.IsNotExist(err) {
+		t.Fatalf("no file should be written, stat err = %v", err)
+	}
+}
+
+func TestSubagentTraceNeitherSavesNorRestoresDisk(t *testing.T) {
+	rc := &recordingClient{}
+	m := diskModel(t, rc)
+	if err := m.disk.save("n1:s1/agent42", "", []transcript.Entry{userEntry("d1", "stale trace")}); err != nil {
+		t.Fatal(err)
+	}
+	m = resumeInto(m, "n1:s1", subagentEntry())
+	m, cmd := upd(m, keyMsg("enter"))
+	runCmd(cmd)
+	sub := trOf(m).activeSub
+	if sub.agentID != "agent42" {
+		t.Fatalf("setup: want the subagent stream active, got %+v", sub)
+	}
+	if out := viewText(m); strings.Contains(out, "stale trace") {
+		t.Fatalf("a subagent open must not restore from disk:\n%s", out)
+	}
+	if subs := subscribeCalls(rc); subs[len(subs)-1].HaveEntries != 0 {
+		t.Fatalf("subagent subscribe should have 0 entries: %+v", subs)
+	}
+	gens := maps.Clone(m.diskGen)
+	m, cmd = upd(m, transcriptDeltaMsg{ref: sub, initial: true,
+		delta: api.TranscriptDelta{SubID: sub.subID, Entries: []transcript.Entry{userEntry("t1", "trace")}}})
+	if !maps.Equal(gens, m.diskGen) {
+		t.Fatalf("a subagent delta must not bump save generations: %v -> %v", gens, m.diskGen)
+	}
+	runCmd(cmd)
+	got, _ := m.disk.load("n1:s1/agent42", "")
+	if len(got) != 1 || got[0].Text != "stale trace" {
+		t.Fatalf("the subagent trace file must be left untouched, got %+v", got)
 	}
 }

@@ -18,6 +18,7 @@ type sessionsReplacedMsg []session.Session
 type sessionsRefreshedMsg struct{}
 type transcriptMsg struct {
 	id      string
+	subID   string // the failed subscription, on a subscribe error
 	entries []transcript.Entry
 	err     error
 }
@@ -200,6 +201,7 @@ type resumeResultMsg struct {
 }
 type logTickMsg struct{}  // managed-server logs changed; wake the render loop
 type spinTickMsg struct{} // list spinner animation frame
+type syncDueMsg struct{}  // a catch-up may have run long enough to show syncing
 
 // toolDetailMsg carries an on-demand tool-body fetch (sessions.toolDetail),
 // keyed by the tool_use id so it can be filed into the toolBodies cache.
@@ -215,6 +217,12 @@ type transcriptDeltaMsg struct {
 	ref     subRef
 	delta   api.TranscriptDelta
 	initial bool
+}
+
+// diskSaveDueMsg fires a debounced transcript save; gen drops all but the latest.
+type diskSaveDueMsg struct {
+	ref subRef
+	gen int
 }
 
 type branchesMsg struct {

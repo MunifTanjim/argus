@@ -21,6 +21,7 @@ import (
 type detailFrame struct {
 	label           string             // breadcrumb segment
 	subID           string             // subscription backing this frame (streamed subagent frames only)
+	err             error              // the frame's failed subscribe; its items stay shown
 	agentID         string             // subagent whose items this frame lists ("" = main transcript); for tool-body fetches
 	items           []transcript.Entry // nil for a body frame
 	body            string             // pre-rendered body (user/system/shell entries)
@@ -229,7 +230,7 @@ func (m tview) drillTrace(e transcript.Entry, s transcript.Subagent) tea.Cmd {
 	m.activeSub = ref
 	f.subID = ref.subID
 	m.transcript.detailStack = append(m.transcript.detailStack, f)
-	return m.c.m.subscribeCmd(ref, len(m.c.m.transcriptCache[ref.key()].entries))
+	return m.c.m.subscribeCmd(ref, m.c.m.haveEntries(ref))
 }
 
 // closeFrames closes every open frame as detailBack closes them, so back

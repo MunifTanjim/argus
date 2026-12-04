@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -19,6 +21,7 @@ func TestMain(m *testing.M) {
 	initTheme(true)
 	initIcons()
 	strictScreens = true
+	syncDueTick = func() tea.Cmd { return func() tea.Msg { return syncDueMsg{} } }
 	code := m.Run()
 	if u := unlistedBindings(); len(u) > 0 && code == 0 {
 		fmt.Fprintf(os.Stderr, "bindings matched on a screen that does not list them:\n  %s\n", strings.Join(u, "\n  "))

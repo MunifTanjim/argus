@@ -68,7 +68,7 @@ var clockNow = time.Now
 // the session is doing; "" while it waits for a prompt.
 // dockTopRule is the dock's top rule, labeled with the session status.
 func (m model) dockTopRule(w int, c color.Color) string {
-	return dockRule("", m.dockStatusLabel(m.sessions[m.liveSessionID()]), w, c)
+	return dockRule(m.streamLabel(), m.dockStatusLabel(m.sessions[m.liveSessionID()]), w, c)
 }
 
 func (m model) dockStatusLabel(s session.Session) string {
