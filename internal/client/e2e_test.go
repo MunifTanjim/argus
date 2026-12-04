@@ -1228,3 +1228,31 @@ func TestPlaintextClientOpensChannelWithNoIdentityKey(t *testing.T) {
 		t.Error("plaintext client must not send e2e.handshake frame")
 	}
 }
+
+func TestE2EClientProjectAddCompositesProjectID(t *testing.T) {
+	f, clientConn := newFakeGatewayNode(t, "n1")
+	defer f.peer.Close()
+	var got api.ProjectAddParams
+	f.handle = func(_ string, params json.RawMessage) (json.RawMessage, *api.RPCError, *fakeNote) {
+		_ = json.Unmarshal(params, &got)
+		return json.RawMessage(`{"project_id":"local1","name":"proj"}`), nil, nil
+	}
+	c, err := NewE2EClient(clientConn)
+	if err != nil {
+		t.Fatalf("NewE2EClient: %v", err)
+	}
+	defer c.Close()
+	if err := c.Connect(); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	var res api.ProjectAddResult
+	if err := c.Call(api.MethodProjectAdd, api.ProjectAddParams{NodeID: "n1", Path: "/x"}, &res); err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if res.ProjectID != "n1:local1" || res.Name != "proj" {
+		t.Errorf("result = %+v, want project_id n1:local1 name proj", res)
+	}
+	if got.Path != "/x" {
+		t.Errorf("node got path %q, want /x", got.Path)
+	}
+}
