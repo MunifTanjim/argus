@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/session.dart';
 import 'theme.dart';
 
 String fmtTokens(int n) {
@@ -11,6 +12,17 @@ String fmtPct(double pct) => '${pct.round()}%';
 
 /// A context-window usage percentage as `42% ctx`.
 String fmtContextPct(double pct) => '${fmtPct(pct)} ctx';
+
+/// A cost in US dollars as `$1.23`.
+String fmtCost(double usd) => '\$${usd.toStringAsFixed(2)}';
+
+/// A session's context and token entries, each left out when unknown, as the
+/// cards and the composer show them.
+List<(String, Color)> usageParts(Summary? s, ArgusTokens t) => [
+  if (s?.hasContext ?? false)
+    (fmtContextPct(s!.contextPct), contextColor(s.contextPct, t)),
+  if ((s?.tokens ?? 0) > 0) ('${fmtTokens(s!.tokens)} tok', t.textDim),
+];
 
 /// Mirrors the TUI thresholds.
 Color contextColor(double pct, ArgusTokens t) {

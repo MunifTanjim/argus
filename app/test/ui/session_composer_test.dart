@@ -33,6 +33,11 @@ class _MemKv implements SecureKv {
 
 class _Recording extends FakeSessionRepository {
   final inputs = <List<String>>[];
+
+  @override
+  Future<Result<List<ModelInfo>>> listModels(
+          String? nodeId, String agent) async =>
+      const Result.ok(_models);
   @override
   Future<Result<void>> sendInput(String sessionId, String text) async {
     inputs.add([sessionId, text]);
@@ -42,6 +47,24 @@ class _Recording extends FakeSessionRepository {
   @override
   Future<Result<void>> respond(Map<String, dynamic> params) async =>
       const Result.ok(null);
+}
+
+const _models = [
+  ModelInfo(id: 'opus', name: 'Opus'),
+  ModelInfo(id: 'opus[1m]', name: 'Opus (1M)'),
+  ModelInfo(id: 'sonnet', name: 'Sonnet'),
+  ModelInfo(id: 'sonnet[1m]', name: 'Sonnet (1M)'),
+  ModelInfo(id: 'haiku', name: 'Haiku'),
+  ModelInfo(id: 'haiku[1m]', name: 'Haiku (1M)'),
+  ModelInfo(id: 'fable', name: 'Fable'),
+  ModelInfo(id: 'fable[1m]', name: 'Fable (1M)'),
+];
+
+class _NoModels extends _Recording {
+  @override
+  Future<Result<List<ModelInfo>>> listModels(
+          String? nodeId, String agent) async =>
+      const Result.ok(<ModelInfo>[]);
 }
 
 class _Slow extends _Recording {
@@ -93,6 +116,20 @@ BoxDecoration _box(WidgetTester t) => t
 
 String _field(WidgetTester t) =>
     t.widget<TextField>(find.byType(TextField)).controller!.text;
+
+PromptMenu _menu(WidgetTester t) => t.widget<PromptMenu>(find.byType(PromptMenu));
+
+bool _isButton(String kind) => find
+    .ancestor(of: find.byKey(Key('$kind-pill')), matching: find.byType(InkWell))
+    .evaluate()
+    .isNotEmpty;
+
+/// Taps a pill and lets a picker (and the node's model list) arrive.
+Future<void> _tapPill(WidgetTester t, String kind) async {
+  await t.tap(find.byKey(Key('$kind-pill')), warnIfMissed: false);
+  await t.pump();
+  await t.pump();
+}
 
 Session _s({
   String agent = 'claude',
@@ -182,19 +219,11 @@ void main() {
         'Opus 5.5 · high');
     expect(line(const Summary(modelName: 'Opus 5.5')), 'Opus 5.5');
     expect(line(null), isEmpty);
+    // Usage and cost are the strip's, not pills.
     expect(
         line(const Summary(
-            modelName: 'Opus 5.5',
-            effort: 'high',
-            hasContext: true,
-            contextPct: 42.5,
-            tokens: 84000,
-            hasCost: true,
-            costUsd: 1.234)),
-        'Opus 5.5 · high · 84.0k · \$1.23');
-    expect(line(const Summary(tokens: 1200000, hasCost: true, costUsd: 0.5)),
-        '1.2M · \$0.50');
-    expect(line(const Summary(hasContext: true, contextPct: 42)), '42%');
+            modelName: 'Opus 5.5', tokens: 84000, hasCost: true, costUsd: 1)),
+        'Opus 5.5');
     expect(formatElapsed(const Duration(seconds: 12)), '12s');
     expect(formatElapsed(const Duration(hours: 1, minutes: 2, seconds: 9)),
         '1h 02m');
@@ -239,41 +268,6 @@ void main() {
     final text = t.getRect(find.byType(EditableText));
     final left = chip.left - box.left;
     expect([chip.top - text.bottom, box.bottom - chip.bottom], [left, left]);
-  });
-
-  group('model chip', () {
-    final summary = {'model_name': 'Opus 5.5', 'effort': 'high'};
-
-    testWidgets('a tap opens a picker and keeps a draft', (t) async {
-      await _pump(t, _s(summary: summary), _Recording());
-      await t.enterText(find.byType(TextField), 'fix the bug');
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
-      expect(_field(t), 'fix the bug');
-      expect(find.byKey(const Key('picker-popover')), findsOneWidget);
-    });
-
-    testWidgets('it is not a button for another agent', (t) async {
-      await _pump(t, _s(agent: 'codex', summary: summary), _Recording());
-      expect(
-          find.ancestor(
-              of: find.byKey(const Key('model-pill')),
-              matching: find.byType(InkWell)),
-          findsNothing);
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
-      expect(_field(t), isEmpty);
-    });
-
-    testWidgets('it is not a button while the session cannot take a prompt',
-        (t) async {
-      await _pump(t, _s(status: 'working', canPrompt: false, summary: summary),
-          _Recording());
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
-      expect(_field(t), isEmpty);
-      await t.pumpWidget(const SizedBox()); // stop the timer
-    });
   });
 
   testWidgets('a sent prompt reports onSent', (t) async {
@@ -441,12 +435,7 @@ void main() {
           'cost_usd': 1.234,
         }),
         _Recording());
-    bool isButton(String kind) => find
-        .ancestor(
-            of: find.byKey(Key('$kind-pill')), matching: find.byType(InkWell))
-        .evaluate()
-        .isNotEmpty;
-    expect([for (final k in ['model', 'effort']) isButton(k)], [true, true]);
+    expect([_isButton('model'), _isButton('effort')], [true, true]);
     // Usage and cost are not pills; they read as one line above the box.
     expect(find.byKey(const Key('usage-pill')), findsNothing);
     expect(find.byKey(const Key('cost-pill')), findsNothing);
@@ -470,10 +459,9 @@ void main() {
     testWidgets('a tap on the model pill opens the models; the box stays empty',
         (t) async {
       await _pump(t, _s(summary: summary), _Recording());
-      expect(find.byKey(const Key('picker-popover')), findsNothing);
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
-      expect(find.byKey(const Key('picker-popover')), findsOneWidget);
+      expect(find.byType(PromptMenu), findsNothing);
+      await _tapPill(t, 'model');
+      expect(find.byType(PromptMenu), findsOneWidget);
       // The `/` menu's own list: the name follows the command.
       expect(find.byType(PromptMenu), findsOneWidget);
       for (final name in ['opus', 'opus[1m]', 'sonnet', 'sonnet[1m]']) {
@@ -481,41 +469,38 @@ void main() {
       }
       expect(find.text('Sonnet (1M)'), findsOneWidget);
       // The current model's family is the highlighted row, never a 1M one.
-      expect(t.widget<PromptMenu>(find.byType(PromptMenu)).selected, 0);
+      expect(_menu(t).selected, 0);
       expect(_field(t), '');
       // It sits above the box.
-      expect(t.getRect(find.byKey(const Key('picker-popover'))).bottom,
+      expect(t.getRect(find.byType(PromptMenu)).bottom,
           lessThanOrEqualTo(t.getRect(find.byKey(const Key('composer-box'))).top));
     });
 
     testWidgets('no row is highlighted when the model is not known',
         (t) async {
       await _pump(t, _s(summary: {'model_name': 'Mystery 9'}), _Recording());
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
-      expect(t.widget<PromptMenu>(find.byType(PromptMenu)).selected, -1);
+      await _tapPill(t, 'model');
+      expect(_menu(t).selected, -1);
     });
 
     testWidgets('choosing a model sends /model and closes the picker',
         (t) async {
       final repo = _Recording();
       await _pump(t, _s(summary: summary), repo);
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
+      await _tapPill(t, 'model');
       await t.tap(find.text('sonnet[1m]'));
       await t.pump();
       expect(repo.inputs, [
         ['n:%1', '/model sonnet[1m]']
       ]);
-      expect(find.byKey(const Key('picker-popover')), findsNothing);
+      expect(find.byType(PromptMenu), findsNothing);
     });
 
     testWidgets('the effort pill opens the levels, marking the current one',
         (t) async {
       final repo = _Recording();
       await _pump(t, _s(summary: summary), repo);
-      await t.tap(find.byKey(const Key('effort-pill')));
-      await t.pump();
+      await _tapPill(t, 'effort');
       for (final name in ['auto', 'low', 'medium', 'high', 'xhigh', 'max']) {
         expect(
             find.descendant(
@@ -525,7 +510,7 @@ void main() {
       }
       expect(find.text('this session only'), findsOneWidget);
       // The current level, high, is the highlighted row.
-      expect(t.widget<PromptMenu>(find.byType(PromptMenu)).selected, 3);
+      expect(_menu(t).selected, 3);
       await t.tap(find.text('xhigh'));
       await t.pump();
       expect(repo.inputs, [
@@ -539,8 +524,7 @@ void main() {
       await _pump(t, _s(summary: summary), repo);
       await t.enterText(find.byType(TextField), 'half a thought');
       await t.pump();
-      await t.tap(find.byKey(const Key('effort-pill')));
-      await t.pump();
+      await _tapPill(t, 'effort');
       await t.tap(find.text('low'));
       await t.pump();
       expect(repo.inputs, [
@@ -551,38 +535,31 @@ void main() {
 
     testWidgets('the same pill again, or a tap outside, closes it', (t) async {
       await _pump(t, _s(summary: summary), _Recording());
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
-      await t.tap(find.byKey(const Key('model-pill')), warnIfMissed: false);
-      await t.pump();
-      expect(find.byKey(const Key('picker-popover')), findsNothing);
+      await _tapPill(t, 'model');
+      await _tapPill(t, 'model');
       expect(find.byType(PromptMenu), findsNothing);
 
-      await t.tap(find.byKey(const Key('effort-pill')));
-      await t.pump();
+      await _tapPill(t, 'effort');
       await t.tapAt(const Offset(10, 10));
       await t.pump();
-      expect(find.byKey(const Key('picker-popover')), findsNothing);
+      expect(find.byType(PromptMenu), findsNothing);
     });
 
     testWidgets('a tap on the other pill opens that picker in one tap',
         (t) async {
       final repo = _Recording();
       await _pump(t, _s(summary: summary), repo);
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
-      expect(t.widget<PromptMenu>(find.byType(PromptMenu)).items.first.item.name,
+      await _tapPill(t, 'model');
+      expect(_menu(t).items.first.item.name,
           'opus');
       // One tap on the effort pill: the model list gives way to the levels.
-      await t.tap(find.byKey(const Key('effort-pill')));
-      await t.pump();
+      await _tapPill(t, 'effort');
       expect(find.byType(PromptMenu), findsOneWidget);
-      expect(t.widget<PromptMenu>(find.byType(PromptMenu)).items.first.item.name,
+      expect(_menu(t).items.first.item.name,
           'auto');
       // And back the same way.
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
-      expect(t.widget<PromptMenu>(find.byType(PromptMenu)).items.first.item.name,
+      await _tapPill(t, 'model');
+      expect(_menu(t).items.first.item.name,
           'opus');
       expect(repo.inputs, isEmpty);
     });
@@ -590,8 +567,7 @@ void main() {
     testWidgets('the outside-tap layer stays above the composer box',
         (t) async {
       await _pump(t, _s(summary: summary), _Recording());
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
+      await _tapPill(t, 'model');
       final barrier = t.getRect(find.byKey(const Key('picker-barrier')));
       final box = t.getRect(find.byKey(const Key('composer-box')));
       expect(barrier.bottom, lessThanOrEqualTo(box.top));
@@ -599,8 +575,7 @@ void main() {
 
     testWidgets('a tap on the input closes it', (t) async {
       await _pump(t, _s(summary: summary), _Recording());
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
+      await _tapPill(t, 'model');
       await t.tap(find.byType(TextField));
       await t.pump();
       expect(find.byType(PromptMenu), findsNothing);
@@ -608,25 +583,97 @@ void main() {
 
     testWidgets('typing closes it', (t) async {
       await _pump(t, _s(summary: summary), _Recording());
-      await t.tap(find.byKey(const Key('model-pill')));
-      await t.pump();
+      await _tapPill(t, 'model');
       await t.enterText(find.byType(TextField), 'hi');
       await t.pump();
-      expect(find.byKey(const Key('picker-popover')), findsNothing);
+      expect(find.byType(PromptMenu), findsNothing);
+    });
+
+    testWidgets('a 1M session highlights its 1M row', (t) async {
+      await _pump(
+          t, _s(summary: {'model_name': 'Sonnet 5.5 [1m]'}), _Recording());
+      await _tapPill(t, 'model');
+      expect(_menu(t).items[_menu(t).selected].item.name, 'sonnet[1m]');
+    });
+
+    testWidgets('a current row below the fold is brought into view', (t) async {
+      await _pump(t, _s(summary: {'model_name': 'Fable 5.2'}), _Recording());
+      await _tapPill(t, 'model');
+      await t.pump();
+      expect(
+          find
+              .descendant(
+                  of: find.byType(PromptMenu), matching: find.text('fable'))
+              .hitTestable(),
+          findsOneWidget);
+    });
+
+    testWidgets('a node that lists no models leaves /model to type', (t) async {
+      await _pump(t, _s(summary: summary), _NoModels());
+      await _tapPill(t, 'model');
+      expect(find.byType(PromptMenu), findsNothing);
+      expect(_field(t), '/model ');
+    });
+
+    testWidgets('a prompt that arrives closes the picker for good', (t) async {
+      final repo = _Recording();
+      final container = ProviderContainer(
+          overrides: [sessionRepositoryProvider.overrideWithValue(repo)]);
+      addTearDown(container.dispose);
+      Future<void> show(Session s) => _pump(t, s, repo, container: container);
+      await show(_s(summary: summary));
+      await _tapPill(t, 'effort');
+      await show(_s(
+          status: 'awaiting_input',
+          interaction: {'kind': 'question'},
+          summary: summary));
+      await t.pump();
+      await show(_s(summary: summary));
+      await t.pump();
+      expect(find.byType(PromptMenu), findsNothing);
+    });
+
+    testWidgets('Escape closes it', (t) async {
+      await _pump(t, _s(summary: summary), _Recording());
+      await t.tap(find.byType(TextField));
+      await t.pump();
+      await _tapPill(t, 'effort');
+      expect(find.byType(PromptMenu), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pump();
+      expect(find.byType(PromptMenu), findsNothing);
+    });
+
+    testWidgets('a choice reports onSent, and a failed one says so', (t) async {
+      var sent = 0;
+      await _pump(t, _s(summary: summary), _Recording(), onSent: () => sent++);
+      await _tapPill(t, 'effort');
+      await t.tap(find.text('low'));
+      await t.pump();
+      expect(sent, 1);
+
+      await t.pumpWidget(const SizedBox());
+      await _pump(t, _s(summary: summary), _Failing(), onSent: () => sent++);
+      await _tapPill(t, 'effort');
+      await t.tap(find.text('low'));
+      await t.pump();
+      expect(find.textContaining('Failed'), findsOneWidget);
+      expect(sent, 1);
     });
 
     testWidgets('a working session, or another agent, gets no picker',
         (t) async {
-      await _pump(t, _s(status: 'working', summary: summary), _Recording());
-      await t.tap(find.byKey(const Key('model-pill')), warnIfMissed: false);
-      await t.pump();
-      expect(find.byKey(const Key('picker-popover')), findsNothing);
+      await _pump(t, _s(status: 'working', canPrompt: false, summary: summary),
+          _Recording());
+      expect(_isButton('model'), isFalse);
+      await _tapPill(t, 'model');
+      expect(find.byType(PromptMenu), findsNothing);
 
       await t.pumpWidget(const SizedBox());
       await _pump(t, _s(agent: 'codex', summary: summary), _Recording());
-      await t.tap(find.byKey(const Key('model-pill')), warnIfMissed: false);
-      await t.pump();
-      expect(find.byKey(const Key('picker-popover')), findsNothing);
+      expect(_isButton('model'), isFalse);
+      await _tapPill(t, 'model');
+      expect(find.byType(PromptMenu), findsNothing);
     });
   });
 
@@ -1275,11 +1322,7 @@ void main() {
       'has_cost': true,
       'cost_usd': 1.234,
     });
-    // The usage and cost are the line above the box, not pills.
-    final parts = [
-      for (final p in modelParts(s.summary, ArgusTokens.fallback))
-        if (p.$3 == ChipKind.model || p.$3 == ChipKind.effort) p,
-    ];
+    final parts = modelParts(s.summary, ArgusTokens.fallback);
     // The style the pills draw with: the theme default merged with their own.
     TextStyle? drawn;
     // A pill's text, its padding and border, and the gap before it.

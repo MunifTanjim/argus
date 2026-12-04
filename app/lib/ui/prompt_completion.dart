@@ -187,16 +187,25 @@ class _PromptMenuState extends State<PromptMenu> {
   final _scroll = ScrollController();
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+  }
+
+  @override
   void didUpdateWidget(PromptMenu old) {
     super.didUpdateWidget(old);
-    if (old.selected != widget.selected && _scroll.hasClients) {
-      final top = widget.selected * _rowHeight;
-      final view = _scroll.position.viewportDimension;
-      if (top < _scroll.offset) {
-        _scroll.jumpTo(top);
-      } else if (top + _rowHeight > _scroll.offset + view) {
-        _scroll.jumpTo(top + _rowHeight - view);
-      }
+    if (old.selected != widget.selected) _reveal();
+  }
+
+  void _reveal() {
+    if (widget.selected < 0 || !_scroll.hasClients) return;
+    final top = widget.selected * _rowHeight;
+    final view = _scroll.position.viewportDimension;
+    if (top < _scroll.offset) {
+      _scroll.jumpTo(top);
+    } else if (top + _rowHeight > _scroll.offset + view) {
+      _scroll.jumpTo(top + _rowHeight - view);
     }
   }
 
