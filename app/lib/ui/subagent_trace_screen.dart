@@ -10,7 +10,7 @@ import '../state/sessions.dart';
 import '../state/tool_detail.dart';
 import '../state/transcript_controller.dart';
 import '../transport/connection.dart';
-import 'theme.dart';
+import 'connection_banner.dart';
 import 'top_bar.dart';
 import 'transcript_feed.dart';
 
@@ -141,41 +141,16 @@ class _SubagentTraceScreenState extends ConsumerState<SubagentTraceScreen> {
         top: false, // AppBar insets top; bottom clears the system nav bar.
         child: Column(
           children: [
-            if (conn != ConnState.connected)
-              _Banner(state: conn, message: connError),
+            ConnectionBanner(
+                state: conn,
+                message: connError,
+                syncing: st.showSyncing,
+                transcriptError: st.error),
             Expanded(
                 child: TranscriptFeed(detailRef: _traceRef, entries: st.entries)),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _Banner extends StatelessWidget {
-  const _Banner({required this.state, this.message});
-  final ConnState state;
-  final String? message;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final failed = state == ConnState.failed;
-    final text = switch (state) {
-      ConnState.connecting => 'Connecting…',
-      ConnState.reconnecting => 'Reconnecting…',
-      ConnState.disconnected => 'Disconnected',
-      ConnState.connected => 'Connected',
-      ConnState.failed => message ?? 'Connection failed',
-    };
-    return Container(
-      width: double.infinity,
-      color: failed ? t.errorSurface : t.blockedSurface,
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-      child: Text(text,
-          style: TextStyle(
-              color: failed ? t.error : t.textSecondary,
-              fontSize: 12)),
     );
   }
 }

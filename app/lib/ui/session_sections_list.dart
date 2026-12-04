@@ -9,7 +9,6 @@ import '../state/grouping.dart';
 import '../state/projects.dart';
 import '../state/session_filter.dart';
 import '../state/status_filter.dart';
-import '../transport/connection.dart';
 import 'agent_badge.dart';
 import 'blocked_card.dart';
 import 'card_layout.dart';
@@ -274,40 +273,6 @@ class _SectionHeader extends ConsumerWidget {
       ),
       SectionIcon.needsYou || SectionIcon.host => const SizedBox.shrink(),
     };
-  }
-}
-
-class ReconnectBanner extends StatelessWidget {
-  const ReconnectBanner({super.key, required this.state, this.message});
-  final ConnState state;
-  final String? message;
-
-  @override
-  Widget build(BuildContext context) {
-    final failed = state == ConnState.failed;
-    final text = switch (state) {
-      ConnState.connecting => 'Connecting…',
-      ConnState.reconnecting => 'Reconnecting…',
-      ConnState.disconnected => 'Disconnected',
-      ConnState.connected => 'Connected',
-      // A fatal error (e.g. changed host key): show the actionable message, not
-      // a generic label — this is the moment the pin is protecting the user.
-      ConnState.failed => message ?? 'Connection failed',
-    };
-    return Container(
-      width: double.infinity,
-      color: failed
-          ? context.tokens.errorSurface
-          : context.tokens.blockedSurface,
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: failed ? context.tokens.error : context.tokens.textSecondary,
-          fontSize: 12,
-        ),
-      ),
-    );
   }
 }
 

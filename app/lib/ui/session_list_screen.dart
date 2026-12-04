@@ -7,6 +7,7 @@ import '../state/session_filter.dart';
 import '../state/sessions.dart';
 import '../transport/connection.dart';
 import 'device_identity_screen.dart';
+import 'connection_banner.dart';
 import 'session_sections_list.dart';
 import '../state/status_filter.dart';
 import 'status_tiles.dart';
@@ -49,7 +50,7 @@ class SessionListScreen extends ConsumerWidget {
       body: Column(
         children: [
           if (conn != ConnState.connected)
-            ReconnectBanner(state: conn, message: connError),
+            ConnectionBanner(state: conn, message: connError),
           if (unauthorized)
             UnauthorizedBanner(
               onTap: () => Navigator.of(context).push(

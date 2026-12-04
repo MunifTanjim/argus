@@ -10,12 +10,12 @@ import 'package:argus/state/navigation.dart';
 import 'package:argus/state/projects.dart';
 import 'package:argus/state/projects_api.dart';
 import 'package:argus/state/project_tree.dart';
+import 'package:argus/ui/connection_banner.dart';
 import 'package:argus/ui/add_project_dialog.dart';
 import 'package:argus/ui/details_header.dart';
 import 'package:argus/ui/nerd_icon.dart';
 import 'package:argus/ui/project_drawer.dart';
 import 'package:argus/transport/connection.dart';
-import 'package:argus/ui/session_sections_list.dart';
 import 'package:argus/ui/settings_screen.dart';
 import 'package:argus/ui/spawn_dialog.dart';
 import 'package:argus/ui/theme.dart';
@@ -900,12 +900,12 @@ void main() {
       await tester.pump();
       expect(find.text('Reconnecting…'), findsOneWidget);
       expect(
-        tester.getBottomLeft(find.byType(ReconnectBanner)).dy,
+        tester.getBottomLeft(find.byType(ConnectionBanner)).dy,
         lessThanOrEqualTo(tester.getTopLeft(find.byType(TextField)).dy),
       );
       c.read(connStateProvider.notifier).state = ConnState.connected;
       await tester.pump();
-      expect(find.byType(ReconnectBanner), findsNothing);
+      expect(find.byType(ConnectionBanner), findsNothing);
     },
   );
 

@@ -15,7 +15,7 @@ import '../state/sessions.dart';
 import 'add_project_dialog.dart';
 import 'nerd_icon.dart';
 import 'project_actions.dart';
-import 'session_sections_list.dart';
+import 'connection_banner.dart';
 import 'settings_screen.dart';
 import 'shell_drawer.dart';
 import 'fold_header.dart';
@@ -163,7 +163,7 @@ class _ProjectDrawerState extends ConsumerState<ProjectDrawer> {
             if (conn == ConnState.connected)
               const Divider(height: 1)
             else
-              ReconnectBanner(
+              ConnectionBanner(
                 state: conn,
                 message: ref.watch(connErrorProvider),
               ),

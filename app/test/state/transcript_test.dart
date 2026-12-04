@@ -107,4 +107,67 @@ void main() {
         {'sub_id': 'x', 'from_index': 0, 'entries': [], 'queue': []}));
     expect(container.read(transcriptProvider('k')).queue, isEmpty);
   });
+
+  group('disk restore', () {
+    late ProviderContainer c;
+    late TranscriptNotifier n;
+    setUp(() {
+      c = ProviderContainer();
+      addTearDown(c.dispose);
+      n = c.read(_provider.notifier);
+    });
+
+    test('restore after the provider is invalidated does not throw', () {
+      c.invalidate(_provider);
+      expect(() => n.restore([_c('a')]), returnsNormally);
+    });
+
+    test('restore fills an empty store as loaded, from disk and syncing', () {
+      n.restore([_c('a'), _c('b')]);
+      final s = c.read(_provider);
+      expect(s.entries.map((x) => x.id), ['a', 'b']);
+      expect(s.loaded, isTrue);
+      expect(s.fromDisk, isTrue);
+      expect(s.syncing, isTrue);
+    });
+
+    test('restore after a snapshot is a no-op', () {
+      n.setSubId('s1');
+      n.applyDelta(_d('s1', 0, ['a']));
+      n.restore([_c('x'), _c('y')]);
+      final s = c.read(_provider);
+      expect(s.entries.map((x) => x.id), ['a']);
+      expect(s.fromDisk, isFalse);
+    });
+
+    test('restore after a subscribe error shows entries and keeps the error',
+        () {
+      n.setSubId('s1');
+      n.setError('boom');
+      n.restore([_c('x')]);
+      final s = c.read(_provider);
+      expect(s.entries.single.id, 'x');
+      expect(s.fromDisk, isTrue);
+      expect(s.error, 'boom');
+      expect(s.syncing, isFalse);
+      expect(n.haveEntries, 0);
+    });
+
+    test('haveEntries is 0 for restored entries and the count once synced', () {
+      n.restore([_c('a'), _c('b'), _c('c')]);
+      expect(n.haveEntries, 0);
+      n.setSubId('s1');
+      n.applyDelta(_d('s1', 0, ['a', 'b']));
+      expect(n.haveEntries, 2);
+      n.setSubId('s2');
+      expect(n.haveEntries, 2);
+    });
+
+    test('setError stops syncing', () {
+      n.setSubId('s1');
+      expect(c.read(_provider).syncing, isTrue);
+      n.setError('boom');
+      expect(c.read(_provider).syncing, isFalse);
+    });
+  });
 }
