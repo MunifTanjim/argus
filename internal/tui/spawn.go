@@ -5,7 +5,6 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
-	"charm.land/bubbles/v2/textinput"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -57,18 +56,10 @@ type spawnState struct {
 	filter       filterPrompt             // model and dir steps: editing query
 	query        string                   // model and dir steps: shown rows match this
 	custom       bool                     // dir step: free-text path entry active
-	dirsSeq      int                      // custom path edits; only the latest one's completion request fires
-	cwd          textinput.Model          // resolved working directory
+	cwd          dirInput                 // resolved working directory
 	prompt       textarea.Model           // initial prompt (mandatory; multi-line via shift+enter)
 	fixedCwd     bool                     // cwd preset by the caller; skip the dir step
 	presetPrompt string                   // seeds the prompt step
-}
-
-func newSpawnCwdInput() textinput.Model {
-	ti := textinput.New()
-	ti.Prompt = ""
-	ti.ShowSuggestions = true
-	return ti
 }
 
 func newSpawnPromptArea() textarea.Model {

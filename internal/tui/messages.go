@@ -118,10 +118,10 @@ type spawnModelsMsg struct {
 	err    error
 }
 
-// spawnDirsDueMsg ends the debounce of the custom path edit numbered seq.
-type spawnDirsDueMsg struct{ seq int }
+// dirsDueMsg ends the debounce of the path edit numbered seq.
+type dirsDueMsg struct{ seq int }
 
-type spawnDirsMsg struct {
+type dirsMsg struct {
 	nodeID string
 	path   string
 	res    api.HostCompleteDirResult
