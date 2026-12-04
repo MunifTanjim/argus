@@ -58,6 +58,7 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 	m := newModel(swap, hasDark, logs).withKeymaps(cfg, luaPath)
 	m.gatewayURL = gatewayURL
 	m.settings = settings
+	m.disk = newTranscriptDisk()
 	m.statePath = config.GetStatePath("tui.json")
 	g, err := loadGroupBy(m.statePath)
 	if err != nil {
@@ -99,7 +100,10 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 			}
 		}()
 	}
-	_, err = p.Run()
+	final, err := p.Run()
+	if fm, ok := final.(model); ok {
+		fm.flushDisk()
+	}
 	return err
 }
 

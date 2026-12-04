@@ -807,12 +807,16 @@ func (m tview) restoreEntryCursor(ref rowRef, follow, wasLast bool) {
 func (m tview) transcriptBody() string {
 	var b strings.Builder
 
-	if m.transcript.err != nil {
+	if m.transcript.err != nil && len(m.transcript.entries) == 0 {
 		b.WriteString(m.c.m.transcriptText(dimStyle.Render("transcript unavailable: " + m.transcript.err.Error())))
 		return b.String()
 	}
 	if len(m.transcript.entries) == 0 {
-		b.WriteString(m.c.m.transcriptText(dimStyle.Render("(no transcript yet)")))
+		empty := "(no transcript yet)"
+		if _, ok := m.c.m.syncSince[m.activeSub.subID]; ok {
+			empty = "loading transcript…"
+		}
+		b.WriteString(m.c.m.transcriptText(dimStyle.Render(empty)))
 		return b.String()
 	}
 

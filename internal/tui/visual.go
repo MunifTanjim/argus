@@ -202,7 +202,7 @@ func (m tview) visualTarget() (visualTarget, bool) {
 		}
 		return visualTarget{s: s, sel: &f.visual, scroll: &f.scroll, cursor: &f.cursor, source: source}, true
 	}
-	if m.transcript.err != nil || len(m.transcript.entries) == 0 {
+	if len(m.transcript.entries) == 0 {
 		return visualTarget{}, false
 	}
 	s := m.streamSurface()
@@ -386,7 +386,7 @@ func (m tview) visualRows() (ids []rowRef, ok bool) {
 		}
 		return rowIDs(f.items, m.frameRows(f)), true
 	}
-	if m.transcript.err != nil {
+	if m.transcript.err != nil && len(m.transcript.entries) == 0 {
 		return nil, false
 	}
 	return rowIDs(m.transcript.entries, m.displayRows()), true

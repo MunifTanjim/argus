@@ -275,9 +275,10 @@ func (m model) dockRules(w int, c color.Color) (top, bottom string, zones []coun
 	return top, bottom, nil
 }
 
-// spins while the session works: the top rule's spinner and timer advance.
+// spins while the session works or syncs: the top rule's spinners and timer
+// advance.
 func (d dockComp) spins(c *ctx) bool {
-	return c.m.sessions[c.m.liveSessionID()].Status == session.StatusWorking
+	return c.m.sessions[c.m.liveSessionID()].Status == session.StatusWorking || c.m.liveSyncing()
 }
 
 func (m model) dockFocused() bool {
