@@ -8,6 +8,12 @@ import '../transport/jsonrpc.dart';
 import 'gateway.dart';
 import 'project_tree.dart';
 
+class AddedProject {
+  const AddedProject({required this.projectId, required this.name});
+  final String projectId;
+  final String name;
+}
+
 /// Wraps the project and workspace management RPCs. Ids are composite; the
 /// E2E client routes them to their node.
 class ProjectsApi {
@@ -19,6 +25,17 @@ class ProjectsApi {
 
   Future<Object?> _call(String method, Map<String, dynamic> params) =>
       _client.call(method, params);
+
+  /// Records the project at [path] on [nodeId] (null = sole node): its
+  /// repository, or the directory itself.
+  Future<AddedProject> add(String? nodeId, String path) async {
+    final res = await _call('project.add', {'node_id': ?nodeId, 'path': path});
+    final m = res is Map ? res : const {};
+    return AddedProject(
+      projectId: m['project_id'] as String? ?? '',
+      name: m['name'] as String? ?? '',
+    );
+  }
 
   Future<void> rename(String projectId, String name) =>
       _call('project.rename', {'project_id': projectId, 'name': name});
