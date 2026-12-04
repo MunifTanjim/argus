@@ -419,7 +419,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
       );
     }
     final rows = _rows;
-    return CenteredBody(
+    final feed = CenteredBody(
       child: PromptScrollbar(
         rows: rows,
         listController: _lc,
@@ -479,6 +479,9 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
         ),
       ),
     );
+    // Its own scope, so a tapped message that scrolls away hands focus back
+    // within the transcript, not to the composer, which opens the keyboard.
+    return FocusScope(child: feed);
   }
 
   Widget _runToggle(
