@@ -920,13 +920,7 @@ class E2EClient implements GatewayClient {
       ...(params as Map).cast<String, dynamic>(),
       'project_id': localId,
     });
-    if (method != 'workspace.create' || res is! Map) return res;
-    final ws = res['workspace_id'];
-    if (ws is! String || ws.isEmpty) return res;
-    return {
-      ...res.cast<String, dynamic>(),
-      'workspace_id': compositeId(nodeId, ws),
-    };
+    return compositeResult(method, res, nodeId);
   }
 
   /// Fans out a push.register/unregister/test call to every connected node channel.
@@ -1014,13 +1008,8 @@ class E2EClient implements GatewayClient {
     if (method == 'terminal.create' && result is Map<String, dynamic>) {
       return terminalWithOriginJson(result, nodeId, _roster[nodeId]?.label);
     }
-    if (compositeResultMethods.contains(method) &&
-        result is Map<String, dynamic>) {
-      final local = result['session_id'];
-      if (local is String && local.isNotEmpty) {
-        return {...result, 'session_id': compositeId(nodeId, local)};
-      }
-      return result;
+    if (compositeResultFields.containsKey(method)) {
+      return compositeResult(method, result, nodeId);
     }
     if (method == 'sessions.historySessions' &&
         result is Map<String, dynamic>) {

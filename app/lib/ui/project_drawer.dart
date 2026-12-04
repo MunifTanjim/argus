@@ -12,6 +12,7 @@ import '../state/project_tree.dart';
 import '../state/projects.dart';
 import '../state/projects_api.dart';
 import '../state/sessions.dart';
+import 'add_project_dialog.dart';
 import 'nerd_icon.dart';
 import 'project_actions.dart';
 import 'session_sections_list.dart';
@@ -68,6 +69,12 @@ class _ProjectDrawerState extends ConsumerState<ProjectDrawer> {
     final ax = ActionContext.of(context);
     _close();
     ax.navigator.push(spawnRoute());
+  }
+
+  void _addProject() {
+    final ax = ActionContext.of(context);
+    _close();
+    ax.navigator.push(addProjectRoute());
   }
 
   void _openSettings() {
@@ -180,10 +187,22 @@ class _ProjectDrawerState extends ConsumerState<ProjectDrawer> {
             ],
           ),
         ),
-        IconButton(
-          tooltip: 'New session',
-          icon: const Icon(Icons.add),
-          onPressed: _newSession,
+        MenuAnchor(
+          menuChildren: [
+            MenuItemButton(
+              onPressed: _newSession,
+              child: const Text('New Session'),
+            ),
+            MenuItemButton(
+              onPressed: _addProject,
+              child: const Text('New Project'),
+            ),
+          ],
+          builder: (context, menu, _) => IconButton(
+            tooltip: 'New',
+            icon: const Icon(Icons.add),
+            onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+          ),
         ),
       ],
     ),

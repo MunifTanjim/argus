@@ -88,6 +88,20 @@ void main() {
     expect(await api.setupLog('A:w2'), 'done');
   });
 
+  test('add sends the node and path and parses the project', () async {
+    final client = FakeGatewayClient(
+      (m, p) async => {'project_id': 'n1:p', 'name': 'repo'},
+    );
+    final api = ProjectsApi(() => client);
+
+    final r = await api.add('n1', '/srv/repo');
+    _last(client, 'project.add', {'node_id': 'n1', 'path': '/srv/repo'});
+    expect(r.projectId, 'n1:p');
+    expect(r.name, 'repo');
+    await api.add(null, '/srv/repo');
+    _last(client, 'project.add', {'path': '/srv/repo'});
+  });
+
   test('actionError shows the RPC message', () {
     expect(
       actionError(const RpcError(-32600, 'workspace has uncommitted changes')),

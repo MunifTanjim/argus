@@ -10,6 +10,7 @@ import 'package:argus/state/navigation.dart';
 import 'package:argus/state/projects.dart';
 import 'package:argus/state/projects_api.dart';
 import 'package:argus/state/project_tree.dart';
+import 'package:argus/ui/add_project_dialog.dart';
 import 'package:argus/ui/details_header.dart';
 import 'package:argus/ui/nerd_icon.dart';
 import 'package:argus/ui/project_drawer.dart';
@@ -446,6 +447,34 @@ void main() {
     expect(hidden.value, isTrue);
   });
 
+  for (final tab in ['Projects', 'Sessions']) {
+    testWidgets('the header menu opens the add project page on $tab', (
+      tester,
+    ) async {
+      await _pump(tester, _tree());
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('New'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New Project'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AddProjectDialog), findsOneWidget);
+    });
+
+    testWidgets('the $tab filter menu has no add project item', (
+      tester,
+    ) async {
+      await _pump(tester, _tree());
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Filter options'));
+      await tester.pumpAndSettle();
+      final refresh = tab == 'Projects' ? findsOneWidget : findsNothing;
+      expect(find.text('Refresh'), refresh);
+      expect(find.text('New Project'), findsNothing);
+    });
+  }
+
   testWidgets('a node header folds its projects', (tester) async {
     final tree = _tree();
     (tree['projects'] as List).add({
@@ -766,22 +795,29 @@ void main() {
     expect(find.byType(SegmentedButton<LeftSidebarTab>), findsNothing);
   });
 
-  testWidgets('the header opens the spawn dialog on both tabs', (tester) async {
-    await _pump(tester, _tree());
-    expect(find.byTooltip('New session'), findsOneWidget);
-    await tester.tap(find.byTooltip('New session'));
-    await tester.pumpAndSettle();
-    expect(find.byType(SpawnDialog), findsOneWidget);
-  });
+  for (final tab in ['Projects', 'Sessions']) {
+    testWidgets('the header menu opens the spawn dialog on $tab', (
+      tester,
+    ) async {
+      await _pump(tester, _tree());
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('New'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New Session'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SpawnDialog), findsOneWidget);
+    });
+  }
 
-  testWidgets('the header has text tabs, New session, and no menu', (
+  testWidgets('the header has text tabs, a New button, and no overflow menu', (
     tester,
   ) async {
     await _pump(tester, _tree());
     await tester.tap(find.text('Sessions'));
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.more_vert), findsNothing);
-    expect(find.byTooltip('New session'), findsOneWidget);
+    expect(find.byTooltip('New'), findsOneWidget);
     expect(find.text('Argus'), findsNothing);
   });
 

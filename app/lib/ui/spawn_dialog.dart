@@ -9,7 +9,9 @@ import '../state/grouping.dart';
 import '../state/history_view_model.dart';
 import '../state/sessions.dart';
 import '../state/spawn_view_model.dart';
+import 'busy_button.dart';
 import 'dir_path_field.dart';
+import 'node_choice.dart';
 import 'picker.dart';
 import 'relative_time.dart';
 import 'theme.dart';
@@ -59,12 +61,9 @@ class SpawnDialogBody extends ConsumerStatefulWidget {
   ConsumerState<SpawnDialogBody> createState() => _SpawnDialogBodyState();
 }
 
-class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
+class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
+    with NodeChoice {
   late final SpawnViewModel _vm;
-  // Nodes from server.info; preferred over session-derived nodes so a target is
-  // offered even with zero sessions. Empty until the call returns.
-  List<NodeRef> _remoteNodes = const [];
-  String? _nodeId;
   late String _prompt = widget.target?.prompt ?? '';
   // Dictation writes into the field directly, so the prompt needs a controller
   // as well as the mirrored _prompt the Spawn button gates on.
@@ -91,22 +90,32 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
     _vm.spawn.addListener(_onCommand);
     final target = widget.target;
     if (target != null && target.nodeId.isNotEmpty) {
-      _nodeId = target.nodeId;
-    } else {
-      final nodes = nodesFromSessions(ref.read(sessionsProvider).values);
-      if (nodes.length >= 2) {
-        _nodeId = _defaultNodeId(nodes);
-      }
+      chosenNodeId = target.nodeId;
     }
-    _loadNodes();
+    initNodeChoice();
     _loadAgents();
+  }
+
+  @override
+  bool get nodeFixed => widget.target != null;
+
+  @override
+  void nodeChanged() {
+    setState(() {
+      // Another node's directory, path, and agents.
+      _selectedCwd = null;
+      _clearCustomPath();
+      _agents = null;
+      _agent = null;
+    });
+    _loadAgents(); // re-probe the new target node
   }
 
   // Last call wins if the node changes mid-probe.
   Future<void> _loadAgents() async {
-    final nodeId = _nodeId;
+    final nodeId = chosenNodeId;
     final result = await ref.read(sessionRepositoryProvider).listAgents(nodeId);
-    if (!mounted || nodeId != _nodeId) return;
+    if (!mounted || nodeId != chosenNodeId) return;
     switch (result) {
       case Ok(:final value):
         final spawnable = [for (final a in value) if (a.spawnable) a];
@@ -126,7 +135,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
   // Last call wins if the node or agent changes mid-load; the model resets to
   // Default so one agent's alias is never sent to another.
   Future<void> _loadModels() async {
-    final nodeId = _nodeId;
+    final nodeId = chosenNodeId;
     final agent = _agent;
     setState(() {
       _models = agent == null ? const [] : null;
@@ -136,7 +145,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
     if (agent == null) return;
     final result =
         await ref.read(sessionRepositoryProvider).listModels(nodeId, agent);
-    if (!mounted || nodeId != _nodeId || agent != _agent) return;
+    if (!mounted || nodeId != chosenNodeId || agent != _agent) return;
     switch (result) {
       case Ok(:final value):
         setState(() => _models = value);
@@ -145,37 +154,6 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
           _models = const [];
           _modelsFailed = true;
         });
-    }
-  }
-
-  // Prefer a spawn-capable (tmux) node as the default selection; fall back to the
-  // first node so the picker still shows a (disabled) selection when none qualify.
-  String? _defaultNodeId(List<NodeRef> nodes) {
-    for (final n in nodes) {
-      if (n.spawnSupported) return n.id;
-    }
-    return nodes.isNotEmpty ? nodes.first.id : null;
-  }
-
-  Future<void> _loadNodes() async {
-    final result = await ref.read(sessionRepositoryProvider).nodes();
-    if (!mounted) return;
-    switch (result) {
-      case Ok(:final value) when value.isNotEmpty:
-        final prevNodeId = _nodeId;
-        setState(() {
-          _remoteNodes = value;
-          if (widget.target == null &&
-              value.length >= 2 &&
-              (_nodeId == null || !value.any((n) => n.id == _nodeId))) {
-            _nodeId = _defaultNodeId(value);
-          }
-          if (_nodeId != prevNodeId) _clearCustomPath(); // another node's path
-        });
-        if (_nodeId != prevNodeId) _loadAgents(); // re-probe the new target node
-      case Ok():
-      case Error():
-        break; // fall back to session-derived nodes
     }
   }
 
@@ -201,7 +179,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
 
   Future<void> _spawn() async {
     await _vm.spawn.execute(SpawnRequest(
-      nodeId: _nodeId,
+      nodeId: chosenNodeId,
       cwd: _effectiveCwd(),
       agent: _agent,
       model: _model,
@@ -226,8 +204,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
 
   @override
   Widget build(BuildContext context) {
-    final sessionNodes = nodesFromSessions(ref.watch(sessionsProvider).values);
-    final nodes = _remoteNodes.isNotEmpty ? _remoteNodes : sessionNodes;
+    final nodes = watchNodes();
     final busy = _vm.spawn.running;
 
     // The node the spawn will target: the explicit selection, or the sole node
@@ -235,9 +212,9 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
     // is disabled with a hint. Unknown target (no nodes) stays enabled — the node
     // rejects it server-side if tmux is missing.
     NodeRef? selectedNode;
-    if (_nodeId != null) {
+    if (chosenNodeId != null) {
       for (final n in nodes) {
-        if (n.id == _nodeId) {
+        if (n.id == chosenNodeId) {
           selectedNode = n;
           break;
         }
@@ -254,7 +231,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
     final seenCwds = <String>{};
     final projects = [
       for (final p in allProjects)
-        if (!p.missing && (_nodeId == null || (p.nodeId ?? '') == _nodeId))
+        if (!p.missing && (chosenNodeId == null || (p.nodeId ?? '') == chosenNodeId))
           if (seenCwds.add(p.cwd)) p,
     ];
     // Drop a stale selection from another node's list.
@@ -281,11 +258,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (target == null && nodes.length >= 2)
-            PickerField(
-              label: 'Node',
-              value: selectedNode?.label ?? 'Choose a node',
-              onTap: busy ? null : () => _pickNode(nodes),
-            ),
+            nodePickerField(nodes, busy: busy),
           if (agents != null && agents.length >= 2)
             PickerField(
               label: 'Agent',
@@ -324,7 +297,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
             Padding(
               padding: const EdgeInsets.only(bottom: 16),
               child: DirPathField(
-                nodeId: _nodeId,
+                nodeId: chosenNodeId,
                 controller: _pathCtl,
                 fieldKey: const Key('spawn-custom-path'),
                 onChanged: (_) => setState(() {}),
@@ -360,51 +333,20 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
               ),
             ),
           const SizedBox(height: 24),
-          FilledButton(
+          BusyButton(
+            label: 'Spawn',
+            busy: busy,
             // Block while agent probe is in flight: agent isn't known yet.
             onPressed:
                 (busy || _prompt.trim().isEmpty || !spawnable || agents == null)
                     ? null
                     : _spawn,
-            child: busy
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Spawn'),
           ),
         ],
       ),
     );
     // Leaving mid-spawn would drop its outcome.
     return PopScope(canPop: !busy, child: page);
-  }
-
-  Future<void> _pickNode(List<NodeRef> nodes) async {
-    final v = await pickChoice(
-      context,
-      title: 'Node',
-      selected: _nodeId,
-      choices: [
-        for (final n in nodes)
-          Choice(
-            value: n.id,
-            title: n.label,
-            subtitle: n.spawnSupported ? null : 'no tmux',
-            enabled: n.spawnSupported,
-          ),
-      ],
-    );
-    if (v == null || v == _nodeId) return;
-    setState(() {
-      _nodeId = v;
-      _selectedCwd = null;
-      _clearCustomPath();
-      _agents = null;
-      _agent = null;
-    });
-    _loadAgents();
   }
 
   Future<void> _pickAgent(List<AgentInfo> agents) async {
@@ -423,7 +365,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
   }
 
   Future<void> _pickModel(List<ModelInfo> models) async {
-    final nodeId = _nodeId;
+    final nodeId = chosenNodeId;
     final agent = _agent;
     final v = await pickChoice(
       context,
@@ -436,7 +378,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
       ],
     );
     // The list was for this node and agent; drop a pick made after either changed.
-    if (v == null || !mounted || nodeId != _nodeId || agent != _agent) return;
+    if (v == null || !mounted || nodeId != chosenNodeId || agent != _agent) return;
     setState(() => _model = v == _defaultModel ? null : v);
   }
 
