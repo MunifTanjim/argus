@@ -88,9 +88,12 @@ class NeedsYouHeader extends StatelessWidget {
 
 /// A node's name with the node icon, as on the home session cards.
 class NodeName extends StatelessWidget {
-  const NodeName(this.label, {super.key});
+  const NodeName(this.label, {super.key, this.icon = true});
 
   final String label;
+
+  /// Show the node icon before the name.
+  final bool icon;
 
   @override
   Widget build(BuildContext context) {
@@ -98,8 +101,10 @@ class NodeName extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.dns_outlined, size: 13, color: t.textDim),
-        const SizedBox(width: 4),
+        if (icon) ...[
+          Icon(Icons.dns_outlined, size: 13, color: t.textDim),
+          const SizedBox(width: 4),
+        ],
         Flexible(
           child: Text(
             label,
