@@ -273,6 +273,14 @@ type SessionIDPresetter interface {
 	PresetsSessionID() bool
 }
 
+// PaneVerifier is an adapter that can tell the tmux pane a hook reports is not
+// the agent's own: $TMUX_PANE is inherited, so an agent started from a terminal
+// that a pane opened reports a pane it is not in. VerifyPane returns the event
+// with such a pane dropped.
+type PaneVerifier interface {
+	VerifyPane(ctx context.Context, ev HookEvent) HookEvent
+}
+
 // ModelLister is an adapter that offers a model choice at spawn. The ids it
 // returns are what SpawnOptions.Model carries back.
 type ModelLister interface {

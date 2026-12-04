@@ -23,11 +23,20 @@ func (d *Node) handleHook(ctx context.Context, params json.RawMessage) (any, err
 	if !ok {
 		return api.HookResult{}, nil
 	}
+	ev = verifyPane(ctx, a, ev)
 	s, alive := d.applyHook(ctx, a, ev)
 	if alive && a.ShouldBlock(ev) {
 		return api.HookResult{Output: d.awaitDecision(ctx, a, s.ID, newID(), ev)}, nil
 	}
 	return api.HookResult{}, nil
+}
+
+// verifyPane drops a pane the agent only inherited, before anything acts on it.
+func verifyPane(ctx context.Context, a adapter.Adapter, ev adapter.HookEvent) adapter.HookEvent {
+	if v, ok := a.(adapter.PaneVerifier); ok {
+		return v.VerifyPane(ctx, ev)
+	}
+	return ev
 }
 
 // applyHook never waits on a decision.

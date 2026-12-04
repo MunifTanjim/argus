@@ -20,9 +20,11 @@ import (
 type ccAdapter struct {
 	bridge   *modbridge.Bridge
 	toolUses *toolUseMap
+	// panes tells a hook's own tmux pane from an inherited one.
+	panes *paneCheck
 }
 
-func New() adapter.Adapter { return &ccAdapter{toolUses: &toolUseMap{}} }
+func New() adapter.Adapter { return &ccAdapter{toolUses: &toolUseMap{}, panes: &paneCheck{}} }
 
 var _ adapter.Adapter = (*ccAdapter)(nil)
 var _ adapter.TaskSource = (*ccAdapter)(nil)
@@ -33,6 +35,7 @@ var _ adapter.Dismisser = (*ccAdapter)(nil)
 var _ adapter.ModelLister = (*ccAdapter)(nil)
 var _ adapter.PromptQueuer = (*ccAdapter)(nil)
 var _ adapter.PaneFiller = (*ccAdapter)(nil)
+var _ adapter.PaneVerifier = (*ccAdapter)(nil)
 var _ adapter.MCPIdentity = (*ccAdapter)(nil)
 
 func (ccAdapter) Agent() string      { return Agent }
@@ -54,6 +57,7 @@ func (ccAdapter) IsAgentProcess(p procwalk.Proc, env map[string]string) bool {
 func (a *ccAdapter) NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) adapter.Discoverer {
 	a.bridge = modbridge.New(modGrace, modAckTimeout, reg.RefreshInput)
 	reg.SetInputPolicy(Agent, a.inputMode)
+	a.panes.list = listWith(clients)
 	return NewDiscoverer(reg, clients)
 }
 
