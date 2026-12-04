@@ -303,7 +303,7 @@ func (m tview) detailBack() tea.Cmd {
 		m.activeSub = m.sessionSub
 		m.sessionSub = subRef{}
 		// Re-subscribe to catch deltas missed while drilled in.
-		have := len(m.c.m.transcriptCache[m.activeSub.key()].entries)
+		have := m.c.m.haveEntries(m.activeSub)
 		if m.popDetail() {
 			m.historyView = histTranscript // a live subagent drilled from the stream is the root frame
 		}
@@ -368,6 +368,21 @@ func (m tview) updateMsg(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case transcriptMsg:
 		if msg.err != nil {
+			if msg.subID != "" {
+				for i := range m.transcript.detailStack {
+					if f := &m.transcript.detailStack[i]; f.subID == msg.subID {
+						f.err = msg.err // a subagent's failure never marks the session stream
+						return nil
+					}
+				}
+			}
+			mainSub := m.activeSub
+			if m.sessionSub.subID != "" {
+				mainSub = m.sessionSub
+			}
+			if msg.subID != "" && msg.subID != mainSub.subID {
+				break // a subscription that is gone (its frame was popped)
+			}
 			// A failed (re)subscribe keeps what was shown: the cache still holds
 			// it, and the next re-subscribe catches up from the cache's length.
 			m.transcript.err = msg.err
@@ -379,13 +394,16 @@ func (m tview) updateMsg(msg tea.Msg) tea.Cmd {
 		m.transcript.err = msg.err
 		m.restoreEntryCursor(prevID, atBottom, wasLast)
 	case transcriptDeltaMsg:
-		if msg.initial {
+		if msg.initial && msg.ref.agentID == "" {
 			m.transcript.err = nil // a re-subscribe recovered from a failed one
 		}
 		if msg.ref.agentID != "" {
 			// Match by subID, not topFrame(): the user may have drilled into a leaf above it.
 			for i := range m.transcript.detailStack {
 				if f := &m.transcript.detailStack[i]; f.subID == msg.delta.SubID {
+					if msg.initial {
+						f.err = nil
+					}
 					m.followFrame(f, m.c.m.transcriptCache[msg.ref.key()].entries)
 					break
 				}
@@ -513,6 +531,9 @@ func (m model) updateTranscript(msg tea.Msg, match func(transcriptComp) bool) (t
 }
 
 func (m model) updateDelta(msg transcriptDeltaMsg) (tea.Model, tea.Cmd) {
+	if msg.initial {
+		delete(m.syncSince, msg.ref.subID)
+	}
 	i := m.transcriptAt(streams(msg.ref.subID))
 	if i < 0 {
 		return m, nil
@@ -522,11 +543,15 @@ func (m model) updateDelta(msg transcriptDeltaMsg) (tea.Model, tea.Cmd) {
 		m.transcriptCache[key] = cachedTranscript{entries: applyDelta(m.transcriptCache[key].entries, msg.delta)}
 		return m.updateTranscript(msg, streams(msg.ref.subID))
 	}
-	queue := nextQueue(m.transcriptCache[key].queue, msg.delta)
+	prev := m.transcriptCache[key]
+	queue := nextQueue(prev.queue, msg.delta)
 	res, cmd := m.updateTranscript(msg, streams(msg.ref.subID))
 	m = res.(model)
 	m.transcriptCache[key] = cachedTranscript{entries: m.main[i].(transcriptComp).transcript.entries, queue: queue}
-	return m, cmd
+	if len(msg.delta.Entries) == 0 && msg.delta.FromIndex >= len(prev.entries) {
+		return m, cmd // the entries on disk are unchanged
+	}
+	return m, tea.Batch(cmd, m.saveDue(msg.ref))
 }
 
 func (m *model) editTranscript(i int, f func(v tview) tea.Cmd) tea.Cmd {

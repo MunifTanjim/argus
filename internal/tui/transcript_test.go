@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
@@ -23,6 +24,7 @@ func testModel() model {
 		termKeyCh:   make(chan termKey, termKeyBuf),
 		listScroll:  map[string]int{},
 		completions: map[string]map[byte][]api.PromptCompletion{},
+		syncSince:   map[string]time.Time{},
 		width:       80,
 		height:      24,
 		// No sidebars: views get the full width under the frame header, so view
