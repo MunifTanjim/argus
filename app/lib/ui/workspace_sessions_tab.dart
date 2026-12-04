@@ -8,6 +8,7 @@ import '../state/projects.dart';
 import '../state/sessions.dart';
 import '../transport/connection.dart';
 import 'project_actions.dart';
+import 'connection_banner.dart';
 import 'session_sections_list.dart';
 import 'setup_card.dart';
 import 'status_tiles.dart';
@@ -32,7 +33,7 @@ class WorkspaceSessionsTab extends ConsumerWidget {
     return Column(
       children: [
         if (conn != ConnState.connected)
-          ReconnectBanner(state: conn, message: ref.watch(connErrorProvider)),
+          ConnectionBanner(state: conn, message: ref.watch(connErrorProvider)),
         if (hit != null)
           SetupCard(
             project: hit.$1,

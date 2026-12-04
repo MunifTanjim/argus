@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -5,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'data/transcript_disk_cache.dart';
 import 'pairing/gateway_store.dart';
 import 'pairing/legacy_migration.dart';
 import 'push/fcm_source.dart';
@@ -106,6 +109,9 @@ class _ArgusAppState extends ConsumerState<ArgusApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      unawaited(ref.read(transcriptDiskCacheProvider).flush());
+    }
     // Timers are frozen while backgrounded, so a pending backoff retry won't
     // fire on its own. On resume, kick a stuck connection back to life now
     // instead of waiting it out (a healthy link is left alone — keepalive

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/transcript_disk_cache.dart';
 import '../data/transcript_repository.dart';
 import '../models/enums.dart';
 import '../models/project.dart';
@@ -15,9 +16,12 @@ import '../state/projects.dart';
 import '../state/sessions.dart';
 import '../state/tasks.dart';
 import '../state/tool_detail.dart';
+import '../state/transcript.dart';
+import '../state/transcript_persistence.dart';
 import '../state/transcript_controller.dart';
 import '../transport/connection.dart';
 import '../transport/jsonrpc.dart';
+import 'connection_banner.dart';
 import 'live_screen_screen.dart';
 import 'project_actions.dart';
 import 'route_observer.dart';
@@ -146,6 +150,12 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
     _sub?.dispose();
     final live = ref.read(sessionsProvider)[_sid] ?? widget.session;
     _openKey = _cacheKey(live);
+    unawaited(restoreTranscript(
+      ref.read(transcriptDiskCacheProvider),
+      ref.read(transcriptProvider(_openKey!).notifier),
+      diskKey: _sid,
+      agentSessionId: live.agentSessionId,
+    ));
     _sub = ref.read(transcriptRepositoryProvider).open(
           sessionId: _sid,
           store: ref.read(transcriptProvider(_openKey!).notifier),
@@ -260,7 +270,18 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
     } else {
       inputNotice = null;
     }
-    final st = ref.watch(transcriptProvider(_openKey ?? _cacheKey(live)));
+    final storeKey = _openKey ?? _cacheKey(live);
+    final st = ref.watch(transcriptProvider(storeKey));
+    ref.listen<TranscriptState>(
+      transcriptProvider(storeKey),
+      (prev, next) => persistTranscript(
+        ref.read(transcriptDiskCacheProvider),
+        prev,
+        next,
+        diskKey: _sid,
+        agentSessionId: live.agentSessionId,
+      ),
+    );
     final conn = ref.watch(connStateProvider);
     final connError = ref.watch(connErrorProvider);
     final wsId = live.workspaceId;
@@ -380,8 +401,15 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
         top: false,
         child: Column(
           children: [
-            if (conn != ConnState.connected)
-              _Banner(state: conn, message: connError),
+            ConnectionBanner(
+                state: conn,
+                message: connError,
+                syncing: st.showSyncing,
+                // An empty store shows its error in the body instead.
+                transcriptError:
+                    st.loaded || live.status == SessionStatus.starting
+                        ? st.error
+                        : null),
             Expanded(
               // The composer is capped to the body, which the keyboard
               // shrinks; a dragged prompt can fill all of it.
@@ -401,11 +429,13 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
                                 live,
                                 const _StartingNotice(),
                               ),
-                              _ when !st.loaded && st.error == null =>
+                              _ when !st.loaded =>
                                 _withHeader(
                                   live,
-                                  const Center(
-                                    child: CircularProgressIndicator(),
+                                  Center(
+                                    child: st.error == null
+                                        ? const CircularProgressIndicator()
+                                        : Text(transcriptErrorText(st.error!)),
                                   ),
                                 ),
                               _ => TranscriptFeed(
@@ -463,33 +493,6 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
           ],
         ),
       ),
-    );
-  }
-}
-
-class _Banner extends StatelessWidget {
-  const _Banner({required this.state, this.message});
-  final ConnState state;
-  final String? message;
-
-  @override
-  Widget build(BuildContext context) {
-    final failed = state == ConnState.failed;
-    final text = switch (state) {
-      ConnState.connecting => 'Connecting…',
-      ConnState.reconnecting => 'Reconnecting…',
-      ConnState.disconnected => 'Disconnected',
-      ConnState.connected => 'Connected',
-      ConnState.failed => message ?? 'Connection failed',
-    };
-    return Container(
-      width: double.infinity,
-      color: failed ? context.tokens.errorSurface : context.tokens.blockedSurface,
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-      child: Text(text,
-          style: TextStyle(
-              color: failed ? context.tokens.error : context.tokens.textSecondary,
-              fontSize: 12)),
     );
   }
 }

@@ -17,6 +17,7 @@ import 'package:argus/state/terminals_api.dart';
 import 'package:argus/state/workspace.dart';
 import 'package:argus/transport/connection.dart';
 import 'package:argus/transport/gateway_client.dart';
+import 'package:argus/ui/connection_banner.dart';
 import 'package:argus/ui/details_header.dart';
 import 'package:argus/ui/file_view_screen.dart';
 import 'package:argus/ui/session_sections_list.dart';
@@ -371,11 +372,11 @@ void main() {
     tester,
   ) async {
     final c = await _pump(tester);
-    expect(find.byType(ReconnectBanner), findsOneWidget);
+    expect(find.byType(ConnectionBanner), findsOneWidget);
     expect(find.text('Disconnected'), findsOneWidget);
     c.read(connStateProvider.notifier).state = ConnState.connected;
     await tester.pump();
-    expect(find.byType(ReconnectBanner), findsNothing);
+    expect(find.byType(ConnectionBanner), findsNothing);
   });
 
   testWidgets('sessions tab groups sessions by status', (tester) async {
