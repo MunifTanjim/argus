@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +84,25 @@ func projectCmd(dial callerFor) *cobra.Command {
 				return printJSON(res)
 			}
 			printProjectTable(res)
+			return nil
+		}),
+		registryCmd(dial, "add <path>", "Add the project that contains a path", cobra.ExactArgs(1), func(call caller, _ api.ProjectListResult, args []string, asJSON bool) error {
+			path := args[0]
+			if path != "~" && !strings.HasPrefix(path, "~/") { // the node expands ~
+				abs, err := filepath.Abs(path)
+				if err != nil {
+					return err
+				}
+				path = abs
+			}
+			var res api.ProjectAddResult
+			if err := call(api.MethodProjectAdd, api.ProjectAddParams{Path: path}, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(projectOutput{ProjectID: res.ProjectID, Name: res.Name})
+			}
+			printFields("added project "+shortID(res.ProjectID), [][2]string{{"name", res.Name}})
 			return nil
 		}),
 		registryCmd(dial, "rename <project> <name>", "Rename a project", cobra.ExactArgs(2), func(call caller, list api.ProjectListResult, args []string, asJSON bool) error {
