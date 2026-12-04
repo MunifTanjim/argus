@@ -46,7 +46,11 @@ type modEvent struct {
 }
 
 type modEventResult struct {
-	RequestID  string `json:"requestId,omitempty"`
+	RequestID string `json:"requestId,omitempty"`
+	// Keys says the request is answered by keys typed into the session's pane,
+	// not through the hook: the hook goes on at once and the agent's own dialog
+	// shows.
+	Keys       bool   `json:"keys,omitempty"`
 	InstanceID string `json:"instanceId,omitempty"`
 }
 
@@ -178,7 +182,11 @@ func (d *Node) handleModEvent(w http.ResponseWriter, r *http.Request, a adapter.
 	}
 	res := modEventResult{InstanceID: d.instanceID}
 	if alive && a.ShouldBlock(ev) {
-		res.RequestID = d.startModPermission(a, s, ev)
+		if dk, ok := a.(adapter.DialogKeyer); ok && dk.AnswersByKeys(ev) && s.Controllable() {
+			res.RequestID, res.Keys = d.startModDialog(a, dk, s, ev), true
+		} else {
+			res.RequestID = d.startModPermission(a, s, ev)
+		}
 	}
 	writeModJSON(w, res)
 }

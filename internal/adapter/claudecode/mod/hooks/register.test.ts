@@ -1,5 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
+import { parseSwitchDecision } from './register'
 
 const OPTIONS = { options: { socket: '/run/argus/mod.sock' } }
 
@@ -1465,4 +1466,158 @@ test('a session start reports the cost again', OPTIONS, async ($, on) => {
   usd = 0
   await $.classic.SessionStart({ session_id: 's1', source: 'clear', transcript_path: '/t/s1.jsonl', cwd: '/w' } as never)
   expect(costs(sent).map(p => p.cost_usd)).toEqual([0.5, 0])
+})
+
+// The PreModelSwitch input: a switch with the prompt cache warm, which Claude
+// answers with a dialog once the hook returns.
+const SWITCH = {
+  from_model: 'claude-sonnet-5-5',
+  to_model: 'claude-opus-5-5',
+  prompt_cache_warm: true,
+  context_tokens: 355600,
+}
+
+function switchOutput(decision: string, reason?: string) {
+  return JSON.stringify({
+    hookSpecificOutput: {
+      hookEventName: 'PreModelSwitch',
+      permissionDecision: decision,
+      ...(reason ? { permissionDecisionReason: reason } : {}),
+    },
+  })
+}
+
+test('a model switch argus asked for is answered in argus', OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  const sent = permissionArgusd(on, [{ done: false }, { done: true, output: switchOutput('allow') }])
+  const res = await $.classic.PreModelSwitch(SWITCH as never)
+  expect(res.permissionDecision).toBe('allow')
+  expect(sent.map(s => s.path)).toEqual(['/claude/event', '/claude/decision', '/claude/decision'])
+  expect(sent[0].body.event).toBe('PreModelSwitch')
+  expect(sent[0].body.payload).toEqual(expect.objectContaining({ to_model: 'claude-opus-5-5' }))
+  expect(sent[1].body).toEqual({ requestId: 'r1' })
+})
+
+test('a denied model switch carries its reason', OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  permissionArgusd(on, [{ done: true, output: switchOutput('deny', 'Switch cancelled in argus') }])
+  const res = await $.classic.PreModelSwitch(SWITCH as never)
+  expect(res.permissionDecision).toBe('deny')
+  expect(res.permissionDecisionReason).toBe('Switch cancelled in argus')
+})
+
+test('a model switch with a cold cache never reaches argusd', OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({ permissionDecision: 'allow' }))
+  const sent = argusd(on, () => ({ requestId: 'r1' }))
+  const res = await $.classic.PreModelSwitch({ ...SWITCH, prompt_cache_warm: false } as never)
+  expect(res.permissionDecision).toBe('allow') // what ran beneath
+  expect(sent).toEqual([])
+})
+
+test('a model switch argus did not ask for is left to Claude, with no wait', OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({ permissionDecision: 'ask' }))
+  const sent = argusd(on, () => ({})) // argusd parks nothing: no requestId
+  const res = await $.classic.PreModelSwitch(SWITCH as never)
+  expect(res.permissionDecision).toBe('ask')
+  expect(sent.map(s => s.path)).toEqual(['/claude/event'])
+})
+
+test('an unreachable argusd never holds a model switch back', OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({ permissionDecision: 'ask' }))
+  const sent = argusd(on, () => new Error('connect ENOENT'))
+  const res = await $.classic.PreModelSwitch(SWITCH as never)
+  expect(res.permissionDecision).toBe('ask')
+  expect(sent.length).toBe(1) // one try, no retries
+})
+
+test('an unanswered model switch goes to Claude\'s dialog and leaves argus', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  const sent = argusd(on, s => {
+    if (s.path === '/claude/event') return { requestId: 'r1' }
+    if (s.path === '/claude/decision') return new Promise(() => {}) // a long poll nobody answers
+    return {}
+  })
+  const pending = $.classic.PreModelSwitch(SWITCH as never)
+  await clock.settle()
+  await clock.advance(120000)
+  const res = await pending
+  expect(res.permissionDecision).toBe('ask')
+  expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
+})
+
+test('a model switch argusd lost in a restart is left to Claude', OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({ permissionDecision: 'ask' }))
+  restartingArgusd(on, [{ requestId: 'r1', instanceId: 'a' }], [{ done: false, instanceId: 'b' }])
+  const res = await $.classic.PreModelSwitch(SWITCH as never)
+  expect(res.permissionDecision).toBe('ask')
+})
+
+test('parseSwitchDecision reads allow, deny and ask, and nothing else', () => {
+  expect(parseSwitchDecision(switchOutput('allow'))).toEqual({ permissionDecision: 'allow' })
+  expect(parseSwitchDecision(switchOutput('deny', 'no'))).toEqual({
+    permissionDecision: 'deny',
+    permissionDecisionReason: 'no',
+  })
+  expect(parseSwitchDecision(switchOutput('ask'))).toEqual({ permissionDecision: 'ask' })
+  expect(parseSwitchDecision(switchOutput('defer'))).toBeUndefined()
+  expect(parseSwitchDecision('')).toBeUndefined()
+  expect(parseSwitchDecision('{}')).toBeUndefined()
+})
+
+test("a pane session's model switch goes on to Claude's own dialog at once", OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({ permissionDecision: 'ask' }))
+  const sent = argusd(on, s => (s.path === '/claude/event' ? { requestId: 'r1', keys: true } : {}))
+  const res = await $.classic.PreModelSwitch(SWITCH as never)
+  expect(res.permissionDecision).toBe('ask') // what ran beneath: Claude's dialog
+  expect(sent.map(s => s.path)).toEqual(['/claude/event']) // no wait on argus
+})
+
+test("argus's question comes down once the switch it asked about runs", OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  on('classic.PostModelSwitch', () => ({}))
+  const sent = argusd(on, s => (s.path === '/claude/event' ? { requestId: 'r1', keys: true } : {}))
+  await $.classic.PreModelSwitch(SWITCH as never)
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5' } as never)
+  expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
+})
+
+test("argus's question comes down when a /model from argus ends without switching", OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  // The poll hands over the /model only once the switch it raised is registered.
+  let release = false
+  const queue = [{ commands: [{ id: '1', kind: 'prompt', text: '/model opus' }] }]
+  const sent = argusd(on, s => {
+    if (s.path === '/claude/poll') return release ? queue.shift() ?? new Error('hold') : new Error('hold')
+    if (s.path === '/claude/event') return { requestId: 'r1', keys: true }
+    return {}
+  })
+  on('classic.PreModelSwitch', () => ({}))
+  // The dialog's "No": the command ends with no switch made, so no PostModelSwitch.
+  on('command.run', () => ({ text: '' }) as never)
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.classic.PreModelSwitch(SWITCH as never)
+  expect(sent.some(s => s.path === '/claude/cancel')).toBe(false)
+  release = true
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
+})
+
+test("argus's question comes down when a /model typed in the terminal ends", OPTIONS, async ($, on) => {
+  world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  on('command.run', () => ({ text: '' }) as never) // the dialog's "No": no switch
+  const sent = argusd(on, s => (s.path === '/claude/event' ? { requestId: 'r1', keys: true } : {}))
+  await $.classic.PreModelSwitch(SWITCH as never)
+  await $.command.run({ command: 'model', args: 'sonnet' })
+  expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
 })

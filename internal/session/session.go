@@ -138,6 +138,7 @@ func (i *Interaction) ParentCanAnswer() bool {
 // and respond. Set while StatusAwaitingInput, cleared when the session moves on.
 type Interaction struct {
 	Kind      InteractionKind `json:"kind"`
+	Title     string          `json:"title,omitempty"`      // heading a client shows instead of its own for the kind
 	Message   string          `json:"message,omitempty"`    // hook notification text
 	ToolName  string          `json:"tool_name,omitempty"`  // tool awaiting permission, when known
 	ToolInput string          `json:"tool_input,omitempty"` // pending tool input (permission detail)

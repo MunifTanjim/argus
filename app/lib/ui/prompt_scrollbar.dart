@@ -289,7 +289,7 @@ class _PromptScrollbarState extends State<PromptScrollbar> {
           // Under the finger it tracks exactly; otherwise it glides between
           // rows instead of stepping.
           duration: _touching ? Duration.zero : _glideDuration,
-          top: (thumbY - _thumbHeight / 2).clamp(0.0, h - _thumbHeight),
+          top: (thumbY - _thumbHeight / 2).clamp(0.0, math.max(0.0, h - _thumbHeight)),
           right: (_touchWidth - _trackWidth) / 2 + out(thumbY),
           width: _trackWidth,
           height: _thumbHeight,
@@ -313,7 +313,9 @@ class _PromptScrollbarState extends State<PromptScrollbar> {
     final t = context.tokens;
     return Positioned(
     key: ValueKey('prompt-tick-${row.entry.id}'),
-    top: (y - _dotSize / 2).clamp(0.0, h - _dotSize),
+    // A track shorter than a dot (a tall prompt panel squeezes the feed)
+    // pins the dot to the top rather than clamping to a negative bound.
+    top: (y - _dotSize / 2).clamp(0.0, math.max(0.0, h - _dotSize)),
     right: (_touchWidth - _dotSize) / 2 + out(y),
     width: _dotSize,
     height: _dotSize,

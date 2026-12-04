@@ -122,6 +122,9 @@ class DecisionOption {
 
 class Interaction {
   final InteractionKind kind;
+
+  /// The heading to show in place of the kind's own ("Switch model?").
+  final String? title;
   final String? message;
   final String? toolName;
   final String? toolInput;
@@ -141,6 +144,7 @@ class Interaction {
 
   const Interaction({
     required this.kind,
+    this.title,
     this.message,
     this.toolName,
     this.toolInput,
@@ -154,6 +158,7 @@ class Interaction {
 
   factory Interaction.fromJson(Map<String, dynamic> j) => Interaction(
         kind: interactionKindFromWire(j['kind'] as String?),
+        title: j['title'] as String?,
         message: j['message'] as String?,
         toolName: j['tool_name'] as String?,
         toolInput: j['tool_input'] as String?,

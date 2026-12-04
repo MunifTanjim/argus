@@ -20,9 +20,11 @@ import (
 type ccAdapter struct {
 	bridge   *modbridge.Bridge
 	toolUses *toolUseMap
+	// switches holds the sessions argus just sent "/model <name>" to.
+	switches *switchExpect
 }
 
-func New() adapter.Adapter { return &ccAdapter{toolUses: &toolUseMap{}} }
+func New() adapter.Adapter { return &ccAdapter{toolUses: &toolUseMap{}, switches: &switchExpect{}} }
 
 var _ adapter.Adapter = (*ccAdapter)(nil)
 var _ adapter.TaskSource = (*ccAdapter)(nil)
@@ -31,6 +33,7 @@ var _ adapter.Prompter = (*ccAdapter)(nil)
 var _ adapter.ModBridged = (*ccAdapter)(nil)
 var _ adapter.Dismisser = (*ccAdapter)(nil)
 var _ adapter.ModelLister = (*ccAdapter)(nil)
+var _ adapter.DialogKeyer = (*ccAdapter)(nil)
 var _ adapter.PromptQueuer = (*ccAdapter)(nil)
 var _ adapter.PaneFiller = (*ccAdapter)(nil)
 var _ adapter.MCPIdentity = (*ccAdapter)(nil)
@@ -103,7 +106,18 @@ func (ccAdapter) RescanOnHook(ev adapter.HookEvent) bool {
 	return e == "SessionStart" || e == "SessionEnd"
 }
 
-func (ccAdapter) ShouldBlock(ev adapter.HookEvent) bool { return ShouldBlock(ev) }
+// ShouldBlock parks a permission request, and a model switch argus asked for
+// while Claude's prompt cache is warm: that is when Claude shows its "Switch
+// model?" dialog, which no one at argus can otherwise see.
+func (a *ccAdapter) ShouldBlock(ev adapter.HookEvent) bool {
+	if ShouldBlock(ev) {
+		return true
+	}
+	if EventName(ev) != modelSwitchEvent {
+		return false
+	}
+	return a.parksSwitch(decodeHook(ev), ev.TmuxPane != "")
+}
 
 func (ccAdapter) PermissionPayload(ev adapter.HookEvent) (string, json.RawMessage) {
 	return PermissionPayload(ev)
@@ -114,6 +128,9 @@ func (ccAdapter) PermissionPrompt(ev adapter.HookEvent) (*session.Interaction, s
 }
 
 func (ccAdapter) FormatDecision(toolName string, toolInput json.RawMessage, p api.RespondParams) string {
+	if toolName == modelSwitchTool {
+		return formatModelSwitch(p)
+	}
 	return hookdecision.FormatDecision(toolName, toolInput, p)
 }
 
