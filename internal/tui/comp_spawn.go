@@ -31,6 +31,9 @@ func (s spawnComp) offers(*ctx) []binding     { return nil }
 func (s spawnComp) commands(*ctx) []binding   { return nil }
 func (s spawnComp) pageStep(c *ctx) int       { return c.m.listPageStep() }
 func (s spawnComp) layer() layer              { return overLayer }
+func (s spawnComp) backFocus() container      { return s.back }
+
+func (s spawnComp) withBack(b container) flow { s.back = b; return s }
 
 // newSpawn starts the full flow. A lone node without tmux stays on the node
 // step so its disabled state is visible rather than auto-selected.
@@ -62,19 +65,10 @@ func newPresetSpawn(c *ctx, nodeID, cwd, prompt string) (spawnComp, tea.Cmd) {
 
 func openPresetSpawn(c *ctx, nodeID, cwd, prompt string) tea.Cmd {
 	s, cmd := newPresetSpawn(c, nodeID, cwd, prompt)
-	s.open(c)
+	if !replaceFlow(c, s) {
+		openFlow(c, s)
+	}
 	return cmd
-}
-
-func (s spawnComp) open(c *ctx) {
-	s.back = c.m.focused
-	c.open(s)
-	c.focusOn(mainPane)
-}
-
-func (s spawnComp) end(c *ctx) {
-	c.back()
-	c.focusOn(s.back)
 }
 
 func (s *spawnComp) startAgentStep(c *ctx) tea.Cmd {
@@ -222,7 +216,7 @@ func (s spawnComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, b
 		s.query, s.cursor = "", 0
 		return s, nil, true
 	case back:
-		s.end(c)
+		endFlow(c, s)
 		return s, nil, true
 	}
 	var cmd tea.Cmd
@@ -287,7 +281,7 @@ func (s spawnComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, b
 			if strings.TrimSpace(s.prompt.Value()) == "" {
 				break // mandatory: don't spawn without a prompt
 			}
-			s.end(c)
+			endFlow(c, s)
 			cmd = c.m.spawnCmd(api.SpawnParams{
 				NodeID: s.nodeID, Cwd: strings.TrimSpace(s.cwd.Value()), Agent: s.agent, Model: s.model, Prompt: s.prompt.Value(),
 			})
@@ -336,14 +330,12 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 	var body string
 	switch s.step {
 	case spawnStepNode:
-		cards := make([]string, len(s.nodes))
-		for i, n := range s.nodes {
-			sub := ""
+		cards := nodeChoiceCards(s.nodes, s.cursor, cardW, func(n api.NodeInfo) string {
 			if !n.Capabilities.SpawnSession {
-				sub = "no tmux" // disabled: can't spawn here
+				return "no tmux" // disabled: can't spawn here
 			}
-			cards[i] = spawnChoiceRow(nodeName(n.Label, n.ID), sub, i == s.cursor, cardW)
-		}
+			return ""
+		})
 		body = StyleSecondaryBold.Render("Spawn on which node?") + "\n\n" +
 			renderCardList(c.below(4), "spawn", cards, s.cursor, max(1, avail-2))
 	case spawnStepAgent:
@@ -444,56 +436,24 @@ func (s spawnComp) footerText(c *ctx) string {
 	return dimStyle.Render("↑/↓ move · enter select · esc cancel")
 }
 
-func (m model) spawnTop() (spawnComp, bool) {
-	s, ok := m.main.top().(spawnComp)
-	return s, ok
-}
-
-func (m model) topSpawn() int {
-	if _, ok := m.spawnTop(); ok {
-		return len(m.main) - 1
-	}
-	return -1
-}
-
-func (m model) spawnAt() int {
-	for i := len(m.main) - 1; i >= 0; i-- {
-		if _, ok := m.main[i].(spawnComp); ok {
-			return i
+// nodeChoiceCards renders one card per node. sub, when set, gives a node's
+// subtitle.
+func nodeChoiceCards(nodes []api.NodeInfo, cursor, cardW int, sub func(api.NodeInfo) string) []string {
+	cards := make([]string, len(nodes))
+	for i, n := range nodes {
+		var s string
+		if sub != nil {
+			s = sub(n)
 		}
+		cards[i] = spawnChoiceRow(nodeName(n.Label, n.ID), s, i == cursor, cardW)
 	}
-	return -1
+	return cards
 }
 
-// beginSpawn opens the full flow, in place of one already open. The reply that
-// starts it can arrive while the live screen shows; the flow then waits under
-// the screen, which keeps every key.
+// beginSpawn opens the full flow (see beginFlow).
 func (m model) beginSpawn(nodes []api.NodeInfo, projects []session.HistoryProject) (model, tea.Cmd) {
 	c := &ctx{m: &m}
 	s, cmd := newSpawn(c, nodes, projects)
-	switch i, top := m.spawnAt(), len(m.main)-1; {
-	case i >= 0:
-		s.back = m.main[i].(spawnComp).back
-		m.main = m.main.replaceAt(i, s)
-	case m.topScreen() >= 0:
-		m.disarmRoot()
-		s.back, m.focused = m.focused, mainPane
-		m.main = append(m.main[:top:top], s, m.main[top])
-	default:
-		m.disarmRoot()
-		s.open(c)
-	}
-	cmd = tea.Batch(cmd, m.apply(c))
-	return m, cmd
-}
-
-func (m model) updateSpawn(i int, msg tea.Msg) (model, tea.Cmd) {
-	if i < 0 {
-		return m, nil
-	}
-	c := &ctx{m: &m}
-	comp, cmd := m.main[i].update(c, msg)
-	m.main = m.main.replaceAt(i, comp)
-	cmd = tea.Batch(cmd, m.apply(c))
-	return m, cmd
+	beginFlow(c, s)
+	return m, tea.Batch(cmd, m.apply(c))
 }

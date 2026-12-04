@@ -150,7 +150,7 @@ var projectsKeys = struct {
 	New, Rename, ToggleHidden, TogglePin, Remove, ForceRemove, ShowHidden, ShowGone binding
 	Target, DiffMode, Spawn, ToggleFiles                                            binding
 	SideTabPrev, SideTabNext, Refresh, Back                                         binding
-	Forget                                                                          binding
+	Forget, AddProject                                                              binding
 	RunSetup, SetupLog, Palette, ToggleMouse, ToggleVerbose, Hover                  binding
 }{
 	Up:            nb("prev", "<Up> k", "move"),
@@ -185,6 +185,7 @@ var projectsKeys = struct {
 	SideTabNext:   nb("tab next", "gt", "tabs"),
 	Refresh:       nm("refresh", "gr", "refresh"),
 	Forget:        nm("project forget", "F", "forget"),
+	AddProject:    nm("project add", "A", "add project"),
 	Back:          nb("back", "<Esc>", "back"),
 	RunSetup:      nm("workspace rerun-setup", "S", "setup again"),
 	SetupLog:      nm("open setup-log", "L", "setup log"),
