@@ -96,6 +96,15 @@ type histTranscriptMsg struct {
 	err     error
 }
 
+// addProjectNodesMsg carries the server.info reply for a pending "add project"
+// action.
+type addProjectNodesMsg struct{ nodes []api.NodeInfo }
+
+type projectAddedMsg struct {
+	projectID, name string
+	err             error
+}
+
 // spawnNodesMsg carries the server.info reply for a pending "new session" action.
 type spawnNodesMsg struct {
 	nodes    []api.NodeInfo

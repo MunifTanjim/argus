@@ -375,6 +375,11 @@ func withScreenOf(m model, id string) model {
 	return m
 }
 
+func (m model) spawnTop() (spawnComp, bool) {
+	s, ok := m.main.top().(spawnComp)
+	return s, ok
+}
+
 func spawnOf(m model) spawnComp {
 	s, _ := m.spawnTop()
 	return s

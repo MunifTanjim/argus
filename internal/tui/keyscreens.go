@@ -67,6 +67,7 @@ var (
 	manageKeys = []any{
 		projectsKeys.New, projectsKeys.Rename, projectsKeys.ToggleHidden, projectsKeys.TogglePin,
 		projectsKeys.Target, projectsKeys.ForceRemove, projectsKeys.Forget, projectsKeys.RunSetup,
+		projectsKeys.AddProject,
 	}
 )
 
@@ -82,6 +83,12 @@ var transcriptViewKeys = []any{
 	transcriptKeys.HalfUp, transcriptKeys.HalfDown, transcriptKeys.PageUp, transcriptKeys.PageDown,
 	transcriptKeys.Top, transcriptKeys.Bottom, transcriptKeys.Collapse, transcriptKeys.Expand,
 	transcriptKeys.Detail, transcriptKeys.Copy, transcriptKeys.Back, transcriptKeys.Visual, transcriptKeys.VisualLine,
+}
+
+// choiceListKeys are the keys of a flow choice list (see choiceListKey).
+var choiceListKeys = []any{
+	listKeys.Up, listKeys.Down, listKeys.Top, listKeys.Bottom, listKeys.HalfUp, listKeys.HalfDown,
+	listKeys.PageUp, listKeys.PageDown, listKeys.Open, listKeys.Back,
 }
 
 var sidebarListKeys = []any{
@@ -180,8 +187,10 @@ var sectionLists = map[string]sectionList{
 		focus: focusFor("visual"),
 	},
 	"spawn": {
-		own: bindingsOf(listKeys.Up, listKeys.Down, listKeys.Top, listKeys.Bottom, listKeys.HalfUp, listKeys.HalfDown,
-			listKeys.PageUp, listKeys.PageDown, listKeys.Open, listKeys.Back, spawnKeys.Filter),
+		own: bindingsOf(slices.Concat(choiceListKeys, []any{spawnKeys.Filter})...),
+	},
+	"add-project": {
+		own: bindingsOf(choiceListKeys...),
 	},
 	"session-dock": {
 		own: bindingsOf(promptKeys, sessionKeys.FocusTranscript, sessionKeys.Raw, sessionKeys.Subagents, sessionKeys.Shells, sessionKeys.Workspace, sessionKeys.Workflows, paneKeys),

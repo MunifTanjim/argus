@@ -152,11 +152,11 @@ func (m model) mainRect() uv.Rectangle {
 	return uv.Rect(l.x, 2, l.w, h)
 }
 
-// A spawn flow opened from the tree or over a row's pane stays in front of the
-// help overlay.
+// A flow opened from the tree or over a row's pane stays in front of the help
+// overlay.
 func (m model) helpShown() bool {
-	s, spawning := m.spawnTop()
-	return m.showHelp && !(spawning && (m.onRowPane() || s.back == leftSidebar))
+	f, ok := m.main.top().(flow)
+	return m.showHelp && !(ok && (m.onRowPane() || f.backFocus() == leftSidebar))
 }
 
 func (m model) mainColumn(c *ctx, l frameLayout) string {

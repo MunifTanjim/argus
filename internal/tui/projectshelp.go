@@ -83,6 +83,7 @@ func (m model) helpGroups() []helpGroup {
 			tree(k.Remove, "remove workspace"),
 			tree(k.ForceRemove, "force remove"),
 			tree(k.Rename, "rename project"),
+			tree(k.AddProject, "add project by path"),
 			tree(k.Forget, "forget project (files stay)"),
 			tree(k.TogglePin, "pin / unpin project"),
 			tree(k.ToggleHidden, "hide / unhide project"),

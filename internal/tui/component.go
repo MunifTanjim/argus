@@ -48,6 +48,84 @@ const (
 	overLayer
 )
 
+// flow is an overLayer flow that returns focus to backFocus when it ends.
+type flow interface {
+	component
+	backFocus() container
+	withBack(container) flow
+}
+
+// openFlow opens f over the main pane and focuses it.
+func openFlow(c *ctx, f flow) {
+	c.open(f.withBack(c.m.focused))
+	c.focusOn(mainPane)
+}
+
+// endFlow closes the top flow f and returns focus to where it was.
+func endFlow(c *ctx, f flow) {
+	c.back()
+	c.focusOn(f.backFocus())
+}
+
+// replaceFlow puts f in place of the open flow, if any, keeping its back focus.
+func replaceFlow(c *ctx, f flow) bool {
+	i := c.m.flowAt()
+	if i < 0 {
+		return false
+	}
+	c.m.main = c.m.main.replaceAt(i, f.withBack(c.m.main[i].(flow).backFocus()))
+	return true
+}
+
+// beginFlow opens f in place of any flow already open. The reply that starts
+// it can arrive while the live screen shows; f then waits under the screen,
+// which keeps every key.
+func beginFlow(c *ctx, f flow) {
+	if replaceFlow(c, f) {
+		return
+	}
+	m := c.m
+	m.disarmRoot()
+	if m.topScreen() < 0 {
+		openFlow(c, f)
+		return
+	}
+	top := len(m.main) - 1
+	f = f.withBack(m.focused)
+	m.focused = mainPane
+	m.main = append(m.main[:top:top], f, m.main[top])
+}
+
+// topFlow is the index of the top component if it is a flow, or -1.
+func (m model) topFlow() int {
+	if _, ok := m.main.top().(flow); ok {
+		return len(m.main) - 1
+	}
+	return -1
+}
+
+// flowAt is the index of the topmost flow, or -1.
+func (m model) flowAt() int {
+	for i := len(m.main) - 1; i >= 0; i-- {
+		if _, ok := m.main[i].(flow); ok {
+			return i
+		}
+	}
+	return -1
+}
+
+// updateAt hands msg to the main stack's component i, if any.
+func (m model) updateAt(i int, msg tea.Msg) (model, tea.Cmd) {
+	if i < 0 {
+		return m, nil
+	}
+	c := &ctx{m: &m}
+	comp, cmd := m.main[i].update(c, msg)
+	m.main = m.main.replaceAt(i, comp)
+	cmd = tea.Batch(cmd, m.apply(c))
+	return m, cmd
+}
+
 // over reports whether the layer leaves the base under it in place.
 func (l layer) over() bool { return l == fileLayer || l == overLayer }
 
