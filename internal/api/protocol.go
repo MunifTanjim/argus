@@ -147,6 +147,7 @@ const (
 	// Mutating workspace/project management (project_id-addressed except remove).
 	MethodWorkspaceCreate  = "workspace.create"  // request: WorkspaceCreateParams; result: WorkspaceCreateResult
 	MethodWorkspaceRemove  = "workspace.remove"  // request: WorkspaceRemoveParams; result: WorkspaceRemoveResult
+	MethodProjectAdd       = "project.add"       // request: ProjectAddParams; result: ProjectAddResult
 	MethodProjectRename    = "project.rename"    // request: ProjectRenameParams; result: ProjectRenameResult
 	MethodProjectSetHidden = "project.setHidden" // request: ProjectFlagParams; result: nil
 	MethodProjectSetPinned = "project.setPinned" // request: ProjectFlagParams; result: nil
@@ -274,6 +275,17 @@ type WorkspaceCreateResult struct {
 	SetupRun     *ScriptRun `json:"setup_run,omitempty"`
 	Branch       string     `json:"branch,omitempty"`
 	TargetBranch string     `json:"target_branch,omitempty"` // empty: the repository's default branch
+}
+
+// ProjectAddParams adds the project containing Path. Path is absolute or starts with "~".
+type ProjectAddParams struct {
+	NodeID string `json:"node_id,omitempty"` // gateway routing key; ignored node-side
+	Path   string `json:"path"`
+}
+
+type ProjectAddResult struct {
+	ProjectID string `json:"project_id"`
+	Name      string `json:"name"`
 }
 
 // ProjectRef addresses a project by its (composite) id.

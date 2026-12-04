@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,5 +169,68 @@ func TestAdoptSessionWorkspaceRunsOnce(t *testing.T) {
 	d.adoptSessionWorkspace(ctx, stale)
 	if got, _ := d.reg.Get(stale.ID); got.WorkspaceID != "ws-earlier" {
 		t.Fatalf("a stale snapshot adopted again: workspace %q", got.WorkspaceID)
+	}
+}
+
+func TestProjectAddHandler(t *testing.T) {
+	ctx := context.Background()
+	d := nodeWithRegistry(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, "proj"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(home, "f.txt")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	call := func(path string) (any, error) {
+		raw, _ := json.Marshal(api.ProjectAddParams{Path: path})
+		return d.handleProjectAdd(ctx, raw)
+	}
+	res, err := call("~/proj")
+	if err != nil {
+		t.Fatalf("~/proj: %v", err)
+	}
+	if r := res.(api.ProjectAddResult); r.ProjectID == "" || r.Name != "proj" {
+		t.Errorf("result = %+v", r)
+	}
+	ps, _ := d.projreg.Snapshot(ctx)
+	if len(ps) != 1 || ps[0].Workspaces[0].Dir != filepath.Join(home, "proj") {
+		t.Errorf("project not recorded under home: %+v", ps)
+	}
+
+	for _, tc := range []struct{ path, msg string }{
+		{"rel/dir", "path must be absolute"},
+		{"  ", "path is required"},
+		{file, "not a directory"},
+		{filepath.Join(home, "missing"), "no such file"},
+	} {
+		_, err := call(tc.path)
+		var rpc *api.RPCError
+		if !errors.As(err, &rpc) || rpc.Code != api.CodeInvalidRequest || !strings.Contains(rpc.Message, tc.msg) {
+			t.Errorf("%q: err = %v, want invalid-request containing %q", tc.path, err, tc.msg)
+		}
+	}
+}
+
+func TestProjectAddHandlerStoreFailureIsInternal(t *testing.T) {
+	d := newTestNode(t)
+	sqlDB, err := db.Open(filepath.Join(t.TempDir(), "argus.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.Close()
+	d.SetProjectRegistry(projectreg.New(sqlDB))
+
+	raw, _ := json.Marshal(api.ProjectAddParams{Path: t.TempDir()})
+	_, err = d.handleProjectAdd(context.Background(), raw)
+	var rpc *api.RPCError
+	if !errors.As(err, &rpc) || rpc.Code != api.CodeInternalError {
+		t.Fatalf("err = %v, want internal error", err)
 	}
 }

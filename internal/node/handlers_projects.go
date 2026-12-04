@@ -3,7 +3,10 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -25,6 +28,34 @@ func (d *Node) handleProjectList(ctx context.Context, _ json.RawMessage) (any, e
 		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: err.Error()}
 	}
 	return api.ProjectListResult{Projects: d.toProjectNodes(projects)}, nil
+}
+
+func (d *Node) handleProjectAdd(ctx context.Context, params json.RawMessage) (any, error) {
+	p, err := api.Decode[api.ProjectAddParams](params)
+	if err != nil {
+		return nil, err
+	}
+	if d.projreg == nil {
+		return nil, invalid("project registry disabled")
+	}
+	path := strings.TrimSpace(p.Path)
+	if path == "" {
+		return nil, invalid("path is required")
+	}
+	home, _ := os.UserHomeDir()
+	path = expandHome(path, home)
+	if !filepath.IsAbs(path) {
+		return nil, invalid("path must be absolute")
+	}
+	id, name, err := d.projreg.AddProject(ctx, path)
+	if errors.Is(err, projectreg.ErrInvalidPath) {
+		return nil, invalid("%s", err)
+	}
+	if err != nil {
+		return nil, &api.RPCError{Code: api.CodeInternalError, Message: err.Error()}
+	}
+	d.notifyProjectsChanged()
+	return api.ProjectAddResult{ProjectID: id, Name: name}, nil
 }
 
 func (d *Node) handleProjectRename(ctx context.Context, params json.RawMessage) (any, error) {

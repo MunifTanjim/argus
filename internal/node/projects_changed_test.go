@@ -96,6 +96,7 @@ func TestProjectMutationsNotify(t *testing.T) {
 		handle func(context.Context, json.RawMessage) (any, error)
 		params any
 	}{
+		{"add", d.handleProjectAdd, api.ProjectAddParams{Path: t.TempDir()}},
 		{"rename", d.handleProjectRename, api.ProjectRenameParams{ProjectID: projID, Name: "renamed"}},
 		{"setHidden", d.handleProjectSetHidden, api.ProjectFlagParams{ProjectID: projID, Value: true}},
 		{"setPinned", d.handleProjectSetPinned, api.ProjectFlagParams{ProjectID: projID, Value: true}},
