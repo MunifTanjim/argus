@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,8 +61,8 @@ type Workspace struct {
 type Registry struct {
 	db *sql.DB
 	q  *gen.Queries
-	// adoptDirs bounds automatic adoption: a session or live worktree outside
-	// all of them is not recorded.
+	// adoptDirs bounds which new projects automatic adoption records; once a
+	// project is recorded, all its worktrees are, wherever they are.
 	adoptDirs []string
 	mu        sync.Mutex
 	// records counts committed records; recordedAt holds a project's count at
@@ -103,8 +104,8 @@ func (r *Registry) SetAutoAdoptDirs(dirs []string) error {
 
 // AdoptSession records the Project and Workspace that contain cwd and returns
 // the workspace id. A non-git cwd becomes a plain Project with one workspace.
-// An empty cwd, a cwd inside a bare repo with no working tree, or a workspace
-// or project outside the auto-adopt directories is a no-op.
+// An empty cwd, a cwd inside a bare repo with no working tree, or a project
+// that is outside the auto-adopt directories and not yet recorded is a no-op.
 func (r *Registry) AdoptSession(ctx context.Context, cwd string) (string, error) {
 	wsID, _, err := r.adopt(ctx, cwd, nil)
 	return wsID, err
@@ -126,9 +127,8 @@ func (r *Registry) adopt(ctx context.Context, cwd string, target *string) (strin
 	if cwd == "" {
 		return "", false, nil
 	}
-	loc, err := gittree.Resolve(ctx, cwd)
-	plain := errors.Is(err, gittree.ErrNotRepo)
-	if err != nil && !plain {
+	loc, plain, err := resolve(ctx, cwd)
+	if err != nil {
 		return "", false, err
 	}
 	dir := cwd
@@ -136,23 +136,86 @@ func (r *Registry) adopt(ctx context.Context, cwd string, target *string) (strin
 		dir = loc.WorktreeRoot
 	}
 	if target == nil && dir != "" {
-		if !r.autoAdopts(dir) {
-			return "", false, nil
-		}
-		if !plain {
-			root, err := projectRoot(ctx, loc)
-			if err != nil {
-				return "", false, err
-			}
-			if !r.autoAdopts(root) {
-				return "", false, nil
-			}
+		ok, err := r.mayAdopt(ctx, cwd, dir, loc, plain)
+		if err != nil || !ok {
+			return "", false, err
 		}
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.record(ctx, cwd, loc, plain, target)
+}
+
+// mayAdopt reports whether automatic adoption may record dir: it is inside the
+// auto-adopt directories, or its project is already recorded.
+func (r *Registry) mayAdopt(ctx context.Context, cwd, dir string, loc gittree.Location, plain bool) (bool, error) {
+	inside := r.autoAdopts(dir)
+	if inside && !plain {
+		root, err := projectRoot(ctx, loc)
+		if err != nil {
+			return false, err
+		}
+		inside = r.autoAdopts(root)
+	}
+	if inside {
+		return true, nil
+	}
+	_, err := r.q.GetProject(ctx, projectIDOf(cwd, loc, plain))
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// ErrInvalidPath wraps every AddProject rejection of the path itself.
+var ErrInvalidPath = errors.New("invalid path")
+
+var (
+	ErrNotDir   = fmt.Errorf("%w: not a directory", ErrInvalidPath)
+	ErrBareRepo = fmt.Errorf("%w: bare repository has no working tree", ErrInvalidPath)
+	ErrInGitDir = fmt.Errorf("%w: path is inside a git directory", ErrInvalidPath)
+)
+
+// AddProject records the project that contains path (absolute), regardless of
+// the auto-adopt directories, unhides it, and returns its id and name.
+func (r *Registry) AddProject(ctx context.Context, path string) (projectID, name string, err error) {
+	fi, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return "", "", fmt.Errorf("%w: %w", ErrInvalidPath, err)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if !fi.IsDir() {
+		return "", "", fmt.Errorf("%w: %s", ErrNotDir, path)
+	}
+	loc, plain, err := resolve(ctx, path)
+	if err != nil {
+		return "", "", err
+	}
+	if !plain && loc.WorktreeRoot == "" {
+		if gittree.IsBare(ctx, path) {
+			return "", "", fmt.Errorf("%w: %s", ErrBareRepo, path)
+		}
+		return "", "", fmt.Errorf("%w: %s", ErrInGitDir, path)
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, _, err := r.record(ctx, path, loc, plain, nil); err != nil {
+		return "", "", err
+	}
+	projID := projectIDOf(path, loc, plain)
+	n, err := r.q.SetProjectHidden(ctx, gen.SetProjectHiddenParams{Hidden: false, ID: projID})
+	if err := projectUpdated(projID, n, err); err != nil {
+		return "", "", err
+	}
+	p, err := r.q.GetProject(ctx, projID)
+	if err != nil {
+		return "", "", err
+	}
+	return p.ID, p.Name, nil
 }
 
 // record requires the caller to hold r.mu.
@@ -164,11 +227,11 @@ func (r *Registry) record(ctx context.Context, cwd string, loc gittree.Location,
 	defer tx.Rollback()
 	q := r.q.WithTx(tx)
 
-	var projID, wsID, wsDir string
+	projID := projectIDOf(cwd, loc, plain)
+	var wsID, wsDir string
 	var wsIsMain bool
 	if plain {
 		dir := cleanDir(cwd)
-		projID = idFor("plain:" + dir)
 		wsID = idFor(dir)
 		wsDir = dir
 		wsIsMain = true
@@ -179,7 +242,6 @@ func (r *Registry) record(ctx context.Context, cwd string, loc gittree.Location,
 		if loc.WorktreeRoot == "" {
 			return "", false, nil // bare repo, no working tree to adopt
 		}
-		projID = idFor(loc.GitDir)
 		wsID = idFor(loc.WorktreeRoot)
 		wsDir = loc.WorktreeRoot
 		wsIsMain = loc.IsMain
@@ -485,13 +547,6 @@ func (r *Registry) reconcile(ctx context.Context, p gen.Project, pr probe, recor
 			continue
 		}
 		res.live[wt.Dir] = wt
-		if !r.autoAdopts(wt.Dir) {
-			if _, err := q.GetWorkspace(ctx, idFor(wt.Dir)); errors.Is(err, sql.ErrNoRows) {
-				continue
-			} else if err != nil {
-				return res, err
-			}
-		}
 		if err := q.SyncWorkspace(ctx, gen.SyncWorkspaceParams{ID: idFor(wt.Dir), ProjectID: p.ID, Dir: wt.Dir, IsMain: wt.IsMain}); err != nil {
 			return res, err
 		}
@@ -569,7 +624,7 @@ func (r *Registry) RekeyPlainProjects(ctx context.Context) error {
 	}
 	q := r.q.WithTx(tx)
 	for _, p := range rows {
-		id := idFor("plain:" + p.Dir)
+		id := plainProjectID(p.Dir)
 		if p.Kind != "plain" || p.ID == id {
 			continue
 		}
@@ -634,6 +689,28 @@ func (r *Registry) autoAdopts(dir string) bool {
 		}
 	}
 	return false
+}
+
+// resolve locates dir's git worktree. plain reports that dir is not in a git
+// repository, which is not an error.
+func resolve(ctx context.Context, dir string) (loc gittree.Location, plain bool, err error) {
+	loc, err = gittree.Resolve(ctx, dir)
+	if errors.Is(err, gittree.ErrNotRepo) {
+		return loc, true, nil
+	}
+	return loc, false, err
+}
+
+// projectIDOf returns the id of the project that contains cwd.
+func projectIDOf(cwd string, loc gittree.Location, plain bool) string {
+	if plain {
+		return plainProjectID(cleanDir(cwd))
+	}
+	return idFor(loc.GitDir)
+}
+
+func plainProjectID(dir string) string {
+	return idFor("plain:" + dir)
 }
 
 func idFor(dir string) string {

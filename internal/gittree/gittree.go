@@ -57,6 +57,12 @@ func Resolve(ctx context.Context, dir string) (Location, error) {
 	return loc, nil
 }
 
+// IsBare reports whether dir is in a bare repository.
+func IsBare(ctx context.Context, dir string) bool {
+	out, ok := git(ctx, dir, "rev-parse", "--is-bare-repository")
+	return ok && out == "true"
+}
+
 // ListWorktrees returns every worktree of the repository with the given common
 // git directory.
 func ListWorktrees(ctx context.Context, gitDir string) ([]Worktree, error) {
