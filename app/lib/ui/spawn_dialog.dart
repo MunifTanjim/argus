@@ -9,6 +9,8 @@ import '../state/grouping.dart';
 import '../state/history_view_model.dart';
 import '../state/sessions.dart';
 import '../state/spawn_view_model.dart';
+import 'dir_path_field.dart';
+import 'picker.dart';
 import 'relative_time.dart';
 import 'theme.dart';
 import 'usage_format.dart';
@@ -81,9 +83,6 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
   String? _selectedCwd; // resolved when projects load or the user picks
   bool _customCwd = false;
   final _pathCtl = TextEditingController();
-  final _pathFocus = FocusNode();
-  int _completeCalls = 0; // only the latest call asks the node
-  (String, List<String>)? _seeded; // the home and its children, from the seed
 
   @override
   void initState() {
@@ -190,7 +189,6 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
     _vm.dispose();
     _promptCtl.dispose();
     _pathCtl.dispose();
-    _pathFocus.dispose();
     super.dispose();
   }
 
@@ -283,13 +281,13 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (target == null && nodes.length >= 2)
-            _PickerField(
+            PickerField(
               label: 'Node',
               value: selectedNode?.label ?? 'Choose a node',
               onTap: busy ? null : () => _pickNode(nodes),
             ),
           if (agents != null && agents.length >= 2)
-            _PickerField(
+            PickerField(
               label: 'Agent',
               value: agent?.name ?? 'Choose an agent',
               valueColor: agent == null ? null : _hexColor(context, agent.color),
@@ -297,7 +295,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
             ),
           if (_agent != null &&
               (models == null || models.isNotEmpty || _modelsFailed))
-            _PickerField(
+            PickerField(
               label: 'Model',
               value: model?.name ?? 'Default',
               detail: models == null
@@ -308,13 +306,13 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
               onTap: busy ? null : () => _pickModel(models ?? const []),
             ),
           if (target != null)
-            _PickerField(
+            PickerField(
               label: 'Directory',
               value: target.label,
               detail: target.cwd,
             )
           else
-            _PickerField(
+            PickerField(
               label: 'Directory',
               value: _customCwd
                   ? 'Custom path'
@@ -325,26 +323,11 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
           if (target == null && _customCwd)
             Padding(
               padding: const EdgeInsets.only(bottom: 16),
-              child: Autocomplete<String>(
-                textEditingController: _pathCtl,
-                focusNode: _pathFocus,
-                optionsBuilder: (v) => _completePath(v.text),
-                onSelected: (_) => setState(() {}),
-                fieldViewBuilder: (context, controller, focusNode, onSubmit) =>
-                    TextField(
-                  key: const Key('spawn-custom-path'),
-                  controller: controller,
-                  focusNode: focusNode,
-                  autofocus: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Path',
-                    hintText: '/path/to/project',
-                  ),
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (_) => onSubmit(),
-                ),
+              child: DirPathField(
+                nodeId: _nodeId,
+                controller: _pathCtl,
+                fieldKey: const Key('spawn-custom-path'),
+                onChanged: (_) => setState(() {}),
               ),
             ),
           VoiceInputField(
@@ -399,12 +382,13 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
   }
 
   Future<void> _pickNode(List<NodeRef> nodes) async {
-    final v = await _pick(
+    final v = await pickChoice(
+      context,
       title: 'Node',
       selected: _nodeId,
       choices: [
         for (final n in nodes)
-          _Choice(
+          Choice(
             value: n.id,
             title: n.label,
             subtitle: n.spawnSupported ? null : 'no tmux',
@@ -424,12 +408,13 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
   }
 
   Future<void> _pickAgent(List<AgentInfo> agents) async {
-    final v = await _pick(
+    final v = await pickChoice(
+      context,
       title: 'Agent',
       selected: _agent,
       choices: [
         for (final a in agents)
-          _Choice(value: a.id, title: a.name, color: _hexColor(context, a.color)),
+          Choice(value: a.id, title: a.name, color: _hexColor(context, a.color)),
       ],
     );
     if (v == null || v == _agent) return;
@@ -440,13 +425,14 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
   Future<void> _pickModel(List<ModelInfo> models) async {
     final nodeId = _nodeId;
     final agent = _agent;
-    final v = await _pick(
+    final v = await pickChoice(
+      context,
       title: 'Model',
       selected: _model ?? _defaultModel,
       filterHint: 'Filter models',
       choices: [
-        const _Choice(value: _defaultModel, title: 'Default'),
-        for (final m in models) _Choice(value: m.id, title: m.name),
+        const Choice(value: _defaultModel, title: 'Default'),
+        for (final m in models) Choice(value: m.id, title: m.name),
       ],
     );
     // The list was for this node and agent; drop a pick made after either changed.
@@ -455,20 +441,21 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
   }
 
   Future<void> _pickDirectory(List<HistoryProject> projects) async {
-    final v = await _pick(
+    final v = await pickChoice(
+      context,
       title: 'Directory',
       selected: _customCwd ? _customValue : _selectedCwd,
       filterHint: 'Filter by name or path',
       choices: [
         for (final p in projects)
-          _Choice(
+          Choice(
             value: p.cwd,
             title: p.label,
             subtitle: p.cwd,
             trailing: relativeTime(p.lastActivity),
           ),
       ],
-      footer: const _Choice(value: _customValue, title: 'Custom path…'),
+      footer: const Choice(value: _customValue, title: 'Custom path…'),
     );
     if (v == null) return;
     if (v == _customValue) return _useCustomPath();
@@ -481,220 +468,16 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody> {
   void _clearCustomPath() {
     _customCwd = false;
     _pathCtl.clear();
-    _seeded = null;
   }
 
   void _useCustomPath() {
     if (!mounted || _customCwd) return;
     setState(() => _customCwd = true);
-    _seedHome();
   }
-
-  Future<void> _seedHome() async {
-    final nodeId = _nodeId;
-    final result =
-        await ref.read(sessionRepositoryProvider).completeDir(nodeId, '');
-    if (!mounted || nodeId != _nodeId || !_customCwd) return;
-    if (result case Ok(:final value)
-        when value.home.isNotEmpty && _pathCtl.text.isEmpty) {
-      final home = value.home.endsWith('/') ? value.home : '${value.home}/';
-      _seeded = (home, value.paths);
-      _pathCtl.value = TextEditingValue(
-        text: home,
-        selection: TextSelection.collapsed(offset: home.length),
-      );
-      setState(() {});
-    }
-  }
-
-  // Asks only once [path] has stayed unchanged for [_completeDebounce].
-  Future<Iterable<String>> _completePath(String path) async {
-    final call = ++_completeCalls;
-    if (_seeded case (final home, final paths) when path == home) return paths;
-    await Future<void>.delayed(_completeDebounce);
-    if (!mounted || call != _completeCalls || path.isEmpty) return const [];
-    final result =
-        await ref.read(sessionRepositoryProvider).completeDir(_nodeId, path);
-    if (result case Ok(:final value)) return value.paths;
-    return const [];
-  }
-
-  Future<String?> _pick({
-    required String title,
-    required List<_Choice> choices,
-    String? selected,
-    String? filterHint,
-    _Choice? footer,
-  }) =>
-      Navigator.of(context).push<String>(
-        MaterialPageRoute(
-          builder: (_) => _ChoiceScreen(
-            title: title,
-            choices: choices,
-            selected: selected,
-            filterHint: filterHint,
-            footer: footer,
-          ),
-        ),
-      );
 }
 
 const _customValue = '__custom__';
 const _defaultModel = '__default__';
-
-const _completeDebounce = Duration(milliseconds: 300);
-
-/// Read-only when [onTap] is null.
-class _PickerField extends StatelessWidget {
-  const _PickerField({
-    required this.label,
-    required this.value,
-    this.detail,
-    this.valueColor,
-    this.onTap,
-  });
-
-  final String label;
-  final String value;
-  final String? detail;
-  final Color? valueColor;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(bottom: 16),
-        child: InkWell(
-          onTap: onTap,
-          child: InputDecorator(
-            decoration: InputDecoration(
-              labelText: label,
-              suffixIcon: onTap == null ? null : const Icon(Icons.chevron_right),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(value, style: TextStyle(color: valueColor)),
-                if (detail != null && detail!.isNotEmpty)
-                  Text(
-                    detail!,
-                    style: TextStyle(color: context.tokens.textDim, fontSize: 12),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-}
-
-class _Choice {
-  const _Choice({
-    required this.value,
-    required this.title,
-    this.subtitle,
-    this.trailing,
-    this.color,
-    this.enabled = true,
-  });
-
-  final String value;
-  final String title;
-  final String? subtitle;
-  final String? trailing;
-  final Color? color;
-  final bool enabled;
-}
-
-/// A full-page list of choices; pops with the picked value. Shows a filter
-/// over title and subtitle when [filterHint] is set; [footer] is never
-/// filtered out.
-class _ChoiceScreen extends StatefulWidget {
-  const _ChoiceScreen({
-    required this.title,
-    required this.choices,
-    this.selected,
-    this.filterHint,
-    this.footer,
-  });
-
-  final String title;
-  final List<_Choice> choices;
-  final String? selected;
-  final String? filterHint;
-  final _Choice? footer;
-
-  @override
-  State<_ChoiceScreen> createState() => _ChoiceScreenState();
-}
-
-class _ChoiceScreenState extends State<_ChoiceScreen> {
-  var _filter = '';
-
-  bool _matches(_Choice c) {
-    final q = _filter.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return c.title.toLowerCase().contains(q) ||
-        (c.subtitle ?? '').toLowerCase().contains(q);
-  }
-
-  Widget _tile(_Choice c) => ListTile(
-        enabled: c.enabled,
-        title: Text(c.title, style: TextStyle(color: c.color)),
-        subtitle: c.subtitle == null ? null : Text(c.subtitle!),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (c.trailing != null && c.trailing!.isNotEmpty)
-              Text(
-                c.trailing!,
-                style: TextStyle(color: context.tokens.textDim, fontSize: 12),
-              ),
-            if (c.value == widget.selected)
-              const Padding(
-                padding: EdgeInsets.only(left: 8),
-                child: Icon(Icons.check, size: 20),
-              ),
-          ],
-        ),
-        onTap: c.enabled ? () => Navigator.of(context).pop(c.value) : null,
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    final shown = widget.choices.where(_matches).toList();
-    final footer = widget.footer;
-    return Scaffold(
-      appBar: TopBar(title: Text(widget.title)),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            if (widget.filterHint != null)
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: TextField(
-                  key: const Key('spawn-filter'),
-                  decoration: InputDecoration(
-                    hintText: widget.filterHint,
-                    prefixIcon: const Icon(Icons.search),
-                  ),
-                  onChanged: (v) => setState(() => _filter = v),
-                ),
-              ),
-            Expanded(
-              child: ListView(
-                children: [
-                  for (final c in shown) _tile(c),
-                  if (footer != null) _tile(footer),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 Color _hexColor(BuildContext context, String hex) =>
     modelColor(hex, context.tokens);
