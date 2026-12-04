@@ -1,16 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/result.dart';
 import '../data/history_repository.dart';
+import '../data/transcript_disk_cache.dart';
 import '../data/transcript_repository.dart';
 import '../models/entry.dart';
 import '../state/gateway.dart';
 import '../state/sessions.dart';
 import '../state/tool_detail.dart';
+import '../state/transcript.dart';
+import '../state/transcript_persistence.dart';
 import '../state/transcript_controller.dart';
 import '../transport/connection.dart';
-import 'theme.dart';
+import 'connection_banner.dart';
 import 'top_bar.dart';
 import 'transcript_feed.dart';
 
@@ -54,8 +59,23 @@ class _SubagentTraceScreenState extends ConsumerState<SubagentTraceScreen> {
     }
   }
 
+  String? get _liveAgentSessionId =>
+      ref.read(sessionsProvider)[_sessionId]?.agentSessionId;
+
+  bool get _persists =>
+      !_inline &&
+      !_isHistory &&
+      (_sessionId?.isNotEmpty ?? false) &&
+      (_agentId?.isNotEmpty ?? false);
+
   void _open() {
     _sub?.dispose();
+    unawaited(restoreTranscript(
+      ref.read(transcriptDiskCacheProvider),
+      ref.read(transcriptProvider(_key).notifier),
+      diskKey: _key,
+      agentSessionId: _liveAgentSessionId,
+    ));
     _sub = ref.read(transcriptRepositoryProvider).open(
           sessionId: _sessionId!,
           agentId: _agentId,
@@ -132,6 +152,16 @@ class _SubagentTraceScreenState extends ConsumerState<SubagentTraceScreen> {
     );
 
     final st = ref.watch(transcriptProvider(_key));
+    ref.listen<TranscriptState>(transcriptProvider(_key), (prev, next) {
+      if (!_persists) return;
+      persistTranscript(
+        ref.read(transcriptDiskCacheProvider),
+        prev,
+        next,
+        diskKey: _key,
+        agentSessionId: _liveAgentSessionId,
+      );
+    });
     final conn = ref.watch(connStateProvider);
     final connError = ref.watch(connErrorProvider);
 
@@ -141,41 +171,16 @@ class _SubagentTraceScreenState extends ConsumerState<SubagentTraceScreen> {
         top: false, // AppBar insets top; bottom clears the system nav bar.
         child: Column(
           children: [
-            if (conn != ConnState.connected)
-              _Banner(state: conn, message: connError),
+            ConnectionBanner(
+                state: conn,
+                message: connError,
+                syncing: st.syncing && st.loaded,
+                transcriptError: st.error),
             Expanded(
                 child: TranscriptFeed(detailRef: _traceRef, entries: st.entries)),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _Banner extends StatelessWidget {
-  const _Banner({required this.state, this.message});
-  final ConnState state;
-  final String? message;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    final failed = state == ConnState.failed;
-    final text = switch (state) {
-      ConnState.connecting => 'Connecting…',
-      ConnState.reconnecting => 'Reconnecting…',
-      ConnState.disconnected => 'Disconnected',
-      ConnState.connected => 'Connected',
-      ConnState.failed => message ?? 'Connection failed',
-    };
-    return Container(
-      width: double.infinity,
-      color: failed ? t.errorSurface : t.blockedSurface,
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
-      child: Text(text,
-          style: TextStyle(
-              color: failed ? t.error : t.textSecondary,
-              fontSize: 12)),
     );
   }
 }

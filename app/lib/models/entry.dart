@@ -23,6 +23,13 @@ class Usage {
       cacheCreation: n('cacheCreation'),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'input': input,
+    'output': output,
+    'cacheRead': cacheRead,
+    'cacheCreation': cacheCreation,
+  };
 }
 
 enum EntryKind {
@@ -66,6 +73,20 @@ EntryKind entryKindFromWire(String? s) {
   }
 }
 
+String entryKindToWire(EntryKind k) => switch (k) {
+  EntryKind.user => 'user',
+  EntryKind.thinking => 'thinking',
+  EntryKind.text => 'text',
+  EntryKind.tool => 'tool',
+  EntryKind.subagent => 'subagent',
+  EntryKind.skill => 'skill',
+  EntryKind.turnEnd => 'turn_end',
+  EntryKind.system => 'system',
+  EntryKind.compact => 'compact',
+  EntryKind.shell => 'shell',
+  EntryKind.unknown => 'unknown',
+};
+
 /// One `<argus-message>` block of a user prompt, parsed by the node.
 class ArgusMessage {
   final String id;
@@ -98,6 +119,17 @@ class ArgusMessage {
     childSession: j['childSession'] as String?,
     body: j['body'] as String? ?? '',
   );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': kind,
+    if (from != null) 'from': from,
+    if (session != null) 'session': session,
+    if (replyTo != null) 'replyTo': replyTo,
+    if (child != null) 'child': child,
+    if (childSession != null) 'childSession': childSession,
+    'body': body,
+  };
 }
 
 /// Teammates are also modeled as subagents (with [isTeammate] set).
@@ -142,6 +174,19 @@ class Subagent {
             .toList() ??
         const [],
   );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'type': type,
+    'desc': desc,
+    'status': status,
+    'color': color,
+    'isTeammate': isTeammate,
+    'idle': idle,
+    'hasTrace': hasTrace,
+    if (trace.isNotEmpty) 'trace': trace.map((e) => e.toJson()).toList(),
+  };
 }
 
 /// A Workflow tool run, carried on its [EntryKind.tool] entry.
@@ -169,6 +214,14 @@ class WorkflowRef {
     status: j['status'] as String? ?? '',
     remote: j['remote'] as bool? ?? false,
   );
+
+  Map<String, dynamic> toJson() => {
+    'runId': runId,
+    'toolId': toolId,
+    'name': name,
+    'status': status,
+    'remote': remote,
+  };
 }
 
 /// One unit of the flat transcript timeline. Fields are used per [kind].
@@ -292,6 +345,41 @@ class Entry {
             .toList() ??
         const [],
   );
+
+  /// Wire form: omits [toolInput]/[result], like the server's
+  /// Entry.MarshalJSON.
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': entryKindToWire(kind),
+    if (timestamp != null) 'timestamp': timestamp,
+    if (text != null) 'text': text,
+    if (signature) 'signature': signature,
+    if (toolName != null) 'toolName': toolName,
+    if (toolId != null) 'toolId': toolId,
+    if (inputPreview != null) 'inputPreview': inputPreview,
+    if (resultIsError) 'resultIsError': resultIsError,
+    if (subagents.isNotEmpty)
+      'subagents': subagents.map((s) => s.toJson()).toList(),
+    if (workflow != null) 'workflow': workflow!.toJson(),
+    if (modelName != null) 'modelName': modelName,
+    if (modelColor != null) 'modelColor': modelColor,
+    'usage': usage.toJson(),
+    if (stopReason != null) 'stopReason': stopReason,
+    if (durationMs != 0) 'durationMs': durationMs,
+    if (thinking != 0) 'thinking': thinking,
+    if (toolCount != 0) 'toolCount': toolCount,
+    if (interrupted) 'interrupted': interrupted,
+    if (hasContext) 'hasContext': hasContext,
+    if (contextPct != 0) 'contextPct': contextPct,
+    if (contextFirstPct != 0) 'contextFirstPct': contextFirstPct,
+    if (contextDeltaTokens != 0) 'contextDeltaTokens': contextDeltaTokens,
+    if (summary != null) 'summary': summary,
+    if (label != null) 'label': label,
+    if (detail != null) 'detail': detail,
+    if (isError) 'isError': isError,
+    if (argusMessages.isNotEmpty)
+      'argusMessages': argusMessages.map((m) => m.toJson()).toList(),
+  };
 
   /// Entries ship without [toolInput]/[result] (see the server's
   /// Entry.MarshalJSON).

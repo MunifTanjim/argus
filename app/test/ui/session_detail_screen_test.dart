@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:argus/core/result.dart';
 import 'package:argus/data/session_repository.dart';
+import 'package:argus/data/transcript_disk_cache.dart';
 import 'package:argus/data/transcript_repository.dart';
 import 'package:argus/models/changes.dart';
 import 'package:argus/models/entry.dart';
@@ -18,6 +19,7 @@ import 'package:argus/state/sessions.dart';
 import 'package:argus/state/workspace.dart';
 import 'package:argus/transport/connection.dart';
 import 'package:argus/transport/gateway_client.dart';
+import 'package:argus/transport/jsonrpc.dart';
 import 'package:argus/transport/rpc_client.dart';
 import 'package:argus/state/transcript.dart';
 import 'package:argus/state/transcript_controller.dart';
@@ -86,6 +88,40 @@ class _SeededTranscript extends TranscriptNotifier {
   @override
   TranscriptState build() =>
       TranscriptState(subId: 'x', entries: _seed, loaded: true);
+}
+
+class _SyncingTranscript extends TranscriptNotifier {
+  @override
+  TranscriptState build() => const TranscriptState(
+      subId: 'x',
+      entries: [Entry(id: 'u', kind: EntryKind.user, text: 'cached')],
+      loaded: true,
+      fromDisk: true,
+      syncing: true);
+}
+
+class _ErrorTranscript extends TranscriptNotifier {
+  _ErrorTranscript({required this.loaded});
+  final bool loaded;
+  @override
+  TranscriptState build() => TranscriptState(
+      subId: 'x',
+      entries: loaded
+          ? const [Entry(id: 'u', kind: EntryKind.user, text: 'cached')]
+          : const [],
+      loaded: loaded,
+      fromDisk: loaded,
+      error: const RpcError(-32000, 'boom'));
+}
+
+class _NoDiskCache extends TranscriptDiskCache {
+  _NoDiskCache() : super(() async => throw UnimplementedError());
+  @override
+  Future<List<Entry>?> load(String key, {String? agentSessionId}) async =>
+      null;
+  @override
+  void save(String key,
+      {String? agentSessionId, required List<Entry> entries}) {}
 }
 
 class _NoopSub implements TranscriptSubscription {
@@ -192,6 +228,58 @@ double _titleOpacity(WidgetTester tester) => tester
     .opacity;
 
 void main() {
+  testWidgets('shows Syncing… after 300ms while a restored transcript catches up',
+      (tester) async {
+    await tester.pumpWidget(_app([
+      gatewayProvider.overrideWithValue(null),
+      connStateProvider.overrideWith((ref) => ConnState.connected),
+      transcriptDiskCacheProvider.overrideWithValue(_NoDiskCache()),
+      transcriptProvider('mac:%1').overrideWith(_SyncingTranscript.new),
+    ]));
+    await tester.pump(const Duration(milliseconds: 299));
+    expect(find.text('Syncing…'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.text('Syncing…'), findsOneWidget);
+
+    ProviderScope.containerOf(tester.element(find.byType(SessionDetailScreen)))
+        .read(transcriptProvider('mac:%1').notifier)
+        .applyDelta(const TranscriptDelta(
+            subId: 'x',
+            fromIndex: 0,
+            entries: [Entry(id: 'u', kind: EntryKind.user, text: 'fresh')]));
+    await tester.pump();
+    expect(find.text('Syncing…'), findsNothing);
+  });
+
+  testWidgets(
+      'restored entries stay visible with the error banner after a subscribe error',
+      (tester) async {
+    await tester.pumpWidget(_app([
+      gatewayProvider.overrideWithValue(null),
+      connStateProvider.overrideWith((ref) => ConnState.connected),
+      transcriptDiskCacheProvider.overrideWithValue(_NoDiskCache()),
+      transcriptProvider('mac:%1')
+          .overrideWith(() => _ErrorTranscript(loaded: true)),
+    ]));
+    await tester.pump();
+    expect(find.text('Transcript unavailable: boom'), findsOneWidget);
+    expect(find.textContaining('cached'), findsOneWidget);
+  });
+
+  testWidgets('empty store with error shows the error instead of the spinner',
+      (tester) async {
+    await tester.pumpWidget(_app([
+      gatewayProvider.overrideWithValue(null),
+      connStateProvider.overrideWith((ref) => ConnState.connected),
+      transcriptDiskCacheProvider.overrideWithValue(_NoDiskCache()),
+      transcriptProvider('mac:%1')
+          .overrideWith(() => _ErrorTranscript(loaded: false)),
+    ]));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Transcript unavailable: boom'), findsWidgets);
+  });
+
   testWidgets('renders chunk feed from the store', (tester) async {
     await tester.pumpWidget(_app([
       gatewayProvider.overrideWithValue(null),
