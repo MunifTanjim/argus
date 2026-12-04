@@ -207,7 +207,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			nodes = nil
 		}
 		return m.beginSpawn(nodes, msg.projects)
-	case spawnAgentsMsg, spawnModelsMsg, spawnDirsDueMsg, spawnDirsMsg:
+	case spawnAgentsMsg, spawnModelsMsg, dirsDueMsg, dirsMsg:
 		return m.updateSpawn(m.spawnAt(), msg)
 	case spawnResultMsg:
 		if msg.err != nil {
@@ -403,15 +403,6 @@ func (m model) fetchSpawnModels(nodeID, agent string) tea.Cmd {
 			err = nil
 		}
 		return spawnModelsMsg{nodeID: nodeID, agent: agent, models: res.Models, err: err}
-	}
-}
-
-func (m model) fetchSpawnDirs(nodeID, path string) tea.Cmd {
-	client := m.client
-	return func() tea.Msg {
-		var res api.HostCompleteDirResult
-		err := client.Call(api.MethodHostCompleteDir, api.HostCompleteDirParams{NodeID: nodeID, Path: path}, &res)
-		return spawnDirsMsg{nodeID: nodeID, path: path, res: res, err: err}
 	}
 }
 

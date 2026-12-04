@@ -1,9 +1,7 @@
 package tui
 
 import (
-	"path"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
@@ -38,7 +36,7 @@ func (s spawnComp) layer() layer              { return overLayer }
 // step so its disabled state is visible rather than auto-selected.
 func newSpawn(c *ctx, nodes []api.NodeInfo, projects []session.HistoryProject) (spawnComp, tea.Cmd) {
 	s := spawnComp{spawnState: spawnState{nodes: nodes, allProjects: projects}}
-	s.cwd = newSpawnCwdInput()
+	s.cwd = newDirInput()
 	if len(nodes) >= 2 {
 		s.step = spawnStepNode
 		return s, nil
@@ -56,7 +54,7 @@ func newSpawn(c *ctx, nodes []api.NodeInfo, projects []session.HistoryProject) (
 
 func newPresetSpawn(c *ctx, nodeID, cwd, prompt string) (spawnComp, tea.Cmd) {
 	s := spawnComp{spawnState: spawnState{nodeID: nodeID, fixedCwd: true, presetPrompt: prompt}}
-	s.cwd = newSpawnCwdInput()
+	s.cwd = newDirInput()
 	s.cwd.SetValue(cwd)
 	cmd := s.startAgentStep(c)
 	return s, cmd
@@ -120,27 +118,9 @@ func (s *spawnComp) afterModelStep(c *ctx) tea.Cmd {
 	return cmd
 }
 
-// startCustom asks with an empty path so the node's reply seeds the input with
-// its home and offers the home's children.
 func (s *spawnComp) startCustom(c *ctx) tea.Cmd {
 	s.custom = true
-	s.cwd.SetValue("")
-	s.cwd.SetSuggestions(nil)
-	return tea.Batch(s.cwd.Focus(), c.m.fetchSpawnDirs(s.nodeID, ""))
-}
-
-// spawnDirsDebounce is how long the custom path must stay unchanged before its
-// completions are asked for.
-var spawnDirsDebounce = 300 * time.Millisecond
-
-// completeCwd's request is superseded by a later edit's.
-func (s *spawnComp) completeCwd(before string) tea.Cmd {
-	if s.cwd.Value() == before {
-		return nil
-	}
-	s.dirsSeq++
-	seq := s.dirsSeq
-	return tea.Tick(spawnDirsDebounce, func(time.Time) tea.Msg { return spawnDirsDueMsg{seq: seq} })
+	return s.cwd.start(c.m, s.nodeID)
 }
 
 func (s spawnComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
@@ -170,34 +150,20 @@ func (s spawnComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 		default:
 			s.models = msg.models
 		}
-	case spawnDirsDueMsg:
-		if s.step == spawnStepDir && s.custom && msg.seq == s.dirsSeq {
-			return s, c.m.fetchSpawnDirs(s.nodeID, s.cwd.Value())
+	case dirsDueMsg:
+		if s.step == spawnStepDir && s.custom {
+			return s, s.cwd.due(c.m, msg)
 		}
-	case spawnDirsMsg:
-		if s.step != spawnStepDir || !s.custom || msg.nodeID != s.nodeID || msg.err != nil {
-			return s, nil
-		}
-		v := s.cwd.Value()
-		switch {
-		case msg.path == "" && v == "" && msg.res.Home != "":
-			s.cwd.SetValue(strings.TrimSuffix(msg.res.Home, "/") + "/")
-			s.cwd.CursorEnd()
-			s.cwd.SetSuggestions(msg.res.Paths)
-		case msg.path == v: // skip a stale reply: one for the current value is coming
-			s.cwd.SetSuggestions(msg.res.Paths)
+	case dirsMsg:
+		if s.step == spawnStepDir && s.custom {
+			s.cwd.apply(msg)
 		}
 	case tea.PasteMsg:
 		switch {
 		case s.step == spawnStepPrompt:
 			s.prompt.SetValue(s.prompt.Value() + msg.Content)
 		case s.step == spawnStepDir && s.custom:
-			// A path is one line: strip line breaks so a pasted CRLF or LF cannot
-			// submit or corrupt it.
-			cleaned := strings.NewReplacer("\r", "", "\n", "").Replace(msg.Content)
-			before := s.cwd.Value()
-			s.cwd.SetValue(before + cleaned)
-			return s, s.completeCwd(before)
+			return s, s.cwd.paste(msg.Content)
 		}
 	}
 	return s, nil
@@ -205,28 +171,36 @@ func (s spawnComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 
 // listKey reports whether msg was a list key.
 func (s *spawnComp) listKey(c *ctx, msg tea.KeyPressMsg, n int) bool {
+	var open bool
+	s.cursor, open = choiceListKey(c, msg, s.cursor, n)
+	return open
+}
+
+// choiceListKey moves cursor over n choices, and reports whether msg picks the
+// one under it.
+func choiceListKey(c *ctx, msg tea.KeyPressMsg, cursor, n int) (int, bool) {
 	m, k, step := c.m, listKeys, c.m.cardListPageStep()
 	switch {
 	case m.matches(msg, k.Up):
-		s.cursor = cursorUp(s.cursor)
+		cursor = cursorUp(cursor)
 	case m.matches(msg, k.Down):
-		s.cursor = cursorDown(s.cursor, n)
+		cursor = cursorDown(cursor, n)
 	case m.matches(msg, k.Top):
-		s.cursor = 0
+		cursor = 0
 	case m.matches(msg, k.Bottom):
-		s.cursor = cursorBottom(n)
+		cursor = cursorBottom(n)
 	case m.matches(msg, k.HalfUp):
-		s.cursor = max(0, s.cursor-step)
+		cursor = max(0, cursor-step)
 	case m.matches(msg, k.HalfDown):
-		s.cursor = min(cursorBottom(n), s.cursor+step)
+		cursor = min(cursorBottom(n), cursor+step)
 	case m.matches(msg, k.PageUp):
-		s.cursor = cursorBy(s.cursor, -2*step, n)
+		cursor = cursorBy(cursor, -2*step, n)
 	case m.matches(msg, k.PageDown):
-		s.cursor = cursorBy(s.cursor, 2*step, n)
+		cursor = cursorBy(cursor, 2*step, n)
 	case m.matches(msg, k.Open):
-		return true
+		return cursor, true
 	}
-	return false
+	return cursor, false
 }
 
 func (s spawnComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bool) {
@@ -292,9 +266,7 @@ func (s spawnComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, b
 				cmd = s.enterPrompt(c)
 				break
 			}
-			before := s.cwd.Value()
-			s.cwd, cmd = s.cwd.Update(msg)
-			cmd = tea.Batch(cmd, s.completeCwd(before))
+			cmd = s.cwd.key(msg)
 			break
 		}
 		if c.m.matches(msg, spawnKeys.Filter) {
@@ -410,10 +382,7 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 		}
 	case spawnStepDir:
 		if s.custom {
-			ci := s.cwd
-			ci.SetWidth(cardW - 1)
-			body = StyleSecondaryBold.Render("Working directory") + "\n\n" +
-				asstStyle.Render(ci.View()) + s.dirSuggestionsView(cardW, avail-3)
+			body = StyleSecondaryBold.Render("Working directory") + "\n\n" + s.cwd.view(cardW, avail-3)
 			break
 		}
 		dirs := s.shownDirs()
@@ -444,30 +413,6 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
 
-func (s spawnComp) dirSuggestionsView(w, rows int) string {
-	matches := s.cwd.MatchedSuggestions()
-	if len(matches) == 0 || rows < 2 {
-		return ""
-	}
-	cur := s.cwd.CurrentSuggestionIndex()
-	rows-- // the blank line
-	start := 0
-	if len(matches) > rows {
-		start = min(max(0, cur-rows/2), len(matches)-rows)
-	}
-	var b strings.Builder
-	b.WriteString("\n")
-	for i := start; i < min(len(matches), start+rows); i++ {
-		name := path.Base(matches[i]) + "/"
-		if i == cur {
-			b.WriteString("\n" + cursorStyle.Render(truncate("› "+name, w)))
-		} else {
-			b.WriteString("\n" + dimStyle.Render(truncate("  "+name, w)))
-		}
-	}
-	return b.String()
-}
-
 // filterHead is a filterable step's title with its filter prompt or kept query,
 // and the rows it takes with the blank line under it.
 func (s spawnComp) filterHead(title string) (string, int) {
@@ -486,7 +431,7 @@ func (s spawnComp) footerText(c *ctx) string {
 	case s.step == spawnStepAgent && s.agents == nil:
 		return dimStyle.Render("esc cancel")
 	case s.step == spawnStepDir && s.custom:
-		return dimStyle.Render("type a path · tab complete · ↑/↓ cycle · enter confirm · esc cancel")
+		return dimStyle.Render(dirInputHint)
 	case s.step == spawnStepPrompt:
 		return dimStyle.Render("enter launch · shift+enter/^j newline · esc cancel")
 	case s.step == spawnStepDir || s.step == spawnStepModel:
