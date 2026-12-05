@@ -7,6 +7,7 @@ import '../state/changes.dart';
 import '../state/control.dart';
 import '../state/navigation.dart';
 import '../state/projects.dart';
+import 'compact_nav_bar.dart';
 import 'project_actions.dart';
 import 'session_sections_list.dart';
 import 'shell_drawer.dart';
@@ -123,7 +124,7 @@ class WorkspaceScreen extends ConsumerWidget {
         ),
         _ => null,
       },
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: CompactNavBar(
         selectedIndex: tab.index,
         onDestinationSelected: (i) {
           ref.read(workspaceTabProvider(workspace.id).notifier).state =
@@ -133,23 +134,23 @@ class WorkspaceScreen extends ConsumerWidget {
           }
         },
         destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.forum_outlined),
+          const NavItem(
+            icon: Icons.forum_outlined,
+            selectedIcon: Icons.forum,
             label: 'Sessions',
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.difference_outlined),
+          const NavItem(
+            icon: Icons.difference_outlined,
+            selectedIcon: Icons.difference,
             label: 'Changes',
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.folder_outlined),
+          const NavItem(
+            icon: Icons.folder_outlined,
+            selectedIcon: Icons.folder,
             label: 'Files',
           ),
           if (showTerminals)
-            const NavigationDestination(
-              icon: Icon(Icons.terminal),
-              label: 'Terminals',
-            ),
+            const NavItem(icon: Icons.terminal, label: 'Terminals'),
         ],
       ),
     );

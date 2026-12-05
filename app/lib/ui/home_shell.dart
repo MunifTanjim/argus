@@ -13,6 +13,7 @@ import '../state/push.dart';
 import '../state/sessions.dart';
 import '../state/terminal_prefs.dart';
 import '../state/terminals.dart';
+import 'compact_nav_bar.dart';
 import 'history_screen.dart';
 import 'project_drawer.dart';
 import 'route_observer.dart';
@@ -382,7 +383,7 @@ class _HomeBody extends ConsumerWidget {
           if (showTerminals) const TerminalListScreen(),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: CompactNavBar(
         selectedIndex: index,
         onDestinationSelected: (i) {
           ref.read(homeTabProvider.notifier).state = HomeTab.values[i];
@@ -393,10 +394,14 @@ class _HomeBody extends ConsumerWidget {
           }
         },
         destinations: [
-          const NavigationDestination(icon: Icon(Icons.forum_outlined), label: 'Sessions'),
-          const NavigationDestination(icon: Icon(Icons.history), label: 'History'),
+          const NavItem(
+            icon: Icons.forum_outlined,
+            selectedIcon: Icons.forum,
+            label: 'Sessions',
+          ),
+          const NavItem(icon: Icons.history, label: 'History'),
           if (showTerminals)
-            const NavigationDestination(icon: Icon(Icons.terminal), label: 'Terminals'),
+            const NavItem(icon: Icons.terminal, label: 'Terminals'),
         ],
       ),
     );

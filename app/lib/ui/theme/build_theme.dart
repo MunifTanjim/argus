@@ -109,22 +109,6 @@ ThemeData buildArgusTheme({
         color: t.text,
       ),
     ),
-    navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: t.canvas,
-      indicatorColor: Colors.transparent,
-      labelTextStyle: WidgetStateProperty.resolveWith(
-        (states) => TextStyle(
-          fontFamily: monoFamily,
-          fontSize: 11,
-          color: states.contains(WidgetState.selected) ? t.accent : t.textDim,
-        ),
-      ),
-      iconTheme: WidgetStateProperty.resolveWith(
-        (states) => IconThemeData(
-          color: states.contains(WidgetState.selected) ? t.accent : t.textDim,
-        ),
-      ),
-    ),
     textTheme:
         (dark ? Typography.whiteMountainView : Typography.blackMountainView)
             .apply(

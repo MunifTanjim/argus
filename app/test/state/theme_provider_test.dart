@@ -114,7 +114,7 @@ void main() {
     expect(t.textScale, 1.15);
   });
 
-  test('app bar and navigation bar use tokens', () {
+  test('app bar uses tokens', () {
     final theme = buildArgusTheme();
     final t = _tokens(theme);
     expect(theme.appBarTheme.backgroundColor, t.canvas);
@@ -125,17 +125,5 @@ void main() {
     expect(title.fontFamily, 'JetBrainsMonoNerdFontMono');
     expect(title.fontSize, 15);
     expect(title.fontWeight, FontWeight.w600);
-
-    final nav = theme.navigationBarTheme;
-    expect(nav.backgroundColor, t.canvas);
-    expect(nav.indicatorColor, Colors.transparent);
-    const sel = {WidgetState.selected};
-    final label = nav.labelTextStyle!.resolve(sel)!;
-    expect(label.fontFamily, 'JetBrainsMonoNerdFontMono');
-    expect(label.fontSize, 11);
-    expect(label.color, t.accent);
-    expect(nav.labelTextStyle!.resolve({})!.color, t.textDim);
-    expect(nav.iconTheme!.resolve(sel)!.color, t.accent);
-    expect(nav.iconTheme!.resolve({})!.color, t.textDim);
   });
 }
