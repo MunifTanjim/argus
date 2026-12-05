@@ -172,6 +172,7 @@ func (d *Node) handleModEvent(w http.ResponseWriter, r *http.Request, a adapter.
 		Payload:    in.Payload,
 		AutoMode:   in.AutoMode,
 	}
+	ev = d.hookPane(r.Context(), ev)
 	s, alive := d.applyHook(r.Context(), a, ev)
 	if in.Event == "PostToolUse" || in.Event == "PostToolUseFailure" {
 		d.endModPermissionsRan(in.Payload)
