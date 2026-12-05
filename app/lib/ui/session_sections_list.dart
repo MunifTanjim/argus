@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/project.dart';
 import '../models/session.dart';
+import '../state/appearance.dart';
 import '../state/control.dart';
 import '../state/gateway.dart';
 import '../state/grouping.dart';
@@ -49,6 +50,7 @@ class SessionSectionsList extends ConsumerWidget {
     Session s,
     SessionSection section,
     bool multiAgent,
+    bool showMeta,
   ) => s.blocked
       ? BlockedCard(
           session: s,
@@ -58,6 +60,7 @@ class SessionSectionsList extends ConsumerWidget {
           session: s,
           showNode: section.showNode,
           showAgent: multiAgent,
+          showMeta: showMeta,
           onTap: () => Navigator.of(context).push(sessionDetailRoute(s)),
           onLongPress: () => showSessionSheet(context, s),
         );
@@ -65,6 +68,8 @@ class SessionSectionsList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final query = ref.watch(sessionSearchProvider) ?? '';
+    final showMeta =
+        ref.watch(appearancePrefsProvider.select((p) => p.showCardMeta));
     final scope = statusScope;
     final tiles = scope == null
         ? const <TileStatus>{}
@@ -125,7 +130,7 @@ class SessionSectionsList extends ConsumerWidget {
             for (final s in section.sessions)
               Padding(
                 padding: const EdgeInsets.only(bottom: kCardGap),
-                child: _buildCard(context, s, section, multiAgent),
+                child: _buildCard(context, s, section, multiAgent, showMeta),
               ),
             const SizedBox(height: 8),
           ],

@@ -94,6 +94,14 @@ class AppearanceScreen extends ConsumerWidget {
                 },
               ),
               SwitchListTile(
+                value: prefs.showCardMeta,
+                onChanged: c.setShowCardMeta,
+                title: const Text('Show session details on cards'),
+                subtitle: const Text(
+                  'Agent, model, context and tokens. High context always shows',
+                ),
+              ),
+              SwitchListTile(
                 value: prefs.verboseTranscript,
                 onChanged: c.setVerboseTranscript,
                 title: const Text('Verbose transcript'),

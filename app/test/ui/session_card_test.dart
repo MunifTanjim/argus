@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:argus/models/session.dart';
 import 'package:argus/ui/agent_badge.dart';
@@ -54,6 +55,106 @@ void main() {
       ));
       expect(find.byType(AgentBadge), findsNothing);
       expect(find.textContaining(agentLabel('codex')), findsOneWidget);
+    });
+  }
+
+  for (final style in StatusStyle.values) {
+    testWidgets('$style: with the meta line hidden, the header names the agent', (
+      tester,
+    ) async {
+      final s = _session(
+          '{"id":"mac:%1","agent":"codex","status":"idle","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus"}');
+      Widget card({required bool showAgent}) => MaterialApp(
+        theme: buildArgusTheme(prefs: AppearancePrefs(statusStyle: style)),
+        home: Scaffold(
+          body: SessionCard(session: s, showAgent: showAgent, showMeta: false),
+        ),
+      );
+      // Filled keeps its badge; the other styles tag the repo.
+      final filled = style == StatusStyle.filled;
+      final label = filled ? 'CODEX' : ' · ${agentLabel('codex')}';
+      await tester.pumpWidget(card(showAgent: true));
+      expect(find.text(label), findsOneWidget);
+      expect(find.byType(AgentBadge), filled ? findsOneWidget : findsNothing);
+
+      await tester.pumpWidget(card(showAgent: false));
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsNothing);
+    });
+
+    testWidgets('$style: with the meta line hidden, only a high context shows', (
+      tester,
+    ) async {
+      for (final (pct, shown) in [(62, false), (79, false), (80, true)]) {
+        final s = _session(
+            '{"id":"mac:%1","agent":"codex","status":"idle","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus","summary":{"model_name":"M","has_context":true,"context_pct":$pct,"tokens":12300}}');
+        await tester.pumpWidget(MaterialApp(
+          theme: buildArgusTheme(prefs: AppearancePrefs(statusStyle: style)),
+          home: Scaffold(body: SessionCard(session: s, showMeta: false)),
+        ));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('$pct% ctx'),
+          shown ? findsOneWidget : findsNothing,
+        );
+        expect(find.textContaining('tok'), findsNothing);
+      }
+    });
+  }
+
+  for (final (status, dim) in [('working', false), ('idle', true)]) {
+    testWidgets('the agent tag on a $status card', (tester) async {
+      final s = _session(
+          '{"id":"mac:%1","agent":"codex","status":"$status","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus"}');
+      await tester.pumpWidget(MaterialApp(
+        theme: buildArgusTheme(),
+        home: Scaffold(
+          body: SessionCard(session: s, showAgent: true, showMeta: false),
+        ),
+      ));
+      final t = tester.element(find.byType(SessionCard)).tokens;
+      final tag = tester.widget<Text>(find.text(' · ${agentLabel('codex')}'));
+      expect(tag.style?.color, dim ? t.textDim : agentColor('codex', t));
+    });
+  }
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('a long repo gives way to the agent tag at text scale $scale', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = _session(
+          '{"id":"mac:%1","agent":"codex","status":"working","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"a-very-long-repository-name-that-cannot-fit","node_label":"laptop"}');
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(scale),
+          ),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: SessionCard(
+            session: s,
+            showNode: true,
+            showAgent: true,
+            showMeta: false,
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
+      final tag = find.text(' · ${agentLabel('codex')}');
+      final repo = tester.renderObject<RenderParagraph>(
+        find.text('a-very-long-repository-name-that-cannot-fit'),
+      );
+      expect(repo.didExceedMaxLines, isTrue);
+      if (scale == 1.0) {
+        expect(
+          tester.renderObject<RenderParagraph>(tag).didExceedMaxLines,
+          isFalse,
+        );
+      }
     });
   }
 
