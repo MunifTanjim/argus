@@ -96,6 +96,15 @@ type histTranscriptMsg struct {
 	err     error
 }
 
+// addProjectNodesMsg carries the server.info reply for a pending "add project"
+// action.
+type addProjectNodesMsg struct{ nodes []api.NodeInfo }
+
+type projectAddedMsg struct {
+	projectID, name string
+	err             error
+}
+
 // spawnNodesMsg carries the server.info reply for a pending "new session" action.
 type spawnNodesMsg struct {
 	nodes    []api.NodeInfo
@@ -118,10 +127,10 @@ type spawnModelsMsg struct {
 	err    error
 }
 
-// spawnDirsDueMsg ends the debounce of the custom path edit numbered seq.
-type spawnDirsDueMsg struct{ seq int }
+// dirsDueMsg ends the debounce of the path edit numbered seq.
+type dirsDueMsg struct{ seq int }
 
-type spawnDirsMsg struct {
+type dirsMsg struct {
 	nodeID string
 	path   string
 	res    api.HostCompleteDirResult

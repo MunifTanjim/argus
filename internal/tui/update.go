@@ -126,8 +126,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateTranscript(msg, isHistory)
 		case m.topScreen() >= 0:
 			return m.updateScreen(m.topScreen(), msg)
-		case m.topSpawn() >= 0:
-			return m.updateSpawn(m.topSpawn(), msg)
+		case m.topFlow() >= 0:
+			return m.updateAt(m.topFlow(), msg)
 		case m.dockFocused():
 			return m.pasteDock(msg)
 		}
@@ -207,8 +207,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			nodes = nil
 		}
 		return m.beginSpawn(nodes, msg.projects)
-	case spawnAgentsMsg, spawnModelsMsg, spawnDirsDueMsg, spawnDirsMsg:
-		return m.updateSpawn(m.spawnAt(), msg)
+	case spawnAgentsMsg, spawnModelsMsg, dirsDueMsg, dirsMsg:
+		return m.updateAt(m.flowAt(), msg)
+	case addProjectNodesMsg:
+		return m.beginAddProject(msg.nodes)
+	case projectAddedMsg:
+		return m.updateTree(msg)
 	case spawnResultMsg:
 		if msg.err != nil {
 			m.flash = "spawn failed: " + msg.err.Error()
@@ -403,15 +407,6 @@ func (m model) fetchSpawnModels(nodeID, agent string) tea.Cmd {
 			err = nil
 		}
 		return spawnModelsMsg{nodeID: nodeID, agent: agent, models: res.Models, err: err}
-	}
-}
-
-func (m model) fetchSpawnDirs(nodeID, path string) tea.Cmd {
-	client := m.client
-	return func() tea.Msg {
-		var res api.HostCompleteDirResult
-		err := client.Call(api.MethodHostCompleteDir, api.HostCompleteDirParams{NodeID: nodeID, Path: path}, &res)
-		return spawnDirsMsg{nodeID: nodeID, path: path, res: res, err: err}
 	}
 }
 

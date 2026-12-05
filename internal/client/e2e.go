@@ -894,7 +894,7 @@ func (m *E2EClient) routeBySession(method string, raw json.RawMessage, out any) 
 	if !ok {
 		return &api.RPCError{Code: api.CodeInvalidRequest, Message: "session id is not gateway-qualified: " + composite}
 	}
-	local, err := rewriteSessionID(raw, localID)
+	local, err := setStringField(raw, "session_id", localID)
 	if err != nil {
 		return err
 	}
@@ -990,17 +990,23 @@ func (m *E2EClient) routeByProject(method string, raw json.RawMessage, out any) 
 	if err != nil {
 		return err
 	}
-	if method != api.MethodWorkspaceCreate {
-		return m.callNode(nodeID, method, local, out)
+	return m.callNodeComposite(nodeID, method, local, out)
+}
+
+// callNodeComposite calls method on nodeID and composites the node-local id
+// that compositeResultFields names in its result.
+func (m *E2EClient) callNodeComposite(nodeID, method string, raw json.RawMessage, out any) error {
+	field, ok := compositeResultFields[method]
+	if !ok {
+		return m.callNode(nodeID, method, raw, out)
 	}
 	var res json.RawMessage
-	if err := m.callNode(nodeID, method, local, &res); err != nil {
+	if err := m.callNode(nodeID, method, raw, &res); err != nil {
 		return err
 	}
-	if wsID, e := workspaceIDFromParams(res); e == nil && wsID != "" {
-		if res, err = setStringField(res, "workspace_id", session.CompositeID(nodeID, wsID)); err != nil {
-			return err
-		}
+	res, err := compositeField(res, field, nodeID)
+	if err != nil {
+		return err
 	}
 	return assignRaw(out, res)
 }
@@ -1021,20 +1027,6 @@ func (m *E2EClient) routeByNode(method string, raw json.RawMessage, out any) err
 		}
 		return assign(out, withTerminalOrigin(t, nodeID, m.nodeLabel(nodeID)))
 	}
-	if compositeResultMethods[method] {
-		var res json.RawMessage
-		if err := m.callNode(nodeID, method, raw, &res); err != nil {
-			return err
-		}
-		if localID, e := sessionIDFromParams(res); e == nil && localID != "" {
-			rewritten, err := rewriteSessionID(res, session.CompositeID(nodeID, localID))
-			if err != nil {
-				return err
-			}
-			return assignRaw(out, rewritten)
-		}
-		return assignRaw(out, res)
-	}
 	if method == api.MethodSessionsHistorySessions {
 		var page session.HistorySessionPage
 		if err := m.callNode(nodeID, method, raw, &page); err != nil {
@@ -1047,7 +1039,7 @@ func (m *E2EClient) routeByNode(method string, raw json.RawMessage, out any) err
 		}
 		return assign(out, page)
 	}
-	return m.callNode(nodeID, method, raw, out)
+	return m.callNodeComposite(nodeID, method, raw, out)
 }
 
 // routeByHandle routes a terminal/transcript handle call to the node the handle

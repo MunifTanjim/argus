@@ -687,7 +687,7 @@ The client picks the node for each call:
 | Node from composite `terminal_id` | `terminal.kill`, `terminal.rename`, `terminal.open` with `terminal_id` |
 | Node from composite `workspace_id` | `workspace.changedFiles`, `workspace.diff`, `workspace.listDir`, `workspace.readFile`, `workspace.commits`, `workspace.commitFiles`, `workspace.remove`, `workspace.setTarget`, `workspace.runSetup`, `workspace.setupLog` |
 | Node from composite `project_id` | `workspace.create`, `project.rename`, `project.setHidden`, `project.setPinned`, `project.forget`, `project.branches`, `project.prs`, `project.issues` |
-| Node from `node_id` param | `sessions.spawn`, `sessions.resume`, `agents.list`, `agent.model.list`, `sessions.exportBundle`, `sessions.historySessions`, `sessions.historyTranscript`, `sessions.historyToolDetail`, `sessions.historyWorkflow`, `terminal.create`, `host.info`, `host.setWakelock`, `host.completeDir` |
+| Node from `node_id` param | `project.add`, `sessions.spawn`, `sessions.resume`, `agents.list`, `agent.model.list`, `sessions.exportBundle`, `sessions.historySessions`, `sessions.historyTranscript`, `sessions.historyToolDetail`, `sessions.historyWorkflow`, `terminal.create`, `host.info`, `host.setWakelock`, `host.completeDir` |
 | Node that owns the `sub_id` or `term_id` | `transcript.unsubscribe`, `terminal.input`, `terminal.resize`, `terminal.close` |
 | Node from `node_id` param, or the gateway when `node_id` is empty | `server.checkUpgrade`, `server.upgrade`, `server.restart` |
 | The gateway | `ping`, `server.info`, `nodes.list`, `relay.open`, `relay.close`, `trustlog.sync`, `push.vapidKey`, `clients.*`, `pushport.setToken` |
@@ -1045,6 +1045,12 @@ Errors: `terminals not supported on this node`, `unknown terminal: <id>`,
 `project.changed` is a notification with empty params. It tells the client to
 call `project.list` again.
 
+- `project.add` takes an absolute path or one starting with `~`. It adds the
+  project containing the path, regardless of `auto-adopt-dirs`, and unhides a
+  project that is already known. It fails with `-32600` for a missing path, a
+  path that is not a directory, a bare repository, and a path inside a git
+  directory. It fails with `-32603` for a store error. It sends
+  `project.changed`.
 - `project.forget` forgets the project and keeps its files. It fails if the
   project has live sessions.
 - `workspace.remove` fails for the main worktree and for a workspace with live
@@ -1779,6 +1785,7 @@ CommitsResult {
 | ------------------------ | --------------------------------- | ------------------------------------- |
 | `project.list`           | none                              | `{ projects: ProjectNode[] }`         |
 | `project.changed`        | notification, empty params        | —                                     |
+| `project.add`            | `{ node_id?, path }`              | `{ project_id, name }`                |
 | `project.rename`         | `{ project_id, name }`            | `{ name }` (as stored)                |
 | `project.setHidden`      | `{ project_id, value }`           | `null`                                |
 | `project.setPinned`      | `{ project_id, value }`           | `null`                                |

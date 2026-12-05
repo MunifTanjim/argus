@@ -32,6 +32,7 @@ const Set<String> nodeAddressed = {
   'sessions.historySessions', 'sessions.historyTranscript', 'sessions.historyToolDetail',
   'sessions.historyWorkflow',
   'terminal.create', 'host.info', 'host.setWakelock', 'host.completeDir',
+  'project.add',
 };
 
 /// Methods routed to the node named by node_id, or to the gateway without one
@@ -69,8 +70,34 @@ const Set<String> projectAddressed = {
   'project.issues',
 };
 
-/// Methods whose result carries a node-local session_id that must be composited.
-const Set<String> compositeResultMethods = {'sessions.spawn', 'sessions.resume'};
+/// Methods mapped to the result field that carries a node-local id that must
+/// be composited.
+const Map<String, String> compositeResultFields = {
+  'sessions.spawn': 'session_id',
+  'sessions.resume': 'session_id',
+  'project.add': 'project_id',
+  'workspace.create': 'workspace_id',
+};
+
+/// Composites the node-local id that [compositeResultFields] names for
+/// [method] in [res]. Other results are returned unchanged.
+Object? compositeResult(String method, Object? res, String nodeId) {
+  final field = compositeResultFields[method];
+  if (field == null || res is! Map) return res;
+  return compositeField(res.cast<String, dynamic>(), field, nodeId);
+}
+
+/// Rewrites [res]'s node-local id in [field] to its composite id. [res] is
+/// returned unchanged when [field] is absent or empty.
+Map<String, dynamic> compositeField(
+  Map<String, dynamic> res,
+  String field,
+  String nodeId,
+) {
+  final local = res[field];
+  if (local is! String || local.isEmpty) return res;
+  return {...res, field: compositeId(nodeId, local)};
+}
 
 String compositeId(String nodeId, String id) => '$nodeId:$id';
 

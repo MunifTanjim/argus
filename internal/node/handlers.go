@@ -87,6 +87,7 @@ func (d *Node) registerHandlers(srv *api.Server) {
 	srv.Handle(api.MethodWorkspaceCommitFiles, d.handleWorkspaceCommitFiles)
 	srv.Handle(api.MethodWorkspaceCreate, d.handleWorkspaceCreate)
 	srv.Handle(api.MethodWorkspaceRemove, d.handleWorkspaceRemove)
+	srv.Handle(api.MethodProjectAdd, d.handleProjectAdd)
 	srv.Handle(api.MethodProjectRename, d.handleProjectRename)
 	srv.Handle(api.MethodProjectSetHidden, d.handleProjectSetHidden)
 	srv.Handle(api.MethodProjectSetPinned, d.handleProjectSetPinned)

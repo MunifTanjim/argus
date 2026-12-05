@@ -22,7 +22,7 @@ type projectTreeComp struct {
 	loaded     bool // a project list arrived without an error
 	rows       []projectsRow
 	cursor     int
-	want       string          // workspace id to reveal and select on the next load
+	want       string          // workspace or project id to reveal and select on the next load
 	collapsed  map[string]bool // node/project id -> collapsed
 	showHidden bool
 	showGone   bool
@@ -143,6 +143,8 @@ func (t projectTreeComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.
 		t, cmd = t.renameProject(c)
 	case m.matches(msg, k.Forget):
 		t = t.forgetProject(c)
+	case m.matches(msg, k.AddProject):
+		cmd = m.addProjectNodesCmd()
 	case m.matches(msg, k.ToggleHidden):
 		cmd = t.toggleHidden(c)
 	case m.matches(msg, k.TogglePin):
@@ -273,6 +275,15 @@ func (t projectTreeComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 			}
 		}
 		return t, follow
+	case projectAddedMsg:
+		if msg.err != nil {
+			c.setFlash("add project: " + msg.err.Error())
+			return t, nil
+		}
+		t.want = msg.projectID
+		c.setFlash("added " + msg.name)
+		cmd := t.load(c.m.client)
+		return t, cmd
 	case projectsActionMsg:
 		delete(t.removing, msg.removed)
 		if msg.err != nil {

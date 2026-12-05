@@ -557,7 +557,7 @@ func TestSpawnPaste(t *testing.T) {
 	// Dir step, custom path row: paste is stripped of CR and LF line breaks.
 	m = withSpawn(m, func(s *spawnComp, _ *ctx) {
 		s.custom = true
-		s.cwd = newSpawnCwdInput()
+		s.cwd = newDirInput()
 	})
 	mm, _ := m.Update(tea.PasteMsg{Content: "/tmp/x\r\n"})
 	m = mm.(model)
@@ -682,7 +682,7 @@ func pumpSpawnDirs(m model, cmd tea.Cmd) model {
 		for _, c := range msg {
 			m = pumpSpawnDirs(m, c)
 		}
-	case spawnDirsDueMsg, spawnDirsMsg:
+	case dirsDueMsg, dirsMsg:
 		var next tea.Cmd
 		m, next = upd(m, msg)
 		m = pumpSpawnDirs(m, next)
@@ -708,8 +708,8 @@ func TestSpawnCustomPathCompletes(t *testing.T) {
 	}
 	m := openSpawn(t, c)
 	m.width, m.height = 80, 24
-	defer func(d time.Duration) { spawnDirsDebounce = d }(spawnDirsDebounce)
-	spawnDirsDebounce = time.Millisecond
+	defer func(d time.Duration) { dirsDebounce = d }(dirsDebounce)
+	dirsDebounce = time.Millisecond
 	press := func(k tea.KeyPressMsg) {
 		t.Helper()
 		mm, cmd := m.handleKey(k)
@@ -738,12 +738,12 @@ func TestSpawnCustomPathDebouncesCompletion(t *testing.T) {
 	c := &spawnPickClient{homes: map[string]string{"": "/home/u"}}
 	m := openSpawn(t, c)
 	asked := len(c.completed)
-	var dues []spawnDirsDueMsg
+	var dues []dirsDueMsg
 	for _, r := range "De" {
 		mm, cmd := m.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)})
 		m = mm.(model)
 		for _, msg := range execCmd(cmd) {
-			if due, ok := msg.(spawnDirsDueMsg); ok {
+			if due, ok := msg.(dirsDueMsg); ok {
 				dues = append(dues, due)
 			}
 		}
@@ -756,7 +756,7 @@ func TestSpawnCustomPathDebouncesCompletion(t *testing.T) {
 	}
 	_, cmd := upd(m, dues[1])
 	msgs := execCmd(cmd)
-	if len(msgs) != 1 || msgs[0].(spawnDirsMsg).path != "/home/u/De" {
+	if len(msgs) != 1 || msgs[0].(dirsMsg).path != "/home/u/De" {
 		t.Fatalf("the latest edit's debounce: %v, want one request for /home/u/De", msgs)
 	}
 }

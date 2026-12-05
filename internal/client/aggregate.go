@@ -61,6 +61,7 @@ var projectAddressed = map[string]bool{
 // nodeAddressed methods route by an explicit node_id (or the sole node).
 var nodeAddressed = map[string]bool{
 	api.MethodSessionSpawn:              true,
+	api.MethodProjectAdd:                true,
 	api.MethodSessionResume:             true,
 	api.MethodAgentsList:                true,
 	api.MethodAgentModelList:            true,
@@ -108,11 +109,24 @@ var pushFanoutMethods = map[string]bool{
 	api.MethodPushSetPause:   true,
 }
 
-// compositeResultMethods return a node-local session_id in their result that must
-// be composited so the client can address it afterward.
-var compositeResultMethods = map[string]bool{
-	api.MethodSessionSpawn:  true,
-	api.MethodSessionResume: true,
+// compositeResultFields maps methods to the result field that holds a
+// node-local id, which must be composited so the client can address it
+// afterward.
+var compositeResultFields = map[string]string{
+	api.MethodSessionSpawn:    "session_id",
+	api.MethodSessionResume:   "session_id",
+	api.MethodProjectAdd:      "project_id",
+	api.MethodWorkspaceCreate: "workspace_id",
+}
+
+// compositeField rewrites res's node-local id in field to its composite id. res
+// is returned unchanged when field is absent or empty.
+func compositeField(res json.RawMessage, field, nodeID string) (json.RawMessage, error) {
+	id, err := stringField(res, field)
+	if err != nil || id == "" {
+		return res, nil
+	}
+	return setStringField(res, field, session.CompositeID(nodeID, id))
 }
 
 // withOrigin stamps a session with its node origin + composite id and clears
@@ -136,21 +150,6 @@ func withTerminalOrigin(t api.Terminal, nodeID, label string) api.Terminal {
 	t.NodeID = nodeID
 	t.NodeLabel = label
 	return t
-}
-
-func rewriteSessionID(params json.RawMessage, id string) (json.RawMessage, error) {
-	m := map[string]json.RawMessage{}
-	if len(params) > 0 {
-		if err := json.Unmarshal(params, &m); err != nil {
-			return nil, err
-		}
-	}
-	idRaw, err := json.Marshal(id)
-	if err != nil {
-		return nil, err
-	}
-	m["session_id"] = idRaw
-	return json.Marshal(m)
 }
 
 func stringField(params json.RawMessage, field string) (string, error) {
@@ -201,11 +200,7 @@ func terminalIDFromParams(p json.RawMessage) (string, error) {
 // to the composite id, so a client that only knows composite ids can match it.
 // Best-effort: returns params unchanged on any decode error.
 func stampTasksChanged(params json.RawMessage, nodeID string) json.RawMessage {
-	local, err := sessionIDFromParams(params)
-	if err != nil || local == "" {
-		return params
-	}
-	out, err := rewriteSessionID(params, session.CompositeID(nodeID, local))
+	out, err := compositeField(params, "session_id", nodeID)
 	if err != nil {
 		return params
 	}

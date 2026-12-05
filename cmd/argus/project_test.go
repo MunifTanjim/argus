@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -126,6 +127,9 @@ func (f *fakeNode) call(method string, params, out any) error {
 		}
 		*out.(*api.ProjectListResult) = l
 	}
+	if method == api.MethodProjectAdd {
+		*out.(*api.ProjectAddResult) = api.ProjectAddResult{ProjectID: "dddddd444444ffff", Name: "added"}
+	}
 	if method == api.MethodWorkspaceCreate {
 		res := api.WorkspaceCreateResult{WorkspaceID: "wwwwww333333ffff", Dir: "/repo/.worktrees/new", Warning: "fetch failed", Setup: "pnpm install", SetupRun: &api.ScriptRun{State: "running", Command: "pnpm install"}}
 		if f.createRes != nil {
@@ -151,6 +155,7 @@ func TestProjectAndWorkspaceCommandsCallTheNode(t *testing.T) {
 	}{
 		{[]string{"project", "rename", "argus", "Argus"}, api.MethodProjectRename, api.ProjectRenameParams{ProjectID: "aaaaaa111111ffff", Name: "Argus"}, "renamed project aaaaaa111111\n  from  argus\n  to    Argus\n"},
 		{[]string{"project", "unhide", "argus"}, api.MethodProjectSetHidden, api.ProjectFlagParams{ProjectID: "aaaaaa111111ffff", Value: false}, "unhid project aaaaaa111111\n  name  argus\n"},
+		{[]string{"project", "add", "/abs/added"}, api.MethodProjectAdd, api.ProjectAddParams{Path: "/abs/added"}, "added project dddddd444444\n  name  added\n"},
 		{[]string{"project", "pin", "argus"}, api.MethodProjectSetPinned, api.ProjectFlagParams{ProjectID: "aaaaaa111111ffff", Value: true}, "pinned project aaaaaa111111"},
 		{[]string{"project", "forget", "argus"}, api.MethodProjectForget, api.ProjectRef{ProjectID: "aaaaaa111111ffff"}, "forgot project aaaaaa111111"},
 		{[]string{"workspace", "create", "argus", "42", "--source", "issue"}, api.MethodWorkspaceCreate, api.WorkspaceCreateParams{ProjectID: "aaaaaa111111ffff", Source: api.SourceIssue, Number: 42}, "created workspace wwwwww333333\n  project  argus\n  dir      /repo/.worktrees/new\n  setup    pnpm install (running)\n"},
@@ -396,6 +401,35 @@ func TestProjectFlagJSON(t *testing.T) {
 		}
 	})
 	want := "{\n  \"project_id\": \"aaaaaa111111ffff\",\n  \"name\": \"argus\",\n  \"hidden\": true\n}\n"
+	if out != want {
+		t.Errorf("output = %q, want %q", out, want)
+	}
+}
+
+func TestProjectAddResolvesRelativePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for arg, want := range map[string]string{"sub": filepath.Join(dir, "sub"), "~/x": "~/x", "~": "~", "~foo": filepath.Join(dir, "~foo")} {
+		f := &fakeNode{list: projectFixture()}
+		captureStdout(t, func() {
+			if err := runRegistryCommand(f.call, []string{"project", "add", arg}); err != nil {
+				t.Error(err)
+			}
+		})
+		if got := f.params[api.MethodProjectAdd].(api.ProjectAddParams).Path; got != want {
+			t.Errorf("add %s: path = %q, want %q", arg, got, want)
+		}
+	}
+}
+
+func TestProjectAddJSON(t *testing.T) {
+	f := &fakeNode{list: projectFixture()}
+	out := captureStdout(t, func() {
+		if err := runRegistryCommand(f.call, []string{"project", "add", "/abs/added", "--json"}); err != nil {
+			t.Error(err)
+		}
+	})
+	want := "{\n  \"project_id\": \"dddddd444444ffff\",\n  \"name\": \"added\"\n}\n"
 	if out != want {
 		t.Errorf("output = %q, want %q", out, want)
 	}

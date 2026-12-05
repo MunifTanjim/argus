@@ -17,6 +17,7 @@ the list. Its files stay.
 
 ```sh
 argus project list
+argus project add <path>
 argus project rename <project> <name>
 argus project hide <project>      # unhide to undo
 argus project pin <project>       # unpin to undo
@@ -25,6 +26,13 @@ argus project forget <project>
 
 The `project` and `workspace` commands take `--json` to print their result as
 JSON. With `--json`, warnings go into the JSON instead of stderr.
+
+### Add a Project
+
+`argus project add <path>` adds the project that contains the path: the
+repository for a path inside git, otherwise the directory. It ignores
+`workspace.auto-adopt-dirs` and shows a hidden project again. Argus records every
+worktree of the project.
 
 ### Automatic Project Adoption
 
@@ -35,8 +43,12 @@ default is `["~"]`, your home directory.
 Argus adopts a directory if it is a listed directory or is inside one. For a git
 project, the project root must also be inside a listed directory. A leading `~`
 is your home directory. Other entries must be absolute paths. An empty list
-turns automatic adoption off. Workspaces that you create from Argus are always
-recorded.
+turns automatic adoption off.
+
+The list limits which new projects Argus records. Once a project is recorded,
+Argus records every worktree of it, wherever the worktree is. Workspaces that
+you create from Argus are always recorded. Projects that you add yourself (see
+[Add a project](#add-a-project)) ignore the list.
 
 ```yaml
 workspace:

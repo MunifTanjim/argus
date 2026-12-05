@@ -14,7 +14,7 @@ import (
 func runSpawnReplies(m model, cmd tea.Cmd) model {
 	for _, msg := range execCmd(cmd) {
 		switch msg.(type) {
-		case spawnNodesMsg, spawnAgentsMsg, spawnModelsMsg, spawnDirsMsg:
+		case spawnNodesMsg, spawnAgentsMsg, spawnModelsMsg, dirsMsg:
 			var next tea.Cmd
 			m, next = upd(m, msg)
 			m = runSpawnReplies(m, next)

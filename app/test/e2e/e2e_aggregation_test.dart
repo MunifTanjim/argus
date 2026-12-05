@@ -130,6 +130,23 @@ void main() {
     await client.close();
   });
 
+  test('project.add (nodeAddressed) composites the result project id', () async {
+    expect(nodeAddressed.contains('project.add'), isTrue);
+    Map? seen;
+    final a = LoopbackNode('n1', await generateKeyPair(), (m, p) {
+      seen = jsonDecode(utf8.decode(p)) as Map;
+      return _json({'project_id': 'p', 'name': 'x'});
+    });
+    final lnk = MultiNodeLoopbackLink({'n1': a});
+    final client = E2EClient(lnk.incoming, lnk.send, await generateKeyPair());
+    await client.connect();
+    final r = await client.call('project.add', {'node_id': 'n1', 'path': '/srv/repo'}) as Map;
+    expect(seen?['path'], '/srv/repo');
+    expect(r['project_id'], 'n1:p');
+    expect(r['name'], 'x');
+    await client.close();
+  });
+
   test('sessions.historySessions stamps items with node origin', () async {
     final a = LoopbackNode('A', await generateKeyPair(),
         (m, p) => _json({'items': [{'session_id': 'x'}], 'has_more': false}));

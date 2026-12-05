@@ -30,9 +30,9 @@ func TestWithOriginStampsCompositeAndNode(t *testing.T) {
 	}
 }
 
-func TestRewriteSessionIDReplacesOnlyThatField(t *testing.T) {
+func TestSetStringFieldReplacesOnlyThatField(t *testing.T) {
 	in := json.RawMessage(`{"session_id":"n1:local1","text":"hi","submit":true}`)
-	out, err := rewriteSessionID(in, "local1")
+	out, err := setStringField(in, "session_id", "local1")
 	if err != nil {
 		t.Fatalf("rewrite: %v", err)
 	}
@@ -70,14 +70,15 @@ func TestMethodSetsMirrorGateway(t *testing.T) {
 		!sessionAddressed[api.MethodSessionRename] || !sessionAddressed[api.MethodSessionDescendantCount] {
 		t.Error("sessionAddressed missing an expected method")
 	}
-	if !nodeAddressed[api.MethodSessionSpawn] || !nodeAddressed[api.MethodSessionsHistorySessions] {
+	if !nodeAddressed[api.MethodSessionSpawn] || !nodeAddressed[api.MethodProjectAdd] || !nodeAddressed[api.MethodSessionsHistorySessions] {
 		t.Error("nodeAddressed missing an expected method")
 	}
 	if !terminalHandleAddressed[api.MethodTerminalInput] || !terminalHandleAddressed[api.MethodTerminalClose] {
 		t.Error("terminalHandleAddressed missing an expected method")
 	}
-	if !compositeResultMethods[api.MethodSessionSpawn] || !compositeResultMethods[api.MethodSessionResume] {
-		t.Error("compositeResultMethods missing spawn/resume")
+	if compositeResultFields[api.MethodSessionSpawn] != "session_id" || compositeResultFields[api.MethodSessionResume] != "session_id" ||
+		compositeResultFields[api.MethodProjectAdd] != "project_id" || compositeResultFields[api.MethodWorkspaceCreate] != "workspace_id" {
+		t.Error("compositeResultFields missing spawn/resume/project.add/workspace.create")
 	}
 	if !terminalAddressed[api.MethodTerminalKill] || !terminalAddressed[api.MethodTerminalRename] {
 		t.Error("terminalAddressed missing kill/rename")

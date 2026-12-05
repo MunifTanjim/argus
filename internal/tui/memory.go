@@ -246,10 +246,10 @@ func (m *model) focusTree() {
 	m.followOpen()
 }
 
-// The spawn flow returns focus to the tree, so the cursor stays on the row the
-// flow started from.
+// A flow returns focus to the tree, so the cursor stays on the row the flow
+// started from.
 func (m model) leaveTree(was container) model {
-	if was == leftSidebar && m.focused != leftSidebar && m.spawnAt() < 0 {
+	if was == leftSidebar && m.focused != leftSidebar && m.flowAt() < 0 {
 		m.followOpen()
 	}
 	return m
