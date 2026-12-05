@@ -50,6 +50,12 @@ type Node struct {
 	server      *api.Server
 	clients     map[session.TmuxServer]*tmux.Client
 
+	// paneOf finds the tmux pane an agent process runs in. agentPanes keeps its
+	// answers per process.
+	paneOf       func(ctx context.Context, pid int) (session.TmuxServer, string, error)
+	agentPanesMu sync.Mutex
+	agentPanes   map[int]paneRef
+
 	id      string // stable node id announced to the gateway (composite-id prefix)
 	label   string // human-friendly node name (e.g. hostname)
 	version string // binary version, reported to clients via identify/server.info
@@ -527,6 +533,7 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 		reg: reg, clients: clients, id: hostname, label: hostname,
 		adapterList:  adapterList,
 		procTable:    procwalk.Snapshot,
+		agentPanes:   map[int]paneRef{},
 		adapters:     adapterByAgent,
 		discs:        discs,
 		caps:         caps,
@@ -542,6 +549,9 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 		terms:        map[api.Notifier]*connTerms{},
 		sessionTerms: map[string]*term{},
 		resuming:     map[string]string{},
+	}
+	d.paneOf = func(ctx context.Context, pid int) (session.TmuxServer, string, error) {
+		return procwalk.PaneOf(ctx, clients, pid)
 	}
 	d.roster = newPeerRoster(func() string { return d.id })
 	d.notifier = push.NewOSNotifier(nil, nil)
@@ -652,7 +662,7 @@ func (d *Node) Run(ctx context.Context, socketPath string) error {
 	if err != nil {
 		return err
 	}
-	modSrv := &http.Server{Handler: d.modHandler(), ReadHeaderTimeout: 10 * time.Second}
+	modSrv := &http.Server{Handler: d.modHandler(), ReadHeaderTimeout: 10 * time.Second, ConnContext: withHookPeer}
 	go func() { _ = modSrv.Serve(ml) }()
 	d.log.Info("serving mod socket", "socket", modPath)
 	defer func() {

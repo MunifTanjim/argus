@@ -439,6 +439,15 @@ func TestModEventRejectsOversizedBody(t *testing.T) {
 	}
 }
 
+// modSocketClient talks HTTP to the mod socket of the node serving socket.
+func modSocketClient(socket string) *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", ModSocketPath(socket))
+		},
+	}}
+}
+
 func TestRunServesModSocket(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
@@ -447,11 +456,7 @@ func TestRunServesModSocket(t *testing.T) {
 	socket := shortSocket(t)
 	go func() { _ = d.Run(ctx, socket) }()
 
-	client := &http.Client{Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", ModSocketPath(socket))
-		},
-	}}
+	client := modSocketClient(socket)
 	var res *http.Response
 	waitFor(t, func() bool {
 		var err error
