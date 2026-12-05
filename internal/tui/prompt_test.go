@@ -1463,3 +1463,49 @@ func TestRespondFailureFlashes(t *testing.T) {
 		t.Errorf("nil error changed flash to %q", got)
 	}
 }
+
+func TestTerminalPromptHeadingUsesTitle(t *testing.T) {
+	ix := &session.Interaction{Kind: session.InteractionTerminal, Title: "Switch model?",
+		Message: "Claude Code is waiting for an answer in its terminal."}
+	h := promptHeading("claude", ix)
+	if !strings.Contains(h, "Switch model?") || strings.Contains(h, "Plan approval") {
+		t.Errorf("heading = %q", h)
+	}
+	if body := interactionBody(testModel(), "claude", ix, 80); !strings.Contains(body, "waiting for an answer in its terminal") {
+		t.Errorf("body = %q", body)
+	}
+	if got := interactionKindLabel(session.InteractionTerminal); got != "Terminal" {
+		t.Errorf("label = %q", got)
+	}
+}
+
+func TestTerminalPromptHasNoAnswerKeys(t *testing.T) {
+	ix := &session.Interaction{Kind: session.InteractionTerminal, Title: "Switch model?"}
+	m := promptModel(ix)
+	m.dock.decisionSel = 0
+	if _, cmd := m.dock.submitDecision(&ctx{m: &m}, ix); cmd != nil {
+		t.Fatal("a terminal dialog card sent an answer")
+	}
+}
+
+// A permission with its own title (Claude's "Switch model?") shows that title,
+// and its markdown message is drawn, not printed raw.
+func TestTitledPermissionUsesTitleAndMarkdown(t *testing.T) {
+	ix := &session.Interaction{Kind: session.InteractionPermission, ToolName: "PreModelSwitch",
+		Title: "Switch model?", Message: "Switching to **Opus 5.5** means the full history gets re-read."}
+	if h := promptHeading("claude", ix); !strings.Contains(h, "Switch model?") || strings.Contains(h, "Permission requested") {
+		t.Errorf("heading = %q", h)
+	}
+	if body := interactionBody(testModel(), "claude", ix, 80); strings.Contains(body, "**") || !strings.Contains(body, "Opus 5.5") {
+		t.Errorf("body = %q", body)
+	}
+	if got := dockSummary("claude", ix); got != "Switch model?" {
+		t.Errorf("summary = %q", got)
+	}
+}
+
+func TestTerminalPromptHeadingFallsBack(t *testing.T) {
+	if h := promptHeading("claude", &session.Interaction{Kind: session.InteractionTerminal}); !strings.Contains(h, "Terminal dialog") {
+		t.Errorf("heading = %q", h)
+	}
+}

@@ -873,11 +873,20 @@ func headerChip(label string) string {
 func promptHeading(agent string, ix *session.Interaction) string {
 	switch ix.Kind {
 	case session.InteractionPermission:
+		if ix.Title != "" {
+			return StyleAccentBold.Render(Icon.SystemErr.Glyph + " " + ix.Title)
+		}
 		s := "Permission requested"
 		if ix.ToolName != "" {
 			s += " · " + toolDisplayName(agent, ix.ToolName)
 		}
 		return StyleAccentBold.Render(Icon.SystemErr.Glyph + " " + s)
+	case session.InteractionTerminal:
+		title := ix.Title
+		if title == "" {
+			title = "Terminal dialog"
+		}
+		return StyleAccentBold.Render(glyphTerminal + " " + title)
 	default: // plan
 		return StyleAccentBold.Render(Icon.Output.Glyph + " Plan approval")
 	}
@@ -886,13 +895,19 @@ func promptHeading(agent string, ix *session.Interaction) string {
 // interactionBody renders the descriptive body for plan/permission prompts.
 func interactionBody(m model, agent string, ix *session.Interaction, width int) string {
 	switch ix.Kind {
+	case session.InteractionTerminal:
+		return hardWrap(StyleSecondary.Render(ix.Message), width-2)
 	case session.InteractionPlan:
 		if ix.Plan != "" {
 			return m.renderMD(ix.Plan, width-2)
 		}
 	case session.InteractionPermission:
 		var parts []string
-		if ix.Message != "" {
+		switch {
+		case ix.Message != "" && ix.Title != "":
+			// A titled prompt (Claude's "Switch model?") writes its message in markdown.
+			parts = append(parts, m.renderMD(ix.Message, width-2))
+		case ix.Message != "":
 			parts = append(parts, hardWrap(StyleSecondary.Render(ix.Message), width-2))
 		}
 		if ix.ToolInput != "" {
