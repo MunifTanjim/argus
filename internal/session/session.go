@@ -101,6 +101,9 @@ const (
 	// InteractionIdle: Claude finished and is waiting for the next message, or a
 	// generic notification needing attention.
 	InteractionIdle InteractionKind = "idle"
+	// InteractionTerminal: the agent shows its own dialog in its terminal, which
+	// argus cannot answer; the user answers it there.
+	InteractionTerminal InteractionKind = "terminal"
 )
 
 // QuestionSpec is one question within an AskUserQuestion interaction (a call may

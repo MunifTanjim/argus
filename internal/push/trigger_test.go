@@ -374,6 +374,80 @@ func TestWatchDelayedRendersLatestSnapshot(t *testing.T) {
 	}
 }
 
+func withInteraction(e registry.Event, kind session.InteractionKind) registry.Event {
+	e.Session.Interaction = &session.Interaction{Kind: kind}
+	return e
+}
+
+func TestTerminalDialogSendsNoPush(t *testing.T) {
+	sent := runWatch(t, []registry.Event{
+		ev(registry.EventAdded, "s1", session.StatusIdle),
+		withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionTerminal),
+	})
+	if len(sent) != 0 {
+		t.Fatalf("fired %d times for a terminal dialog, want 0", len(sent))
+	}
+	sent = runWatch(t, []registry.Event{
+		ev(registry.EventAdded, "s1", session.StatusIdle),
+		withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionTerminal),
+		ev(registry.EventUpdated, "s1", session.StatusWorking),
+		withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionPermission),
+	})
+	if len(sent) != 1 {
+		t.Fatalf("fired %d times for a later permission, want 1", len(sent))
+	}
+}
+
+func withTitled(e registry.Event, kind session.InteractionKind, title string) registry.Event {
+	e.Session.Interaction = &session.Interaction{Kind: kind, Title: title}
+	return e
+}
+
+// A permission queued behind the terminal card becomes the head when the card
+// drops, with no change of status: it still gets its push.
+func TestPermissionBehindTerminalCardNotifiesWhenItDrops(t *testing.T) {
+	sent := runWatch(t, []registry.Event{
+		ev(registry.EventAdded, "s1", session.StatusWorking),
+		withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionTerminal),
+		withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionPermission),
+	})
+	if len(sent) != 1 {
+		t.Fatalf("fired %d times, want 1 for the permission behind the card", len(sent))
+	}
+}
+
+// The idle prompt under the card was announced before it: the card dropping
+// does not announce it again.
+func TestIdleAfterTerminalCardIsNotReannounced(t *testing.T) {
+	sent := runWatch(t, []registry.Event{
+		ev(registry.EventAdded, "s1", session.StatusWorking),
+		withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionIdle),
+		withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionTerminal),
+		withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionIdle),
+	})
+	if len(sent) != 1 {
+		t.Fatalf("fired %d times, want 1 (the idle prompt, once)", len(sent))
+	}
+}
+
+// A delayed push armed before the card keeps what it was armed for.
+func TestDelayedPushKeepsItsSnapshotUnderTheCard(t *testing.T) {
+	im, dl, ch := startDelayed(t, 40*time.Millisecond)
+	idle := withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionIdle)
+	idle.Session.Interaction.Message = "Finished"
+	ch <- idle
+	waitCount(t, im, 1)
+	card := withInteraction(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionTerminal)
+	card.Session.Interaction.Message = "Claude Code is waiting for an answer in its terminal."
+	ch <- card
+	waitCount(t, dl, 1)
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if body := dl.n[0].Body; body != "Finished" {
+		t.Fatalf("delayed body = %q, want the idle prompt's", body)
+	}
+}
+
 func TestPushBodyUsesTheInteractionTitle(t *testing.T) {
 	s := session.Session{ID: "s1", Repo: "argus",
 		Interaction: &session.Interaction{Kind: session.InteractionPermission, Title: "Switch model?", ToolName: "PreModelSwitch"}}
