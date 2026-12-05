@@ -68,6 +68,9 @@ func dockSummary(agent string, ix *session.Interaction) string {
 		}
 		return "Question"
 	case session.InteractionPermission:
+		if ix.Title != "" {
+			return ix.Title
+		}
 		if ix.ToolName != "" {
 			return "Allow " + toolDisplayName(agent, ix.ToolName) + "?"
 		}
