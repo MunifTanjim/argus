@@ -118,16 +118,16 @@ class SessionSectionsList extends ConsumerWidget {
     }
     return CenteredBody(
       child: ListView(
-        padding: const EdgeInsets.all(12),
+        // The headers bring the space above them.
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
         children: [
           for (final section in sections) ...[
             _SectionHeader(section: section),
-            for (final s in section.sessions)
+            for (final (i, s) in section.sessions.indexed)
               Padding(
-                padding: const EdgeInsets.only(bottom: kCardGap),
+                padding: EdgeInsets.only(top: i == 0 ? 0 : kCardGap),
                 child: _buildCard(context, s, section, multiAgent),
               ),
-            const SizedBox(height: 8),
           ],
         ],
       ),
@@ -215,6 +215,9 @@ class _SessionSearchTitleState extends ConsumerState<SessionSearchTitle> {
   }
 }
 
+/// Above and below a section header.
+const _headerSpace = 12.0;
+
 class _SectionHeader extends ConsumerWidget {
   const _SectionHeader({required this.section});
   final SessionSection section;
@@ -228,7 +231,7 @@ class _SectionHeader extends ConsumerWidget {
     );
     return Padding(
       // The header starts at the cards' left edge.
-      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      padding: const EdgeInsets.symmetric(vertical: _headerSpace),
       child: switch (section.icon) {
         SectionIcon.needsYou => NeedsYouHeader(
           label: section.title,
