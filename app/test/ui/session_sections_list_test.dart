@@ -122,6 +122,23 @@ void main() {
         findsOneWidget);
   });
 
+  testWidgets('every header has the same space above and below', (
+    tester,
+  ) async {
+    await _pump(tester, GroupBy.status, [
+      _s('a', status: 'working'),
+      _s('b'),
+    ]);
+    final list = tester.getRect(find.byType(ListView));
+    final first = tester.getRect(find.byType(SectionLabel).first);
+    final second = tester.getRect(find.byType(SectionLabel).last);
+    final card = tester.getRect(find.byType(SessionCard).first);
+    final next = tester.getRect(find.byType(SessionCard).last);
+    expect(first.top - list.top, card.top - first.bottom);
+    expect(second.top - card.bottom, next.top - second.bottom);
+    expect(first.top - list.top, second.top - card.bottom);
+  });
+
   testWidgets('section header is uppercase', (tester) async {
     await _pump(tester, GroupBy.host, [_s('s1', status: 'awaiting_input')]);
     expect(find.text('NEEDS YOU'), findsOneWidget);

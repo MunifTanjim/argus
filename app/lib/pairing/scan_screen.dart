@@ -30,7 +30,8 @@ class _ScanScreenState extends State<ScanScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: const TopBar(title: Text('Scan to connect')),
-      body: MobileScanner(onDetect: _onDetect),
+      // Clear of Android's navigation bar, which has no backing of its own.
+      body: SafeArea(top: false, child: MobileScanner(onDetect: _onDetect)),
     );
   }
 }

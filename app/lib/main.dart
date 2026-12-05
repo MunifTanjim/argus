@@ -19,6 +19,7 @@ import 'ui/home_shell.dart';
 import 'ui/profiles_screen.dart';
 import 'ui/route_observer.dart';
 import 'ui/sign_out.dart';
+import 'ui/system_navigation_bar_style.dart';
 import 'ui/theme/scaled_text_scaler.dart';
 import 'ui/unsupported_server_screen.dart';
 
@@ -143,7 +144,7 @@ class _ArgusAppState extends ConsumerState<ArgusApp>
                 ? os
                 : ScaledTextScaler(os, t.textScale),
           ),
-          child: child!,
+          child: SystemNavigationBarStyle(child: child!),
         );
       },
       navigatorObservers: [appRouteObserver],

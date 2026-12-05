@@ -19,6 +19,7 @@ import 'package:argus/state/sessions.dart';
 import 'package:argus/state/terminals.dart';
 import 'package:argus/transport/connection.dart';
 import 'package:argus/transport/gateway_client.dart';
+import 'package:argus/ui/compact_nav_bar.dart';
 import 'package:argus/ui/history_screen.dart';
 import 'package:argus/ui/history_transcript_screen.dart';
 import 'package:argus/ui/home_shell.dart';
@@ -145,7 +146,7 @@ Future<void> _shellWithNodes(
 }
 
 Finder get _terminalsTab => find.descendant(
-      of: find.byType(NavigationBar),
+      of: find.byType(CompactNavBar),
       matching: find.text('Terminals'),
     );
 
