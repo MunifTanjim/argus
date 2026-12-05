@@ -106,6 +106,31 @@ func TestLuaTmuxHandOff(t *testing.T) {
 	}
 }
 
+func TestLuaTmuxFromComposer(t *testing.T) {
+	cases := []struct {
+		key     rune
+		wantLog string
+		want    container
+	}{
+		{'h', "", leftSidebar},
+		{'j', "select-pane -t %7 -D", sessionDock},
+	}
+	for _, c := range cases {
+		t.Run(string(c.key), func(t *testing.T) {
+			src, logPath := tmuxScript(t)
+			src = strings.ReplaceAll(src, `argus.bind("ctrl+`, `argus.bind("ctrl+w>`)
+			m := typeKeys(withLua(t, composerSession(), src), "hi")
+			m = pressKeys(m, ctrlKey('w'), keyMsg(string(c.key)))
+			if got := readLog(t, logPath); got != c.wantLog {
+				t.Errorf("log = %q, want %q", got, c.wantLog)
+			}
+			if m.focused != c.want || m.dock.reply.Value() != "hi" {
+				t.Errorf("focus = %v reply = %q, want %v and the draft kept", m.focused, m.dock.reply.Value(), c.want)
+			}
+		})
+	}
+}
+
 func TestLuaTmuxSettingsKeepsKey(t *testing.T) {
 	src, logPath := tmuxScript(t)
 	m := withLua(t, openedSettings(t, &fakeSettings{lock: signerLock()}), src)

@@ -537,14 +537,19 @@ func (k luaKey) label() string {
 }
 
 func (m model) runLua(k tea.KeyPressMsg) (model, tea.Cmd, bool) {
-	if m.lua == nil {
-		return m, nil, false
-	}
-	key, ok := m.keymap().screenKeys(m.screen()).lua[k.String()]
-	if !ok || m.keysRaw() {
+	key := m.luaKey(k)
+	if key == nil || m.keysRaw() {
 		return m, nil, false
 	}
 	return m.lua.call(m, *key)
+}
+
+// luaKey is the init.lua binding of k on the screen, nil for none.
+func (m model) luaKey(k tea.KeyPressMsg) *luaKey {
+	if m.lua == nil {
+		return nil
+	}
+	return m.keymap().screenKeys(m.screen()).lua[k.String()]
 }
 
 // call is apart from runLua so that only a matched key moves m to the heap.

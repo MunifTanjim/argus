@@ -12,7 +12,12 @@ type keyTimeoutMsg struct{ gen int }
 
 // keysRaw reports whether keys skip the keymaps and go to the handlers as typed.
 func (m model) keysRaw() bool {
-	return m.topScreen() >= 0 || len(m.popups) > 0 || m.focusedComp().raw(&ctx{m: &m}) || m.showHelp
+	return m.keysModal() || m.focusedComp().raw(&ctx{m: &m})
+}
+
+// keysModal reports whether a live screen, a popup, or the help takes every key.
+func (m model) keysModal() bool {
+	return m.topScreen() >= 0 || len(m.popups) > 0 || m.showHelp
 }
 
 // resolveKey follows Vim: a key that is both a mapping and the start of a
@@ -38,6 +43,43 @@ func (m model) keyTimeout(msg keyTimeoutMsg) (tea.Model, tea.Cmd) {
 	return m.runSequence(matched, toFeed, cmd)
 }
 
+// rawPaneKey lets the dock, which takes keys as text, still run a sequence
+// that starts with a key that types nothing, such as <C-w>h. Only such a
+// sequence waits for its next key. A key that ends no sequence drops the wait
+// and goes to the dock. A matched sequence runs its Lua binding, or else a
+// pane move.
+func (m model) rawPaneKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
+	if m.focused != sessionDock || m.keysModal() || len(m.keyBuf) == 0 && msg.Text != "" {
+		return m, nil, false
+	}
+	pressed := msg.String()
+	if pressed == "esc" && len(m.keyBuf) > 0 {
+		m.clearKeys()
+		return m, nil, true
+	}
+	buf := append(slices.Clip(m.keyBuf), msg)
+	_, exact, longer := m.keymap().screenKeys(m.screen()).resolve(buf, append(keyTexts(m.keyBuf), pressed))
+	switch {
+	case longer:
+		m.keyBuf = buf
+		return m, m.waitKey(), true
+	case exact == "" || len(buf) == 1: // a single key is the dock's own
+		return m, nil, false
+	}
+	m.clearKeys()
+	k := m.matchOf(buf, exact)
+	var luaCmd tea.Cmd
+	if key := m.luaKey(k.msg); key != nil {
+		mm, cmd, ok := m.lua.call(m, *key)
+		if ok {
+			return mm.repairFocus(), cmd, true
+		}
+		m, luaCmd, k.msg = mm, cmd, k.fallback
+	}
+	mm, cmd, _ := m.handlePaneKey(k.msg)
+	return mm.(model).repairFocus(), tea.Batch(luaCmd, cmd), true
+}
+
 // keyPress is a completed match. fallback is what the handlers see when a Lua
 // function does not handle msg.
 type keyPress struct{ msg, fallback tea.KeyPressMsg }
@@ -46,8 +88,7 @@ func pressOf(k tea.KeyPressMsg) keyPress { return keyPress{k, k} }
 
 func (m *model) feedKey(msg tea.KeyPressMsg) (matched []keyPress, toFeed []tea.KeyPressMsg, cmd tea.Cmd) {
 	m.keyBuf = append(m.keyBuf, msg)
-	km := m.keymap()
-	exact, longer := km.lookup(m.screen(), m.keyBuf)
+	exact, longer := m.keymap().lookup(m.screen(), m.keyBuf)
 	switch {
 	case exact != "" && !longer:
 		k := m.matchOf(m.keyBuf, exact)
@@ -57,11 +98,16 @@ func (m *model) feedKey(msg tea.KeyPressMsg) (matched []keyPress, toFeed []tea.K
 		if exact != "" {
 			m.keyMatch, m.keyMatchN = exact, len(m.keyBuf)
 		}
-		m.keyGen++
-		gen := m.keyGen
-		return nil, nil, tea.Tick(km.timeout, func(time.Time) tea.Msg { return keyTimeoutMsg{gen} })
+		return nil, nil, m.waitKey()
 	}
 	return m.flushBuf(true)
+}
+
+// waitKey starts the key-timeout for the pending sequence.
+func (m *model) waitKey() tea.Cmd {
+	m.keyGen++
+	gen := m.keyGen
+	return tea.Tick(m.keymap().timeout, func(time.Time) tea.Msg { return keyTimeoutMsg{gen} })
 }
 
 // flushBuf ends the pending sequence. mismatch is false on a timeout, which

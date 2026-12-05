@@ -132,6 +132,46 @@ func TestPaneDownFocusesTheDock(t *testing.T) {
 	}
 }
 
+// composerSession is workspaceSession with the idle composer focused.
+func composerSession() model {
+	m := workspaceSession(&session.Interaction{Kind: session.InteractionIdle})
+	s := m.sessions["n1:s1"]
+	s.Input, s.CanPrompt = session.InputPane, true
+	m.sessions["n1:s1"] = s
+	return withFocus(m, sessionDock)
+}
+
+func TestPaneKeysFromTheComposer(t *testing.T) {
+	composer := func() model { return typeKeys(composerSession(), "hi") }
+	for _, step := range []struct {
+		keys []tea.KeyPressMsg
+		want container
+	}{
+		{cw('k'), mainPane},
+		{cw('h'), leftSidebar},
+		{cw('l'), rightSidebar},
+		{cw('w'), leftSidebar},
+		{cw('W'), rightSidebar},
+		{[]tea.KeyPressMsg{ctrlKey('w'), ctrlKey('k')}, mainPane},
+	} {
+		m := pressKeys(composer(), step.keys...)
+		if m.focused != step.want || m.dock.reply.Value() != "hi" {
+			t.Errorf("%v from the composer: focus = %v reply = %q, want %v and the draft kept", step.keys, m.focused, m.dock.reply.Value(), step.want)
+		}
+	}
+}
+
+func TestComposerCtrlWWithoutPaneKeyTypes(t *testing.T) {
+	m := pressKeys(composerSession(), ctrlKey('w'), keyMsg("x"))
+	if m.focused != sessionDock || m.dock.reply.Value() != "x" {
+		t.Errorf("<C-w>x in the composer: focus = %v reply = %q, want the dock and x", m.focused, m.dock.reply.Value())
+	}
+	m = pressKeys(m, ctrlKey('w'), keyMsg("esc"))
+	if m.focused != sessionDock || m.dock.reply.Value() != "x" {
+		t.Errorf("<C-w><Esc> in the composer: focus = %v reply = %q, want no change", m.focused, m.dock.reply.Value())
+	}
+}
+
 func TestPaneCycleOnSession(t *testing.T) {
 	m := pressKeys(workspaceSession(&session.Interaction{Kind: session.InteractionPermission}), cw('w')...)
 	if m.focused != rightSidebar {
