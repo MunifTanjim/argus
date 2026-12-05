@@ -11,5 +11,12 @@ export 'theme/tokens.dart';
 
 const mono = TextStyle(fontFamily: monoFamily, fontSize: 12);
 
+/// A transcript's activity: tool rows, thinking, and a folded run.
+const activityMono = TextStyle(
+  fontFamily: monoFamily,
+  fontSize: 13,
+  height: 1.3,
+);
+
 /// Code, diff, and tool output text.
 const codeMono = TextStyle(fontFamily: monoFamily, fontSize: 12, height: 1.35);

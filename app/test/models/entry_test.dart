@@ -218,6 +218,14 @@ void main() {
     expect(Entry.fromJson({'id': 'c', 'kind': 'tool'}).gitOp, isNull);
   });
 
+  test('noBody: parses; absent from an older node is false', () {
+    expect(
+      Entry.fromJson({'id': 'a', 'kind': 'tool', 'noBody': true}).noBody,
+      isTrue,
+    );
+    expect(Entry.fromJson({'id': 'b', 'kind': 'tool'}).noBody, isFalse);
+  });
+
   test('withToolBody keeps the gitOp', () {
     const e = Entry(
       id: 'a',

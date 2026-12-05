@@ -2,12 +2,16 @@ import 'package:argus/models/entry.dart';
 import 'package:argus/pairing/gateway_store.dart';
 import 'package:argus/state/appearance.dart';
 import 'package:argus/state/tool_detail.dart';
+import 'package:argus/ui/item_detail_screen.dart';
+import 'package:argus/ui/item_row.dart';
 import 'package:argus/ui/theme.dart';
 import 'package:argus/ui/transcript_feed.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
+
+import '../support/fake_tool_detail_api.dart';
 
 class _FakeKv implements SecureKv {
   _FakeKv(this._m);
@@ -24,7 +28,12 @@ class _FakeKv implements SecureKv {
 const _entries = [
   Entry(id: 'u', kind: EntryKind.user, text: 'go'),
   Entry(id: 'h', kind: EntryKind.thinking, text: 'hmm'),
-  Entry(id: 'a', kind: EntryKind.tool, toolName: 'ZZAlpha'),
+  Entry(
+    id: 'a',
+    kind: EntryKind.tool,
+    toolName: 'ZZAlpha',
+    toolInput: '{"q":"one"}',
+  ),
   Entry(id: 'c', kind: EntryKind.tool, toolName: 'ZZBeta'),
   Entry(id: 'd', kind: EntryKind.text, text: 'prose'),
   Entry(id: 'e', kind: EntryKind.skill, toolName: 'Skill', inputPreview: 'x'),
@@ -47,19 +56,40 @@ String _shape(FeedRow r) => switch (r) {
 
 List<String> _shapes(List<FeedRow> rows) => rows.map(_shape).toList();
 
-Widget _feed(Map<String, String> kv) => ProviderScope(
+Widget _feed(
+  Map<String, String> kv, {
+  List<Entry> entries = _entries,
+  bool live = false,
+  ToolDetailApi? api,
+}) => ProviderScope(
   overrides: [
     appearanceStoreProvider.overrideWithValue(AppearanceStore(_FakeKv(kv))),
+    if (api != null) toolDetailApiProvider.overrideWithValue(api),
   ],
-  child: const MaterialApp(
+  child: MaterialApp(
     home: Scaffold(
       body: TranscriptFeed(
-        detailRef: ToolDetailRef.live('s'),
-        entries: _entries,
+        detailRef: const ToolDetailRef.live('s'),
+        entries: entries,
         stickToBottom: false,
+        live: live,
       ),
     ),
   ),
+);
+
+Finder _inSheet(String text) =>
+    find.descendant(of: find.byType(BottomSheet), matching: find.text(text));
+
+Finder _itemRow(String name) =>
+    find.ancestor(of: find.text(name), matching: find.byType(ItemRow));
+
+// A tool whose body has to be fetched.
+const _stripped = Entry(
+  id: 'a',
+  kind: EntryKind.tool,
+  toolName: 'ZZAlpha',
+  toolId: 't1',
 );
 
 void main() {
@@ -102,32 +132,9 @@ void main() {
           ('h', true, 'hac'));
     });
 
-    test('overrides win over the verbose default', () {
+    test('a folded run stays folded in a verbose transcript', () {
       expect(
-        _shapes(groupEntries(_entries, verbose: false, overrides: {'h': true})),
-        [
-          'u',
-          'Th',
-          'h',
-          'a',
-          'c',
-          'Bh',
-          'd',
-          'Se',
-          't',
-          'Sf',
-          'n',
-          'Sk',
-        ],
-      );
-      expect(
-        _shapes(
-          groupEntries(
-            _entries,
-            verbose: true,
-            overrides: {'h': false, 'k': false},
-          ),
-        ),
+        _shapes(groupEntries(_entries, verbose: true, folded: {'h', 'k'})),
         [
           'u',
           'Sh',
@@ -271,42 +278,34 @@ void main() {
     sem.dispose();
   });
 
-  testWidgets('tap expands; footer and header collapse', (tester) async {
+  testWidgets('verbose: footer and header fold a run, which opens the sheet', (
+    tester,
+  ) async {
     final sem = tester.ensureSemantics();
-    await tester.pumpWidget(_feed({}));
+    await tester.pumpWidget(_feed({'appearance.verboseTranscript': 'true'}));
     await tester.pumpAndSettle();
-
-    await tester.tap(find.byKey(const ValueKey('run:h')));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('run-top:h')), findsOneWidget);
     expect(inKey('run-top:h', find.byIcon(Icons.expand_more)), findsOneWidget);
-    expectWords('run-top:h', 'Used 2 other tools');
-    expect(
-      find.bySemanticsLabel('collapse, thought, used 2 other tools'),
-      findsNWidgets(2), // header and footer read the same
-    );
-    expect(find.text('ZZAlpha'), findsOneWidget);
-    expect(find.text('ZZBeta'), findsOneWidget);
-    expect(find.text('Thinking'), findsOneWidget);
-    expect(find.byKey(const ValueKey('run-bottom:h')), findsOneWidget);
     expect(
       inKey('run-bottom:h', find.byIcon(Icons.expand_less)),
       findsOneWidget,
     );
     expectWords('run-bottom:h', 'Used 2 other tools');
+    expect(
+      find.bySemanticsLabel('collapse, thought, used 2 other tools'),
+      findsNWidgets(2), // header and footer read the same
+    );
     expect(find.textContaining('collapse'), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('run-bottom:h')));
     await tester.pump();
     expect(find.text('ZZAlpha'), findsNothing);
-    expect(find.byKey(const ValueKey('run:h')), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('run:h')));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('run-top:h')));
-    await tester.pump();
-    expect(find.text('ZZAlpha'), findsNothing);
     expect(find.byKey(const ValueKey('run-bottom:h')), findsNothing);
+
+    // Folded, it opens the sheet like any other run: it does not unfold.
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byKey(const ValueKey('run-top:h')), findsNothing);
     sem.dispose();
   });
 
@@ -327,64 +326,224 @@ void main() {
     expect(find.text('ZZGamma'), findsOneWidget);
   });
 
-  testWidgets('expanding a run near the bottom brings it into view', (
+  testWidgets('tapping a folded run lists its rows in a sheet', (tester) async {
+    await tester.pumpWidget(_feed({}));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(BottomSheet);
+    expect(_inSheet('Used 2 other tools'), findsOneWidget);
+    expect(_inSheet('ZZAlpha'), findsOneWidget);
+    expect(_inSheet('ZZBeta'), findsOneWidget);
+    expect(_inSheet('ZZGamma'), findsNothing, reason: 'another run');
+    // The feed itself stays folded.
+    expect(find.byKey(const ValueKey('run-top:h')), findsNothing);
+    expect(find.byKey(const ValueKey('run:h')), findsOneWidget);
+
+    expect(_inSheet('hmm'), findsNothing);
+    await tester.tap(_inSheet('Thinking'));
+    await tester.pumpAndSettle();
+    expect(_inSheet('hmm'), findsOneWidget);
+
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
+    expect(find.text('ZZAlpha'), findsNothing);
+  });
+
+  testWidgets('a row detail slides in on the same sheet, and goes back', (
     tester,
   ) async {
-    final long = [
-      for (var i = 0; i < 30; i++)
-        Entry(id: 'p$i', kind: EntryKind.text, text: 'prose $i'),
-      for (var i = 0; i < 6; i++)
-        Entry(id: 't$i', kind: EntryKind.tool, toolName: 'ZZTool$i'),
-      for (var i = 30; i < 60; i++)
-        Entry(id: 'p$i', kind: EntryKind.text, text: 'prose $i'),
-    ];
+    await tester.pumpWidget(_feed({}));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+
+    // Drag the sheet higher first: the detail keeps that height.
+    final handle = find.byKey(const Key('sheet-handle'));
+    await tester.drag(handle, const Offset(0, -150));
+    await tester.pumpAndSettle();
+    final top = tester.getTopLeft(handle).dy;
+
+    // The row, not the detail's title of the same name.
+    final row = find.descendant(
+      of: find.byType(ItemRow),
+      matching: find.text('ZZAlpha'),
+    );
+    Future<void> open() async {
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(ItemDetailScreen), findsNothing, reason: 'no page');
+      expect(find.byType(BottomSheet), findsOneWidget, reason: 'one sheet');
+      expect(find.byType(ItemDetailLoader), findsOneWidget);
+      expect(row, findsNothing, reason: 'the list is covered');
+      expect(tester.getTopLeft(handle).dy, top);
+    }
+
+    void expectList() {
+      expect(find.byType(ItemDetailLoader), findsNothing);
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(row, findsOneWidget);
+      expect(tester.getTopLeft(handle).dy, top);
+    }
+
+    await open();
+    await tester.tap(find.byKey(const Key('sheet-back')));
+    await tester.pumpAndSettle();
+    expectList();
+
+    // The system's back.
+    await open();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expectList();
+
+    // A swipe to the right.
+    await open();
+    await tester.flingFrom(const Offset(200, 500), const Offset(300, 0), 1500);
+    await tester.pumpAndSettle();
+    expectList();
+
+    // The detail drags the sheet too.
+    await open();
+    await tester.drag(handle, const Offset(0, -100));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(handle).dy, lessThan(top - 40));
+
+    // Close shuts the whole sheet from a detail.
+    await tester.tap(find.byKey(const Key('sheet-close')));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+
+    // And from the list.
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sheet-close')));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+
+    // Dragged down, it closes too.
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+    await tester.fling(handle, const Offset(0, 600), 2000);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a row with nothing to show does not open', (tester) async {
+    await tester.pumpWidget(_feed({}));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+    // Only the row with a body is tappable.
+    expect(tester.widget<ItemRow>(_itemRow('ZZAlpha')).onTap, isNotNull);
+    expect(tester.widget<ItemRow>(_itemRow('ZZBeta')).onTap, isNull);
+  });
+
+  testWidgets('a row the node marks empty opens once it has a body', (
+    tester,
+  ) async {
+    const empty = Entry(
+      id: 'a',
+      kind: EntryKind.tool,
+      toolName: 'ZZAlpha',
+      toolId: 't1',
+      noBody: true,
+    );
+    final kv = <String, String>{};
+    Widget feed(Entry e) => _feed(kv, entries: [e], live: true);
+    ItemRow row() => tester.widget<ItemRow>(find.byType(ItemRow));
+    await tester.pumpWidget(feed(empty));
+    await tester.pumpAndSettle();
+    expect(row().onTap, isNull);
+
+    // Its result comes in: the entry arrives again, unmarked.
+    await tester.pumpWidget(feed(_stripped));
+    await tester.pumpAndSettle();
+    expect(row().onTap, isNotNull);
+  });
+
+  // An older node does not mark empty entries.
+  testWidgets('a fetch that finds nothing says so', (tester) async {
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          appearanceStoreProvider.overrideWithValue(
-            AppearanceStore(_FakeKv({})),
-          ),
-        ],
-        child: MaterialApp(
-          home: Scaffold(
-            body: TranscriptFeed(
-              detailRef: const ToolDetailRef.live('s'),
-              entries: long,
-              stickToBottom: false,
-            ),
-          ),
-        ),
+      _feed(
+        {},
+        entries: const [_stripped],
+        live: true,
+        api: FakeToolDetailApi(),
       ),
     );
     await tester.pumpAndSettle();
-    final lc = tester
-        .widget<SuperSliverList>(find.byType(SuperSliverList))
-        .listController!;
-    final sc = tester
-        .widget<CustomScrollView>(find.byType(CustomScrollView))
-        .controller!;
-    // Put the collapsed run's summary (row 30) at the bottom edge.
-    lc.jumpToItem(
-      index: 30,
-      scrollController: sc,
-      alignment: 1,
+    await tester.tap(find.text('ZZAlpha'));
+    await tester.pumpAndSettle();
+    expect(_inSheet('No input or output'), findsOneWidget);
+  });
+
+  testWidgets('verbose: a tool row opens its detail in the sheet', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_feed({'appearance.verboseTranscript': 'true'}));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ZZAlpha'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ItemDetailScreen), findsNothing, reason: 'no page');
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byType(ItemDetailLoader), findsOneWidget);
+    // Opened straight on the detail: there is no list to go back to.
+    expect(find.byKey(const Key('sheet-back')), findsNothing);
+    await tester.tap(find.byKey(const Key('sheet-close')));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    // A row with nothing to show stays shut.
+    expect(tester.widget<ItemRow>(_itemRow('ZZBeta')).onTap, isNull);
+  });
+
+  testWidgets('the run sheet drags higher', (tester) async {
+    await tester.pumpWidget(_feed({}));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+    final handle = find.byKey(const Key('sheet-handle'));
+    final before = tester.getTopLeft(handle).dy;
+    await tester.drag(handle, const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(handle).dy, lessThan(before - 200));
+  });
+
+  testWidgets('an open run sheet follows a growing run', (tester) async {
+    const first = [
+      Entry(id: 'u', kind: EntryKind.user, text: 'go'),
+      Entry(id: 'a', kind: EntryKind.tool, toolName: 'ZZAlpha'),
+      Entry(id: 'b', kind: EntryKind.tool, toolName: 'ZZBeta'),
+    ];
+    final kv = <String, String>{};
+    Widget feed(List<Entry> entries) =>
+        _feed(kv, entries: entries, live: true);
+    await tester.pumpWidget(feed(first));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('run:a')));
+    await tester.pumpAndSettle();
+
+    // The live run's newest tool is part of the sheet.
+    expect(_inSheet('ZZBeta'), findsOneWidget);
+
+    await tester.pumpWidget(
+      feed(const [
+        ...first,
+        Entry(id: 'c', kind: EntryKind.tool, toolName: 'ZZGamma'),
+      ]),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('run:t0')));
+    expect(tester.takeException(), isNull);
+    expect(_inSheet('ZZGamma'), findsOneWidget);
+    expect(_inSheet('Used 3 other tools'), findsOneWidget);
+
+    // A reload without the run leaves the sheet as it was.
+    await tester.pumpWidget(feed(const []));
     await tester.pumpAndSettle();
-    final screen = tester.getRect(find.byType(CustomScrollView));
-    final bottom = tester.getRect(find.byKey(const ValueKey('run-bottom:t0')));
-    final top = tester.getRect(find.byKey(const ValueKey('run-top:t0')));
-    expect(
-      bottom.bottom,
-      lessThanOrEqualTo(screen.bottom + 1),
-      reason: 'the run\'s bottom row is on screen',
-    );
-    expect(
-      top.top,
-      greaterThanOrEqualTo(screen.top - 1),
-      reason: 'and so is its top row',
-    );
+    expect(_inSheet('ZZGamma'), findsOneWidget);
   });
 
   testWidgets('an expanded entry stays expanded after scrolling away', (
@@ -440,6 +599,20 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Show less'), findsOneWidget);
+  });
+
+  testWidgets('the icons style shows counts, and opens the same sheet', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_feed({'appearance.runSummary': 'icons'}));
+    await tester.pumpAndSettle();
+    expectIcons(tester, 'run:h',
+        [(Icons.lightbulb_outline, 1), (Icons.play_arrow, 2)]);
+    expect(find.byKey(const Key('run-words')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+    expect(_inSheet('ZZAlpha'), findsOneWidget);
+    expect(_inSheet('ZZBeta'), findsOneWidget);
   });
 
   testWidgets('a failed tool adds its count to the words', (

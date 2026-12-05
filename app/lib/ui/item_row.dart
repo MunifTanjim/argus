@@ -13,12 +13,9 @@ class ItemRow extends StatelessWidget {
   /// The transcript's agent, for tool lookups.
   final String? agent;
 
-  /// When set, the row is tappable (drill into a full-screen detail) and shows a
-  /// trailing chevron.
+  /// When set, the row is tappable (it opens a detail) and shows a trailing
+  /// chevron.
   final VoidCallback? onTap;
-
-  static const _mono =
-      TextStyle(fontFamily: monoFamily, fontSize: 12, height: 1.3);
 
   @override
   Widget build(BuildContext context) {
@@ -119,13 +116,13 @@ class ItemRow extends StatelessWidget {
     String? labelSemantics,
     String? preview,
   }) {
-    final monoDim = _mono.copyWith(color: context.tokens.textDim);
+    final monoDim = activityMono.copyWith(color: context.tokens.textDim);
     final hasPreview = preview != null && preview.trim().isNotEmpty;
     final labelText = Text(label,
         semanticsLabel: labelSemantics,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: _mono.copyWith(color: labelColor, fontWeight: FontWeight.w600));
+        style: activityMono.copyWith(color: labelColor, fontWeight: FontWeight.w600));
     final row = Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: LayoutBuilder(

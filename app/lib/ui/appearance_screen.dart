@@ -93,6 +93,15 @@ class AppearanceScreen extends ConsumerWidget {
                   InterfaceFont.mono: 'Mono',
                 },
               ),
+              const _Label('Tool call summary'),
+              _Segments<RunSummaryStyle>(
+                value: prefs.runSummary,
+                onChanged: c.setRunSummary,
+                options: const {
+                  RunSummaryStyle.icons: 'Icons',
+                  RunSummaryStyle.text: 'Text',
+                },
+              ),
               SwitchListTile(
                 value: prefs.verboseTranscript,
                 onChanged: c.setVerboseTranscript,

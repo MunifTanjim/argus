@@ -266,6 +266,8 @@ class Entry {
   final List<Subagent> subagents;
   // workflow
   final WorkflowRef? workflow;
+  // The node says there is no input or result to fetch; false from older nodes.
+  final bool noBody;
   // turn_end
   final String? modelName;
   final String? modelColor;
@@ -302,6 +304,7 @@ class Entry {
     this.gitOp,
     this.subagents = const [],
     this.workflow,
+    this.noBody = false,
     this.modelName,
     this.modelColor,
     this.usage = const Usage(),
@@ -353,6 +356,7 @@ class Entry {
     workflow: j['workflow'] == null
         ? null
         : WorkflowRef.fromJson(j['workflow'] as Map<String, dynamic>),
+    noBody: j['noBody'] as bool? ?? false,
     modelName: j['modelName'] as String?,
     modelColor: j['modelColor'] as String?,
     usage: Usage.fromJson(j['usage'] as Map<String, dynamic>?),

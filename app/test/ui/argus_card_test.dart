@@ -20,6 +20,7 @@ Future<void> _pump(WidgetTester tester, Entry e) {
                 detailRef: const ToolDetailRef.live('s'),
                 entry: e,
                 expanded: expanded,
+                showItem: (_) {},
                 onToggle: () => setState(() => expanded = !expanded),
               ),
             ),
