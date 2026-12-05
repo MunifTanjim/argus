@@ -1523,7 +1523,8 @@ test('a model switch argus did not ask for is left to Claude, with no wait', OPT
   const sent = argusd(on, () => ({})) // argusd parks nothing: no requestId
   const res = await $.classic.PreModelSwitch(SWITCH as never)
   expect(res.permissionDecision).toBe('ask')
-  expect(sent.map(s => s.path)).toEqual(['/claude/event'])
+  // One event for the switch; the dialog's card is reported apart, unawaited.
+  expect(sent.filter(s => s.body.event !== 'TerminalDialog').map(s => s.path)).toEqual(['/claude/event'])
 })
 
 test('an unreachable argusd never holds a model switch back', OPTIONS, async ($, on) => {
@@ -1532,7 +1533,7 @@ test('an unreachable argusd never holds a model switch back', OPTIONS, async ($,
   const sent = argusd(on, () => new Error('connect ENOENT'))
   const res = await $.classic.PreModelSwitch(SWITCH as never)
   expect(res.permissionDecision).toBe('ask')
-  expect(sent.length).toBe(1) // one try, no retries
+  expect(sent.filter(s => s.body.event === 'PreModelSwitch').length).toBe(1) // one try, no retries
 })
 
 test('an unanswered model switch keeps waiting', OPTIONS, async ($, on) => {
@@ -1675,4 +1676,268 @@ test('an aborted switch takes its question down and stops the notice', SWITCH_AB
   expect(raised.length).toBe(1)
   await pass(clock, 9)
   expect(raised.length).toBe(1)
+})
+
+// argusd for the terminal dialog card: the switch itself is parked only when
+// park is set; the card registers as d1 (or as register says) and is held.
+function dialogArgusd(on: On, opts: { park?: boolean; register?: () => unknown; decision?: () => unknown } = {}) {
+  return argusd(on, s => {
+    if (s.path === '/claude/event' && s.body.event === 'TerminalDialog') return opts.register?.() ?? { requestId: 'd1' }
+    if (s.path === '/claude/event' && s.body.event === 'PreModelSwitch') return opts.park ? { requestId: 'r1' } : {}
+    if (s.path === '/claude/decision') return opts.decision?.() ?? new Promise(() => {})
+    return {}
+  })
+}
+
+const cardOpened = (sent: Sent[]) => sent.filter(s => s.path === '/claude/event' && s.body.event === 'TerminalDialog')
+const cardCancels = (sent: Sent[], id = 'd1') => sent.filter(s => s.path === '/claude/cancel' && s.body.requestId === id)
+
+// Claude beneath the mod: a slash command that raises the switch and holds,
+// as its dialog does, until release. switched is what the hook returned.
+function slashDialog($: EngineInterface, on: On, input: object = SWITCH) {
+  let release: () => void = () => {}
+  let switched: Promise<unknown> = Promise.resolve()
+  on('command.run', async () => {
+    switched = $.classic.PreModelSwitch(input as never)
+    await switched
+    await new Promise<void>(r => (release = r))
+    return { text: '' } as never
+  })
+  return { release: () => release(), switched: () => switched }
+}
+
+test('a switch left to Claude opens the card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  const sent = dialogArgusd(on)
+  slashDialog($, on)
+  void $.command.run({ command: 'model', args: 'opus' })
+  await clock.settle()
+  const opened = cardOpened(sent)
+  expect(opened.length).toBe(1)
+  expect((opened[0].body.payload as Record<string, unknown>).title).toBe('Switch model?')
+})
+
+test('a switch outside any command opens no card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  const sent = dialogArgusd(on)
+  await $.classic.PreModelSwitch({ ...SWITCH, source: 'picker' } as never)
+  await clock.settle()
+  expect(cardOpened(sent)).toEqual([])
+})
+
+test('a switch argus answered opens no card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  const sent = dialogArgusd(on, { park: true, decision: () => ({ done: true, output: switchOutput('allow') }) })
+  slashDialog($, on)
+  void $.command.run({ command: 'model', args: 'opus' })
+  await clock.settle()
+  expect(cardOpened(sent)).toEqual([])
+})
+
+test('a switch a settings hook decided opens no card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({ permissionDecision: 'deny' }))
+  const sent = dialogArgusd(on)
+  slashDialog($, on)
+  void $.command.run({ command: 'model', args: 'opus' })
+  await clock.settle()
+  expect(cardOpened(sent)).toEqual([])
+})
+
+test('a cold switch opens no card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  const sent = dialogArgusd(on)
+  slashDialog($, on, { ...SWITCH, prompt_cache_warm: false })
+  void $.command.run({ command: 'model', args: 'opus' })
+  await clock.settle()
+  expect(cardOpened(sent)).toEqual([])
+})
+
+// Opens the card for a typed slash command left to Claude, registered as d1.
+async function openCard($: EngineInterface, on: On, clock: { settle: () => Promise<void> }, command = 'model') {
+  on('classic.PreModelSwitch', () => ({}))
+  const sent = dialogArgusd(on)
+  const dialog = slashDialog($, on)
+  const ran = $.command.run({ command, args: 'opus' })
+  await clock.settle()
+  expect(cardOpened(sent).length).toBe(1)
+  return { sent, ...dialog, ran }
+}
+
+test('the end of a typed /model closes the card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const { sent, release, ran } = await openCard($, on, clock)
+  expect(cardCancels(sent)).toEqual([])
+  release()
+  await ran
+  await clock.settle()
+  expect(cardCancels(sent).length).toBe(1)
+})
+
+test('the end of /config closes the card its Model row opened', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const { sent, release, ran } = await openCard($, on, clock, 'config')
+  expect(cardCancels(sent)).toEqual([])
+  release()
+  await ran
+  await clock.settle()
+  expect(cardCancels(sent).length).toBe(1)
+})
+
+test('PostModelSwitch closes the card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PostModelSwitch', () => ({}))
+  const { sent } = await openCard($, on, clock)
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5' } as never)
+  await clock.settle()
+  expect(cardCancels(sent).length).toBe(1)
+})
+
+test('a prompt closes the card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+  const { sent } = await openCard($, on, clock)
+  await $.prompt.submit({ text: 'next' } as never)
+  await clock.settle()
+  expect(cardCancels(sent).length).toBe(1)
+})
+
+test('a turn start closes the card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  const { sent } = await openCard($, on, clock)
+  await $.turn.start({ text: 'work', turnId: 't1' } as never)
+  await clock.settle()
+  expect(cardCancels(sent).length).toBe(1)
+})
+
+test('each close cancels the open card once', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PostModelSwitch', () => ({}))
+  const { sent, release, ran } = await openCard($, on, clock)
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5' } as never)
+  release()
+  await ran
+  await clock.settle()
+  expect(cardCancels(sent).length).toBe(1)
+})
+
+test('a dialog closed while registering is cancelled once registered', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  on('classic.PostModelSwitch', () => ({}))
+  let register: (r: object) => void = () => {}
+  const sent = dialogArgusd(on, { register: () => new Promise(r => (register = r)) })
+  slashDialog($, on)
+  void $.command.run({ command: 'model', args: 'opus' })
+  await clock.settle()
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5' } as never)
+  expect(cardCancels(sent)).toEqual([])
+  register({ requestId: 'd1' })
+  await clock.settle()
+  expect(cardCancels(sent).length).toBe(1)
+})
+
+test('an unreachable argusd never holds the dialog hook', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  argusd(on, () => new Error('connect ENOENT'))
+  const dialog = slashDialog($, on)
+  void $.command.run({ command: 'model', args: 'opus' })
+  await clock.settle()
+  const first = await Promise.race([dialog.switched().then(() => 'returned'), clock.settle().then(() => 'held')])
+  expect(first).toBe('returned')
+})
+
+test('the end of a /model from argus closes the card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  // The poll hands over the /model once the session has started.
+  let release = false
+  const queue = [{ commands: [{ id: '1', kind: 'prompt', text: '/model opus' }] }]
+  const sent = argusd(on, s => {
+    if (s.path === '/claude/poll') return release ? queue.shift() ?? new Error('hold') : new Error('hold')
+    if (s.path === '/claude/event' && s.body.event === 'TerminalDialog') return { requestId: 'd1' }
+    if (s.path === '/claude/decision') return new Promise(() => {})
+    return {}
+  })
+  on('classic.PreModelSwitch', () => ({}))
+  const dialog = slashDialog($, on)
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  release = true
+  await clock.advance(20000) // past the poll's retry pause
+  await clock.settle()
+  expect(cardOpened(sent).length).toBe(1)
+  expect(cardCancels(sent)).toEqual([])
+  dialog.release() // the dialog's "No"
+  await clock.settle()
+  expect(cardCancels(sent).length).toBe(1)
+})
+
+test('a subagent turn start leaves the card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  const { sent } = await openCard($, on, clock)
+  await $.turn.start({ text: 'work', turnId: 't2', agentId: 'a1' } as never)
+  await clock.settle()
+  expect(cardCancels(sent)).toEqual([])
+})
+
+test('two dialogs in a row each close their own card', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  const ids = ['d1', 'd2']
+  const sent = dialogArgusd(on, { register: () => ({ requestId: ids.shift() }) })
+  const dialog = slashDialog($, on)
+  for (const id of ['d1', 'd2']) {
+    const ran = $.command.run({ command: 'model', args: 'opus' })
+    await clock.settle()
+    dialog.release()
+    await ran
+    await clock.settle()
+    expect(cardCancels(sent, id).length).toBe(1)
+  }
+  expect(cardOpened(sent).length).toBe(2)
+})
+
+// argusd that registers the switch only when the test says, as a slow one does.
+function slowSwitchArgusd(on: On) {
+  let register: (r: object) => void = () => {}
+  const sent = argusd(on, s => {
+    if (s.path === '/claude/event' && s.body.event === 'PreModelSwitch') return new Promise(r => (register = r))
+    if (s.path === '/claude/decision') return new Promise(() => {})
+    return {}
+  })
+  return { sent, register: (r: object) => register(r) }
+}
+
+test('a switch aborted while registering takes its question down once registered', SWITCH_ABORTED, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({}))
+  const { sent, register } = slowSwitchArgusd(on)
+  const pending = $.classic.PreModelSwitch(SWITCH as never)
+  await clock.settle()
+  await clock.advance(10) // the plugin above settles: the mod's hook aborts
+  await pending
+  register({ requestId: 'r1' })
+  await clock.settle()
+  expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
+})
+
+test('a switch registered after its wait ran out is taken down', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  on('classic.PreModelSwitch', () => ({ permissionDecision: 'ask' }))
+  const { sent, register } = slowSwitchArgusd(on)
+  const pending = $.classic.PreModelSwitch(SWITCH as never)
+  await clock.settle()
+  await clock.advance(2000) // EVENT_TIMEOUT_MS: Claude's dialog goes on
+  expect((await pending).permissionDecision).toBe('ask')
+  register({ requestId: 'r1' })
+  await clock.settle()
+  expect(sent.some(s => s.path === '/claude/cancel' && s.body.requestId === 'r1')).toBe(true)
 })

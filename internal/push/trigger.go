@@ -27,6 +27,9 @@ func Watch(ctx context.Context, events <-chan registry.Event, sinks Sinks, log *
 		log = slog.New(slog.DiscardHandler)
 	}
 	prev := make(map[string]session.Status)
+	// prevTerminal: the session's head was a terminal dialog card, which only
+	// the terminal answers and no push announces.
+	prevTerminal := make(map[string]bool)
 
 	// armedEntry is a scheduled (delayed) mobile push awaiting its grace period.
 	// sess is refreshed as events arrive so the fire-time render is current.
@@ -82,6 +85,7 @@ func Watch(ctx context.Context, events <-chan registry.Event, sinks Sinks, log *
 			s := ev.Session
 			if ev.Type == registry.EventRemoved {
 				delete(prev, s.ID)
+				delete(prevTerminal, s.ID)
 				if e := armed[s.ID]; e != nil {
 					e.timer.Stop()
 					delete(armed, s.ID)
@@ -93,9 +97,16 @@ func Watch(ctx context.Context, events <-chan registry.Event, sinks Sinks, log *
 				prev[s.ID] = s.Status
 				continue
 			}
-			was := prev[s.ID]
+			was, wasTerminal := prev[s.ID], prevTerminal[s.ID]
 			prev[s.ID] = s.Status
-			if s.Status == session.StatusAwaitingInput && was != session.StatusAwaitingInput {
+			// A dialog only the terminal answers was opened there: no one to call.
+			terminal := s.Interaction != nil && s.Interaction.Kind == session.InteractionTerminal
+			prevTerminal[s.ID] = terminal
+			// A decision queued behind the card heads the session once the card
+			// drops, with no change of status; an idle prompt there was announced
+			// before the card.
+			behindCard := wasTerminal && !terminal && s.Interaction != nil && s.Interaction.Kind != session.InteractionIdle
+			if s.Status == session.StatusAwaitingInput && !terminal && (was != session.StatusAwaitingInput || behindCard) {
 				log.Info("push: session awaiting input, notifying",
 					"session", s.ID, "from", string(was), "type", string(ev.Type), "repo", s.Repo)
 				n := notificationFor(s)
@@ -127,7 +138,10 @@ func Watch(ctx context.Context, events <-chan registry.Event, sinks Sinks, log *
 				// cancel if the session left the attention set (e.g. answered →
 				// working) before the grace elapses.
 				if inAttention(s.Status) {
-					e.sess = s
+					// Under the card it keeps what it was armed for.
+					if !terminal {
+						e.sess = s
+					}
 				} else {
 					e.timer.Stop()
 					delete(armed, s.ID)

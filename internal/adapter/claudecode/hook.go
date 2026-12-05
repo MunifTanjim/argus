@@ -43,6 +43,8 @@ type hookPayload struct {
 	ContextTokens          int     `json:"context_tokens"`
 	PromptCacheWarm        bool    `json:"prompt_cache_warm"`
 	EstimatedCacheWriteUSD float64 `json:"estimated_cache_write_usd"`
+	// The TerminalDialog event's dialog title.
+	Title string `json:"title"`
 	// Subagents is the Subagents event's snapshot of running subagents.
 	Subagents []session.RunningSubagent `json:"subagents"`
 	// Shells is the Shells event's snapshot of running background shells.
@@ -166,8 +168,11 @@ func eventOf(ev HookEvent, p hookPayload) string {
 // PermissionPayload returns the tool name and raw tool input from a hook event
 // (used to build the decision's updatedInput).
 func PermissionPayload(ev HookEvent) (toolName string, toolInput json.RawMessage) {
-	if EventName(ev) == modelSwitchEvent {
+	switch EventName(ev) {
+	case modelSwitchEvent:
 		return modelSwitchTool, nil
+	case terminalDialogEvent:
+		return terminalDialogEvent, nil
 	}
 	var p hookPayload
 	_ = json.Unmarshal(ev.Payload, &p)
@@ -185,6 +190,9 @@ func PermissionPrompt(ev HookEvent) (*session.Interaction, string) {
 	case modelSwitchEvent:
 		_ = json.Unmarshal(ev.Payload, &p)
 		return switchInteraction(p), p.AgentID
+	case terminalDialogEvent:
+		_ = json.Unmarshal(ev.Payload, &p)
+		return terminalDialogInteraction(p), p.AgentID
 	}
 	return nil, ""
 }

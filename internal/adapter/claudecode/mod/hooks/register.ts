@@ -1,4 +1,4 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Next, Register } from 'claude-code'
 
 // How long a forwarded event may hold Claude up before going on without argusd.
 const EVENT_TIMEOUT_MS = 2000
@@ -58,6 +58,8 @@ type Ask = {
   toolUseId?: string
 }
 
+type SwitchNext = Next<'classic.PreModelSwitch'>
+
 type Call = { tool: string; input: Record<string, unknown>; agentId?: string }
 
 // A PreModelSwitch hook's answer: allow skips Claude's "Switch model?" dialog, deny
@@ -76,6 +78,13 @@ let transcriptPath = ''
 let pollGen = 0
 // The permission requests still waiting on argus.
 const asks = new Set<Ask>()
+// Claude's own dialogs open in its terminal, reported to argus as a card that
+// says to answer there; taken down once the dialog closes.
+const dialogs = new Set<Ask>()
+// Slash commands running: a switch raised inside one (/model, /config's Model
+// row, /fast) shows its dialog until the command ends, the one close every
+// card can count on. A switch outside any (a picker) opens no card.
+let commandsRunning = 0
 // The tool calls in flight, by tool_use_id.
 const calls = new Map<string, Call>()
 // The running main-loop turn, which $.turn.abort takes; '' when idle.
@@ -122,6 +131,7 @@ export const register: Register = (on, options) => {
   // argus's Enter submits a fill: put back the draft it replaced. Matched before
   // the settings hooks beneath run, so a slow hook cannot expire it.
   on('prompt.submit', async ($, e, next) => {
+    void endDialogs($)
     const draft = await takeDraft($, e.text)
     const result = await next(e)
     if (draft !== undefined) await $.prompt.fill({ text: draft, mode: 'replace' }).catch(() => undefined)
@@ -175,7 +185,7 @@ export const register: Register = (on, options) => {
   })
     .catch(($, e, next) => next(e))
   on('classic.PostModelSwitch', async ($, e, next) => {
-    await reportModel($, String((e as Record<string, unknown>).to_model ?? ''))
+    await Promise.all([reportModel($, String((e as Record<string, unknown>).to_model ?? '')), endDialogs($)])
     return next(e)
   })
     .catch(($, e, next) => next(e))
@@ -263,31 +273,25 @@ export const register: Register = (on, options) => {
   // terminal gets no answer from argus, and no wait.
   on('classic.PreModelSwitch', async ($, e, next) => {
     if ((e as Record<string, unknown>).prompt_cache_warm !== true || socketPath === '') return next(e)
-    const ask: Ask = { settled: false, toolName: 'PreModelSwitch', toolInput: {} }
-    asks.add(ask)
-    try {
-      // The engine ending this hook (Esc on its panel) takes the question down
-      // in argus.
-      next.signal.addEventListener('abort', () => {
-        if (!ask.settled) void settle($, ask)
-      })
-      // One try, so an argusd that is down never holds Claude's dialog back.
-      const registered = await Promise.race([
-        sendEvent($, 'PreModelSwitch', e).catch(() => undefined),
-        $.clock.sleep(EVENT_TIMEOUT_MS).then(() => undefined),
-      ])
-      if (!registered?.requestId) return next(e)
-      ask.requestId = registered.requestId
-      ask.instanceId = registered.instanceId
-      // No timeout: the wait costs the hook none of its budget, as askArgus's.
-      void remindSwitch($, ask)
-      return (await waitSwitch($, ask)) ?? next(e)
-    } finally {
-      // Ends the notices too.
-      ask.settled = true
-      asks.delete(ask)
-    }
+    const result = await decideSwitch($, e, next)
+    // Undecided, Claude asks in its own dialog: argus says to answer it there.
+    const decision = (result as { permissionDecision?: string } | undefined)?.permissionDecision
+    if (!next.signal.aborted && commandsRunning > 0 && decision !== 'allow' && decision !== 'deny') openDialog($, e)
+    return result
   }).catch(($, e, next) => next(e))
+
+  // A command typed in the terminal ends once the dialog it raised is answered
+  // (Yes, No or Esc): its card comes down.
+  on('command.run', async ($, e, next) => {
+    commandsRunning++
+    try {
+      return await next(e)
+    } finally {
+      commandsRunning--
+      await endDialogs($)
+    }
+  })
+    .catch(($, e, next) => next(e))
 
   // The tool call's next(e) covers Claude's permission step: when it returns,
   // Claude has decided any request argus still holds for this call.
@@ -320,6 +324,9 @@ export const register: Register = (on, options) => {
   // An interrupted turn fires no Stop: report every main-loop turn end as one
   // (a second Stop after an answered turn only re-applies the same idle state).
   on('turn.start', async ($, e, next) => {
+    // A subagent's turn runs beside the dialog; only the main loop moving on
+    // means it closed.
+    if (!e.agentId) void endDialogs($)
     turnId = e.turnId
     return next(e)
   })
@@ -340,6 +347,7 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('session.start', async ($, e, next) => {
+    void endDialogs($)
     const started = await next(e)
     startPolling($)
     await reportSubagents($)
@@ -420,22 +428,6 @@ async function waitSwitch($: EngineInterface, ask: Ask): Promise<SwitchDecision 
   return undefined
 }
 
-// While the hook waits, Claude shows only its own "Running PreModelSwitch
-// hooks…" panel, which no mod can draw on or reword: a short toast, raised again
-// after a gap until the wait ends, says where the question is. Never throws.
-async function remindSwitch($: EngineInterface, ask: Ask): Promise<void> {
-  try {
-    while (!ask.settled) {
-      $.ui.toast(SWITCH_NOTICE, { timeoutMs: SWITCH_NOTICE_MS })
-      for (let slept = 0; slept < SWITCH_NOTICE_MS + SWITCH_NOTICE_GAP_MS && !ask.settled; slept += ASK_PAUSE_STEP_MS) {
-        await $.process.run(['sleep', String(ASK_PAUSE_STEP_MS / 1000)])
-      }
-    }
-  } catch {
-    // No way to pause: no more notices.
-  }
-}
-
 // Sends the PermissionRequest event and keeps the request id argusd gives it;
 // false when argusd gave none. A request registered after ask settled is
 // taken down at once.
@@ -468,6 +460,100 @@ async function retrying<T>($: EngineInterface, ask: Ask, call: () => Promise<T>)
     }
   }
   return undefined
+}
+
+// Waits for argus's answer to a warm model switch argusd parked: argus's own,
+// or Claude's dialog when argusd did not park it.
+async function decideSwitch($: EngineInterface, e: object, next: SwitchNext) {
+  const ask: Ask = { settled: false, toolName: 'PreModelSwitch', toolInput: {} }
+  asks.add(ask)
+  try {
+    // The engine ending this hook (Esc on its panel) takes the question down
+    // in argus.
+    next.signal.addEventListener('abort', () => {
+      if (!ask.settled) void settle($, ask)
+    })
+    // One try, so an argusd that is down never holds Claude's dialog back.
+    const registering = sendEvent($, 'PreModelSwitch', e).catch(() => undefined)
+    const registered = await Promise.race([
+      registering,
+      $.clock.sleep(EVENT_TIMEOUT_MS).then(() => undefined),
+    ])
+    if (!registered?.requestId) {
+      // Registered after the wait ran out: no hook waits on it, take it down.
+      void registering.then(r => {
+        if (r?.requestId) void post($, '/claude/cancel', { requestId: r.requestId }).catch(() => '')
+      })
+      return next(e)
+    }
+    ask.requestId = registered.requestId
+    ask.instanceId = registered.instanceId
+    // Aborted while registering: take the question down now that it has an id.
+    if (ask.settled) {
+      void settle($, ask)
+      return next(e)
+    }
+    // No timeout: the wait costs the hook none of its budget, as askArgus's.
+    void remindSwitch($, ask)
+    return (await waitSwitch($, ask)) ?? next(e)
+  } finally {
+    // Ends the notices too.
+    ask.settled = true
+    asks.delete(ask)
+  }
+}
+
+// While the hook waits, Claude shows only its own "Running PreModelSwitch
+// hooks…" panel, which no mod can draw on or reword: a short toast, raised again
+// after a gap until the wait ends, says where the question is. Never throws.
+async function remindSwitch($: EngineInterface, ask: Ask): Promise<void> {
+  try {
+    while (!ask.settled) {
+      $.ui.toast(SWITCH_NOTICE, { timeoutMs: SWITCH_NOTICE_MS })
+      for (let slept = 0; slept < SWITCH_NOTICE_MS + SWITCH_NOTICE_GAP_MS && !ask.settled; slept += ASK_PAUSE_STEP_MS) {
+        await $.process.run(['sleep', String(ASK_PAUSE_STEP_MS / 1000)])
+      }
+    }
+  } catch {
+    // No way to pause: no more notices.
+  }
+}
+
+// Reports that Claude shows its own dialog, so argus shows a card that says to
+// answer it in the terminal, and holds the card until endDialogs. Never awaited:
+// the hook that opens the dialog goes on at once.
+function openDialog($: EngineInterface, e: object): void {
+  if (socketPath === '') return
+  const ask: Ask = { settled: false, toolName: 'TerminalDialog', toolInput: {} }
+  dialogs.add(ask)
+  void (async () => {
+    try {
+      const r = await retrying($, ask, () => sendEvent($, 'TerminalDialog', { ...e, title: 'Switch model?' }))
+      if (!r?.requestId) return
+      ask.requestId = r.requestId
+      ask.instanceId = r.instanceId
+      // Closed while registering: take it down now that it has an id.
+      if (ask.settled) return void (await settle($, ask))
+      // Held open by a wait in flight; argusd ends a card nobody waits on.
+      while (!ask.settled) {
+        const out = await retrying($, ask, () => post($, '/claude/decision', { requestId: ask.requestId }))
+        if (out === undefined) return
+        const d = JSON.parse(out) as DecisionResult
+        if (d.done || (d.instanceId && d.instanceId !== ask.instanceId)) return
+      }
+    } catch {
+      // A card argusd never shows, or lost: nothing to take down.
+    } finally {
+      dialogs.delete(ask)
+    }
+  })()
+}
+
+// Takes down the card of every dialog Claude has closed.
+async function endDialogs($: EngineInterface): Promise<void> {
+  const open = [...dialogs]
+  dialogs.clear()
+  await Promise.all(open.filter(ask => !ask.settled).map(ask => settle($, ask)))
 }
 
 // Take down argus's prompt for every open request match picks.
@@ -739,7 +825,15 @@ async function execute($: EngineInterface, c: Command): Promise<string> {
     } else if (slash?.[1].includes('/')) {
       failure = `/${slash[1]} is not a slash command, and Claude takes no prompt starting with /`
     } else if (slash) {
-      await $.command.run({ command: slash[1], args: slash[2] })
+      // This mod's own run skips its command.run hook: count it, and close
+      // its dialog's card, here.
+      commandsRunning++
+      try {
+        await $.command.run({ command: slash[1], args: slash[2] })
+      } finally {
+        commandsRunning--
+        await endDialogs($)
+      }
       if (slash[1] === 'rename') void reportRename($, slash[2])
     } else {
       const r = await $.prompt.submit({ text: c.text, asUser: true })

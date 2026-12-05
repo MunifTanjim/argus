@@ -109,7 +109,7 @@ func (ccAdapter) RescanOnHook(ev adapter.HookEvent) bool {
 // while Claude's prompt cache is warm: that is when Claude shows its "Switch
 // model?" dialog, which no one at argus can otherwise see.
 func (a *ccAdapter) ShouldBlock(ev adapter.HookEvent) bool {
-	if ShouldBlock(ev) {
+	if ShouldBlock(ev) || EventName(ev) == terminalDialogEvent {
 		return true
 	}
 	if EventName(ev) != modelSwitchEvent {
@@ -127,8 +127,11 @@ func (ccAdapter) PermissionPrompt(ev adapter.HookEvent) (*session.Interaction, s
 }
 
 func (ccAdapter) FormatDecision(toolName string, toolInput json.RawMessage, p api.RespondParams) string {
-	if toolName == modelSwitchTool {
+	switch toolName {
+	case modelSwitchTool:
 		return formatModelSwitch(p)
+	case terminalDialogEvent:
+		return "" // the dialog is answered in the terminal: no hook waits on this
 	}
 	return hookdecision.FormatDecision(toolName, toolInput, p)
 }
