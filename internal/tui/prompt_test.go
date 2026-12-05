@@ -149,8 +149,17 @@ func TestPromptIdleTextComposeThenSubmit(t *testing.T) {
 	}
 	res, cmd := m.runKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = res.(model)
-	if cmd == nil || m.focused != mainPane || m.dock.reply.Value() != "" {
+	if cmd == nil || m.focused != sessionDock || m.dock.reply.Value() != "" {
 		t.Errorf("idle submit: cmd=%v focus=%v text=%q", cmd, m.focused, m.dock.reply.Value())
+	}
+}
+
+func TestPromptIdleEmptySubmitDoesNothing(t *testing.T) {
+	m := promptModel(&session.Interaction{Kind: session.InteractionIdle})
+	res, cmd := m.runKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = res.(model)
+	if cmd != nil || m.focused != sessionDock || m.flash != "" {
+		t.Errorf("empty submit: cmd=%v focus=%v flash=%q (want nothing)", cmd, m.focused, m.flash)
 	}
 }
 
@@ -187,7 +196,7 @@ func TestPromptIdleShiftEnterInsertsNewline(t *testing.T) {
 	// Plain Enter submits the whole multi-line buffer.
 	res, cmd := m.runKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = res.(model)
-	if cmd == nil || m.focused != mainPane || m.dock.reply.Value() != "" {
+	if cmd == nil || m.focused != sessionDock || m.dock.reply.Value() != "" {
 		t.Errorf("multiline submit: cmd=%v focus=%v text=%q", cmd, m.focused, m.dock.reply.Value())
 	}
 }
@@ -1217,8 +1226,8 @@ func TestIdleKeyInputAPIRoutesInput(t *testing.T) {
 
 	res, cmd := m.runKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = res.(model)
-	if cmd == nil || m.focused != mainPane {
-		t.Errorf("InputAPI idle Enter: cmd=%v focus=%v (want cmd + history)", cmd, m.focused)
+	if cmd == nil || m.focused != sessionDock {
+		t.Errorf("InputAPI idle Enter: cmd=%v focus=%v (want cmd + dock)", cmd, m.focused)
 	}
 }
 
