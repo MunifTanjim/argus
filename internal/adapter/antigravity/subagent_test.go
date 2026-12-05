@@ -7,6 +7,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
+// agy-legacy: agy 1.0.x INVOKE_SUBAGENT result.
 const invokeResult = `Created At: 2026-07-05T01:01:24+06:00
 Completed At: 2026-07-05T01:01:24+06:00
 Created the following subagents:
@@ -31,6 +32,7 @@ func TestSubagentChildID(t *testing.T) {
 	}
 }
 
+// agy-legacy: agy 1.0.x Subagents list form.
 func TestParseSubagentItem(t *testing.T) {
 	tr := `{"type":"PLANNER_RESPONSE","source":"MODEL","tool_calls":[{"name":"invoke_subagent","args":{"toolSummary":"Run subagent","Subagents":[{"name":"test_subagent","TypeName":"General"}]}}],"step_index":0}
 {"type":"INVOKE_SUBAGENT","source":"MODEL","content":` + jsonQuote(invokeResult) + `,"step_index":1}
@@ -56,5 +58,29 @@ func TestParseSubagentItem(t *testing.T) {
 	}
 	if got := sub.Subagents[0].Name; got != "test_subagent" {
 		t.Fatalf("subagent name = %q, want test_subagent", got)
+	}
+}
+
+func TestParseSubagentItemV15FlatArgs(t *testing.T) {
+	result := "Created At: 2026-12-05T22:13:04+06:00\nCreated the following subagent:\n{\n  \"conversationId\":  \"c1c4aca1-e38c-4c89-8829-71c9af30dc26\",\n  \"workspaceUris\":  [\"file:///u\"]\n}\nThe subagent will send you a message when it has completed its task or requires guidance."
+	tr := `{"type":"PLANNER_RESPONSE","source":"MODEL","tool_calls":[{"name":"invoke_subagent","args":{"TypeName":"demo_echo","Role":"Echo Tester","Prompt":"Say hello."}}],"step_index":0}
+{"type":"GENERIC","source":"MODEL","status":"DONE","content":` + jsonQuote(result) + `,"step_index":1}
+`
+	entries, err := parseTranscript(writeLines(t, tr), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sub transcript.Entry
+	for _, e := range entries {
+		if e.Kind == transcript.EntrySubagent {
+			sub = e
+		}
+	}
+	if len(sub.Subagents) != 1 {
+		t.Fatalf("expected one linked subagent, got entries %+v", entries)
+	}
+	got := sub.Subagents[0]
+	if got.ID != "c1c4aca1-e38c-4c89-8829-71c9af30dc26" || got.Type != "demo_echo" || got.Name != "Echo Tester" || got.Desc != "Echo Tester" {
+		t.Fatalf("subagent = %+v; want id c1c4aca1…, type demo_echo, name/desc Echo Tester", got)
 	}
 }

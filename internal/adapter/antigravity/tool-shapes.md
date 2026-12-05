@@ -3,36 +3,215 @@
 Empirical shapes of Antigravity (`agy`) tool calls and results, captured from
 `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript_full.jsonl` — not an official spec; treat unlisted fields as possible.
 
-Renderers: `internal/tui/tooldetail_antigravity.go`.
+Renderers: `internal/tui/tooldetail_antigravity.go`, `app/lib/ui/tool_detail_antigravity.dart`.
 
-## Envelope
+There are two generations. The **current** shapes are from agy 1.5.25. The
+**legacy** shapes (agy 1.0.x, July 2026) still appear in old conversations in
+history, so renderers keep both.
 
-A `PLANNER_RESPONSE` line carries `tool_calls: [{name, args}]` (agy emits exactly
-one per line). A tool's **result** is the immediately following line that is not a
-`USER_INPUT`/`PLANNER_RESPONSE`; its `type` is a RESULT kind (below) and `content`
-is a string. An errored call's result line has `type: "ERROR_MESSAGE"`.
+Every code path and test that exists only for agy 1.0.x carries the tag
+`agy-legacy`. To drop agy 1.0.x support, search for the tag:
 
-## Conventions shared by all tools
+```sh
+grep -rn agy-legacy internal app/lib app/test
+```
 
-- **Every** `args` object also carries `toolAction` and `toolSummary` (short
-  human strings, e.g. `"Searching codebase"`). `toolSummary` (fallback
-  `toolAction`) drives the collapsed-row preview via `toolPreview`; the detail
-  renderers ignore both. Omitted from the per-tool `args` below.
-- **Most** result `content` begins with a timestamp preamble:
-  ```
-  Created At: 2026-07-04T22:06:13+06:00
-  Completed At: 2026-07-04T22:06:16+06:00
-  ```
-  `Completed At:` is absent for async/background tasks. `agyResultBody` strips
-  this preamble.
-- Some results append boilerplate instruction sentences that carry no reader
-  signal (stripped by `stripAgyBoilerplate`):
-  - `If relevant, proactively run terminal commands to execute this code for the USER. Don't ask for permission.`
-  - `Do not output the path of this image to show to the user …`
-- `CODE_ACTION` result diffs are wrapped in `[diff_block_start]` … `[diff_block_end]`
-  markers around a unified `@@`-diff.
+## Envelope (current, agy 1.5.x)
+
+A `PLANNER_RESPONSE` line carries `tool_calls: [{name, args}]`. One line can
+carry **several** calls. Their results are the next lines that are not
+`USER_INPUT`/`PLANNER_RESPONSE`, in call order: result N belongs to call N.
+
+Every result line has `type: "GENERIC"`; the tool is known only from the call.
+`status` is `DONE`, `RUNNING` (background task), or `ERROR`. An errored result
+also carries `error: "<message>"`, and its `content` is
+`Encountered error in step execution: <message>` after the preamble.
+
+A `PLANNER_RESPONSE` line also carries `model` (slug, e.g.
+`gemini-4-hydrogen-low`), `input_tokens`, `cache_read_tokens`, and
+`output_tokens`.
+
+`args` carries `toolSummary` on some tools (`run_command`); `toolAction` is
+gone. `toolSummary` drives the collapsed-row preview when present.
+
+Result `content` begins with the timestamp preamble
+(`Created At:` / `Completed At:`), as before. `Completed At:` is absent for
+background tasks.
+
+## Current tools
+
+### run_command
+
+```json
+{ "CommandLine": "echo hi", "Cwd": "/repo", "WaitMsBeforeAsync": 5000,
+  "NotificationTimeoutSeconds": 60, "toolSummary": "Echo hi" }
+```
+
+`Cwd` and `NotificationTimeoutSeconds` are optional. Result body:
+
+```
+Command exited with code 0.
+
+Command output:
+hi\r
+```
+
+Output lines can end in `\r`. A background command gives the background-task
+body (see `schedule`).
+
+### read_file
+
+```json
+{ "Path": "/a.go", "StartLine": 1, "EndLine": 40 }
+```
+
+`StartLine`/`EndLine` are optional. Result body:
+
+```
+Showing lines 1-2 of 2
+1: Hello from Antigravity!
+2: Line 2: updated
+```
+
+### write_file
+
+```json
+{ "Path": "/a.txt", "Content": "hello\n", "Overwrite": true }
+```
+
+Result body: `Created file.`
+
+### edit_file
+
+Single edit:
+
+```json
+{ "Path": "/a.txt", "Target": "Line 2: initial", "Replacement": "Line 2: new",
+  "AllowMultiple": false }
+```
+
+Several edits in one atomic call:
+
+```json
+{ "Path": "/a.txt", "Edits": [ { "Target": "…", "Replacement": "…", "AllowMultiple": false } ] }
+```
+
+Result body: `Made 1 replacement in /a.txt starting at line 2 (+1/-1 lines).`
+
+### update_steps
+
+```json
+{ "steps": [ { "title": "Run web search", "status": "in_progress" },
+             { "title": "Ask a question", "status": "pending" } ] }
+```
+
+`status` is `pending`, `in_progress`, or `done`. Result body: `OK`.
+
+### search_web
+
+```json
+{ "query": "tmux passthrough" }
+```
+
+Result body: `The search for "…" returned the following summary:` then markdown.
+
+### invoke_subagent
+
+```json
+{ "TypeName": "demo_echo", "Role": "Echo Tester", "Prompt": "Say hello.",
+  "Model": "flash_lite" }
+```
+
+A flat object now (legacy wrapped it in `Subagents: [...]`). Result body:
+
+```
+Created the following subagent:
+{ "conversationId": "…", "logAbsoluteUri": "file:///…/transcript.jsonl", "workspaceUris": ["file:///…"] }
+The subagent will send you a message when it has completed its task …
+```
+
+### define_subagent
+
+```json
+{ "Name": "demo_echo", "Description": "…", "SystemPrompt": "…" }
+```
+
+Keys are PascalCase now (legacy: `name`, `description`, `system_prompt`).
+Result body: `Subagent "demo_echo" defined successfully. It can now be invoked via invoke_subagent.`
+
+### manage_subagents
+
+```json
+{ "Action": "list" }
+```
+
+Result body: `You have 0 active subagent(s):` then a JSON array.
+
+### manage_task
+
+```json
+{ "Action": "list" }
+```
+
+Result body is free-form, e.g. `No background tasks are currently running.`
+
+### run_workflow
+
+```json
+{ "Description": "Simple demo workflow", "Script": "return {\"message\": \"hi\"}",
+  "WaitMsBeforeAsync": 5000 }
+```
+
+`Script` is Python. Result body:
+
+```
+Workflow "Simple demo workflow" completed.
+Output:
+{'message': 'hi'}
+```
+
+### schedule — background task
+
+```json
+{ "DurationSeconds": 60, "Prompt": "60s timer finished" }
+```
+
+`DurationSeconds` is a **number** now (legacy: string). Result `status` is
+`RUNNING`; body (no `Completed At:`):
+
+```
+Tool is running as a background task with task id: <conv>/task-6
+Task Description: Timer: 1m, Prompt: 60s timer finished
+Task logs are available at: file://…/task-6.log
+YOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS: …
+```
+
+Text from `YOU MUST TAKE` on is model instruction, not reader signal.
+
+### ask_question
+
+Same as legacy: `{ "questions": [ { "question", "is_multi_select", "options": [string] } ] }`.
+Result body adds a `Duration: 4m15s` line before the `A<n>: <answer>` lines.
+
+### send_message, swarm
+
+`send_message` keeps the legacy shape. `swarm` is listed by the model but not
+yet captured.
 
 ---
+
+# Legacy shapes (agy 1.0.x)
+
+A legacy `PLANNER_RESPONSE` line carries exactly one call. The result line's
+`type` is a RESULT kind (`RUN_COMMAND`, `VIEW_FILE`, …) and an errored call's
+result has `type: "ERROR_MESSAGE"`. Every legacy `args` object also carries
+`toolAction` and `toolSummary`.
+
+Some legacy results append boilerplate (stripped by `stripAgyBoilerplate`):
+`If relevant, proactively run terminal commands …` and
+`Do not output the path of this image …`. Legacy `CODE_ACTION` diffs are
+wrapped in `[diff_block_start]` … `[diff_block_end]`.
+
 
 ## run_command — result `RUN_COMMAND`
 

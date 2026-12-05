@@ -87,3 +87,17 @@ func TestProcessHookSetsCard(t *testing.T) {
 		t.Fatalf("task = %q", s.Summary.Task)
 	}
 }
+
+func TestSummarizeV15ModelAndTokens(t *testing.T) {
+	es := foldTranscript(mustScan(t, sampleTranscriptV15), true)
+	s := summarizeEntries(es)
+	if s == nil {
+		t.Fatal("summary is nil")
+	}
+	if s.ModelName != "gemini-4-hydrogen-low" {
+		t.Errorf("ModelName = %q; want gemini-4-hydrogen-low", s.ModelName)
+	}
+	if s.Tokens != 2651+10012 {
+		t.Errorf("Tokens = %d; want %d (latest input + cache read)", s.Tokens, 2651+10012)
+	}
+}

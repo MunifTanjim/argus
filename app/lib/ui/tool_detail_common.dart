@@ -101,3 +101,22 @@ Widget kvDump(String s, ArgusTokens t) {
   }
   return Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows);
 }
+
+/// Renders todo/plan steps with status glyphs. "done" is Antigravity's
+/// spelling of "completed".
+Widget taskList(List<({String status, String text})> steps, ArgusTokens t) {
+  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    for (final s in steps)
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Text(
+          '${switch (s.status) {
+            'completed' || 'done' => '☑',
+            'in_progress' => '◐',
+            _ => '☐',
+          }} ${s.text}',
+          style: codeMono.copyWith(color: t.text),
+        ),
+      ),
+  ]);
+}

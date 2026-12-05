@@ -20,9 +20,14 @@ func TestCompletePromptSlashListsBuiltins(t *testing.T) {
 			t.Errorf("item %+v: want a description", it)
 		}
 	}
+	for _, want := range []string{"clear", "new", "compact", "exit", "model", "resume", "rewind"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("names = %v; missing %q", names, want)
+		}
+	}
 	slices.Sort(names)
-	if want := []string{"clear", "compact", "exit", "new"}; !slices.Equal(names, want) {
-		t.Fatalf("names = %v, want %v", names, want)
+	if dup := slices.Compact(slices.Clone(names)); len(dup) != len(names) {
+		t.Errorf("names has duplicates: %v", names)
 	}
 }
 
