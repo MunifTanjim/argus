@@ -9,6 +9,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/modbridge"
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
@@ -101,13 +102,43 @@ func TestShouldBlockModelSwitch(t *testing.T) {
 	if a.ShouldBlock(switchEvent("s1", true)) {
 		t.Error("the expectation was not spent")
 	}
+	// A switch typed in a pane's terminal is Claude's alone, as with no pane.
+	ev := switchEvent("s1", true)
+	ev.TmuxPane = "%3"
+	if a.ShouldBlock(ev) {
+		t.Error("a switch typed in a pane was parked")
+	}
+}
+
+// fakeMod is a mod that takes every command sent to session s1. ran says it
+// acks each as ran, not as accepted to run later: a /model whose switch waits
+// on argus is still running when the ack window ends.
+func fakeMod(t *testing.T, a *ccAdapter, ran bool) {
+	t.Helper()
+	a.bridge = modbridge.New(time.Minute, time.Second, func(string) {})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		for ctx.Err() == nil {
+			for _, c := range a.bridge.Wait(ctx, "s1", time.Second, nil) {
+				a.bridge.Ack(c.ID, "", ran, nil)
+			}
+		}
+	}()
+	for end := time.Now().Add(time.Second); !a.bridge.Reachable("s1"); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the fake mod never polled")
+		}
+	}
 }
 
 func TestSendPromptExpectsAModelSwitch(t *testing.T) {
 	a := New().(*ccAdapter)
+	fakeMod(t, a, false)
 	sess := session.Session{ID: "n:%1", AgentSessionID: "s1"}
-	// No mod bridge: the send fails, but the switch is still expected.
-	_ = a.SendPrompt(context.Background(), sess, "/model opus")
+	if err := a.SendPrompt(context.Background(), sess, "/model opus"); err != nil {
+		t.Fatal(err)
+	}
 	if !a.ShouldBlock(switchEvent("s1", true)) {
 		t.Error("a /model prompt did not raise an expectation")
 	}
@@ -116,6 +147,33 @@ func TestSendPromptExpectsAModelSwitch(t *testing.T) {
 		if a.ShouldBlock(switchEvent("s1", true)) {
 			t.Errorf("%q raised an expectation", text)
 		}
+	}
+}
+
+// A /model that never reached the mod raises no switch, so a later /model
+// typed in the terminal must not be taken for argus's.
+func TestSendPromptFailureForgetsTheSwitch(t *testing.T) {
+	a := New().(*ccAdapter) // no mod bridge: the send fails
+	sess := session.Session{ID: "n:%1", AgentSessionID: "s1"}
+	if err := a.SendPrompt(context.Background(), sess, "/model opus"); err == nil {
+		t.Fatal("the send did not fail")
+	}
+	if a.switches.take("s1", time.Now()) {
+		t.Error("a /model that failed to send left an expectation")
+	}
+}
+
+// A /model that already ran, as one with a cold cache or a bad name does,
+// raised no switch for argus, so its expectation must not outlive it.
+func TestSendPromptThatRanForgetsTheSwitch(t *testing.T) {
+	a := New().(*ccAdapter)
+	fakeMod(t, a, true)
+	sess := session.Session{ID: "n:%1", AgentSessionID: "s1"}
+	if err := a.SendPrompt(context.Background(), sess, "/model opuss"); err != nil {
+		t.Fatal(err)
+	}
+	if a.switches.take("s1", time.Now()) {
+		t.Error("a /model that already ran left an expectation")
 	}
 }
 
@@ -182,65 +240,5 @@ func TestModelSwitchPayloadAndDecision(t *testing.T) {
 	perm := a.FormatDecision("Bash", nil, api.RespondParams{Behavior: "allow"})
 	if !strings.Contains(perm, `"hookEventName":"PermissionRequest"`) {
 		t.Errorf("permission request output changed: %s", perm)
-	}
-}
-
-func TestModelSwitchIsAnsweredByKeysOnlyInAPane(t *testing.T) {
-	a := New().(*ccAdapter)
-	ev := switchEvent("s1", true)
-	if a.AnswersByKeys(ev) {
-		t.Error("a switch with no pane was set to be answered by keys")
-	}
-	ev.TmuxPane = "%3"
-	if !a.AnswersByKeys(ev) {
-		t.Error("a switch in a pane was not set to be answered by keys")
-	}
-	if a.AnswersByKeys(adapter.HookEvent{Event: "PermissionRequest", TmuxPane: "%3"}) {
-		t.Error("a permission request was set to be answered by keys")
-	}
-}
-
-func TestModelSwitchDialogKeys(t *testing.T) {
-	a := New().(*ccAdapter)
-	keys := func(p api.RespondParams) []string { return a.DialogKeys(a.FormatDecision(modelSwitchTool, nil, p)) }
-	if got := keys(api.RespondParams{OptionValue: "allow"}); len(got) != 1 || got[0] != "Enter" {
-		t.Errorf("allow -> %v, want Enter (the dialog's first option, Yes)", got)
-	}
-	if got := keys(api.RespondParams{OptionValue: "deny"}); len(got) != 1 || got[0] != "Escape" {
-		t.Errorf("deny -> %v, want Escape (cancel the switch)", got)
-	}
-	if got := keys(api.RespondParams{}); got != nil {
-		t.Errorf("ask -> %v, want no keys", got)
-	}
-	if got := a.DialogKeys("not json"); got != nil {
-		t.Errorf("garbage -> %v, want no keys", got)
-	}
-}
-
-func TestShouldBlockEveryWarmSwitchInAPane(t *testing.T) {
-	a := New().(*ccAdapter)
-	ev := switchEvent("s1", true)
-	ev.TmuxPane = "%3"
-	if !a.ShouldBlock(ev) {
-		t.Error("a switch typed in a pane's terminal was not asked in argus too")
-	}
-	cold := switchEvent("s1", false)
-	cold.TmuxPane = "%3"
-	if a.ShouldBlock(cold) {
-		t.Error("a switch with a cold cache was parked: Claude shows no dialog for it")
-	}
-}
-
-func TestModelSwitchDialogShown(t *testing.T) {
-	a := New().(*ccAdapter)
-	dialog := " Switch model?\n Your next response will be slower and use more tokens\n\n ❯ 1. Yes, switch to Opus 5.5\n   2. No, go back\n\n Enter to confirm · Esc to cancel"
-	if !a.DialogShown(dialog) {
-		t.Error("the dialog on screen was not seen")
-	}
-	if a.DialogShown("❯ I typed: Switch model? in the prompt") {
-		t.Error("the words in the transcript counted as the dialog")
-	}
-	if a.DialogShown("") {
-		t.Error("an empty pane counted as the dialog")
 	}
 }

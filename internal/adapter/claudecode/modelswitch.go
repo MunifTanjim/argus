@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
 )
@@ -35,9 +34,9 @@ func isModelCommand(text string) bool {
 }
 
 // switchExpect remembers the sessions argus just sent "/model <name>" to. A
-// PreModelSwitch is parked for an answer in argus only for those: from a switch
-// typed in the terminal, no one is looking at argus, and the hook would hold
-// Claude's own dialog back.
+// PreModelSwitch is parked for an answer in argus only for those: the hook
+// holds Claude's own dialog back while argus waits, and from a switch typed in
+// the terminal, the person is at the terminal.
 type switchExpect struct {
 	mu sync.Mutex
 	at map[string]time.Time // agent session id -> when argus sent the command
@@ -56,6 +55,17 @@ func (s *switchExpect) expect(agentSessionID string, now time.Time) {
 	slog.Info("expecting a model switch", "agent_session", agentSessionID)
 }
 
+// forget drops agentSessionID's expectation: the "/model" never reached the
+// mod, so no switch follows it.
+func (s *switchExpect) forget(agentSessionID string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.at, agentSessionID)
+}
+
 // take reports whether agentSessionID has a fresh expectation, and spends it.
 func (s *switchExpect) take(agentSessionID string, now time.Time) bool {
 	if s == nil {
@@ -70,20 +80,13 @@ func (s *switchExpect) take(agentSessionID string, now time.Time) bool {
 
 // parksSwitch reports whether a PreModelSwitch is parked for an answer in argus,
 // and logs why it is or is not: a switch that never reaches the app is hard to
-// tell from one that was never asked for. In a pane every switch is asked in
-// argus too, since Claude's own dialog shows beside it (see AnswersByKeys);
-// with no pane the hook holds Claude back, so only a switch argus asked for is.
-func (a *ccAdapter) parksSwitch(p hookPayload, inPane bool) bool {
+// tell from one that was never asked for. Only a switch argus asked for is.
+func (a *ccAdapter) parksSwitch(p hookPayload) bool {
 	if !p.PromptCacheWarm {
 		slog.Info("model switch not parked", "agent_session", p.SessionID, "reason", "prompt cache cold")
 		return false
 	}
-	asked := a.switches.take(p.SessionID, time.Now())
-	if inPane {
-		slog.Info("model switch parked", "agent_session", p.SessionID, "to", p.ToModel, "asked_by_argus", asked, "in_pane", true)
-		return true
-	}
-	if !asked {
+	if !a.switches.take(p.SessionID, time.Now()) {
 		slog.Info("model switch not parked", "agent_session", p.SessionID, "reason", "argus did not ask for it")
 		return false
 	}
@@ -128,42 +131,6 @@ func compactCount(n int) string {
 		return fmt.Sprintf("%.1fk", float64(n)/1_000)
 	}
 	return fmt.Sprintf("%d", n)
-}
-
-// AnswersByKeys reports that a model switch in a terminal pane is answered in
-// Claude's own "Switch model?" dialog: the hook returns at once so the dialog
-// shows, and an answer given in argus is typed into the pane. A session with no
-// pane has no dialog to type into, so its hook waits for argus instead.
-func (ccAdapter) AnswersByKeys(ev adapter.HookEvent) bool {
-	return EventName(ev) == modelSwitchEvent && ev.TmuxPane != ""
-}
-
-// DialogKeys are the keys that answer Claude's "Switch model?" dialog the way
-// output decides: Enter takes its first option, "Yes, switch to ...", and
-// Escape cancels the switch. Anything else leaves the dialog to the person.
-func (ccAdapter) DialogKeys(output string) []string {
-	var out struct {
-		HookSpecificOutput struct {
-			PermissionDecision string `json:"permissionDecision"`
-		} `json:"hookSpecificOutput"`
-	}
-	if json.Unmarshal([]byte(output), &out) != nil {
-		return nil
-	}
-	switch out.HookSpecificOutput.PermissionDecision {
-	case "allow":
-		return []string{"Enter"}
-	case "deny":
-		return []string{"Escape"}
-	}
-	return nil
-}
-
-// DialogShown reports whether a captured pane shows Claude's "Switch model?"
-// dialog: its title and its own key hint, so a transcript that only mentions
-// the words does not count.
-func (ccAdapter) DialogShown(screen string) bool {
-	return strings.Contains(screen, "Switch model?") && strings.Contains(screen, "Esc to cancel")
 }
 
 // formatModelSwitch writes the PreModelSwitch hook's decision. Anything but an

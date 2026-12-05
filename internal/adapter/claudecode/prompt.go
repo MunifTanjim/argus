@@ -50,10 +50,17 @@ func (a *ccAdapter) SendPrompt(ctx context.Context, sess session.Session, text s
 	}
 	// A model switch asked for here, with Claude's prompt cache warm, raises a
 	// question the hook hands to argus (see ShouldBlock).
-	if isModelCommand(text) {
+	// It is expected before the send: the mod raises the switch before it acks.
+	// A /model that failed, or already ran (a cold cache, a bad name), raised no
+	// switch that waits on argus, so its expectation goes; one that did took it.
+	model := isModelCommand(text)
+	if model {
 		a.switches.expect(sess.AgentSessionID, time.Now())
 	}
-	_, err := a.sendMod(ctx, sess, modbridge.Command{Kind: modbridge.KindPrompt, Text: text})
+	ran, err := a.sendMod(ctx, sess, modbridge.Command{Kind: modbridge.KindPrompt, Text: text})
+	if model && (err != nil || ran) {
+		a.switches.forget(sess.AgentSessionID)
+	}
 	return err
 }
 

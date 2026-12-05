@@ -33,7 +33,6 @@ var _ adapter.Prompter = (*ccAdapter)(nil)
 var _ adapter.ModBridged = (*ccAdapter)(nil)
 var _ adapter.Dismisser = (*ccAdapter)(nil)
 var _ adapter.ModelLister = (*ccAdapter)(nil)
-var _ adapter.DialogKeyer = (*ccAdapter)(nil)
 var _ adapter.PromptQueuer = (*ccAdapter)(nil)
 var _ adapter.PaneFiller = (*ccAdapter)(nil)
 var _ adapter.MCPIdentity = (*ccAdapter)(nil)
@@ -116,7 +115,7 @@ func (a *ccAdapter) ShouldBlock(ev adapter.HookEvent) bool {
 	if EventName(ev) != modelSwitchEvent {
 		return false
 	}
-	return a.parksSwitch(decodeHook(ev), ev.TmuxPane != "")
+	return a.parksSwitch(decodeHook(ev))
 }
 
 func (ccAdapter) PermissionPayload(ev adapter.HookEvent) (string, json.RawMessage) {
