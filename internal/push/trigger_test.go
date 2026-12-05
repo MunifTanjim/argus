@@ -373,3 +373,11 @@ func TestWatchDelayedRendersLatestSnapshot(t *testing.T) {
 		t.Fatalf("delayed body = %q, want latest snapshot %q", body, "Plan ready to review")
 	}
 }
+
+func TestPushBodyUsesTheInteractionTitle(t *testing.T) {
+	s := session.Session{ID: "s1", Repo: "argus",
+		Interaction: &session.Interaction{Kind: session.InteractionPermission, Title: "Switch model?", ToolName: "PreModelSwitch"}}
+	if n := notificationFor(s); n.Body != "Switch model?" {
+		t.Fatalf("body = %q, want the title", n.Body)
+	}
+}

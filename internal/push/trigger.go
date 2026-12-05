@@ -161,7 +161,9 @@ func notificationFor(s session.Session) Notification {
 		switch ix.Kind {
 		case session.InteractionPermission:
 			body = "Permission Request"
-			if ix.ToolName != "" {
+			if ix.Title != "" {
+				body = ix.Title
+			} else if ix.ToolName != "" {
 				body = "Permission: " + ix.ToolName
 			}
 		case session.InteractionQuestion:

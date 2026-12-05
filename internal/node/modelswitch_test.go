@@ -9,19 +9,33 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode"
+	"github.com/MunifTanjim/argus/internal/modbridge"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
-// sendModel is argus sending "/model opus" to Claude session s1.
-func sendModel(t *testing.T, d *Node) {
+// sendModel is argus sending "/model opus" to Claude session s1, taken by a
+// mod that acks it as accepted: its switch waits on argus past the ack window.
+func sendModel(t *testing.T, d *Node, srv *httptest.Server) {
 	t.Helper()
 	p, ok := d.adapters[claudecode.Agent].(adapter.Prompter)
 	if !ok {
 		t.Fatal("the claude adapter does not send prompts")
 	}
-	// The send itself fails with no mod to take it; the switch is still expected.
-	_ = p.SendPrompt(context.Background(), session.Session{ID: "n:s1", AgentSessionID: "s1"}, "/model opus")
+	go func() {
+		var r struct {
+			Commands []modbridge.Command `json:"commands"`
+		}
+		modPost(t, context.Background(), srv.URL+"/claude/poll", map[string]any{"sessionId": "s1"}, &r)
+		for _, c := range r.Commands {
+			modPost(t, context.Background(), srv.URL+"/claude/ack", map[string]any{"id": c.ID}, nil)
+		}
+	}()
+	bridge := d.adapterFor(claudecode.Agent).(adapter.ModBridged).ModBridge()
+	waitFor(t, func() bool { return bridge.Reachable("s1") })
+	if err := p.SendPrompt(context.Background(), session.Session{ID: "n:s1", AgentSessionID: "s1"}, "/model opus"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // preModelSwitch is Claude's PreModelSwitch event for session s1, and what the
@@ -47,7 +61,7 @@ func TestModelSwitchAskedInArgusIsAnsweredInArgus(t *testing.T) {
 	} {
 		t.Run(tc.answer, func(t *testing.T) {
 			d, srv := modTestNode(t)
-			sendModel(t, d)
+			sendModel(t, d, srv)
 			out := preModelSwitch(t, srv, true)
 			if out.RequestID == "" {
 				t.Fatalf("a switch argus asked for was not parked: %+v", out)
@@ -91,7 +105,7 @@ func TestModelSwitchNotAskedInArgusIsLeftToClaude(t *testing.T) {
 	if out := preModelSwitch(t, srv, true); out.RequestID != "" {
 		t.Errorf("a switch argus did not ask for was parked: %+v", out)
 	}
-	sendModel(t, d)
+	sendModel(t, d, srv)
 	if out := preModelSwitch(t, srv, false); out.RequestID != "" {
 		t.Errorf("a switch with a cold cache was parked: %+v", out)
 	}
@@ -116,14 +130,14 @@ func preModelSwitchInPane(t *testing.T, srv *httptest.Server) modEventResult {
 	return out
 }
 
-// In a pane the question shows in argus while Claude draws its own dialog: the
-// hook is not held, and the mod takes the question down once the dialog is done.
-func TestModelSwitchInAPaneIsAskedInBothPlaces(t *testing.T) {
+// A switch argus asked for in a pane session waits for argus's answer through
+// the hook, as with no pane: no keys are typed.
+func TestModelSwitchAskedInArgusInAPaneIsAnsweredInArgus(t *testing.T) {
 	d, srv := modTestNode(t)
-	sendModel(t, d)
+	sendModel(t, d, srv)
 	out := preModelSwitchInPane(t, srv)
-	if out.RequestID == "" || !out.Keys {
-		t.Fatalf("event = %+v, want a request answered by keys", out)
+	if out.RequestID == "" {
+		t.Fatalf("a switch argus asked for was not parked: %+v", out)
 	}
 	var sid string
 	waitFor(t, func() bool {
@@ -135,50 +149,30 @@ func TestModelSwitchInAPaneIsAskedInBothPlaces(t *testing.T) {
 		}
 		return false
 	})
-	if s, _ := d.reg.Get(sid); !s.Controllable() {
-		t.Fatalf("session %+v has no pane", s)
-	}
-	// The dialog was answered in Claude: the mod takes argus's question down.
-	modPost(t, context.Background(), srv.URL+"/claude/cancel", map[string]any{"requestId": out.RequestID}, nil)
-	waitFor(t, func() bool { s, _ := d.reg.Get(sid); return s.Interaction == nil })
-}
-
-// An answer in argus clears the question at once; with no tmux here, typing it
-// into the pane fails and is only logged.
-func TestModelSwitchInAPaneAnsweredInArgus(t *testing.T) {
-	d, srv := modTestNode(t)
-	sendModel(t, d)
-	out := preModelSwitchInPane(t, srv)
-	if !out.Keys {
-		t.Fatalf("event = %+v, want keys", out)
-	}
-	var sid string
-	waitFor(t, func() bool {
-		for _, s := range d.reg.Snapshot() {
-			if s.AgentSessionID == "s1" && s.Interaction != nil {
-				sid = s.ID
-				return true
-			}
-		}
-		return false
-	})
+	got := make(chan modDecisionResult, 1)
+	go func() {
+		var res modDecisionResult
+		modPost(t, context.Background(), srv.URL+"/claude/decision", map[string]any{"requestId": out.RequestID}, &res)
+		got <- res
+	}()
 	params, _ := json.Marshal(map[string]any{"session_id": sid, "option_value": "allow"})
 	if _, err := d.handleSessionRespond(context.Background(), params); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { s, _ := d.reg.Get(sid); return s.Interaction == nil })
-	d.modPermsMu.Lock()
-	n := len(d.modPerms)
-	d.modPermsMu.Unlock()
-	if n != 0 {
-		t.Errorf("%d requests still held after the answer", n)
+	if res := <-got; !res.Done || !strings.Contains(res.Output, `"permissionDecision":"allow"`) {
+		t.Fatalf("decision = %+v, want done with allow", res)
 	}
 }
 
-// A switch typed in the terminal of a pane session shows in argus too.
-func TestModelSwitchTypedInAPaneShowsInArgus(t *testing.T) {
-	_, srv := modTestNode(t)
-	if out := preModelSwitchInPane(t, srv); out.RequestID == "" || !out.Keys {
-		t.Fatalf("event = %+v, want a request answered by keys", out)
+// A switch typed in the terminal of a pane session is Claude's alone.
+func TestModelSwitchTypedInAPaneIsLeftToClaude(t *testing.T) {
+	d, srv := modTestNode(t)
+	if out := preModelSwitchInPane(t, srv); out.RequestID != "" {
+		t.Fatalf("a switch typed in a pane was parked: %+v", out)
+	}
+	for _, s := range d.reg.Snapshot() {
+		if s.Interaction != nil {
+			t.Errorf("session %s has interaction %+v, want none", s.ID, s.Interaction)
+		}
 	}
 }
