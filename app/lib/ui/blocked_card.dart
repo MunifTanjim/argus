@@ -131,6 +131,7 @@ class _KindLine extends StatelessWidget {
       InteractionKind.permission => Icons.shield_outlined,
       InteractionKind.question => Icons.help_outline,
       InteractionKind.plan => Icons.description_outlined,
+      InteractionKind.terminal => Icons.terminal,
       _ => Icons.notifications_none,
     };
     final label = [

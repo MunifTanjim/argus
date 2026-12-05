@@ -12,6 +12,7 @@ import '../state/decision_options.dart';
 import '../state/respond_params.dart';
 import '../state/respond_view_model.dart';
 import 'code_block.dart';
+import 'live_screen_screen.dart';
 import 'theme.dart';
 import 'tool_detail.dart';
 import 'tool_registry.dart';
@@ -105,9 +106,39 @@ class _InteractionPanelState extends ConsumerState<InteractionPanel> {
         return const [];
       case InteractionKind.question:
         return _questions(ix);
+      case InteractionKind.terminal:
+        return _terminalDialog(ix);
       case InteractionKind.unknown:
         return [const Text('Unsupported interaction')];
     }
+  }
+
+  /// Renders a dialog the agent shows in its own terminal, which argus cannot
+  /// answer: what it is, and a way to the Live Screen to answer it there.
+  List<Widget> _terminalDialog(Interaction ix) {
+    final t = context.tokens;
+    final s = widget.session;
+    return [
+      Text((ix.title ?? '').isNotEmpty ? ix.title! : 'Terminal dialog',
+          style: TextStyle(
+              color: t.textSecondary, fontWeight: FontWeight.w700)),
+      if ((ix.message ?? '').isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text(ix.message!),
+      ],
+      if (s.canOpenTerminal) ...[
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            icon: const Icon(Icons.terminal),
+            label: const Text('Open Live Screen'),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => LiveScreenScreen(session: s))),
+          ),
+        ),
+      ],
+    ];
   }
 
   /// Renders server-built decision options: one button per option, the reject
