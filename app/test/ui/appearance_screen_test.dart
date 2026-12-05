@@ -125,4 +125,16 @@ void main() {
     );
     expect(kv.m['appearance.verboseTranscript'], 'true');
   });
+
+  testWidgets('tool call summary persists', (tester) async {
+    final kv = await _pump(tester);
+    await tester.scrollUntilVisible(
+      find.text('Icons'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Icons'));
+    await tester.pumpAndSettle();
+    expect(kv.m['appearance.runSummary'], 'icons');
+  });
 }

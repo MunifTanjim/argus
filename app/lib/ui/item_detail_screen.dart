@@ -29,8 +29,18 @@ String itemTitle(Entry it, {String? agent}) {
   }
 }
 
-/// Fetches a tool entry's stripped input/result on demand (sessions.toolDetail).
-class ItemDetailScreen extends ConsumerStatefulWidget {
+/// Whether [e] carries an input or a result to show.
+bool _hasToolBody(Entry e) {
+  final input = e.toolInput ?? '';
+  return (input.isNotEmpty && input != '{}') || (e.result ?? '').isNotEmpty;
+}
+
+/// Whether [e]'s detail may show something. The feed strips bodies: the node
+/// marks an entry that has none, and an older node leaves it to the fetch.
+bool mayHaveDetail(Entry e) =>
+    !e.noBody && ((e.toolId ?? '').isNotEmpty || _hasToolBody(e));
+
+class ItemDetailScreen extends StatelessWidget {
   const ItemDetailScreen({
     super.key,
     required this.item,
@@ -41,10 +51,47 @@ class ItemDetailScreen extends ConsumerStatefulWidget {
   final ToolDetailRef detailRef;
 
   @override
-  ConsumerState<ItemDetailScreen> createState() => _ItemDetailScreenState();
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: TopBar(title: Text(itemTitle(item, agent: detailRef.agent))),
+      body: ItemDetailLoader(
+        item: item,
+        detailRef: detailRef,
+        builder: (content) => content == null
+            ? const Center(child: CircularProgressIndicator())
+            : SafeArea(
+                top: false,
+                child: CenteredBody(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(12),
+                    child: content,
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
 }
 
-class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
+/// Fetches a tool entry's stripped input/result on demand (sessions.toolDetail)
+/// and hands [builder] the detail to show; null while it loads.
+class ItemDetailLoader extends ConsumerStatefulWidget {
+  const ItemDetailLoader({
+    super.key,
+    required this.item,
+    required this.detailRef,
+    required this.builder,
+  });
+
+  final Entry item;
+  final ToolDetailRef detailRef;
+  final Widget Function(Widget? content) builder;
+
+  @override
+  ConsumerState<ItemDetailLoader> createState() => _ItemDetailLoaderState();
+}
+
+class _ItemDetailLoaderState extends ConsumerState<ItemDetailLoader> {
   late Entry _item = widget.item;
   bool _loading = false;
   Object? _error;
@@ -82,35 +129,37 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
     });
   }
 
+  // Kept while the theme holds: a diff or a code block is costly to build, and
+  // the page around it rebuilds, as when a sheet slides back from a detail.
+  (ArgusTokens, Widget)? _body;
+
+  Widget _content(ArgusTokens t) {
+    final kept = _body;
+    if (kept != null && identical(kept.$1, t)) return kept.$2;
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Failed to load: $_error',
+              style: TextStyle(color: t.textDim),
+            ),
+          ),
+        if (_hasToolBody(_item))
+          toolDetailBody(_item, t, agent: widget.detailRef.agent)
+        else if (_error == null)
+          Text('No input or output', style: TextStyle(color: t.textDim)),
+      ],
+    );
+    _body = (t, body);
+    return body;
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
-    return Scaffold(
-      appBar: TopBar(title: Text(itemTitle(_item, agent: widget.detailRef.agent))),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : SafeArea(
-              top: false,
-              child: CenteredBody(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          'Failed to load: $_error',
-                          style: TextStyle(color: t.textDim),
-                        ),
-                      ),
-                    toolDetailBody(_item, t, agent: widget.detailRef.agent),
-                  ],
-                ),
-              ),
-            ),
-          ),
-    );
+    return widget.builder(_loading ? null : _content(t));
   }
 }

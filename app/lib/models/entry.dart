@@ -100,6 +100,34 @@ class ArgusMessage {
   );
 }
 
+/// A git or GitHub operation a tool call performed: a pull request created,
+/// edited or found already open (kind `pr`), or a branch pushed (kind `push`).
+class GitOp {
+  final String kind;
+  final int number;
+  final String url;
+
+  /// For a pull request: `created`, `edited` or `existing`.
+  final String action;
+  final String branch;
+
+  const GitOp({
+    this.kind = '',
+    this.number = 0,
+    this.url = '',
+    this.action = '',
+    this.branch = '',
+  });
+
+  factory GitOp.fromJson(Map<String, dynamic> j) => GitOp(
+    kind: j['kind'] as String? ?? '',
+    number: j['number'] as int? ?? 0,
+    url: j['url'] as String? ?? '',
+    action: j['action'] as String? ?? '',
+    branch: j['branch'] as String? ?? '',
+  );
+}
+
 /// Teammates are also modeled as subagents (with [isTeammate] set).
 class Subagent {
   final String id;
@@ -184,9 +212,12 @@ class Entry {
   final String? inputPreview;
   final String? result;
   final bool resultIsError;
+  final GitOp? gitOp;
   final List<Subagent> subagents;
   // workflow
   final WorkflowRef? workflow;
+  // The node says there is no input or result to fetch; false from older nodes.
+  final bool noBody;
   // turn_end
   final String? modelName;
   final String? modelColor;
@@ -220,8 +251,10 @@ class Entry {
     this.inputPreview,
     this.result,
     this.resultIsError = false,
+    this.gitOp,
     this.subagents = const [],
     this.workflow,
+    this.noBody = false,
     this.modelName,
     this.modelColor,
     this.usage = const Usage(),
@@ -262,6 +295,9 @@ class Entry {
     inputPreview: j['inputPreview'] as String?,
     result: j['result'] as String?,
     resultIsError: j['resultIsError'] as bool? ?? false,
+    gitOp: j['gitOp'] == null
+        ? null
+        : GitOp.fromJson(j['gitOp'] as Map<String, dynamic>),
     subagents:
         (j['subagents'] as List?)
             ?.map((e) => Subagent.fromJson(e as Map<String, dynamic>))
@@ -270,6 +306,7 @@ class Entry {
     workflow: j['workflow'] == null
         ? null
         : WorkflowRef.fromJson(j['workflow'] as Map<String, dynamic>),
+    noBody: j['noBody'] as bool? ?? false,
     modelName: j['modelName'] as String?,
     modelColor: j['modelColor'] as String?,
     usage: Usage.fromJson(j['usage'] as Map<String, dynamic>?),
@@ -307,6 +344,7 @@ class Entry {
     inputPreview: inputPreview,
     result: d.result,
     resultIsError: d.resultIsError,
+    gitOp: gitOp,
     subagents: subagents,
   );
 }

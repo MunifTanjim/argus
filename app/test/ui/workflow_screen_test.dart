@@ -118,7 +118,7 @@ Future<ProviderContainer> _pumpScreen(
   return container;
 }
 
-Future<void> _pumpRow(WidgetTester t, Entry e) => t.pumpWidget(
+Future<void> _pumpRow(WidgetTester t, Entry e, {List<Entry>? opened}) => t.pumpWidget(
   ProviderScope(
     overrides: [
       workflowRepositoryProvider.overrideWithValue(_FakeRepo(_view())),
@@ -129,6 +129,7 @@ Future<void> _pumpRow(WidgetTester t, Entry e) => t.pumpWidget(
         body: EntryRow(
           detailRef: const ToolDetailRef.live('s', agent: 'claude'),
           entry: e,
+          showItem: (item) => opened?.add(item),
         ),
       ),
     ),
@@ -138,6 +139,7 @@ Future<void> _pumpRow(WidgetTester t, Entry e) => t.pumpWidget(
 Entry _entry({String runId = 'wf1', bool remote = false}) => Entry(
   id: 'e',
   kind: EntryKind.tool,
+  toolId: 't1',
   workflow: WorkflowRef(
     runId: runId,
     name: 'review',
@@ -165,19 +167,21 @@ void main() {
     });
 
     testWidgets('a remote row opens the tool detail', (t) async {
-      await _pumpRow(t, _entry(remote: true));
+      final opened = <Entry>[];
+      await _pumpRow(t, _entry(remote: true), opened: opened);
       await t.tap(find.text('Workflow review'));
       await t.pumpAndSettle();
       expect(find.byType(WorkflowScreen), findsNothing);
-      expect(find.byType(ItemDetailScreen), findsOneWidget);
+      expect(opened.single.id, 'e');
     });
 
     testWidgets('a row without a run id opens the tool detail', (t) async {
-      await _pumpRow(t, _entry(runId: ''));
+      final opened = <Entry>[];
+      await _pumpRow(t, _entry(runId: ''), opened: opened);
       await t.tap(find.text('Workflow review'));
       await t.pumpAndSettle();
       expect(find.byType(WorkflowScreen), findsNothing);
-      expect(find.byType(ItemDetailScreen), findsOneWidget);
+      expect(opened.single.id, 'e');
     });
   });
 

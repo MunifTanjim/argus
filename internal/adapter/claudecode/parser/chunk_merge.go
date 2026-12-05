@@ -157,6 +157,7 @@ func mergeAIBuffer(buf []AIMsg) Chunk {
 					if p, ok := pending[b.ToolID]; ok {
 						items[p.index].ToolResult = b.Content
 						items[p.index].ToolError = b.IsError
+						items[p.index].GitOp = b.GitOp
 						if !p.timestamp.IsZero() && !m.Timestamp.IsZero() {
 							items[p.index].DurationMs = m.Timestamp.Sub(p.timestamp).Milliseconds()
 						}

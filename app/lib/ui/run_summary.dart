@@ -3,13 +3,25 @@ import 'package:flutter/widgets.dart';
 import '../models/entry.dart';
 import 'tool_registry.dart';
 
-/// A folded run: icons with counts on screen, and words for a screen reader
-/// ("thought, read 3 files, ran flutter test").
+/// A folded run: words ("thought, read 3 files, ran flutter test") and icons
+/// with counts. The appearance settings pick which are on screen; a screen
+/// reader always gets the words.
 class RunSummary {
   const RunSummary(this.phrases, this.failed, this.thinking, this.groups);
 
   /// The words, without the failed count.
   final List<String> phrases;
+
+  /// The summary on screen: [phrases] without "thought", then the failed
+  /// count, the first letter capitalized ("Created PR #142, ran a command, 1
+  /// failed"). Empty when the run has no tool call.
+  String get words {
+    final shown = [
+      ...phrases.where((p) => p != 'thought'),
+      if (failed > 0) '$failed failed',
+    ].join(', ');
+    return shown.isEmpty ? '' : '${shown[0].toUpperCase()}${shown.substring(1)}';
+  }
 
   /// Tool calls in the run that failed.
   final int failed;
@@ -61,9 +73,17 @@ RunSummary summarizeRun(List<Entry> run, {String? agent}) {
     if (e.resultIsError) failed++;
     (groups[_groupOf(e, agent)] ??= []).add(e);
   }
+  // A call that performed a git operation reads as that operation, not as one
+  // of the group's commands, so it leaves the group's phrase.
+  final gitPhrases = <String>{
+    for (final e in run) ?_gitPhrase(e.gitOp),
+  };
   final phrases = [
+    ...gitPhrases,
     for (final MapEntry(:key, :value) in groups.entries)
-      _phrase(key, value, agent),
+      if (value.where((e) => _gitPhrase(e.gitOp) == null).toList()
+          case final rest when rest.isNotEmpty)
+        _phrase(key, rest, agent),
   ];
   final shown = phrases.take(_maxPhrases).toList();
   if (phrases.length > _maxPhrases) {
@@ -75,6 +95,21 @@ RunSummary summarizeRun(List<Entry> run, {String? agent}) {
     thinking,
     [for (final MapEntry(:key, :value) in groups.entries) (key, value.length)],
   );
+}
+
+/// The phrase for a git operation, or null for none or one that doesn't read.
+String? _gitPhrase(GitOp? g) {
+  if (g == null) return null;
+  return switch (g.kind) {
+    'pr' when g.number > 0 => switch (g.action) {
+        'created' => 'created PR #${g.number}',
+        'edited' => 'edited PR #${g.number}',
+        'existing' => 'PR #${g.number} already open',
+        _ => null,
+      },
+    'push' when g.branch.isNotEmpty => 'pushed ${_cut(g.branch)}',
+    _ => null,
+  };
 }
 
 RunGroup _groupOf(Entry e, String? agent) {
