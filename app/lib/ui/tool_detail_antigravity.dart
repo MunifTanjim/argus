@@ -26,9 +26,14 @@ String agyResultBody(String result) {
     }
     break;
   }
-  return lines.sublist(i).join('\n').replaceFirst(RegExp(r'^\n+'), '');
+  final body =
+      lines.sublist(i).join('\n').replaceFirst(RegExp(r'^\n+'), '');
+  // An errored call's result; the Error label already says so.
+  const errLead = 'Encountered error in step execution: ';
+  return body.startsWith(errLead) ? body.substring(errLead.length) : body;
 }
 
+// agy-legacy: agy 1.0.x appended these sentences to results; agy 1.5.25 does not.
 const _agyBoilerplate = [
   "If relevant, proactively run terminal commands to execute this code for the USER. Don't ask for permission.",
   "Do not output the path of this image to show to the user since the user can already see it. However, you can embed this image in artifacts for the USER's review.",
@@ -42,9 +47,15 @@ String stripAgyBoilerplate(String s) {
   return s.trim();
 }
 
+/// Cuts the model instructions that end polling and background-task bodies.
 String stripAgyReminder(String s) {
-  final i = s.indexOf('REMINDER:');
-  if (i >= 0) s = s.substring(0, i);
+  for (final marker in const [
+    'REMINDER:',
+    'YOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS',
+  ]) {
+    final i = s.indexOf(marker);
+    if (i >= 0) s = s.substring(0, i);
+  }
   return s.trim();
 }
 
@@ -63,7 +74,8 @@ String _stripLinePrefix(String s, String prefix) =>
       return out;
     }).join('\n');
 
-/// A run_command result split at its output marker (Output:/Stdout:/Stderr:).
+/// A run_command result split at its output marker (Output:/Stdout:/Stderr:,
+/// or `Command output:` in agy 1.5).
 class RunCommandResult {
   const RunCommandResult(this.head, this.output, this.hasMarker);
   final String head;
@@ -72,13 +84,18 @@ class RunCommandResult {
 }
 
 RunCommandResult splitRunCommandResult(String result) {
+  result = result.replaceAll(RegExp(r'\r+(?=\n|$)'), '');
   final lines =
       result.replaceFirst(RegExp(r'\n+$'), '').split('\n');
   var outIdx = -1;
   var indent = '';
   for (var i = 0; i < lines.length; i++) {
     final trimmed = lines[i].replaceFirst(RegExp(r'^\t+'), '');
-    if (trimmed == 'Output:' || trimmed == 'Stdout:' || trimmed == 'Stderr:') {
+    // agy-legacy: Output:/Stdout:/Stderr: and the tab indent are agy 1.0.x.
+    if (trimmed == 'Output:' ||
+        trimmed == 'Stdout:' ||
+        trimmed == 'Stderr:' ||
+        trimmed == 'Command output:') {
       outIdx = i;
       indent = lines[i].substring(0, lines[i].length - trimmed.length);
       break;
@@ -96,6 +113,7 @@ RunCommandResult splitRunCommandResult(String result) {
   return RunCommandResult(head, output, true);
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 List<String> grepRows(String body) {
   final rows = <String>[];
   for (var ln in body.split('\n')) {
@@ -117,6 +135,7 @@ List<String> grepRows(String body) {
   return rows;
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 List<String> listDirRows(String body) {
   final rows = <String>[];
   for (var ln in body.split('\n')) {
@@ -166,6 +185,19 @@ List<String> listDirRows(String body) {
   return (meta: metaParts.join(' · '), content: content);
 }
 
+/// read_file's result split into its `Showing lines A-B of N` header and the
+/// numbered lines.
+({String meta, String content}) splitReadFileResult(String result) {
+  final body = agyResultBody(result);
+  final nl = body.indexOf('\n');
+  final first = nl < 0 ? body : body.substring(0, nl);
+  if (!first.trim().startsWith('Showing lines')) {
+    return (meta: '', content: body.trimRight());
+  }
+  final content = nl < 0 ? '' : body.substring(nl + 1).trimRight();
+  return (meta: first.trim(), content: content);
+}
+
 /// Parses agy's "A1: …\nA2: …" answer block into a 0-based index map.
 Map<int, String> parseAgyAnswers(String result) {
   final out = <int, String>{};
@@ -181,6 +213,7 @@ Map<int, String> parseAgyAnswers(String result) {
   return out;
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 String agyImageResult(String result) {
   final body = stripAgyBoilerplate(agyResultBody(result));
   return body
@@ -188,6 +221,19 @@ String agyImageResult(String result) {
       .map((l) => l.trim())
       .where((t) => t.isNotEmpty && !t.startsWith('Using prompt:'))
       .join('\n');
+}
+
+/// [s] without the trailing model instructions when it is a background-task
+/// body; other bodies (command output) are left whole.
+String _agyBackgroundBody(String s) =>
+    agyResultBody(s).startsWith('Tool is running as a background task')
+        ? stripAgyReminder(s)
+        : s;
+
+// DurationSeconds is a number. agy-legacy: a string in agy 1.0.x.
+String _agyNum(Object? v) {
+  if (v is num) return v == v.truncate() ? '${v.toInt()}' : '$v';
+  return toolInputStr(v);
 }
 
 Widget agyRunCommandDetail(Entry it, ArgusTokens t) {
@@ -203,7 +249,7 @@ Widget agyRunCommandDetail(Entry it, ArgusTokens t) {
   ];
   Widget? body;
   if ((it.result ?? '').isNotEmpty) {
-    final r = splitRunCommandResult(it.result!);
+    final r = splitRunCommandResult(_agyBackgroundBody(it.result!));
     body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (r.head.trim().isNotEmpty) kvDump(r.head, t),
       if (r.output.isNotEmpty) codeBlock(r.output),
@@ -213,6 +259,7 @@ Widget agyRunCommandDetail(Entry it, ArgusTokens t) {
   return _withResult(head, it, body, t);
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget agyGrepSearchDetail(Entry it, ArgusTokens t) {
   final m = toolInput(it);
   final query = toolInputStr(m['Query']);
@@ -243,6 +290,7 @@ Widget agyGrepSearchDetail(Entry it, ArgusTokens t) {
       head, it, rows.isEmpty ? null : codeBlock(rows.join('\n')), t);
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget agyListDirDetail(Entry it, ArgusTokens t) {
   final path = toolInputStr(toolInput(it)['DirectoryPath']);
   final rows = listDirRows(agyResultBody(it.result ?? ''));
@@ -253,6 +301,7 @@ Widget agyListDirDetail(Entry it, ArgusTokens t) {
   );
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget agyViewFileDetail(Entry it, ArgusTokens t) {
   final path = toolInputStr(toolInput(it)['AbsolutePath']);
   final (:meta, :content) = splitViewFileResult(it.result ?? '');
@@ -273,6 +322,135 @@ Widget agyViewFileDetail(Entry it, ArgusTokens t) {
   ]);
 }
 
+Widget agyReadFileDetail(Entry it, ArgusTokens t) {
+  final m = toolInput(it);
+  final path = toolInputStr(m['Path']);
+  final start = (m['StartLine'] as num?)?.toInt() ?? 0;
+  final end = (m['EndLine'] as num?)?.toInt() ?? 0;
+  final range = start > 0 || end > 0
+      ? '  (lines ${start > 0 ? start : 1}–${end > 0 ? end : 'end'})'
+      : '';
+  final (:meta, :content) = it.resultIsError
+      ? (meta: '', content: '')
+      : splitReadFileResult(it.result ?? '');
+  Widget? body;
+  if (content.isNotEmpty) {
+    body = codeBlock(content, lineNumberToggle: false);
+  } else if ((it.result ?? '').isNotEmpty) {
+    body = codeBlock(agyResultBody(it.result!));
+  }
+  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    if (path.isNotEmpty) toolHeader('$path$range', t),
+    if (meta.isNotEmpty)
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text(meta, style: codeMono.copyWith(color: t.textDim)),
+      ),
+    toolResult(it, body, t),
+  ]);
+}
+
+/// A short result line, such as `Created file.`; null when there is none.
+Widget? _agyShortResult(Entry it, ArgusTokens t) {
+  final body = stripAgyBoilerplate(agyResultBody(it.result ?? ''));
+  if (body.isEmpty) return null;
+  return SelectableText(body,
+      style: codeMono.copyWith(color: it.resultIsError ? t.error : t.text));
+}
+
+Widget agyWriteFileDetail(Entry it, ArgusTokens t) {
+  final m = toolInput(it);
+  final path = toolInputStr(m['Path']);
+  final content = toolInputStr(m['Content']);
+  final overwrite = m['Overwrite'] as bool? ?? false;
+  final head = <Widget>[
+    if (path.isNotEmpty)
+      Text('● $path${overwrite ? '  (overwrite)' : ''}',
+          style: codeMono.copyWith(color: t.textDim)),
+    if (content.isNotEmpty)
+      diffView('', content, t, lang: path)
+    else if ((it.toolInput ?? '').isNotEmpty)
+      codeBlock(it.toolInput!),
+  ];
+  return _withResult(head, it, _agyShortResult(it, t), t);
+}
+
+Widget agyEditFileDetail(Entry it, ArgusTokens t) {
+  final m = toolInput(it);
+  final path = toolInputStr(m['Path']);
+  final edits = [
+    if (m['Edits'] is List)
+      ...(m['Edits'] as List).whereType<Map<String, dynamic>>()
+    else if (m.containsKey('Target') || m.containsKey('Replacement'))
+      m,
+  ];
+  final multi = m['Edits'] is List;
+  final children = <Widget>[
+    if (path.isNotEmpty)
+      Text('● $path${multi ? '  (${edits.length} edits)' : ''}',
+          style: codeMono.copyWith(color: t.textDim)),
+  ];
+  for (var i = 0; i < edits.length; i++) {
+    final e = edits[i];
+    final all = e['AllowMultiple'] as bool? ?? false;
+    if (multi || all) {
+      children.add(Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 2),
+        child: Text(
+            '─── ${multi ? 'edit ${i + 1}' : 'edit'}${all ? ' (all occurrences)' : ''} ───',
+            style: codeMono.copyWith(color: t.textDim)),
+      ));
+    }
+    children.add(diffView(toolInputStr(e['Target']),
+        toolInputStr(e['Replacement']), t,
+        lang: path));
+  }
+  if (edits.isEmpty && (it.toolInput ?? '').isNotEmpty) {
+    children.add(codeBlock(it.toolInput!));
+  }
+  return _withResult(children, it, _agyShortResult(it, t), t);
+}
+
+Widget agyUpdateStepsDetail(Entry it, ArgusTokens t) {
+  final steps = (toolInput(it)['steps'] as List?) ?? const [];
+  if (steps.isEmpty) return _generic(it, t);
+  return _withResult(
+    [
+      taskList([
+        for (final s in steps.whereType<Map<String, dynamic>>())
+          (status: toolInputStr(s['status']), text: toolInputStr(s['title'])),
+      ], t),
+    ],
+    it,
+    it.resultIsError ? _agyShortResult(it, t) : null,
+    t,
+  );
+}
+
+Widget agyRunWorkflowDetail(Entry it, ArgusTokens t) {
+  final m = toolInput(it);
+  final desc = toolInputStr(m['Description']);
+  final script = toolInputStr(m['Script']);
+  final head = <Widget>[
+    if (desc.isNotEmpty) toolHeader(desc, t),
+    if (script.isNotEmpty)
+      codeBlock(script, lang: 'python')
+    else if ((it.toolInput ?? '').isNotEmpty)
+      codeBlock(it.toolInput!),
+  ];
+  Widget? body;
+  final result = _agyBackgroundBody(agyResultBody(it.result ?? ''));
+  if (result.isNotEmpty) {
+    final r = splitRunCommandResult(result);
+    body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (r.head.trim().isNotEmpty) kvDump(r.head, t),
+      if (r.output.isNotEmpty) codeBlock(r.output),
+    ]);
+  }
+  return _withResult(head, it, body, t);
+}
+
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget agyWriteToFileDetail(Entry it, ArgusTokens t) {
   final m = toolInput(it);
   final path = toolInputStr(m['TargetFile']);
@@ -295,10 +473,13 @@ Widget agyWriteToFileDetail(Entry it, ArgusTokens t) {
   return _withResult(head, it, body, t);
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget agyReplaceFileContentDetail(Entry it, ArgusTokens t) => _replaceDetail(it, t, multi: false);
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget agyMultiReplaceFileContentDetail(Entry it, ArgusTokens t) =>
     _replaceDetail(it, t, multi: true);
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget _replaceDetail(Entry it, ArgusTokens t, {required bool multi}) {
   final m = toolInput(it);
   final path = toolInputStr(m['TargetFile']);
@@ -379,6 +560,7 @@ Widget agySearchWebDetail(Entry it, ArgusTokens t) {
   ]);
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget agyGenerateImageDetail(Entry it, ArgusTokens t) {
   final m = toolInput(it);
   final name = toolInputStr(m['ImageName']);
@@ -395,9 +577,17 @@ Widget agyGenerateImageDetail(Entry it, ArgusTokens t) {
 
 Widget agyDefineSubagentDetail(Entry it, ArgusTokens t) {
   final m = toolInput(it);
-  final name = toolInputStr(m['name']);
-  final desc = toolInputStr(m['description']);
-  final prompt = toolInputStr(m['system_prompt']);
+  String pick(String pascal, String snake) {
+    final v = toolInputStr(m[pascal]);
+    return v.isNotEmpty ? v : toolInputStr(m[snake]);
+  }
+
+  // agy-legacy: snake_case keys and the enable_* flags are agy 1.0.x.
+  final name = pick('Name', 'name');
+  final desc = pick('Description', 'description');
+  final prompt = pick('SystemPrompt', 'system_prompt');
+  // Only legacy calls carry the enable_* flags.
+  final hasToolFlags = m.keys.any((k) => k.startsWith('enable_'));
   final tools = [
     if (m['enable_write_tools'] as bool? ?? false) 'write',
     if (m['enable_mcp_tools'] as bool? ?? false) 'mcp',
@@ -411,11 +601,12 @@ Widget agyDefineSubagentDetail(Entry it, ArgusTokens t) {
         padding: const EdgeInsets.only(top: 2),
         child: Text(desc, style: codeMono.copyWith(color: t.textDim)),
       ),
-    Padding(
-      padding: const EdgeInsets.only(top: 2),
-      child: Text('tools: ${tools.isEmpty ? 'none' : tools.join(' · ')}',
-          style: codeMono.copyWith(color: t.textDim)),
-    ),
+    if (hasToolFlags)
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text('tools: ${tools.isEmpty ? 'none' : tools.join(' · ')}',
+            style: codeMono.copyWith(color: t.textDim)),
+      ),
     if (prompt.isNotEmpty) ...[
       toolLabel('System Prompt', t),
       appMarkdown(prompt),
@@ -471,7 +662,11 @@ Widget agyManageTaskDetail(Entry it, ArgusTokens t) {
 Widget agyAskQuestionDetail(Entry it, ArgusTokens t) {
   final qs = (toolInput(it)['questions'] as List?) ?? const [];
   if (qs.isEmpty) return _generic(it, t);
-  final answers = parseAgyAnswers(agyResultBody(it.result ?? ''));
+  final result = agyResultBody(it.result ?? '');
+  final answers = parseAgyAnswers(result);
+  final duration = RegExp(r'^Duration:\s*(\S+)', multiLine: true)
+      .firstMatch(result)
+      ?.group(1);
   final blocks = <Widget>[];
   for (var qi = 0; qi < qs.length; qi++) {
     final q = qs[qi] as Map<String, dynamic>;
@@ -505,9 +700,14 @@ Widget agyAskQuestionDetail(Entry it, ArgusTokens t) {
           crossAxisAlignment: CrossAxisAlignment.start, children: children),
     ));
   }
+  if (duration != null) {
+    blocks.add(Text('answered after $duration',
+        style: codeMono.copyWith(color: t.textDim)));
+  }
   return Column(crossAxisAlignment: CrossAxisAlignment.start, children: blocks);
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget agyAskPermissionDetail(Entry it, ArgusTokens t) {
   final m = toolInput(it);
   final action = toolInputStr(m['Action']);
@@ -529,6 +729,7 @@ Widget agyAskPermissionDetail(Entry it, ArgusTokens t) {
   );
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 Widget agyListPermissionsDetail(Entry it, ArgusTokens t) {
   final body = agyResultBody(it.result ?? '');
   if (body.isEmpty) return _generic(it, t);
@@ -551,10 +752,10 @@ Widget agySendMessageDetail(Entry it, ArgusTokens t) {
 
 Widget agyScheduleDetail(Entry it, ArgusTokens t) {
   final m = toolInput(it);
-  final duration = toolInputStr(m['DurationSeconds']);
+  final duration = _agyNum(m['DurationSeconds']);
   final prompt = toolInputStr(m['Prompt']);
   final condition = toolInputStr(m['TimerCondition']);
-  final body = agyResultBody(it.result ?? '');
+  final body = stripAgyReminder(agyResultBody(it.result ?? ''));
   return _withResult(
     [
       if (duration.isNotEmpty)

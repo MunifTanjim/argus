@@ -23,6 +23,7 @@ void main() {
       expect(stripAgyReminder('status: ok\nREMINDER: do not poll'), 'status: ok');
     });
 
+    // agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
     test('stripAgyBoilerplate removes the appended instruction', () {
       const r =
           "Created file.\nIf relevant, proactively run terminal commands to execute this code for the USER. Don't ask for permission.";
@@ -35,6 +36,7 @@ void main() {
       expect(formatBytes(1572864), '1.5M');
     });
 
+    // agy-legacy: agy 1.0.x run_command body.
     test('splitRunCommandResult splits at the tab-indented Output marker', () {
       const r = 'Created At: x\n\tExit Code: 0\n\tOutput:\n\thello\n\tworld';
       final body = agyResultBody(r);
@@ -50,18 +52,21 @@ void main() {
       expect(s.output, '');
     });
 
+    // agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
     test('grepRows formats JSON matches as file:line content', () {
       const body =
           '{"File":"a.dart","LineNumber":12,"LineContent":"  final x = 1;"}';
       expect(grepRows(body), ['a.dart:12 final x = 1;']);
     });
 
+    // agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
     test('listDirRows marks dirs and sizes files', () {
       const body =
           '{"name":"src","isDir":true}\n{"name":"main.dart","isDir":false,"sizeBytes":"2048"}';
       expect(listDirRows(body), ['src/', 'main.dart  2.0k']);
     });
 
+    // agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
     test('splitViewFileResult separates meta from numbered content', () {
       const r =
           'Created At: x\nFile Path: `a.go`\nTotal Lines: 2\nTotal Bytes: 20\nShowing lines 1 to 2\nThe following code has line numbers.\n1: package main\n2: func main() {}';
@@ -74,6 +79,41 @@ void main() {
       expect(parseAgyAnswers('A1: yes\nA2: no'), {0: 'yes', 1: 'no'});
     });
 
+    test('agyResultBody drops the step-execution error lead', () {
+      const r =
+          'Created At: x\nCompleted At: y\nEncountered error in step execution: file not found';
+      expect(agyResultBody(r), 'file not found');
+    });
+
+    test('stripAgyReminder cuts background-task instructions', () {
+      const r =
+          'Tool is running as a background task with task id: c/task-6\nTask Description: Timer: 1m, Prompt: 60s timer finished\nTask logs are available at: file:///l/task-6.log\nYOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS: wait or poll';
+      expect(stripAgyReminder(r),
+          'Tool is running as a background task with task id: c/task-6\nTask Description: Timer: 1m, Prompt: 60s timer finished\nTask logs are available at: file:///l/task-6.log');
+    });
+
+    test('splitRunCommandResult splits the 1.5 Command output marker', () {
+      const r =
+          'Created At: x\nCompleted At: y\nCommand exited with code 0.\n\nCommand output:\nhi\r\nthere\r\n';
+      final s = splitRunCommandResult(agyResultBody(r));
+      expect(s.hasMarker, isTrue);
+      expect(s.head.contains('Command exited with code 0.'), isTrue);
+      expect(s.output, 'hi\nthere');
+    });
+
+    test('splitReadFileResult separates the Showing lines header', () {
+      const r =
+          'Created At: x\nCompleted At: y\nShowing lines 1-2 of 2\n1: Hello from Antigravity!\n2: Line 2: updated';
+      final v = splitReadFileResult(r);
+      expect(v.meta, 'Showing lines 1-2 of 2');
+      expect(v.content, '1: Hello from Antigravity!\n2: Line 2: updated');
+    });
+
+    test('parseAgyAnswers ignores the Duration line', () {
+      expect(parseAgyAnswers('Duration: 4m15s\nA1: yes'), {0: 'yes'});
+    });
+
+    // agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
     test('agyImageResult drops boilerplate and the Using prompt echo', () {
       const r =
           'Created At: x\nUsing prompt: a cat\nSaved to /tmp/cat.png\nDo not output the path of this image to show to the user since the user can already see it. However, you can embed this image in artifacts for the USER\'s review.';
@@ -96,6 +136,7 @@ void main() {
       expect(find.textContaining('ok'), findsWidgets);
     });
 
+    // agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
     testWidgets('write_to_file renders an all-additions diff', (tester) async {
       await tester.pumpWidget(_wrap(const Entry(
         id: 'i',
@@ -121,6 +162,219 @@ void main() {
       expect(find.textContaining('○ Alpha'), findsOneWidget);
     });
 
+    testWidgets('run_command renders the 1.5 result body', (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'run_command',
+        toolInput:
+            '{"CommandLine":"echo hi","Cwd":"/repo","WaitMsBeforeAsync":5000,"NotificationTimeoutSeconds":60,"toolSummary":"Echo hi"}',
+        result:
+            'Created At: x\nCompleted At: y\nCommand exited with code 0.\n\nCommand output:\nhi\r\n',
+      )));
+      expect(find.textContaining('# /repo'), findsOneWidget);
+      expect(find.textContaining('echo hi'), findsOneWidget);
+      expect(find.textContaining('exited with code 0.', findRichText: true),
+          findsOneWidget);
+      expect(find.textContaining('\r', findRichText: true), findsNothing);
+    });
+
+    testWidgets('run_command background body drops the instructions',
+        (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'run_command',
+        toolInput: '{"CommandLine":"sleep 100"}',
+        result:
+            'Created At: x\nTool is running as a background task with task id: c/task-6\nTask Description: sleep 100\nTask logs are available at: file:///l/task-6.log\nYOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS: wait',
+      )));
+      expect(find.textContaining('task-6.log', findRichText: true),
+          findsOneWidget);
+      expect(find.textContaining('YOU MUST', findRichText: true), findsNothing);
+    });
+
+    testWidgets('read_file shows path, range, header and numbered lines',
+        (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'read_file',
+        toolInput: '{"Path":"/a.go","StartLine":1,"EndLine":40}',
+        result:
+            'Created At: x\nCompleted At: y\nShowing lines 1-2 of 2\n1: Hello from Antigravity!\n2: Line 2: updated',
+      )));
+      expect(find.text('/a.go  (lines 1–40)'), findsOneWidget);
+      expect(find.text('Showing lines 1-2 of 2'), findsOneWidget);
+      expect(find.textContaining('Hello from Antigravity!', findRichText: true),
+          findsWidgets);
+    });
+
+    testWidgets('read_file error shows the message under Error',
+        (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'read_file',
+        toolInput: '{"Path":"/missing.go"}',
+        result:
+            'Created At: x\nCompleted At: y\nEncountered error in step execution: file does not exist',
+        resultIsError: true,
+      )));
+      expect(find.text('Error'), findsOneWidget);
+      expect(find.textContaining('file does not exist', findRichText: true),
+          findsWidgets);
+      expect(find.textContaining('Encountered error', findRichText: true),
+          findsNothing);
+    });
+
+    testWidgets('write_file renders an all-additions diff and the result',
+        (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'write_file',
+        toolInput: '{"Path":"/a.txt","Content":"hello\\n","Overwrite":true}',
+        result: 'Created At: x\nCompleted At: y\nCreated file.',
+      )));
+      expect(find.text('diff'), findsOneWidget);
+      expect(find.text('● /a.txt  (overwrite)'), findsOneWidget);
+      expect(find.text('Created file.'), findsOneWidget);
+    });
+
+    testWidgets('edit_file renders a single edit as a diff', (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'edit_file',
+        toolInput:
+            '{"Path":"/a.txt","Target":"Line 2: initial","Replacement":"Line 2: new","AllowMultiple":false}',
+        result:
+            'Created At: x\nCompleted At: y\nMade 1 replacement in /a.txt starting at line 2 (+1/-1 lines).',
+      )));
+      expect(find.text('diff'), findsOneWidget);
+      expect(find.text('● /a.txt'), findsOneWidget);
+      expect(find.textContaining('Made 1 replacement'), findsOneWidget);
+    });
+
+    testWidgets('edit_file renders each of several edits', (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'edit_file',
+        toolInput:
+            '{"Path":"/a.txt","Edits":[{"Target":"a","Replacement":"b","AllowMultiple":false},{"Target":"c","Replacement":"d","AllowMultiple":true}]}',
+      )));
+      expect(find.text('diff'), findsNWidgets(2));
+      expect(find.text('● /a.txt  (2 edits)'), findsOneWidget);
+      expect(find.text('─── edit 1 ───'), findsOneWidget);
+      expect(find.text('─── edit 2 (all occurrences) ───'), findsOneWidget);
+    });
+
+    testWidgets('update_steps renders the shared todo list', (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'update_steps',
+        toolInput:
+            '{"steps":[{"title":"Run web search","status":"in_progress"},{"title":"Ask a question","status":"pending"},{"title":"Plan","status":"done"}]}',
+        result: 'Created At: x\nCompleted At: y\nOK',
+      )));
+      expect(find.text('◐ Run web search'), findsOneWidget);
+      expect(find.text('☐ Ask a question'), findsOneWidget);
+      expect(find.text('☑ Plan'), findsOneWidget);
+    });
+
+    testWidgets('run_workflow shows description, script and output',
+        (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'run_workflow',
+        toolInput:
+            '{"Description":"Simple demo workflow","Script":"return {\\"message\\": \\"hi\\"}","WaitMsBeforeAsync":5000}',
+        result:
+            'Created At: x\nCompleted At: y\nWorkflow "Simple demo workflow" completed.\nOutput:\n{\'message\': \'hi\'}',
+      )));
+      expect(find.text('Simple demo workflow'), findsOneWidget);
+      expect(find.textContaining('return', findRichText: true), findsWidgets);
+      expect(find.textContaining('completed.', findRichText: true),
+          findsOneWidget);
+      expect(find.textContaining("{'message': 'hi'}", findRichText: true),
+          findsWidgets);
+    });
+
+    testWidgets('define_subagent reads PascalCase keys', (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'define_subagent',
+        toolInput:
+            '{"Name":"demo_echo","Description":"Echoes input","SystemPrompt":"Say hello."}',
+      )));
+      expect(find.text('demo_echo'), findsOneWidget);
+      expect(find.text('Echoes input'), findsOneWidget);
+      expect(find.textContaining('Say hello.', findRichText: true),
+          findsWidgets);
+      expect(find.textContaining('tools:'), findsNothing);
+    });
+
+    // agy-legacy: agy 1.0.x snake_case keys.
+    testWidgets('define_subagent keeps legacy snake_case keys',
+        (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'define_subagent',
+        toolInput:
+            '{"name":"test_subagent","description":"d","system_prompt":"p","enable_write_tools":true,"enable_mcp_tools":false}',
+      )));
+      expect(find.text('test_subagent'), findsOneWidget);
+      expect(find.text('tools: write'), findsOneWidget);
+    });
+
+    testWidgets('schedule accepts a numeric duration and drops instructions',
+        (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'schedule',
+        toolInput: '{"DurationSeconds":60,"Prompt":"60s timer finished"}',
+        result:
+            'Created At: x\nTool is running as a background task with task id: c/task-6\nTask Description: Timer: 1m, Prompt: 60s timer finished\nTask logs are available at: file:///l/task-6.log\nYOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS: wait',
+      )));
+      expect(find.text('Timer 60s'), findsOneWidget);
+      expect(find.textContaining('YOU MUST', findRichText: true), findsNothing);
+    });
+
+    // agy-legacy: agy 1.0.x string DurationSeconds.
+    testWidgets('schedule keeps a legacy string duration', (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'schedule',
+        toolInput:
+            '{"DurationSeconds":"5","Prompt":"p","TimerCondition":"never"}',
+      )));
+      expect(find.text('Timer 5s  (condition: never)'), findsOneWidget);
+    });
+
+    testWidgets('ask_question reads answers after a Duration line',
+        (tester) async {
+      await tester.pumpWidget(_wrap(const Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: 'ask_question',
+        toolInput:
+            '{"questions":[{"question":"Pick one","is_multi_select":false,"options":["Alpha","Beta"]}]}',
+        result: 'Created At: x\nCompleted At: y\nDuration: 4m15s\nA1: Beta',
+      )));
+      expect(find.textContaining('◉ Beta'), findsOneWidget);
+      expect(find.textContaining('○ Alpha'), findsOneWidget);
+      expect(find.text('answered after 4m15s'), findsOneWidget);
+    });
+
+    // agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
     testWidgets('grep_search renders header and matches', (tester) async {
       await tester.pumpWidget(_wrap(const Entry(
         id: 'i',
