@@ -27,19 +27,18 @@ func (d dockComp) handleIdleKey(c *ctx, msg tea.KeyPressMsg) (dockComp, tea.Cmd)
 		return d, nil
 	}
 	if c.m.matches(msg, promptKeys.Submit) {
+		txt := strings.TrimSpace(d.reply.Value())
+		if txt == "" {
+			return d, nil
+		}
 		id := c.m.liveSessionID()
 		if s := c.m.sessions[id]; !s.CanPrompt {
 			c.setFlash(sendBlockedReason(s))
 			return d, nil
 		}
-		txt := strings.TrimSpace(d.reply.Value())
 		d.reply.SetValue("")
 		delete(d.drafts, id)
 		d.menu = promptMenu{}
-		c.focusOn(mainPane)
-		if txt == "" {
-			return d, nil
-		}
 		// A command can change what the agent offers.
 		delete(c.m.completions, id)
 		d.completeSeq++
