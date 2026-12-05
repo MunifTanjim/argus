@@ -126,6 +126,8 @@ class SessionCard extends StatelessWidget {
           SessionHeader(
             session: s,
             mark: StatusMark(status: s.status, color: color),
+            // The badge needs room beside the time and the node.
+            trailingShare: showAgent && !showMeta ? 2 / 3 : 1 / 2,
             style: mono.copyWith(
               color: dim ? t.textDim : t.text,
               fontSize: 13,
@@ -341,6 +343,7 @@ class SessionHeader extends StatelessWidget {
     required this.mark,
     required this.style,
     this.trailing = const [],
+    this.trailingShare = 1 / 2,
   });
 
   final Session session;
@@ -350,11 +353,14 @@ class SessionHeader extends StatelessWidget {
   final TextStyle style;
   final List<Widget> trailing;
 
+  /// The most of the first line's width that [trailing] may take.
+  final double trailingShare;
+
   @override
   Widget build(BuildContext context) {
     final name = session.displayName;
-    // The trailing group hugs the right edge and takes at most half the
-    // width; a flexible node beside an expanded title would leave a gap.
+    // The trailing group hugs the right edge and takes at most
+    // [trailingShare] of the width; a flexible node beside an expanded title would leave a gap.
     final first = LayoutBuilder(
       builder: (context, constraints) => Row(
         children: [
@@ -372,7 +378,9 @@ class SessionHeader extends StatelessWidget {
           ),
           if (trailing.isNotEmpty)
             ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
+              constraints: BoxConstraints(
+                maxWidth: constraints.maxWidth * trailingShare,
+              ),
               child: Row(mainAxisSize: MainAxisSize.min, children: trailing),
             ),
         ],

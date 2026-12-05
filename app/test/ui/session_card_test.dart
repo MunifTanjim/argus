@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:argus/models/session.dart';
 import 'package:argus/ui/agent_badge.dart';
@@ -77,6 +78,26 @@ void main() {
       expect(find.byType(AgentBadge), findsNothing);
     });
   }
+
+  testWidgets('the badge leaves room for a short node name', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final s = _session(
+        '{"id":"mac:%1","agent":"codex","status":"idle","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus","node_label":"laptop","summary":{"last_activity":"2020-01-01T00:00:00Z"}}');
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SessionCard(
+          session: s,
+          showNode: true,
+          showAgent: true,
+          showMeta: false,
+        ),
+      ),
+    ));
+    final node = tester.renderObject<RenderParagraph>(find.text('laptop'));
+    expect(node.didExceedMaxLines, isFalse);
+  });
 
   testWidgets('no agent badge by default', (tester) async {
     final s = _session(
