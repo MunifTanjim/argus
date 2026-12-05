@@ -131,9 +131,14 @@ class SessionCard extends StatelessWidget {
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
-            // No agent badge: the meta line leads with the agent.
+            // The meta line leads with the agent; the badge stands in for it
+            // when the line is hidden.
             trailing: [
               ...cardTime(s, t),
+              if (showAgent && !showMeta) ...[
+                const SizedBox(width: 8),
+                AgentBadge(agent: s.agent),
+              ],
               if (showNode) ...cardNode(s, t),
             ],
           ),

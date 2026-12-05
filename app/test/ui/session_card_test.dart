@@ -57,6 +57,27 @@ void main() {
     });
   }
 
+  for (final style in StatusStyle.values) {
+    testWidgets('$style: with the meta line hidden, a badge names the agent', (
+      tester,
+    ) async {
+      final s = _session(
+          '{"id":"mac:%1","agent":"codex","status":"idle","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus"}');
+      Widget card({required bool showAgent}) => MaterialApp(
+        theme: buildArgusTheme(prefs: AppearancePrefs(statusStyle: style)),
+        home: Scaffold(
+          body: SessionCard(session: s, showAgent: showAgent, showMeta: false),
+        ),
+      );
+      await tester.pumpWidget(card(showAgent: true));
+      expect(find.text('CODEX'), findsOneWidget);
+      expect(find.textContaining(agentLabel('codex')), findsNothing);
+
+      await tester.pumpWidget(card(showAgent: false));
+      expect(find.byType(AgentBadge), findsNothing);
+    });
+  }
+
   testWidgets('no agent badge by default', (tester) async {
     final s = _session(
         '{"id":"mac:%1","agent":"codex","status":"idle","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus"}');
