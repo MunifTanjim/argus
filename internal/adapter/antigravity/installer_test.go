@@ -57,6 +57,31 @@ func assertArgusSet(t *testing.T, path string) {
 			}
 		}
 	}
+	assertFlatLifecycle(t, path, raw)
+}
+
+// assertFlatLifecycle checks the on-disk shape: agy 1.5 rejects lifecycle
+// handlers wrapped in {"hooks": [...]} groups.
+func assertFlatLifecycle(t *testing.T, path string, raw json.RawMessage) {
+	t.Helper()
+	var set map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &set); err != nil {
+		t.Fatalf("%s: parse argus set: %v", path, err)
+	}
+	for _, ev := range DefaultHookEvents {
+		var elems []map[string]json.RawMessage
+		if err := json.Unmarshal(set[ev], &elems); err != nil {
+			t.Fatalf("%s: event %q: %v", path, ev, err)
+		}
+		for _, el := range elems {
+			if _, ok := el["hooks"]; ok {
+				t.Errorf("%s: event %q written grouped; want a flat handler", path, ev)
+			}
+			if _, ok := el["command"]; !ok {
+				t.Errorf("%s: event %q handler has no command", path, ev)
+			}
+		}
+	}
 }
 
 func TestInstallToleratesEnabledAndForcesTrue(t *testing.T) {
@@ -244,4 +269,55 @@ func TestReconcileInstallsWhenAbsent(t *testing.T) {
 	secondary, _ := configHooksJSONPath()
 	assertArgusSet(t, primary)
 	assertArgusSet(t, secondary)
+}
+
+// agy-legacy: migration of hooks written before agy 1.5.
+// Before agy 1.5, argus wrote lifecycle events grouped with no matcher. agy now
+// rejects that shape, so Reconcile must rewrite it even when nothing else changed.
+func TestReconcileRewritesGroupedLifecycle(t *testing.T) {
+	setupHome(t)
+	primary, _ := hooksJSONPath()
+	secondary, _ := configHooksJSONPath()
+	grouped := func(ev string) string {
+		return `[{"hooks":[{"type":"command","command":"` + managedCommand("/usr/bin/argus", ev) + `","timeout":5}]}]`
+	}
+	var events []string
+	for _, ev := range DefaultHookEvents {
+		events = append(events, `"`+ev+`":`+grouped(ev))
+	}
+	seed := `{"argus":{"enabled":true,` + strings.Join(events, ",") + `},` +
+		`"user":{"Stop":[{"hooks":[{"type":"command","command":"keep-me"}]}]}}`
+	for _, p := range []string{primary, secondary} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(seed), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := Reconcile("/usr/bin/argus"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, p := range []string{primary, secondary} {
+		assertArgusSet(t, p)
+		if got := string(readHooksFile(t, p)["user"]); !strings.Contains(got, `"hooks"`) {
+			t.Errorf("%s: user set rewritten: %s", p, got)
+		}
+	}
+}
+
+func TestSplitSetReadsFlatHandlers(t *testing.T) {
+	raw := json.RawMessage(`{"enabled":true,"Stop":[{"type":"command","command":"x hook --argus-managed --agent antigravity Stop","timeout":5}]}`)
+	defs, extras, err := splitSet(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(extras["enabled"]) != "true" {
+		t.Errorf("enabled = %q; want true", extras["enabled"])
+	}
+	if len(defs["Stop"]) != 1 || len(defs["Stop"][0].Hooks) != 1 || defs["Stop"][0].Hooks[0].Timeout != 5 {
+		t.Errorf("Stop = %+v; want one handler with timeout 5", defs["Stop"])
+	}
 }

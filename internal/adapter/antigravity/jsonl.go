@@ -7,7 +7,8 @@ import (
 	"os"
 )
 
-// toolCallLine is one tool proposal on a PLANNER_RESPONSE line (agy emits one per line).
+// toolCallLine is one tool proposal on a PLANNER_RESPONSE line. agy 1.0 emitted
+// one per line; agy 1.5 can emit several.
 type toolCallLine struct {
 	Name string          `json:"name"`
 	Args json.RawMessage `json:"args"`
@@ -22,8 +23,14 @@ type line struct {
 	ToolCalls []toolCallLine `json:"tool_calls"`
 	Source    string         `json:"source"`
 	Status    string         `json:"status"`
+	Error     string         `json:"error"`
 	StepIndex int            `json:"step_index"`
 	CreatedAt string         `json:"created_at"`
+	// Model and token counts are on PLANNER_RESPONSE lines (agy 1.5+).
+	Model           string `json:"model"`
+	InputTokens     int    `json:"input_tokens"`
+	CacheReadTokens int    `json:"cache_read_tokens"`
+	OutputTokens    int    `json:"output_tokens"`
 }
 
 // scanTranscript decodes a transcript_full.jsonl, skipping malformed lines. A

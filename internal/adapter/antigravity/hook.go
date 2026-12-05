@@ -19,8 +19,8 @@ type hookPayload struct {
 	TranscriptPath string   `json:"transcriptPath"`
 	ModelName      string   `json:"modelName"`
 	WorkspacePaths []string `json:"workspacePaths"`
-	// InvocationNum 0 marks the first invocation of a conversation (agy's session-start signal).
-	InvocationNum int `json:"invocationNum"`
+	// Cwd is the agent's working directory (agy 1.5+).
+	Cwd string `json:"cwd"`
 }
 
 func parsePayload(ev HookEvent) hookPayload {
@@ -31,9 +31,10 @@ func parsePayload(ev HookEvent) hookPayload {
 
 func EventName(ev HookEvent) string { return ev.Event }
 
-// RescanOnHook triggers a discovery rescan on a conversation's first PreInvocation.
+// RescanOnHook triggers a discovery rescan when a conversation starts. agy's
+// invocationNum restarts at 0 every turn, so it is not a session-start signal.
 func RescanOnHook(ev HookEvent) bool {
-	return EventName(ev) == "PreInvocation" && parsePayload(ev).InvocationNum == 0
+	return EventName(ev) == "SessionStart"
 }
 
 // PermissionPayload is a no-op: argus does not drive agy's permission prompts.
@@ -56,6 +57,8 @@ func HookOutput(event string) string {
 
 func statusFor(event string) (session.Status, bool) {
 	switch event {
+	case "SessionStart":
+		return session.StatusIdle, true
 	case "PreInvocation":
 		return session.StatusWorking, true
 	case "Stop":
@@ -89,8 +92,8 @@ func ProcessHook(reg *registry.Registry, ev HookEvent) (session.Session, bool) {
 	if convID == "" {
 		convID = ev.Env["ANTIGRAVITY_CONVERSATION_ID"]
 	}
-	cwd := ""
-	if len(p.WorkspacePaths) > 0 {
+	cwd := p.Cwd
+	if cwd == "" && len(p.WorkspacePaths) > 0 {
 		cwd = p.WorkspacePaths[0]
 	}
 

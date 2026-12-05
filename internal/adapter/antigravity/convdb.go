@@ -10,12 +10,16 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// agy-legacy: the model lookup below (modelSlugRe through hasVersion) serves
+// agy 1.0.x transcripts, which carry no model. agy 1.5 writes the model on each
+// PLANNER_RESPONSE line.
+
 // modelSlugRe matches a model slug (family optionally followed by version/tier
 // segments) inside a conversation-db metadata blob.
 var modelSlugRe = regexp.MustCompile(`(?i)(?:gpt-oss|gpt|gemini|claude|grok|llama|deepseek|qwen|mistral)[a-z0-9.\-]*`)
 
 // conversationModel reads the model from a conversation's sqlite db -- the only
-// on-disk source (transcript_full.jsonl carries none). Uses executor_metadata
+// on-disk source for agy 1.0.x transcripts. Uses executor_metadata
 // (gen_metadata holds a placeholder enum for some families).
 func conversationModel(convID string) (name, color string) {
 	return conversationModelAt(conversationDBPath(convID))
