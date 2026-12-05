@@ -33,6 +33,7 @@ var _ adapter.Prompter = (*ccAdapter)(nil)
 var _ adapter.ModBridged = (*ccAdapter)(nil)
 var _ adapter.Dismisser = (*ccAdapter)(nil)
 var _ adapter.ModelLister = (*ccAdapter)(nil)
+var _ adapter.AsideAsker = (*ccAdapter)(nil)
 var _ adapter.PromptQueuer = (*ccAdapter)(nil)
 var _ adapter.PaneFiller = (*ccAdapter)(nil)
 var _ adapter.MCPIdentity = (*ccAdapter)(nil)
@@ -103,6 +104,13 @@ func (ccAdapter) EventName(ev adapter.HookEvent) string { return EventName(ev) }
 func (ccAdapter) RescanOnHook(ev adapter.HookEvent) bool {
 	e := EventName(ev)
 	return e == "SessionStart" || e == "SessionEnd"
+}
+
+// AsksAside reports a model switch, and the card for Claude's own dialog: both
+// come between turns, not inside one.
+func (ccAdapter) AsksAside(ev adapter.HookEvent) bool {
+	name := EventName(ev)
+	return name == modelSwitchEvent || name == terminalDialogEvent
 }
 
 // ShouldBlock parks a permission request, and a model switch argus asked for

@@ -273,6 +273,13 @@ type SessionIDPresetter interface {
 	PresetsSessionID() bool
 }
 
+// AsideAsker is an adapter whose agent asks some questions outside any turn,
+// such as before a model switch. Answering one resumes nothing, so it leaves the
+// session's own state as it was.
+type AsideAsker interface {
+	AsksAside(ev HookEvent) bool
+}
+
 // ModelLister is an adapter that offers a model choice at spawn. The ids it
 // returns are what SpawnOptions.Model carries back.
 type ModelLister interface {

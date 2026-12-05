@@ -176,3 +176,50 @@ func TestModelSwitchTypedInAPaneIsLeftToClaude(t *testing.T) {
 		}
 	}
 }
+
+// atPrompt puts session s1 at its prompt, as a turn's Stop does.
+func atPrompt(t *testing.T, d *Node, srv *httptest.Server) string {
+	t.Helper()
+	modPost(t, context.Background(), srv.URL+"/claude/event", map[string]any{
+		"event":   "Stop",
+		"payload": map[string]any{"session_id": "s1", "cwd": "/w", "stop_hook_active": false},
+	}, nil)
+	sid := registry.AgentSessionKey(claudecode.Agent, "s1")
+	waitFor(t, func() bool { return idleAtPrompt(d, sid) })
+	return sid
+}
+
+func idleAtPrompt(d *Node, sid string) bool {
+	s, _ := d.reg.Get(sid)
+	return s.Status == session.StatusAwaitingInput && s.Interaction != nil &&
+		s.Interaction.Kind == session.InteractionIdle
+}
+
+// A switch is asked outside any turn: answering it resumes nothing, so the
+// session stays at its prompt instead of showing as working.
+func TestAnsweredModelSwitchLeavesTheSessionAtItsPrompt(t *testing.T) {
+	for _, answer := range []string{"allow", "deny"} {
+		t.Run(answer, func(t *testing.T) {
+			d, srv := modTestNode(t)
+			sid := atPrompt(t, d, srv)
+			sendModel(t, d, srv)
+			out := preModelSwitch(t, srv, true)
+			waitFor(t, func() bool { return parked(d, sid) })
+
+			done := make(chan struct{})
+			go func() {
+				modPost(t, context.Background(), srv.URL+"/claude/decision", map[string]any{"requestId": out.RequestID}, nil)
+				close(done)
+			}()
+			params, _ := json.Marshal(map[string]any{"session_id": sid, "option_value": answer})
+			if _, err := d.handleSessionRespond(context.Background(), params); err != nil {
+				t.Fatal(err)
+			}
+			<-done
+			waitFor(t, func() bool { return released(d, sid) })
+			if s, _ := d.reg.Get(sid); !idleAtPrompt(d, sid) {
+				t.Fatalf("after %s: status=%s interaction=%+v, want awaiting_input at the idle prompt", answer, s.Status, s.Interaction)
+			}
+		})
+	}
+}
