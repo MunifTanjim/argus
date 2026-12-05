@@ -122,6 +122,12 @@ type Entry struct {
 	// older clients still render the row.
 	Workflow *WorkflowRef `json:"workflow,omitempty"`
 
+	// tool, skill, subagent: set on the wire when there is no input or result to
+	// fetch. Absent from older nodes. Meaningful only on a decoded entry;
+	// MarshalJSON computes it otherwise.
+	NoBody  bool `json:"noBody,omitempty"`
+	decoded bool // read from JSON, so already stripped: NoBody is final
+
 	// turn_end.
 	ModelName   string `json:"modelName,omitempty"`
 	ModelColor  string `json:"modelColor,omitempty"` // hex like "#d3869b"; "" = uncolored
@@ -148,13 +154,28 @@ type Entry struct {
 	ArgusMessages []ArgusMessage `json:"argusMessages,omitempty"`
 }
 
-// MarshalJSON drops ToolInput/Result from the wire form; clients fetch them on demand.
+// MarshalJSON drops ToolInput/Result from the wire form; clients fetch them on
+// demand, and NoBody tells them when there is nothing to fetch.
 func (e Entry) MarshalJSON() ([]byte, error) {
 	type alias Entry // avoid recursing into MarshalJSON
 	a := alias(e)
+	if !e.decoded {
+		a.NoBody = e.IsToolCall() && (e.ToolInput == "" || e.ToolInput == "{}") && e.Result == ""
+	}
 	a.ToolInput = "" // ,omitempty drops the now-empty fields
 	a.Result = ""
 	return json.Marshal(a)
+}
+
+// UnmarshalJSON notes that the entry came off the wire, so marshaling it again
+// keeps the NoBody it arrived with.
+func (e *Entry) UnmarshalJSON(b []byte) error {
+	type alias Entry // avoid recursing into UnmarshalJSON
+	if err := json.Unmarshal(b, (*alias)(e)); err != nil {
+		return err
+	}
+	e.decoded = true
+	return nil
 }
 
 type QueuedPrompt struct {

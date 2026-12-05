@@ -27,6 +27,49 @@ func TestEntryMarshalStripsHeavyBodies(t *testing.T) {
 	}
 }
 
+func TestEntryMarshalNoBody(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		e    Entry
+		want bool
+	}{
+		{"no input or result", Entry{Kind: EntryTool}, true},
+		{"empty input object", Entry{Kind: EntryTool, ToolInput: "{}"}, true},
+		{"input", Entry{Kind: EntryTool, ToolInput: `{"a":1}`}, false},
+		{"result", Entry{Kind: EntrySkill, ToolInput: "{}", Result: "ok"}, false},
+		{"not a call", Entry{Kind: EntryText}, false},
+	} {
+		// A relay that decodes the stripped entry and sends it on keeps the answer.
+		e := tc.e
+		for hop := 1; hop <= 2; hop++ {
+			b, err := json.Marshal(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e = Entry{}
+			if err := json.Unmarshal(b, &e); err != nil {
+				t.Fatal(err)
+			}
+			if e.NoBody != tc.want {
+				t.Errorf("%s, hop %d: NoBody = %v, want %v (%s)", tc.name, hop, e.NoBody, tc.want, b)
+			}
+		}
+	}
+
+	// From an older node: nothing said, so nothing made up when sent on.
+	var old Entry
+	if err := json.Unmarshal([]byte(`{"id":"a","kind":"tool","toolId":"t"}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "noBody") {
+		t.Errorf("relayed entry gained noBody: %s", b)
+	}
+}
+
 func TestTurnEndMarshal(t *testing.T) {
 	e := Entry{ID: "3.end", Kind: EntryTurnEnd, ModelName: "Opus 4.8",
 		Usage: Usage{Output: 30}, DurationMs: 1200, Interrupted: true, HasContext: true, ContextPct: 45}

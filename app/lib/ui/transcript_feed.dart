@@ -10,11 +10,12 @@ import '../state/tool_detail.dart';
 import 'entry_row.dart';
 import 'prompt_scrollbar.dart';
 import 'responsive.dart';
+import 'run_sheet.dart';
 import 'run_summary.dart';
 import 'theme.dart';
 import 'tool_registry.dart';
 
-/// An expanded run is flattened into its own rows (header, entries, footer) so
+/// A run expanded in place is flattened into its own rows (header, entries, footer) so
 /// the list stays virtualized.
 sealed class FeedRow {
   const FeedRow();
@@ -94,13 +95,21 @@ bool _inRun(Entry e) =>
     e.kind == EntryKind.thinking ||
     (e.isToolCall && !_isSpawn(e) && e.workflow == null);
 
+/// The whole run that starts at the entry [key], including a live run's newest
+/// tool; empty when no entry has that id.
+List<Entry> runStartingAt(List<Entry> entries, String key) {
+  final start = entries.indexWhere((e) => e.id == key);
+  if (start < 0) return const [];
+  return entries.skip(start).takeWhile(_inRun).toList();
+}
+
 /// Folds each maximal run of thinking/tool entries. When [live] (the session
 /// is working), the newest run's last tool stays out of its fold, so what runs
 /// now is in view. [summaries] keeps run summaries across calls.
 List<FeedRow> groupEntries(
   List<Entry> entries, {
   required bool verbose,
-  Map<String, bool> overrides = const {},
+  Set<String> folded = const {},
   bool live = false,
   RunSummaryCache? summaries,
 }) {
@@ -128,16 +137,16 @@ List<FeedRow> groupEntries(
       run.add(entries[i++]);
     }
     final key = run.first.id;
-    if (overrides[key] ?? verbose) {
+    if (verbose && !folded.contains(key)) {
       rows.add(RunEdgeFeedRow(key, run, cache, top: true));
       for (final e in run) {
         rows.add(EntryFeedRow(e));
       }
       rows.add(RunEdgeFeedRow(key, run, cache, top: false));
     } else if (live && i == entries.length && run.last.isToolCall) {
-      final folded = run.sublist(0, run.length - 1);
-      if (folded.isNotEmpty) {
-        rows.add(RunSummaryFeedRow(key, folded, cache));
+      final older = run.sublist(0, run.length - 1);
+      if (older.isNotEmpty) {
+        rows.add(RunSummaryFeedRow(key, older, cache));
       }
       rows.add(EntryFeedRow(run.last));
     } else {
@@ -237,15 +246,18 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
   );
   final ListController _lc = ListController();
 
-  // Per-run expansion the user chose, overriding the verbose default.
-  final Map<String, bool> _overrides = {};
+  // The entries a run's sheet follows.
+  late final _liveEntries = ValueNotifier(widget.entries);
+
+  // Runs the user folded in a verbose transcript.
+  final Set<String> _folded = {};
 
   // Ids of entries whose body the user expanded. Kept here, not in the rows,
   // because a row's state is dropped when it scrolls out of the list.
   final Set<String> _expanded = {};
 
-  // The rows last built, for finding a run's edges after it expands. Rebuilt
-  // only when the entries, verbose, or overrides change.
+  // The rows last built. Rebuilt only when the entries, verbose, or folds
+  // change.
   List<FeedRow> _rows = const [];
   List<Entry>? _rowsEntries;
   bool? _rowsVerbose;
@@ -308,31 +320,26 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
     report(shown);
   }
 
-  /// Scrolls down until the expanded run's bottom row shows, then back to its
-  /// top row if the run is taller than the screen.
-  void _revealRun(String key) {
-    int edge(bool top) => _rows.indexWhere(
-      (r) => r is RunEdgeFeedRow && r.key == key && r.top == top,
+  /// A tap on a folded run lists its rows in a sheet.
+  void _openRun(String key) {
+    showRunSheet(
+      context,
+      detailRef: widget.detailRef,
+      entries: _liveEntries,
+      runOf: (entries) => runStartingAt(entries, key),
     );
-    void jump(int index, double alignment) {
-      _lc.jumpToItem(index: index, scrollController: _sc, alignment: alignment);
-      // Aligning a trailing row past the end overshoots; pin to the end.
-      final p = _sc.position;
-      if (p.pixels > p.maxScrollExtent) _sc.jumpTo(p.maxScrollExtent);
-    }
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_lc.isAttached || !_sc.hasClients) return;
-      final foot = edge(false), range = _lc.visibleRange;
-      if (foot < 0 || range == null || foot < range.$2) return;
-      jump(foot, 1);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_lc.isAttached) return;
-        final head = edge(true), after = _lc.visibleRange;
-        if (head >= 0 && after != null && head < after.$1) jump(head, 0);
-      });
-    });
   }
+
+  /// A tap on a tool row shown in the feed itself.
+  void _openTool(Entry item) {
+    showToolSheet(context, detailRef: widget.detailRef, item: item);
+  }
+
+  /// Folds a run the verbose transcript shows in place.
+  void _foldRun(String key) => setState(() {
+    _folded.add(key);
+    _rowsEntries = null;
+  });
 
   /// Resumes tailing from the bottom, as after the user sends a prompt.
   void follow() {
@@ -350,17 +357,26 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
   @override
   void didUpdateWidget(TranscriptFeed oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(widget.entries, oldWidget.entries) ||
+    // Each transcript delta yields a new list.
+    final newEntries = !identical(widget.entries, oldWidget.entries);
+    if (newEntries) {
+      // After the frame: the sheet is another route, which cannot be marked
+      // dirty while this one builds.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _liveEntries.value = widget.entries;
+      });
+    }
+    if (newEntries ||
         widget.header != oldWidget.header ||
         widget.bottomInset != oldWidget.bottomInset) {
       _syncHeaderLater();
     }
-    // New transcript data arrived (each delta yields a new list), the room
-    // below the last row changed, or the live row came or went. Tail to the
-    // bottom only if the user was already there.
+    // New transcript data arrived, the room below the last row changed, or the
+    // live row came or went. Tail to the bottom only if the user was already
+    // there.
     if (widget.stickToBottom &&
         _following &&
-        (!identical(widget.entries, oldWidget.entries) ||
+        (newEntries ||
             widget.bottomInset != oldWidget.bottomInset ||
             widget.live != oldWidget.live)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
@@ -369,6 +385,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
 
   @override
   void dispose() {
+    _liveEntries.dispose();
     _sc.dispose();
     _lc.dispose();
     super.dispose();
@@ -397,8 +414,12 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
         ],
       );
     }
-    final verbose = ref.watch(
-      appearancePrefsProvider.select((p) => p.verboseTranscript),
+    // Watched here, not in the item builder, where each row built would add a
+    // subscription.
+    final (verbose, summaryStyle) = ref.watch(
+      appearancePrefsProvider.select(
+        (p) => (p.verboseTranscript, p.runSummary),
+      ),
     );
     if (!identical(_rowsEntries, widget.entries) ||
         _rowsVerbose != verbose ||
@@ -413,7 +434,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
       _rows = groupEntries(
         widget.entries,
         verbose: verbose,
-        overrides: _overrides,
+        folded: _folded,
         live: widget.live,
         summaries: _summaries,
       );
@@ -452,6 +473,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                     detailRef: widget.detailRef,
                     entry: entry,
                     showModel: showModel,
+                    showItem: _openTool,
                     expanded: _expanded.contains(entry.id),
                     onToggle: () => setState(() {
                       if (!_expanded.remove(entry.id)) _expanded.add(entry.id);
@@ -463,6 +485,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                     true,
                     Icons.chevron_right,
                     summary,
+                    summaryStyle,
                   ),
                   RunEdgeFeedRow(:final key, :final summary, :final top) =>
                     _runToggle(
@@ -471,6 +494,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                       false,
                       top ? Icons.expand_more : Icons.expand_less,
                       summary,
+                      summaryStyle,
                     ),
                 },
               ),
@@ -484,33 +508,27 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
   Widget _runToggle(
     Key key,
     String runKey,
-    bool expand,
+    bool folded,
     IconData chevron,
     RunSummary summary,
+    RunSummaryStyle choice,
   ) {
     final t = context.tokens;
     final label = summary.label;
-    final style = TextStyle(
-      fontFamily: monoFamily,
-      fontSize: 11,
-      color: t.textDim,
-    );
+    final style = activityMono.copyWith(color: t.textDim);
+    // A run of thinking alone has no words: its icon stands in.
+    final showWords =
+        choice == RunSummaryStyle.text && summary.words.isNotEmpty;
     return Align(
       alignment: Alignment.centerLeft,
       child: Semantics(
         button: true,
-        label: expand ? label : 'collapse, $label',
+        label: folded ? label : 'collapse, $label',
         excludeSemantics: true,
         child: InkWell(
           key: key,
           borderRadius: BorderRadius.circular(context.tokens.radiusSmall),
-          onTap: () {
-            setState(() {
-              _overrides[runKey] = expand;
-              _rowsEntries = null;
-            });
-            if (expand) _revealRun(runKey);
-          },
+          onTap: () => folded ? _openRun(runKey) : _foldRun(runKey),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(
@@ -521,7 +539,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                 // Pairs wrap, not overflow: a run of every kind is wider
                 // than a narrow phone.
                 Flexible(
-                  child: summary.words.isNotEmpty
+                  child: showWords
                       // What the run did, in words ("Created PR #142, ran ls").
                       ? Text(
                           summary.words,
@@ -530,7 +548,6 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                           overflow: TextOverflow.ellipsis,
                           style: style,
                         )
-                      // A run of thinking alone has no words: its icon.
                       : Wrap(
                           spacing: 10,
                           runSpacing: 2,
@@ -538,11 +555,15 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                             for (final (icon, n) in [
                               if (summary.thinking > 0)
                                 (Icons.lightbulb_outline, summary.thinking),
+                              for (final (g, n) in summary.groups)
+                                (runGroupIcon(g), n),
+                              if (summary.failed > 0)
+                                (Icons.error_outline, summary.failed),
                             ])
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(icon, size: 12, color: t.textDim),
+                                  Icon(icon, size: 14, color: t.textDim),
                                   const SizedBox(width: 2),
                                   Text('$n', style: style),
                                 ],

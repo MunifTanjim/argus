@@ -5,7 +5,6 @@ import 'package:argus/state/gateway.dart';
 import 'package:argus/state/tool_detail.dart';
 import 'package:argus/ui/entry_row.dart';
 import 'package:argus/ui/history_format.dart';
-import 'package:argus/ui/item_detail_screen.dart';
 import 'package:argus/ui/subagent_trace_screen.dart';
 import 'package:argus/ui/theme.dart';
 import 'package:flutter/material.dart';
@@ -13,7 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> _pump(WidgetTester tester, Entry e,
-    {bool scroll = false, bool showModel = true}) {
+    {bool scroll = false, bool showModel = true, List<Entry>? opened}) {
   var expanded = false;
   return tester.pumpWidget(
     ProviderScope(
@@ -26,6 +25,7 @@ Future<void> _pump(WidgetTester tester, Entry e,
                 detailRef: const ToolDetailRef.live('s'),
                 entry: e,
                 showModel: showModel,
+                showItem: (item) => opened?.add(item),
                 expanded: expanded,
                 onToggle: () => setState(() => expanded = !expanded),
               );
@@ -254,7 +254,8 @@ void main() {
     expect(find.textContaining('interrupted'), findsOneWidget);
   });
 
-  testWidgets('tool entry drills into the detail screen', (tester) async {
+  testWidgets('tapping a tool entry asks to show it', (tester) async {
+    final opened = <Entry>[];
     await _pump(
       tester,
       const Entry(
@@ -265,10 +266,10 @@ void main() {
         toolInput: '{"command":"ls"}',
         result: 'ok',
       ),
+      opened: opened,
     );
     await tester.tap(find.text('Bash'));
-    await tester.pumpAndSettle();
-    expect(find.byType(ItemDetailScreen), findsOneWidget);
+    expect(opened.single.id, 'x');
   });
 
   testWidgets('long user prompt folds behind Show more / Show less', (

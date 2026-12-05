@@ -33,8 +33,14 @@ String _clockTime(String? ts) {
   return dt == null ? ts : clockTime(dt, seconds: true);
 }
 
-/// Returns null when [e] has nothing deeper to show.
-VoidCallback? drillFor(BuildContext context, Entry e, ToolDetailRef ref) {
+/// Returns null when [e] has nothing deeper to show. [showItem] shows the
+/// detail of a tool that may have one.
+VoidCallback? drillFor(
+  BuildContext context,
+  Entry e,
+  ToolDetailRef ref, {
+  required ValueChanged<Entry> showItem,
+}) {
   final wf = e.workflow;
   if (wf != null && wf.runId.isNotEmpty && !wf.remote) {
     return () => Navigator.of(context).push(
@@ -46,11 +52,7 @@ VoidCallback? drillFor(BuildContext context, Entry e, ToolDetailRef ref) {
   if (e.kind == EntryKind.tool ||
       e.kind == EntryKind.skill ||
       isAgentRefTool(e.toolName)) {
-    return () => Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => ItemDetailScreen(item: e, detailRef: ref),
-      ),
-    );
+    return mayHaveDetail(e) ? () => showItem(e) : null;
   }
   final sub = e.soleSubagent;
   if (e.kind == EntryKind.subagent &&
@@ -74,6 +76,7 @@ class EntryRow extends StatelessWidget {
     this.expanded = false,
     this.onToggle,
     this.showModel = true,
+    required this.showItem,
   });
 
   final ToolDetailRef detailRef;
@@ -83,6 +86,9 @@ class EntryRow extends StatelessWidget {
 
   /// For a turn footer: false hides a model that did not change.
   final bool showModel;
+
+  /// See [drillFor].
+  final ValueChanged<Entry> showItem;
 
   @override
   Widget build(BuildContext context) {
@@ -133,7 +139,7 @@ class EntryRow extends StatelessWidget {
         return ItemRow(
           item: e,
           agent: detailRef.agent,
-          onTap: drillFor(context, e, detailRef),
+          onTap: drillFor(context, e, detailRef, showItem: showItem),
         );
       case EntryKind.unknown:
         return const SizedBox.shrink();
@@ -373,14 +379,15 @@ class _ThinkingRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.tokens;
     final text = (entry.text ?? '').trim();
+    final style = activityMono.copyWith(color: t.textDim);
     final row = Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
           Icon(Icons.lightbulb, size: 14, color: t.textDim),
           const SizedBox(width: 6),
-          Text('Thinking', style: _mono.copyWith(color: t.textDim)),
-          if (entry.signature) Text(' 🔒', style: _monoDim(t)),
+          Text('Thinking', style: style),
+          if (entry.signature) Text(' 🔒', style: style),
         ],
       ),
     );
@@ -391,7 +398,7 @@ class _ThinkingRow extends StatelessWidget {
         if (expanded)
           Padding(
             padding: const EdgeInsets.only(left: 20, bottom: 4),
-            child: Text(text, style: _monoDim(t)),
+            child: Text(text, style: style),
           ),
       ],
     );
