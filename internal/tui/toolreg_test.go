@@ -10,7 +10,8 @@ func TestToolRegistryCoversKnownTools(t *testing.T) {
 			"replace_file_content", "multi_replace_file_content", "search_web",
 			"generate_image", "invoke_subagent", "define_subagent", "manage_subagents",
 			"manage_task", "ask_question", "ask_permission", "list_permissions",
-			"send_message", "schedule"},
+			"send_message", "schedule", "read_file", "write_file", "edit_file",
+			"update_steps", "run_workflow"},
 		agentCodex: {"exec_command", "apply_patch", "update_plan", "view_image", "web_search",
 			"wait_agent", "close_agent", "spawn_agent",
 			"exec", "request_user_input", "request_user_input_async", "Skill"},
@@ -40,7 +41,8 @@ func TestToolRegistryDrivesIconColorName(t *testing.T) {
 func TestToolRegistryDetailRenderers(t *testing.T) {
 	// Tools with a dedicated detail body must keep their renderer wired.
 	withDetail := map[string][]string{
-		agentAntigravity: {"run_command", "grep_search", "view_file", "write_to_file"},
+		agentAntigravity: {"run_command", "grep_search", "view_file", "write_to_file",
+			"read_file", "write_file", "edit_file", "update_steps", "run_workflow"},
 		agentCodex: {"exec_command", "update_plan", "web_search", "wait_agent", "close_agent",
 			"apply_patch", "view_image", "exec", "request_user_input", "request_user_input_async"},
 		agentClaude: {"Bash", "Read", "Edit", "Grep", "Glob", "AskUserQuestion",

@@ -29,6 +29,7 @@ func assertNotContains(t *testing.T, out string, unwanted ...string) {
 	}
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func TestGrepSearchDetail(t *testing.T) {
 	m := bareTv()
 	res := `Created At: 2026-07-04T22:12:53+06:00
@@ -41,6 +42,7 @@ Completed At: 2026-07-04T22:12:53+06:00
 	assertNotContains(t, out, "Created At", "LineContent")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func TestListDirDetail(t *testing.T) {
 	m := bareTv()
 	res := `Created At: x
@@ -51,6 +53,7 @@ func TestListDirDetail(t *testing.T) {
 	assertNotContains(t, out, "Created At", "sizeBytes")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func TestViewFileDetail(t *testing.T) {
 	m := bareTv()
 	res := "Created At: x\nCompleted At: x\nFile Path: `file:///a.go`\nTotal Lines: 21\nTotal Bytes: 17924\nShowing lines 1 to 21\nThe following code has been modified to include a line number before every line.\n1: package main\n2: func main() {}"
@@ -59,6 +62,7 @@ func TestViewFileDetail(t *testing.T) {
 	assertNotContains(t, out, "Created At", "File Path:", "The following code")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func TestWriteToFileDetail(t *testing.T) {
 	m := bareTv()
 	res := "Created At: x\nCompleted At: x\nCreated file file:///a.md with requested content.\nIf relevant, proactively run terminal commands to execute this code for the USER. Don't ask for permission."
@@ -68,6 +72,7 @@ func TestWriteToFileDetail(t *testing.T) {
 	assertNotContains(t, out, "Created At", "proactively run terminal commands")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func TestReplaceFileContentDetail(t *testing.T) {
 	m := bareTv()
 	out := m.toolBody(agyItem("replace_file_content",
@@ -77,6 +82,7 @@ func TestReplaceFileContentDetail(t *testing.T) {
 	assertNotContains(t, out, "diff echo")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func TestMultiReplaceFileContentDetail(t *testing.T) {
 	m := bareTv()
 	out := m.toolBody(agyItem("multi_replace_file_content",
@@ -95,6 +101,7 @@ The **answer** is here.`
 	assertNotContains(t, out, "Created At", "returned the following summary")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func TestGenerateImageDetail(t *testing.T) {
 	m := bareTv()
 	res := "Created At: x\nCompleted At: x\nUsing prompt: a logo\n\nGenerated image is saved at /out.jpg.\n\n Do not output the path of this image to show to the user since the user can already see it. However, you can embed this image in artifacts for the USER's review."
@@ -103,6 +110,7 @@ func TestGenerateImageDetail(t *testing.T) {
 	assertNotContains(t, out, "Created At", "Using prompt:", "Do not output the path")
 }
 
+// agy-legacy: agy 1.0.x snake_case keys and enable_* flags.
 func TestDefineSubagentDetail(t *testing.T) {
 	m := bareTv()
 	out := m.toolBody(agyItem("define_subagent",
@@ -126,6 +134,7 @@ func TestAskQuestionDetail(t *testing.T) {
 	assertContains(t, out, "Agent is asking", "Pick one", "Run all, including a, b", "Only files", "◉")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func TestAskPermissionDetail(t *testing.T) {
 	m := bareTv()
 	res := "Created At: x\nCompleted At: x\nPermission for command(echo) was granted. Reason provided by agent: testing."
@@ -141,6 +150,7 @@ func TestSendMessageDetail(t *testing.T) {
 	assertContains(t, out, "agent-1", "hello there")
 }
 
+// agy-legacy: agy 1.0.x string DurationSeconds.
 func TestScheduleDetail(t *testing.T) {
 	m := bareTv()
 	res := "Created At: x\nTool is running as a background task with task id: t-39\nTask Description: Timer: 5s"
@@ -149,10 +159,168 @@ func TestScheduleDetail(t *testing.T) {
 	assertNotContains(t, out, "Created At")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func TestListPermissionsDetail(t *testing.T) {
 	m := bareTv()
 	res := "Created At: x\nCompleted At: x\nYou have read and write access to:\n- /repo"
 	out := m.toolBody(agyItem("list_permissions", `{}`, res), 80)
 	assertContains(t, out, "read and write access", "/repo")
 	assertNotContains(t, out, "Created At")
+}
+
+func TestRunCommandDetailShapes(t *testing.T) {
+	m := bareTv()
+	tests := []struct {
+		name, in, res  string
+		want, unwanted []string
+	}{
+		{
+			name:     "current",
+			in:       `{"CommandLine":"echo hi","Cwd":"/repo","WaitMsBeforeAsync":5000,"toolSummary":"Echo hi"}`,
+			res:      "Created At: x\nCompleted At: x\nCommand exited with code 0.\n\nCommand output:\nhi\r\nthere\r\n",
+			want:     []string{"# /repo", "$ echo hi", "Command exited with code 0.", "Command output:", "hi", "there"},
+			unwanted: []string{"\r"},
+		},
+		{
+			name:     "legacy",
+			in:       `{"CommandLine":"git status","Cwd":"/repo"}`,
+			res:      "Created At: x\nCompleted At: x\n\t\t\t\tThe command completed successfully.\n\t\t\t\tOutput:\n\t\t\t\tclean tree",
+			want:     []string{"$ git status", "The command completed successfully.", "Output:", "clean tree"},
+			unwanted: []string{"\t"},
+		},
+		{
+			name:     "background",
+			in:       `{"CommandLine":"sleep 100"}`,
+			res:      "Created At: x\nTool is running as a background task with task id: c/task-6\nTask Description: sleep 100\nTask logs are available at: file:///l/task-6.log\nYOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS: wait or poll",
+			want:     []string{"c/task-6", "task-6.log"},
+			unwanted: []string{"YOU MUST TAKE", "wait or poll"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := m.toolBody(agyItem("run_command", tt.in, tt.res), 80)
+			assertContains(t, out, tt.want...)
+			assertNotContains(t, out, tt.unwanted...)
+		})
+	}
+}
+
+func TestAgyErroredResult(t *testing.T) {
+	m := bareTv()
+	it := agyItem("read_file", `{"Path":"/missing.txt"}`,
+		"Created At: x\nCompleted At: x\nEncountered error in step execution: file not found")
+	it.ResultIsError = true
+	out := m.toolBody(it, 80)
+	assertContains(t, out, "/missing.txt", "Error", "file not found")
+	assertNotContains(t, out, "Created At", "Encountered error in step execution")
+}
+
+func TestReadFileDetail(t *testing.T) {
+	m := bareTv()
+	res := "Created At: x\nCompleted At: x\nShowing lines 1-2 of 2\n1: Hello from Antigravity!\n2: Line 2: updated"
+	tests := []struct {
+		name, in string
+		want     []string
+	}{
+		{"range", `{"Path":"/a.txt","StartLine":1,"EndLine":40}`, []string{"/a.txt", "lines 1–40", "Showing lines 1-2 of 2", "1: Hello from Antigravity!", "2: Line 2: updated"}},
+		{"whole file", `{"Path":"/a.txt"}`, []string{"/a.txt", "Showing lines 1-2 of 2", "1: Hello from Antigravity!"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := m.toolBody(agyItem("read_file", tt.in, res), 80)
+			assertContains(t, out, tt.want...)
+			assertNotContains(t, out, "Created At")
+		})
+	}
+	out := m.toolBody(agyItem("read_file", `{"Path":"/a.txt"}`, res), 80)
+	assertNotContains(t, out, "lines 0")
+}
+
+func TestWriteFileDetail(t *testing.T) {
+	m := bareTv()
+	out := m.toolBody(agyItem("write_file",
+		`{"Path":"/a.txt","Content":"hello\n","Overwrite":true}`, "Created At: x\nCompleted At: x\nCreated file."), 80)
+	assertContains(t, out, "/a.txt", "(overwrite)", "+ hello", "Created file.")
+	assertNotContains(t, out, "Created At")
+	for _, ln := range strings.Split(out, "\n") {
+		if strings.Contains(ln, "hello") && strings.Contains(ln, GlyphHRule) {
+			t.Errorf("result rule should start its own line: %q", ln)
+		}
+	}
+}
+
+func TestEditFileDetail(t *testing.T) {
+	m := bareTv()
+	res := "Created At: x\nCompleted At: x\nMade 1 replacement in /a.txt starting at line 2 (+1/-1 lines)."
+	tests := []struct {
+		name, in       string
+		want, unwanted []string
+	}{
+		{
+			name:     "single",
+			in:       `{"Path":"/a.txt","Target":"Line 2: initial","Replacement":"Line 2: new","AllowMultiple":false}`,
+			want:     []string{"/a.txt", "- Line 2: initial", "+ Line 2: new", "Made 1 replacement"},
+			unwanted: []string{"edits)", "edit 1"},
+		},
+		{
+			name:     "multiple",
+			in:       `{"Path":"/a.txt","Edits":[{"Target":"old a","Replacement":"new a","AllowMultiple":false},{"Target":"old b","Replacement":"new b"}]}`,
+			want:     []string{"/a.txt", "(2 edits)", "edit 1", "edit 2", "- old a", "+ new a", "- old b", "+ new b"},
+			unwanted: []string{"Created At"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := m.toolBody(agyItem("edit_file", tt.in, res), 80)
+			assertContains(t, out, tt.want...)
+			assertNotContains(t, out, tt.unwanted...)
+		})
+	}
+}
+
+func TestUpdateStepsDetail(t *testing.T) {
+	m := bareTv()
+	in := `{"steps":[{"title":"Run web search","status":"done"},{"title":"Ask a question","status":"in_progress"},{"title":"Wrap up","status":"pending"}]}`
+	out := m.toolBody(agyItem("update_steps", in, "Created At: x\nOK"), 80)
+	assertContains(t, out, Icon.Task.Done.Render()+" Run web search",
+		Icon.Task.Active.Render()+" Ask a question", Icon.Task.Pending.Render()+" Wrap up")
+	assertNotContains(t, out, "OK")
+}
+
+func TestRunWorkflowDetail(t *testing.T) {
+	m := bareTv()
+	res := "Created At: x\nCompleted At: x\nWorkflow \"Simple demo workflow\" completed.\nOutput:\n{'message': 'hi'}"
+	out := m.toolBody(agyItem("run_workflow",
+		`{"Description":"Simple demo workflow","Script":"return {\"message\": \"hi\"}","WaitMsBeforeAsync":5000}`, res), 80)
+	assertContains(t, out, "# Simple demo workflow", "return", "message", "completed.", "{'message': 'hi'}")
+	assertNotContains(t, out, "Created At")
+}
+
+func TestDefineSubagentDetailPascalCase(t *testing.T) {
+	m := bareTv()
+	res := `Created At: x
+Subagent "demo_echo" defined successfully. It can now be invoked via invoke_subagent.`
+	out := m.toolBody(agyItem("define_subagent",
+		`{"Name":"demo_echo","Description":"echoes input","SystemPrompt":"You echo."}`, res), 80)
+	assertContains(t, out, "demo_echo", "echoes input", "System Prompt", "You echo.")
+	assertNotContains(t, out, "tools:")
+}
+
+func TestScheduleDetailNumericDuration(t *testing.T) {
+	m := bareTv()
+	res := "Created At: x\nTool is running as a background task with task id: c/task-6\nTask Description: Timer: 1m, Prompt: 60s timer finished\nTask logs are available at: file:///l/task-6.log\nYOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS: wait or poll"
+	out := m.toolBody(agyItem("schedule", `{"DurationSeconds":60,"Prompt":"60s timer finished"}`, res), 80)
+	assertContains(t, out, "Timer 60s", "60s timer finished", "c/task-6")
+	assertNotContains(t, out, "Created At", "YOU MUST TAKE", "condition:")
+}
+
+func TestAskQuestionDetailWithDuration(t *testing.T) {
+	m := bareTv()
+	in := `{"questions":[{"is_multi_select":true,"question":"Pick","options":["Alpha","Beta"]},{"is_multi_select":false,"question":"One","options":["Yes","No"]}]}`
+	res := "Created At: x\nCompleted At: x\nDuration: 4m15s\nA1: Alpha\nA2: No"
+	out := m.toolBody(agyItem("ask_question", in, res), 80)
+	assertContains(t, out, "[x] ", "[ ] ", "◉")
+	if got := parseAgyAnswers(res); got[0] != "Alpha" || got[1] != "No" || len(got) != 2 {
+		t.Errorf("answers = %v", got)
+	}
 }
