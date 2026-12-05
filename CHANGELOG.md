@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.6](https://github.com/MunifTanjim/argus/compare/0.1.5...0.1.6) (2026-12-05)
+
+
+### Features
+
+* **claude:** answer claude's "switch model?" question in the app ([156df5e](https://github.com/MunifTanjim/argus/commit/156df5eaf74efaa466e53bbf899ee3f81b51312a))
+* **claude:** show a card while Claude shows its own dialog ([831a209](https://github.com/MunifTanjim/argus/commit/831a209abe9a56384d3475c52371e8f887537c71))
+* **tui:** move focus with &lt;C-w&gt; pane keys from the composer ([8bbd035](https://github.com/MunifTanjim/argus/commit/8bbd035ab1531eed4ceed8d21dc6fd481a6c63fe))
+* **tui:** show the switch question and the terminal dialog card ([a3c33e4](https://github.com/MunifTanjim/argus/commit/a3c33e490abe362597f2808df919b3281a8d7531))
+
+
+### Bug Fixes
+
+* **claude:** keep the session at its prompt after a switch is answered ([b24a5b6](https://github.com/MunifTanjim/argus/commit/b24a5b68c90d9169acc22464263555d1f0d1ed6d))
+* harden binary install script ([2cd5c80](https://github.com/MunifTanjim/argus/commit/2cd5c80a4b11258c37ad2817d5fdd0b081c05743))
+* **node:** take a mod event's tmux pane from the agent's terminal ([fc270ac](https://github.com/MunifTanjim/argus/commit/fc270aca27e9c439bc03c99dd5a786f49228bd5b))
+* **tui:** keep focus in the composer after sending a message ([47cd1e8](https://github.com/MunifTanjim/argus/commit/47cd1e8a3a09892c600eed2113bd1ba8fdf2487b))
+
 ## [0.1.5](https://github.com/MunifTanjim/argus/compare/0.1.4...0.1.5) (2026-11-29)
 
 
