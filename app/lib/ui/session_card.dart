@@ -130,24 +130,27 @@ class SessionCard extends StatelessWidget {
           SessionHeader(
             session: s,
             mark: StatusMark(status: s.status, color: color),
-            // The agent needs room beside the time and the node.
-            trailingShare: showAgent && !showMeta ? 2 / 3 : 1 / 2,
+            // The meta line leads with the agent; when it is hidden the agent
+            // sits beside the repo, in its own color unless the card is dim.
+            tag: showAgent && !showMeta && s.agent.isNotEmpty
+                ? Text(
+                    ' · ${agentLabel(s.agent)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mono.copyWith(
+                      color: dim ? t.textDim : agentColor(s.agent, t),
+                      fontSize: 11,
+                    ),
+                  )
+                : null,
             style: mono.copyWith(
               color: dim ? t.textDim : t.text,
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
-            // The meta line leads with the agent; when it is hidden the agent
-            // moves up here, as dim as the time.
+            // No agent badge: the meta line or the tag names the agent.
             trailing: [
               ...cardTime(s, t),
-              if (showAgent && !showMeta) ...[
-                const SizedBox(width: 8),
-                Text(
-                  agentLabel(s.agent),
-                  style: mono.copyWith(color: t.textDim, fontSize: 11),
-                ),
-              ],
               if (showNode) ...cardNode(s, t),
             ],
           ),
@@ -360,7 +363,7 @@ class SessionHeader extends StatelessWidget {
     required this.mark,
     required this.style,
     this.trailing = const [],
-    this.trailingShare = 1 / 2,
+    this.tag,
   });
 
   final Session session;
@@ -370,34 +373,52 @@ class SessionHeader extends StatelessWidget {
   final TextStyle style;
   final List<Widget> trailing;
 
-  /// The most of the first line's width that [trailing] may take.
-  final double trailingShare;
+  /// A short label right after the first line's title. A long title gives way
+  /// to it.
+  final Widget? tag;
 
   @override
   Widget build(BuildContext context) {
     final name = session.displayName;
-    // The trailing group hugs the right edge and takes at most
-    // [trailingShare] of the width; a flexible node beside an expanded title would leave a gap.
+    // The trailing group hugs the right edge and takes at most half the
+    // width; a flexible node beside an expanded title would leave a gap.
     final first = LayoutBuilder(
       builder: (context, constraints) => Row(
         children: [
           SizedBox(width: kLeadWidth, child: mark),
           const SizedBox(width: kLeadGap),
           Expanded(
-            child: Text(
-              session.displayTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: name == null
-                  ? style
-                  : mono.copyWith(color: context.tokens.textDim, fontSize: 11),
+            child: LayoutBuilder(
+              builder: (context, titleArea) => Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      session.displayTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: name == null
+                          ? style
+                          : mono.copyWith(
+                              color: context.tokens.textDim,
+                              fontSize: 11,
+                            ),
+                    ),
+                  ),
+                  // Capped so that large text can't push the title out.
+                  if (tag != null)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: titleArea.maxWidth * 2 / 3,
+                      ),
+                      child: tag,
+                    ),
+                ],
+              ),
             ),
           ),
           if (trailing.isNotEmpty)
             ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: constraints.maxWidth * trailingShare,
-              ),
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
               child: Row(mainAxisSize: MainAxisSize.min, children: trailing),
             ),
         ],

@@ -70,9 +70,9 @@ void main() {
           body: SessionCard(session: s, showAgent: showAgent, showMeta: false),
         ),
       );
-      // Filled keeps its badge; the other styles use plain text.
+      // Filled keeps its badge; the other styles tag the repo.
       final filled = style == StatusStyle.filled;
-      final label = filled ? 'CODEX' : agentLabel('codex');
+      final label = filled ? 'CODEX' : ' · ${agentLabel('codex')}';
       await tester.pumpWidget(card(showAgent: true));
       expect(find.text(label), findsOneWidget);
       expect(find.byType(AgentBadge), filled ? findsOneWidget : findsNothing);
@@ -102,25 +102,61 @@ void main() {
     });
   }
 
-  testWidgets('the header agent leaves room for a short node name', (tester) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final s = _session(
-        '{"id":"mac:%1","agent":"codex","status":"idle","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus","node_label":"laptop","summary":{"last_activity":"2020-01-01T00:00:00Z"}}');
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: SessionCard(
-          session: s,
-          showNode: true,
-          showAgent: true,
-          showMeta: false,
+  for (final (status, dim) in [('working', false), ('idle', true)]) {
+    testWidgets('the agent tag on a $status card', (tester) async {
+      final s = _session(
+          '{"id":"mac:%1","agent":"codex","status":"$status","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus"}');
+      await tester.pumpWidget(MaterialApp(
+        theme: buildArgusTheme(),
+        home: Scaffold(
+          body: SessionCard(session: s, showAgent: true, showMeta: false),
         ),
-      ),
-    ));
-    final node = tester.renderObject<RenderParagraph>(find.text('laptop'));
-    expect(node.didExceedMaxLines, isFalse);
-  });
+      ));
+      final t = tester.element(find.byType(SessionCard)).tokens;
+      final tag = tester.widget<Text>(find.text(' · ${agentLabel('codex')}'));
+      expect(tag.style?.color, dim ? t.textDim : agentColor('codex', t));
+    });
+  }
+
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('a long repo gives way to the agent tag at text scale $scale', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final s = _session(
+          '{"id":"mac:%1","agent":"codex","status":"working","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"a-very-long-repository-name-that-cannot-fit","node_label":"laptop"}');
+      await tester.pumpWidget(MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(scale),
+          ),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: SessionCard(
+            session: s,
+            showNode: true,
+            showAgent: true,
+            showMeta: false,
+          ),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
+      final tag = find.text(' · ${agentLabel('codex')}');
+      final repo = tester.renderObject<RenderParagraph>(
+        find.text('a-very-long-repository-name-that-cannot-fit'),
+      );
+      expect(repo.didExceedMaxLines, isTrue);
+      if (scale == 1.0) {
+        expect(
+          tester.renderObject<RenderParagraph>(tag).didExceedMaxLines,
+          isFalse,
+        );
+      }
+    });
+  }
 
   testWidgets('no agent badge by default', (tester) async {
     final s = _session(
