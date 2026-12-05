@@ -19,10 +19,12 @@ class _RecordingControl extends FakeSessionRepository {
   }
 }
 
-Session _session(Map<String, dynamic> interaction, {String agent = 'claude'}) =>
+Session _session(Map<String, dynamic> interaction,
+        {String agent = 'claude', bool canOpenTerminal = false}) =>
     Session.fromJson(jsonDecode(jsonEncode({
       'id': 'mac:%1',
       'agent': agent,
+      'can_open_terminal': canOpenTerminal,
       'status': 'awaiting',
       'source': 'hooked',
       'tmux': {
@@ -503,6 +505,30 @@ void main() {
       expect(find.text('does B'), findsOneWidget);
       expect(find.textContaining('preview-alpha'), findsOneWidget);
       expect(find.textContaining('preview-bravo'), findsOneWidget);
+    });
+  });
+
+  group('terminal dialog card', () {
+    final ix = {
+      'kind': 'terminal',
+      'title': 'Switch model?',
+      'message': 'Claude Code is waiting for an answer in its terminal.',
+    };
+
+    testWidgets('the terminal card shows its title, message, and Live Screen button',
+        (tester) async {
+      await _pumpPanel(tester, _session(ix, canOpenTerminal: true), _RecordingControl());
+      expect(find.text('Switch model?'), findsOneWidget);
+      expect(find.text('Claude Code is waiting for an answer in its terminal.'),
+          findsOneWidget);
+      expect(find.text('Open Live Screen'), findsOneWidget);
+    });
+
+    testWidgets('the terminal card has no button when the terminal cannot open',
+        (tester) async {
+      await _pumpPanel(tester, _session(ix), _RecordingControl());
+      expect(find.text('Switch model?'), findsOneWidget);
+      expect(find.text('Open Live Screen'), findsNothing);
     });
   });
 }

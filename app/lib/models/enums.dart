@@ -47,7 +47,9 @@ TmuxServerKind tmuxServerFromWire(String? s) {
   }
 }
 
-enum InteractionKind { permission, question, plan, idle, unknown }
+/// terminal: the agent shows its own dialog in its terminal, which only the
+/// terminal can answer.
+enum InteractionKind { permission, question, plan, idle, terminal, unknown }
 
 InteractionKind interactionKindFromWire(String? s) {
   switch (s) {
@@ -59,6 +61,8 @@ InteractionKind interactionKindFromWire(String? s) {
       return InteractionKind.plan;
     case 'idle':
       return InteractionKind.idle;
+    case 'terminal':
+      return InteractionKind.terminal;
     default:
       return InteractionKind.unknown;
   }

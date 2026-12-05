@@ -30,6 +30,8 @@ String interactionLabel(Interaction ix) => switch (ix.kind) {
   InteractionKind.plan => 'Plan review',
   InteractionKind.question => 'Question',
   InteractionKind.idle => 'Reply',
+  InteractionKind.terminal =>
+    (ix.title ?? '').isNotEmpty ? ix.title! : 'Terminal dialog',
   InteractionKind.unknown => 'Respond',
 };
 
