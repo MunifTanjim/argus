@@ -44,6 +44,9 @@ func (m model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if !m.keysRaw() {
 		return m.resolveKey(msg)
 	}
+	if mm, cmd, ok := m.rawPaneKey(msg); ok {
+		return mm, cmd
+	}
 	if len(m.keyBuf) > 0 {
 		m.clearKeys()
 	}
@@ -56,6 +59,12 @@ func (m model) runKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if p := m.popups.front(); p != nil {
 		return m.popupKey(p, msg)
+	}
+	// A command, as from argus.invoke, is no text, so it can move focus from the dock.
+	if m.focused == sessionDock && msg.Code == tea.KeyExtended {
+		if mm, cmd, ok := m.handlePaneKey(msg); ok {
+			return mm, cmd
+		}
 	}
 	// A section without focus keys (the spawn flow) keeps every key, as it
 	// has no command line either.
@@ -263,7 +272,7 @@ func (m model) paneLeft() (tea.Model, tea.Cmd) {
 	switch m.focused {
 	case rightSidebar:
 		m = m.focusContainer(mainPane)
-	case mainPane:
+	case mainPane, sessionDock:
 		m.focusTree()
 	}
 	return m, nil
@@ -273,7 +282,7 @@ func (m model) paneRight() (tea.Model, tea.Cmd) {
 	switch m.focused {
 	case leftSidebar:
 		m = m.focusContainer(mainPane)
-	case mainPane:
+	case mainPane, sessionDock:
 		if m.filesReachable() {
 			m = m.focusContainer(rightSidebar)
 		}
@@ -369,6 +378,9 @@ func (m model) handlePaneKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 			mm = m.focusContainer(sessionDock)
 		}
 	case m.listedMatch(msg, pk.Up):
+		if m.focused == sessionDock {
+			mm = m.focusContainer(mainPane)
+		}
 	case m.listedMatch(msg, pk.Next):
 		mm, cmd = m.cyclePane(1)
 	case m.listedMatch(msg, pk.Prev):
