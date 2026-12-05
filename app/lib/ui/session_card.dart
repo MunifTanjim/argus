@@ -33,7 +33,8 @@ class SessionCard extends StatelessWidget {
   final bool showAgent;
 
   /// Show the meta line (agent, model, context, tokens). Hiding it gives the
-  /// card extra vertical padding so it doesn't sit cramped.
+  /// card extra vertical padding so it doesn't sit cramped; a high context
+  /// still shows.
   final bool showMeta;
 
   @override
@@ -47,7 +48,7 @@ class SessionCard extends StatelessWidget {
         : (context.tokens.surface, context.tokens.line);
     final meta = showMeta
         ? sessionMetaParts(s, context.tokens, agent: false)
-        : const <(String, Color)>[];
+        : highContextParts(s, context.tokens);
     return StatusCardFrame(
       session: s,
       vPad: showMeta ? 12 : 16,
@@ -111,6 +112,9 @@ class SessionCard extends StatelessWidget {
         s.status == SessionStatus.dead ||
         s.status == SessionStatus.discovered;
     final task = s.summary?.task ?? s.interaction?.message;
+    final meta = showMeta
+        ? sessionMetaParts(s, t, agent: true)
+        : highContextParts(s, t);
 
     // Cards sit on the surface color so they stand out from the canvas.
     return StatusCardFrame(
@@ -126,20 +130,23 @@ class SessionCard extends StatelessWidget {
           SessionHeader(
             session: s,
             mark: StatusMark(status: s.status, color: color),
-            // The badge needs room beside the time and the node.
+            // The agent needs room beside the time and the node.
             trailingShare: showAgent && !showMeta ? 2 / 3 : 1 / 2,
             style: mono.copyWith(
               color: dim ? t.textDim : t.text,
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
-            // The meta line leads with the agent; the badge stands in for it
-            // when the line is hidden.
+            // The meta line leads with the agent; when it is hidden the agent
+            // moves up here, as dim as the time.
             trailing: [
               ...cardTime(s, t),
               if (showAgent && !showMeta) ...[
                 const SizedBox(width: 8),
-                AgentBadge(agent: s.agent),
+                Text(
+                  agentLabel(s.agent),
+                  style: mono.copyWith(color: t.textDim, fontSize: 11),
+                ),
               ],
               if (showNode) ...cardNode(s, t),
             ],
@@ -160,10 +167,10 @@ class SessionCard extends StatelessWidget {
               ),
             ),
           ],
-          if (showMeta) ...[
+          if (meta.isNotEmpty) ...[
             const SizedBox(height: 3),
             _metaLine(
-              sessionMetaParts(s, t, agent: true),
+              meta,
               t,
               sep: ' · ',
               style: mono.copyWith(fontSize: 11),
@@ -288,6 +295,16 @@ List<(String, Color)> sessionMetaParts(
       (fmtContextPct(sum!.contextPct), contextColor(sum.contextPct, t)),
     if ((sum?.tokens ?? 0) > 0) ('${fmtTokens(sum!.tokens)} tok', t.textDim),
   ];
+}
+
+/// The context part alone, once it is high enough to need attention. It stays
+/// on a card whose meta line is hidden.
+List<(String, Color)> highContextParts(Session s, ArgusTokens t) {
+  final sum = s.summary;
+  if (sum == null || !sum.hasContext || sum.contextPct < kHighContextPct) {
+    return const [];
+  }
+  return [(fmtContextPct(sum.contextPct), contextColor(sum.contextPct, t))];
 }
 
 Widget _metaLine(

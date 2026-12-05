@@ -12,9 +12,12 @@ String fmtPct(double pct) => '${pct.round()}%';
 /// A context-window usage percentage as `42% ctx`.
 String fmtContextPct(double pct) => '${fmtPct(pct)} ctx';
 
+/// The context usage from which a session is close to full.
+const kHighContextPct = 80;
+
 /// Mirrors the TUI thresholds.
 Color contextColor(double pct, ArgusTokens t) {
-  if (pct >= 80) return t.error;
+  if (pct >= kHighContextPct) return t.error;
   if (pct >= 50) return t.warning;
   return t.success;
 }

@@ -47,7 +47,7 @@ void main() {
       'Corner radius',
       'Status style',
       'Interface font',
-      'Show model on cards',
+      'Show session details on cards',
       'Verbose transcript',
       'Gruvbox',
       'Catppuccin',
@@ -129,10 +129,10 @@ void main() {
 
   testWidgets('card meta toggle persists, on by default', (tester) async {
     final kv = await _pump(tester);
-    final tile = find.widgetWithText(SwitchListTile, 'Show model on cards');
+    final tile = find.widgetWithText(SwitchListTile, 'Show session details on cards');
     expect(tester.widget<SwitchListTile>(tile).value, isTrue);
 
-    await tester.tap(find.text('Show model on cards'));
+    await tester.tap(find.text('Show session details on cards'));
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(tile).value, isFalse);
     expect(kv.m['appearance.showCardMeta'], 'false');

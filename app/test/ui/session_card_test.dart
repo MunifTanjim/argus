@@ -59,7 +59,7 @@ void main() {
   }
 
   for (final style in StatusStyle.values) {
-    testWidgets('$style: with the meta line hidden, a badge names the agent', (
+    testWidgets('$style: with the meta line hidden, the header names the agent', (
       tester,
     ) async {
       final s = _session(
@@ -70,16 +70,39 @@ void main() {
           body: SessionCard(session: s, showAgent: showAgent, showMeta: false),
         ),
       );
+      // Filled keeps its badge; the other styles use plain text.
+      final filled = style == StatusStyle.filled;
+      final label = filled ? 'CODEX' : agentLabel('codex');
       await tester.pumpWidget(card(showAgent: true));
-      expect(find.text('CODEX'), findsOneWidget);
-      expect(find.textContaining(agentLabel('codex')), findsNothing);
+      expect(find.text(label), findsOneWidget);
+      expect(find.byType(AgentBadge), filled ? findsOneWidget : findsNothing);
 
       await tester.pumpWidget(card(showAgent: false));
-      expect(find.byType(AgentBadge), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsNothing);
+    });
+
+    testWidgets('$style: with the meta line hidden, only a high context shows', (
+      tester,
+    ) async {
+      for (final (pct, shown) in [(62, false), (79, false), (80, true)]) {
+        final s = _session(
+            '{"id":"mac:%1","agent":"codex","status":"idle","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus","summary":{"model_name":"M","has_context":true,"context_pct":$pct,"tokens":12300}}');
+        await tester.pumpWidget(MaterialApp(
+          theme: buildArgusTheme(prefs: AppearancePrefs(statusStyle: style)),
+          home: Scaffold(body: SessionCard(session: s, showMeta: false)),
+        ));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('$pct% ctx'),
+          shown ? findsOneWidget : findsNothing,
+        );
+        expect(find.textContaining('tok'), findsNothing);
+      }
     });
   }
 
-  testWidgets('the badge leaves room for a short node name', (tester) async {
+  testWidgets('the header agent leaves room for a short node name', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

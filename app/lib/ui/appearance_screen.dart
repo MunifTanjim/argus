@@ -96,9 +96,9 @@ class AppearanceScreen extends ConsumerWidget {
               SwitchListTile(
                 value: prefs.showCardMeta,
                 onChanged: c.setShowCardMeta,
-                title: const Text('Show model on cards'),
+                title: const Text('Show session details on cards'),
                 subtitle: const Text(
-                  'Agent, model, context and tokens line on session cards',
+                  'Agent, model, context and tokens. High context always shows',
                 ),
               ),
               SwitchListTile(
