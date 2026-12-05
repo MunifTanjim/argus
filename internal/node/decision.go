@@ -50,8 +50,9 @@ func (d *Node) claimPending(sessionID, requestID string) *pendingDecision {
 // answers in argus or the hook goes away (dismissed/answered in Claude → ctx
 // cancel). Non-answered exits return "" so the hook prints nothing and Claude
 // uses its own prompt. A subagent's request leaves the session's own state
-// alone: the main thread is still running. A cancel interrupts the turn, so it
-// surfaces the idle composer instead of clearing to working.
+// alone: the main thread is still running. So does a question asked outside any
+// turn (see adapter.AsideAsker). A cancel interrupts the turn, so it surfaces
+// the idle composer instead of clearing to working.
 func (d *Node) awaitDecision(ctx context.Context, a adapter.Adapter, sid, id string, ev adapter.HookEvent) string {
 	toolName, toolInput := a.PermissionPayload(ev)
 	ix, agentID := a.PermissionPrompt(ev)
@@ -73,7 +74,8 @@ func (d *Node) awaitDecision(ctx context.Context, a adapter.Adapter, sid, id str
 		answered = true
 	case <-ctx.Done():
 	}
-	if agentID == "" {
+	aside, ok := a.(adapter.AsideAsker)
+	if agentID == "" && !(ok && aside.AsksAside(ev)) {
 		switch {
 		case !answered:
 			d.reg.ClearPendingDecision(sid)
