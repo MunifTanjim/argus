@@ -3,8 +3,9 @@ import 'package:flutter/widgets.dart';
 import '../models/entry.dart';
 import 'tool_registry.dart';
 
-/// A folded run: icons with counts on screen, and words for a screen reader
-/// ("thought, read 3 files, ran flutter test").
+/// A folded run: words ("thought, read 3 files, ran flutter test") and icons
+/// with counts. The appearance settings pick which are on screen; a screen
+/// reader always gets the words.
 class RunSummary {
   const RunSummary(this.phrases, this.failed, this.thinking, this.groups);
 

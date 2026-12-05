@@ -40,4 +40,17 @@ void main() {
     final prefs = await AppearanceStore(kv).load();
     expect(prefs.verboseTranscript, isFalse);
   });
+
+  test('runSummary defaults to text and persists', () async {
+    final kv = _FakeKv();
+    expect(
+      (await AppearanceStore(kv).load()).runSummary,
+      RunSummaryStyle.text,
+    );
+    await AppearanceStore(kv).setRunSummary(RunSummaryStyle.icons);
+    expect(
+      (await AppearanceStore(kv).load()).runSummary,
+      RunSummaryStyle.icons,
+    );
+  });
 }
