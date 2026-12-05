@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -16,12 +15,8 @@ import (
 // its session file is given the pane. Once the file is there, the pane is taken
 // back and goes to the session that runs in it.
 func TestInheritedPaneGivenEarlyIsTakenBack(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not installed")
-	}
 	ctx := context.Background()
-	tmuxClient := tmux.New("argus-pane-test")
-	t.Cleanup(func() { _ = tmuxClient.KillServer(context.Background()) })
+	tmuxClient := newTestClient(t)
 	paneID, err := tmuxClient.NewSession(ctx, tmux.NewSessionOpts{Name: "owner", Command: "/bin/sh"})
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)

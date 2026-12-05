@@ -23,6 +23,7 @@ func TestVerifyPane(t *testing.T) {
 		"30.json": `{"pid":30,"sessionId":"no-tty"}`,
 		"40.json": `{"pid":40,"sessionId":"bg-job","jobId":"j1"}`,
 		"50.json": `{"pid":50,"sessionId":"not-running"}`,
+		"60.json": `{"pid":60,"sessionId":"vscode","entrypoint":"claude-vscode"}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
@@ -61,6 +62,7 @@ func TestVerifyPane(t *testing.T) {
 		{"process with no terminal", "no-tty", "%0", "%0"},
 		{"background job", "bg-job", "%0", "%0"},
 		{"process not seen by ps", "not-running", "%0", "%0"},
+		{"VS Code session, once its file is there", "vscode", "%0", ""},
 		{"no pane reported", "inherited", "", ""},
 	} {
 		if got := verify(tc.sid, tc.pane); got != tc.want {
@@ -70,7 +72,8 @@ func TestVerifyPane(t *testing.T) {
 
 	// A settled check is not run again.
 	before := psCalls
-	if verify("inherited", "%0") != "" || verify("in-pane", "%0") != "%0" || psCalls != before {
+	if verify("inherited", "%0") != "" || verify("in-pane", "%0") != "%0" || verify("no-tty", "%0") != "%0" ||
+		verify("vscode", "%0") != "" || psCalls != before {
 		t.Errorf("settled checks ran ps again (%d -> %d)", before, psCalls)
 	}
 

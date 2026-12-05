@@ -151,6 +151,10 @@ func decodeHook(ev HookEvent) hookPayload {
 	return p
 }
 
+// trustsPane reports whether a hook's tmux pane is taken to be the session's
+// own, given its entrypoint ("" when unknown).
+func trustsPane(entrypoint string) bool { return entrypoint == "" || entrypoint == "cli" }
+
 func eventOf(ev HookEvent, p hookPayload) string {
 	if ev.Event != "" {
 		return ev.Event
@@ -338,7 +342,7 @@ func processHook(reg *registry.Registry, ev HookEvent, p hookPayload) (session.S
 	// entrypoint (file missing/racy at first SessionStart) trusts the pane to avoid
 	// racing the scan and duplicating a real cli session; a later hook resolves it.
 	entry, _ := findProcSessionByID(claudeSessionsDir(), p.SessionID)
-	terminal := entry.Entrypoint == "" || entry.Entrypoint == "cli"
+	terminal := trustsPane(entry.Entrypoint)
 	paneID := ev.TmuxPane
 	server := serverFromSocket(ev.TmuxSocket)
 	if !terminal {
