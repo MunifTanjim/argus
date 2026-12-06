@@ -496,6 +496,36 @@ func TestThreadEffortFollowsSettings(t *testing.T) {
 	})
 }
 
+func TestThreadLastActivityFollowsRollout(t *testing.T) {
+	rollout := filepath.Join(t.TempDir(), "rollout-t1.jsonl")
+	if err := os.WriteFile(rollout, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	if err := os.Chtimes(rollout, first, first); err != nil {
+		t.Fatal(err)
+	}
+	th := threadJSON("t1", "idle")
+	th["path"] = rollout
+	st := &daemonState{loaded: []string{"t1"}, threads: map[string]map[string]any{"t1": th}}
+	_, f, reg := startDiscoverer(t, st)
+	waitSession(t, reg, "t1", func(s session.Session) bool {
+		return s.Summary != nil && s.Summary.LastActivity == "2026-01-02T03:04:05Z"
+	})
+
+	later := first.Add(time.Hour)
+	if err := os.Chtimes(rollout, later, later); err != nil {
+		t.Fatal(err)
+	}
+	f.push("thread/tokenUsage/updated", map[string]any{
+		"threadId":   "t1",
+		"tokenUsage": map[string]any{"total": map[string]any{"totalTokens": 42}},
+	})
+	waitSession(t, reg, "t1", func(s session.Session) bool {
+		return s.Summary != nil && s.Summary.LastActivity == "2026-01-02T04:04:05Z"
+	})
+}
+
 func modelListDaemon(t *testing.T) *fakeDaemon {
 	t.Helper()
 	return newFakeDaemon(t, func(method string, params json.RawMessage) (any, *rpcError) {

@@ -631,7 +631,7 @@ func (d *discoverer) applyHook(id string, st session.Status, ix *session.Interac
 		Frontend:           session.FrontendExternal,
 		Input:              session.InputAPI,
 		Status:             st,
-		Summary:            summaryFor(e.model, e.effort, e.name, e.tokens, names),
+		Summary:            summaryFor(e.model, e.effort, e.name, e.tokens, session.FileActivity(e.path), names),
 		Interaction:        ix,
 		ReplaceInteraction: st != "",
 	}
