@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
@@ -38,7 +40,7 @@ func groupedModel(g groupBy, sessions ...session.Session) model {
 	for _, s := range sessions {
 		m.sessions[s.ID] = s
 	}
-	m.reorder()
+	m.refilter(m.rootSessionID())
 	return m
 }
 
@@ -138,7 +140,7 @@ func TestGroupByCycle(t *testing.T) {
 func TestProjectTreeLoadRegroups(t *testing.T) {
 	m := groupedModel(groupByProject, gs("a:1", "alpha", "a:w1", "", session.StatusIdle))
 	m.left.tree.data = nil
-	m.reorder()
+	m.refilter(m.rootSessionID())
 	if got := sectionTitles(m); !slices.Equal(got, []string{"other"}) {
 		t.Fatalf("without a tree the session is in other, got %q", got)
 	}
@@ -215,7 +217,7 @@ func TestOfflineNonHostSection(t *testing.T) {
 func TestCycleGroupByKey(t *testing.T) {
 	m := homeTestModel()
 	m.statePath = filepath.Join(t.TempDir(), "tui.json")
-	m.reorder()
+	m.refilter(m.rootSessionID())
 	m = typeKeys(m, "zg")
 	if m.groupBy != groupByProject || m.flash != "grouped by project" {
 		t.Fatalf("groupBy = %q, flash = %q", m.groupBy, m.flash)
@@ -233,7 +235,7 @@ func TestCycleGroupByKey(t *testing.T) {
 
 func TestCycleGroupByKeepsSelection(t *testing.T) {
 	m := homeTestModel() // n1:s1 and n1:s3 in /repo, n1:s2 in /repo-feat
-	m.reorder()
+	m.refilter(m.rootSessionID())
 	m = typeKeys(m, "j") // n1:s2
 	if m.rootSessionID() != "n1:s2" {
 		t.Fatalf("setup: selected %q", m.rootSessionID())
@@ -257,7 +259,7 @@ func TestReorderKeepsSelectionWhenSectionsShift(t *testing.T) {
 	s := m.sessions["a:3"]
 	s.Status = session.StatusIdle
 	m.sessions["a:3"] = s
-	m.reorder() // idle a:1, a:2, a:3: a:1 moves up a row
+	m.refilter(m.rootSessionID()) // idle a:1, a:2, a:3: a:1 moves up a row
 	if m.rootSessionID() != "a:1" {
 		t.Fatalf("selection moved to %q, order %q", m.rootSessionID(), m.order)
 	}
@@ -291,5 +293,66 @@ func TestSectionHeaderIcons(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// active gives s a last activity at the minute m past 10:00 UTC.
+func active(s session.Session, m int) session.Session {
+	s.Summary = &session.Summary{LastActivity: fmt.Sprintf("2026-01-02T10:%02d:00Z", m)}
+	return s
+}
+
+func blockedOn(s session.Session) session.Session {
+	s.Status = session.StatusAwaitingInput
+	s.Interaction = &session.Interaction{Kind: session.InteractionPermission}
+	return s
+}
+
+func TestReorderSortsSectionsByActivity(t *testing.T) {
+	m := groupedModel(groupByHost,
+		active(gs("a:old", "alpha", "", "", session.StatusIdle), 1),
+		gs("a:none", "alpha", "", "", session.StatusIdle),
+		active(gs("a:new", "alpha", "", "", session.StatusWorking), 9),
+		active(gs("a:wait-old", "alpha", "", "", session.StatusAwaitingInput), 2),
+		active(gs("b:wait-new", "beta", "", "", session.StatusAwaitingInput), 8),
+		active(blockedOn(gs("b:blocked", "beta", "", "", "")), 0),
+	)
+	want := []string{"b:blocked", "b:wait-new", "a:wait-old", "a:new", "a:old", "a:none"}
+	if !slices.Equal(m.order, want) {
+		t.Fatalf("order = %v, want %v", m.order, want)
+	}
+}
+
+func TestWorkspaceSessionsSortLikeStatusSections(t *testing.T) {
+	m := groupedModel(groupByHost,
+		active(gs("a:idle-new", "alpha", "a:w1", "", session.StatusIdle), 9),
+		active(gs("a:work-old", "alpha", "a:w1", "", session.StatusWorking), 1),
+		active(gs("a:work-new", "alpha", "a:w1", "", session.StatusWorking), 5),
+		active(gs("a:wait", "alpha", "a:w1", "", session.StatusAwaitingInput), 7),
+		active(blockedOn(gs("a:blocked", "alpha", "a:w1", "", "")), 0),
+		active(gs("a:other-ws", "alpha", "a:w2", "", session.StatusWorking), 9),
+	)
+	var got []string
+	for _, s := range m.wsSessions("a:w1") {
+		got = append(got, s.ID)
+	}
+	want := []string{"a:blocked", "a:wait", "a:work-new", "a:work-old", "a:idle-new"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("workspace sessions = %v, want %v", got, want)
+	}
+}
+
+func TestWorkspaceCursorFollowsSessionAcrossActivityResort(t *testing.T) {
+	m := groupedModel(groupByHost,
+		active(gs("a:a", "alpha", "a:w1", "", session.StatusIdle), 5),
+		active(gs("a:b", "alpha", "a:w1", "", session.StatusIdle), 1),
+	)
+	m.main = m.main.replaceAt(0, workspaceComp{ws: "a:w1", cursor: 1})
+	if id := m.rootSessionID(); id != "a:b" {
+		t.Fatalf("selected = %q, want a:b", id)
+	}
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventUpdated, active(m.sessions["a:b"], 9))))
+	if id := m.rootSessionID(); id != "a:b" {
+		t.Fatalf("after a:b became the newest, selected = %q, want a:b", id)
 	}
 }

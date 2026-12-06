@@ -843,7 +843,7 @@ func TestActiveOnlyFiltersTheSessionLists(t *testing.T) {
 		m.sessions["n1:s1"] = session.Session{ID: "n1:s1", WorkspaceID: "n1:w1", Status: session.StatusIdle}
 		m.sessions["n1:s2"] = session.Session{ID: "n1:s2", WorkspaceID: "n1:w2", Status: session.StatusWorking}
 		m.sessions["n1:s3"] = session.Session{ID: "n1:s3", WorkspaceID: "n1:w1", Status: session.StatusAwaitingInput}
-		m.reorder()
+		m.refilter(m.rootSessionID())
 		return m
 	}
 
@@ -879,7 +879,7 @@ func TestActiveOnlyWithNoActiveSessionsKeepsTheList(t *testing.T) {
 		m.sessions[id] = s
 	}
 	m.activeOnly = true
-	m.reorder()
+	m.refilter(m.rootSessionID())
 	if len(m.order) != 0 {
 		t.Fatalf("order = %v, want empty", m.order)
 	}
@@ -917,7 +917,7 @@ func filterTestModel() model {
 		"n1:s2": {ID: "n1:s2", Name: "beta", WorkspaceID: "n1:w1", Status: session.StatusIdle},
 		"n1:s3": {ID: "n1:s3", Name: "alphabet", WorkspaceID: "n1:w2", Status: session.StatusIdle},
 	}
-	m.reorder()
+	m.refilter(m.rootSessionID())
 	return m
 }
 
@@ -962,7 +962,7 @@ func TestFilterEscInPromptClears(t *testing.T) {
 func TestFilterWithNoMatchKeepsTheList(t *testing.T) {
 	m := filterTestModel()
 	m.sessionFilter = "zzz"
-	m.reorder()
+	m.refilter(m.rootSessionID())
 	if got := m.rootComp().fullScreen(&ctx{m: &m}); got != notFull {
 		t.Errorf("an empty filtered list must not show the welcome splash: %v", got)
 	}

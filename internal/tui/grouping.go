@@ -44,6 +44,14 @@ var statusOrder = []session.Status{
 	session.StatusDiscovered, session.StatusStarting, session.StatusWorking, session.StatusIdle, session.StatusDead,
 }
 
+// statusIndex is st's place in statusOrder; unknown statuses go last.
+func statusIndex(st session.Status) int {
+	if i := slices.Index(statusOrder, st); i >= 0 {
+		return i
+	}
+	return len(statusOrder)
+}
+
 const (
 	rankNeedsYou = 0
 	rankGroup    = 1
@@ -120,12 +128,8 @@ func (m model) sessionSection(s session.Session) sectionInfo {
 		}
 		return sectionInfo{key: name, title: name, rank: rankGroup, icon: StyledIcon{glyphRobotSolid, accent}}
 	case groupByStatus:
-		i := slices.Index(statusOrder, s.Status)
-		if i < 0 {
-			i = len(statusOrder)
-		}
 		icon := StyledIcon{statusGlyph(s.Status), statusColor(s.Status)}
-		return sectionInfo{key: string(s.Status), title: statusWord(s), rank: rankGroup + i, icon: icon}
+		return sectionInfo{key: string(s.Status), title: statusWord(s), rank: rankGroup + statusIndex(s.Status), icon: icon}
 	default:
 		return sectionInfo{key: s.NodeLabel, title: hostName(s.NodeLabel), rank: rankGroup, icon: Icon.Node, namesHost: true}
 	}
