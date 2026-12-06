@@ -18,8 +18,10 @@ func readTranscriptView(path string, finished bool) (transcript.TranscriptView, 
 		return transcript.TranscriptView{}, err
 	}
 	home := resolveHome(path)
-	name, color := conversationModelIn(home, convIDFromPath(path))
-	stampTurnModelWith(entries, name, color)
+	if footerLacksModel(entries) {
+		name, color := conversationModelIn(home, convIDFromPath(path))
+		stampTurnModelWith(entries, name, color)
+	}
 	stampSubagentTrace(entries, home)
 	return transcript.TranscriptView{Entries: entries}, nil
 }
@@ -36,6 +38,18 @@ func stampSubagentTrace(entries []transcript.Entry, home string) {
 			_, sub.HasTrace = childTranscriptPathIn(home, sub.ID)
 		}
 	}
+}
+
+// agy-legacy: footerLacksModel and stampTurnModelWith fill the model for agy
+// 1.0.x transcripts, which carry none, from the conversation db.
+// footerLacksModel reports whether a turn footer has no model.
+func footerLacksModel(entries []transcript.Entry) bool {
+	for _, e := range entries {
+		if e.Kind == transcript.EntryTurnEnd && e.ModelName == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // stampTurnModelWith fills the model on footers the transcript left blank.
@@ -69,8 +83,10 @@ func readSubagentView(rootPath, agentID string, finished bool) (transcript.Trans
 	if err != nil {
 		return transcript.TranscriptView{}, false, err
 	}
-	name, color := conversationModelIn(home, agentID)
-	stampTurnModelWith(entries, name, color)
+	if footerLacksModel(entries) {
+		name, color := conversationModelIn(home, agentID)
+		stampTurnModelWith(entries, name, color)
+	}
 	stampSubagentTrace(entries, home)
 	return transcript.TranscriptView{Entries: entries}, true, nil
 }
@@ -126,11 +142,11 @@ func (s *streamingTranscript) Refresh() ([]transcript.Entry, error) {
 	s.lines = append(s.lines, newLines...)
 	s.offset = newOffset
 
+	entries := foldTranscript(s.lines, false)
 	// Re-query while empty: the model may land in the DB mid-session.
-	if s.modelName == "" {
+	if s.modelName == "" && footerLacksModel(entries) {
 		s.modelName, s.modelColor = conversationModelIn(s.home, s.convID)
 	}
-	entries := foldTranscript(s.lines, false)
 	stampTurnModelWith(entries, s.modelName, s.modelColor)
 	stampSubagentTrace(entries, s.home)
 	s.entries = entries

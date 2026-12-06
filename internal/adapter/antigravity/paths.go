@@ -28,10 +28,12 @@ func geminiDir() (string, error) {
 	return filepath.Dir(dir), nil
 }
 
+// agy-legacy: agy 1.0.x read ~/.gemini/antigravity-cli/hooks.json; agy 1.5.25
+// reads only configHooksJSONPath.
 func hooksJSONPath() (string, error) { return sub("hooks.json") }
 func brainDir() (string, error)      { return sub("brain") }
 
-// configHooksJSONPath returns the second hooks file agy reads (~/.gemini/config/hooks.json).
+// configHooksJSONPath returns ~/.gemini/config/hooks.json, the hooks file agy 1.5 reads.
 func configHooksJSONPath() (string, error) {
 	dir, err := geminiDir()
 	if err != nil {

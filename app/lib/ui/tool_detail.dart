@@ -265,22 +265,16 @@ Widget _web(Entry it, ArgusTokens t) {
 Widget _todo(Entry it, ArgusTokens t) {
   final todos = (toolInput(it)['todos'] as List?) ?? const [];
   if (todos.isEmpty) return toolGeneric(it, t);
-  final rows = <Widget>[];
-  for (final todo in todos.cast<Map<String, dynamic>>()) {
-    final status = toolInputStr(todo['status']);
-    var glyph = '☐', text = toolInputStr(todo['content']);
-    if (status == 'completed') {
-      glyph = '☑';
-    } else if (status == 'in_progress') {
-      glyph = '◐';
-      if (toolInputStr(todo['activeForm']).isNotEmpty) text = toolInputStr(todo['activeForm']);
-    }
-    rows.add(Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Text('$glyph $text', style: codeMono.copyWith(color: t.text)),
-    ));
-  }
-  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows);
+  return taskList([
+    for (final todo in todos.cast<Map<String, dynamic>>())
+      (
+        status: toolInputStr(todo['status']),
+        text: toolInputStr(todo['status']) == 'in_progress' &&
+                toolInputStr(todo['activeForm']).isNotEmpty
+            ? toolInputStr(todo['activeForm'])
+            : toolInputStr(todo['content']),
+      ),
+  ], t);
 }
 
 /// Parses an AskUserQuestion result (`"question"="answer", ...`) into a

@@ -398,6 +398,23 @@ func TestTerminalDialogSendsNoPush(t *testing.T) {
 	}
 }
 
+// A dialog the agent opened during a turn can find the user away: it gets a
+// push that names where to answer.
+func TestAgentOpenedTerminalCardSendsPush(t *testing.T) {
+	card := withTitled(ev(registry.EventUpdated, "s1", session.StatusAwaitingInput), session.InteractionTerminal, "Pick a color")
+	card.Session.Interaction.AgentOpened = true
+	sent := runWatch(t, []registry.Event{
+		ev(registry.EventAdded, "s1", session.StatusWorking),
+		card,
+	})
+	if len(sent) != 1 {
+		t.Fatalf("fired %d times for an agent-opened terminal card, want 1", len(sent))
+	}
+	if n := notificationFor(card.Session); n.Body != "Answer in terminal: Pick a color" {
+		t.Errorf("body = %q, want \"Answer in terminal: Pick a color\"", n.Body)
+	}
+}
+
 func withTitled(e registry.Event, kind session.InteractionKind, title string) registry.Event {
 	e.Session.Interaction = &session.Interaction{Kind: kind, Title: title}
 	return e

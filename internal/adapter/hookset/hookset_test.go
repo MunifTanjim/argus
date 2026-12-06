@@ -80,3 +80,43 @@ func TestReconcileNoopForMatcherlessSpec(t *testing.T) {
 		t.Errorf("Reconcile spuriously rewrote matcher-less hooks: Save called %d times", saves)
 	}
 }
+
+func TestReconcileUsesMatcherPerEvent(t *testing.T) {
+	store := Map{
+		"PreToolUse": []Group{{
+			Hooks: []Cmd{{Type: "command", Command: ManagedCommand("/bin/argus", "test-agent", "PreToolUse"), Timeout: 5}},
+		}},
+		"PostToolUse": []Group{{
+			Hooks: []Cmd{{Type: "command", Command: ManagedCommand("/bin/argus", "test-agent", "PostToolUse"), Timeout: 5}},
+		}},
+	}
+	var saves int
+	spec := newMemSpec("", &store, &saves)
+	spec.MatcherFor = func(event string) string {
+		if event == "PreToolUse" {
+			return "ask_question"
+		}
+		return ""
+	}
+
+	if _, err := spec.Reconcile("/bin/argus"); err != nil {
+		t.Fatal(err)
+	}
+	if saves != 1 {
+		t.Fatalf("expected 1 Save on first reconcile; got %d", saves)
+	}
+	if got := store["PreToolUse"][0].Matcher; got != "ask_question" {
+		t.Errorf("PreToolUse matcher = %q; want ask_question", got)
+	}
+	if got := store["PostToolUse"][0].Matcher; got != "" {
+		t.Errorf("PostToolUse matcher = %q; want none", got)
+	}
+
+	saves = 0
+	if _, err := spec.Reconcile("/bin/argus"); err != nil {
+		t.Fatal(err)
+	}
+	if saves != 0 {
+		t.Errorf("second Reconcile rewrote correct hooks: Save called %d times", saves)
+	}
+}

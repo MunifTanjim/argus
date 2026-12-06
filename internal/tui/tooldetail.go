@@ -429,20 +429,26 @@ func (m model) todoDetail(it transcript.Entry, width int) string {
 	}
 	var rows []string
 	for _, t := range in.Todos {
-		icon := Icon.Task.Pending
 		text := t.Content
-		switch t.Status {
-		case "completed":
-			icon = Icon.Task.Done
-		case "in_progress":
-			icon = Icon.Task.Active
-			if t.ActiveForm != "" {
-				text = t.ActiveForm
-			}
+		if t.Status == "in_progress" && t.ActiveForm != "" {
+			text = t.ActiveForm
 		}
-		rows = append(rows, icon.Render()+" "+text)
+		rows = append(rows, taskRow(t.Status, text))
 	}
 	return strings.Join(rows, "\n")
+}
+
+// taskRow renders one todo/plan step with its status icon. "done" is
+// Antigravity's spelling of "completed".
+func taskRow(status, text string) string {
+	icon := Icon.Task.Pending
+	switch status {
+	case "completed", "done":
+		icon = Icon.Task.Done
+	case "in_progress":
+		icon = Icon.Task.Active
+	}
+	return icon.Render() + " " + text
 }
 
 func (m model) planDetail(it transcript.Entry, width int) string {
@@ -458,14 +464,7 @@ func (m model) planDetail(it transcript.Entry, width int) string {
 	}
 	var rows []string
 	for _, p := range in.Plan {
-		icon := Icon.Task.Pending
-		switch p.Status {
-		case "completed":
-			icon = Icon.Task.Done
-		case "in_progress":
-			icon = Icon.Task.Active
-		}
-		rows = append(rows, icon.Render()+" "+p.Step)
+		rows = append(rows, taskRow(p.Status, p.Step))
 	}
 	return strings.Join(rows, "\n")
 }

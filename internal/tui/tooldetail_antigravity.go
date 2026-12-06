@@ -27,6 +27,7 @@ func agyResultBody(result string) string {
 	return strings.TrimLeft(strings.Join(lines[i:], "\n"), "\n")
 }
 
+// agy-legacy: agy 1.0.x appended these sentences to results; agy 1.5.25 does not.
 var agyBoilerplate = []string{
 	"If relevant, proactively run terminal commands to execute this code for the USER. Don't ask for permission.",
 	"Do not output the path of this image to show to the user since the user can already see it. However, you can embed this image in artifacts for the USER's review.",
@@ -46,11 +47,46 @@ func stripAgyReminder(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// Cuts the model instructions agy appends to a background-task body.
+func stripAgyTaskInstructions(s string) string {
+	if i := strings.Index(s, "YOU MUST TAKE ONE OF THE FOLLOWING TWO ACTIONS"); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimSpace(s)
+}
+
+// agyDetail renders a current-format step error as the call's input plus an
+// Error section, so a renderer that parses the result never sees the error
+// text. Legacy ERROR_MESSAGE results still go to the renderer
+// (agy-legacy: agy 1.0.x error type).
+func agyDetail(fn func(model, transcript.Entry, int) string) func(model, transcript.Entry, int) string {
+	return func(m model, it transcript.Entry, width int) string {
+		if !it.ResultIsError {
+			return fn(m, it, width)
+		}
+		msg, ok := strings.CutPrefix(agyResultBody(it.Result), "Encountered error in step execution:")
+		if !ok {
+			return fn(m, it, width)
+		}
+		in := it
+		in.Result, in.ResultIsError = "", false
+		var sb strings.Builder
+		if body := fn(m, in, width); body != "" {
+			sb.WriteString(body + "\n")
+		}
+		appendResult(&sb, it, width, m.renderToolText(strings.TrimSpace(msg), width))
+		return strings.TrimRight(sb.String(), "\n")
+	}
+}
+
 func appendResult(sb *strings.Builder, it transcript.Entry, width int, body string) {
 	if strings.TrimSpace(body) == "" {
 		return
 	}
 	if sb.Len() > 0 {
+		if !strings.HasSuffix(sb.String(), "\n") {
+			sb.WriteString("\n")
+		}
 		sb.WriteString(sectionRule(width) + "\n")
 	}
 	sb.WriteString(sectionLabel(resultLabelText(it), it.ResultIsError) + "\n")
@@ -95,20 +131,34 @@ func (m model) runCommandDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// Parses "Command exited with code N." / "Command output:" bodies, the legacy
+// tab-indented "The command completed successfully." / "Output:" ones, and
+// run_workflow's "Workflow … completed." / "Output:".
 func (m model) runCommandResultBody(result string, width int) string {
+	result = stripAgyTaskInstructions(result)
 	lines := strings.Split(strings.TrimRight(result, "\n"), "\n")
+	for i, ln := range lines {
+		lines[i] = strings.TrimSuffix(ln, "\r")
+	}
 	outIdx, indent := -1, ""
 	for i, ln := range lines {
 		trimmed := strings.TrimLeft(ln, "\t")
-		if trimmed == "Output:" || trimmed == "Stdout:" || trimmed == "Stderr:" {
+		// agy-legacy: "Output:"/"Stdout:"/"Stderr:" and the tab indent are agy 1.0.x.
+		if trimmed == "Output:" || trimmed == "Stdout:" || trimmed == "Stderr:" || trimmed == "Command output:" {
 			outIdx, indent = i, ln[:len(ln)-len(trimmed)]
 			break
 		}
 	}
 	if outIdx < 0 {
-		return dumpLines(stripLinePrefix(result, "\t"), width)
+		return dumpLines(stripLinePrefix(strings.Join(lines, "\n"), "\t"), width)
 	}
-	head := strings.Join(stripLines(lines[:outIdx+1], indent), "\n")
+	var headLines []string
+	for _, ln := range stripLines(lines[:outIdx+1], indent) {
+		if strings.TrimSpace(ln) != "" {
+			headLines = append(headLines, ln)
+		}
+	}
+	head := strings.Join(headLines, "\n")
 	out := dumpLines(head, width)
 	if outIdx+1 < len(lines) {
 		body := strings.TrimRight(strings.Join(stripLines(lines[outIdx+1:], indent), "\n"), "\n")
@@ -135,6 +185,7 @@ func stripLinePrefix(s, prefix string) string {
 	return strings.Join(lines, "\n")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) grepSearchDetail(it transcript.Entry, width int) string {
 	var in struct {
 		Query           string `json:"Query"`
@@ -168,6 +219,7 @@ func (m model) grepSearchDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) grepSearchResult(result string, width int) string {
 	body := agyResultBody(result)
 	if body == "" {
@@ -194,6 +246,7 @@ func (m model) grepSearchResult(result string, width int) string {
 	return hardWrap(strings.Join(rows, "\n"), width)
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) listDirDetail(it transcript.Entry, width int) string {
 	var in struct {
 		DirectoryPath string `json:"DirectoryPath"`
@@ -208,6 +261,7 @@ func (m model) listDirDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) listDirResult(result string, width int) string {
 	body := agyResultBody(result)
 	if body == "" {
@@ -241,6 +295,7 @@ func (m model) listDirResult(result string, width int) string {
 	return hardWrap(strings.Join(rows, "\n"), width)
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) viewFileDetail(it transcript.Entry, width int) string {
 	var in struct {
 		AbsolutePath string `json:"AbsolutePath"`
@@ -270,6 +325,7 @@ func (m model) viewFileDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func splitViewFileResult(result string) (meta, content string) {
 	body := agyResultBody(result)
 	if body == "" {
@@ -296,6 +352,47 @@ func splitViewFileResult(result string) (meta, content string) {
 	return strings.Join(metaParts, " · "), content
 }
 
+func (m model) readFileDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Path      string `json:"Path"`
+		StartLine int    `json:"StartLine"`
+		EndLine   int    `json:"EndLine"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+
+	var sb strings.Builder
+	if in.Path != "" {
+		head := StyleSecondary.Render(in.Path)
+		if in.StartLine > 0 || in.EndLine > 0 {
+			head += StyleDim.Render(fmt.Sprintf("  (lines %d–%d)", in.StartLine, in.EndLine))
+		}
+		sb.WriteString(head + "\n")
+	}
+	meta, content := splitReadFileResult(it.Result)
+	if meta != "" {
+		sb.WriteString(StyleDim.Render(meta) + "\n")
+	}
+	if content != "" {
+		if sb.Len() > 0 {
+			sb.WriteString(sectionRule(width) + "\n")
+		}
+		sb.WriteString(m.renderToolText(content, width))
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+// Splits a read_file body into its "Showing lines A-B of N" header and the
+// numbered lines that follow.
+func splitReadFileResult(result string) (meta, content string) {
+	body := strings.TrimRight(agyResultBody(result), "\n")
+	first, rest, _ := strings.Cut(body, "\n")
+	if strings.HasPrefix(strings.TrimSpace(first), "Showing lines") {
+		return strings.TrimSpace(first), rest
+	}
+	return "", body
+}
+
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) writeToFileDetail(it transcript.Entry, width int) string {
 	var in struct {
 		TargetFile  string `json:"TargetFile"`
@@ -304,21 +401,34 @@ func (m model) writeToFileDetail(it transcript.Entry, width int) string {
 		Overwrite   bool   `json:"Overwrite"`
 	}
 	unmarshalInput(it.ToolInput, &in)
+	return m.agyWriteDetail(it, width, in.TargetFile, in.Description, in.CodeContent, in.Overwrite)
+}
 
-	var sb strings.Builder
-	if in.Description != "" {
-		sb.WriteString(StyleDim.Render("# "+in.Description) + "\n")
+func (m model) writeFileDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Path      string `json:"Path"`
+		Content   string `json:"Content"`
+		Overwrite bool   `json:"Overwrite"`
 	}
-	if in.TargetFile != "" {
-		head := StyleSecondary.Render(in.TargetFile)
-		if in.Overwrite {
+	unmarshalInput(it.ToolInput, &in)
+	return m.agyWriteDetail(it, width, in.Path, "", in.Content, in.Overwrite)
+}
+
+func (m model) agyWriteDetail(it transcript.Entry, width int, path, desc, content string, overwrite bool) string {
+	var sb strings.Builder
+	if desc != "" {
+		sb.WriteString(StyleDim.Render("# "+desc) + "\n")
+	}
+	if path != "" {
+		head := StyleSecondary.Render(path)
+		if overwrite {
 			head += StyleDim.Render("  (overwrite)")
 		}
 		sb.WriteString(head + "\n")
 	}
-	if in.CodeContent != "" {
+	if content != "" {
 		sb.WriteString(sectionRule(width) + "\n")
-		sb.WriteString(strings.Join(addedLines(in.CodeContent), "\n"))
+		sb.WriteString(strings.Join(addedLines(content), "\n"))
 	} else if it.ToolInput != "" {
 		sb.WriteString(m.renderToolText(it.ToolInput, width))
 	}
@@ -326,6 +436,7 @@ func (m model) writeToFileDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) replaceFileContentDetail(it transcript.Entry, width int) string {
 	var in struct {
 		TargetFile         string `json:"TargetFile"`
@@ -360,6 +471,7 @@ func (m model) replaceFileContentDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) multiReplaceFileContentDetail(it transcript.Entry, width int) string {
 	var in struct {
 		TargetFile        string `json:"TargetFile"`
@@ -399,6 +511,48 @@ func (m model) multiReplaceFileContentDetail(it transcript.Entry, width int) str
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+func (m model) editFileDetail(it transcript.Entry, width int) string {
+	type edit struct {
+		Target      string `json:"Target"`
+		Replacement string `json:"Replacement"`
+	}
+	var in struct {
+		Path string `json:"Path"`
+		edit
+		Edits []edit `json:"Edits"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+	edits := in.Edits
+	if len(edits) == 0 && (in.Target != "" || in.Replacement != "") {
+		edits = []edit{in.edit}
+	}
+
+	var sb strings.Builder
+	if in.Path != "" {
+		head := StyleSecondary.Render(in.Path)
+		if n := len(edits); n > 1 {
+			head += StyleDim.Render(fmt.Sprintf("  (%d edits)", n))
+		}
+		sb.WriteString(head + "\n")
+	}
+	switch {
+	case len(edits) == 1:
+		sb.WriteString(sectionRule(width) + "\n")
+		sb.WriteString(strings.Join(lineDiff(edits[0].Target, edits[0].Replacement), "\n") + "\n")
+	case len(edits) > 1:
+		sb.WriteString(sectionRule(width))
+		for i, e := range edits {
+			sb.WriteString("\n" + StyleDim.Render(fmt.Sprintf("─── edit %d ───", i+1)) + "\n")
+			sb.WriteString(strings.Join(lineDiff(e.Target, e.Replacement), "\n"))
+		}
+		sb.WriteString("\n")
+	case it.ToolInput != "":
+		sb.WriteString(m.renderToolText(it.ToolInput, width) + "\n")
+	}
+	appendResult(&sb, it, width, m.renderToolText(agyResultBody(it.Result), width))
+	return strings.TrimRight(sb.String(), "\n")
+}
+
 func (m model) searchWebDetail(it transcript.Entry, width int) string {
 	var in struct {
 		Query  string `json:"query"`
@@ -426,6 +580,7 @@ func (m model) searchWebDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) generateImageDetail(it transcript.Entry, width int) string {
 	var in struct {
 		Prompt      string `json:"Prompt"`
@@ -449,6 +604,7 @@ func (m model) generateImageDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func agyImageResult(result string) string {
 	body := stripAgyBoilerplate(agyResultBody(result))
 	var keep []string
@@ -463,15 +619,23 @@ func agyImageResult(result string) string {
 }
 
 func (m model) defineSubagentDetail(it transcript.Entry, width int) string {
+	// json matches keys case-insensitively, so name/description also take the
+	// current PascalCase keys; system_prompt needs its own field.
+	// agy-legacy: system_prompt and the enable_* flags are agy 1.0.x keys.
 	var in struct {
 		Name                string `json:"name"`
 		Description         string `json:"description"`
 		SystemPrompt        string `json:"system_prompt"`
-		EnableWriteTools    bool   `json:"enable_write_tools"`
-		EnableMCPTools      bool   `json:"enable_mcp_tools"`
-		EnableSubagentTools bool   `json:"enable_subagent_tools"`
+		SystemPromptPascal  string `json:"SystemPrompt"`
+		EnableWriteTools    *bool  `json:"enable_write_tools"`
+		EnableMCPTools      *bool  `json:"enable_mcp_tools"`
+		EnableSubagentTools *bool  `json:"enable_subagent_tools"`
 	}
 	unmarshalInput(it.ToolInput, &in)
+	prompt := in.SystemPrompt
+	if prompt == "" {
+		prompt = in.SystemPromptPascal
+	}
 
 	var sb strings.Builder
 	if in.Name != "" {
@@ -480,25 +644,28 @@ func (m model) defineSubagentDetail(it transcript.Entry, width int) string {
 	if in.Description != "" {
 		sb.WriteString(wrapDim(in.Description, width) + "\n")
 	}
-	var tools []string
-	if in.EnableWriteTools {
-		tools = append(tools, "write")
+	// Only legacy calls carry the enable_* flags.
+	if in.EnableWriteTools != nil || in.EnableMCPTools != nil || in.EnableSubagentTools != nil {
+		var tools []string
+		if in.EnableWriteTools != nil && *in.EnableWriteTools {
+			tools = append(tools, "write")
+		}
+		if in.EnableMCPTools != nil && *in.EnableMCPTools {
+			tools = append(tools, "mcp")
+		}
+		if in.EnableSubagentTools != nil && *in.EnableSubagentTools {
+			tools = append(tools, "subagent")
+		}
+		label := "none"
+		if len(tools) > 0 {
+			label = strings.Join(tools, " · ")
+		}
+		sb.WriteString(StyleDim.Render("tools: "+label) + "\n")
 	}
-	if in.EnableMCPTools {
-		tools = append(tools, "mcp")
-	}
-	if in.EnableSubagentTools {
-		tools = append(tools, "subagent")
-	}
-	label := "none"
-	if len(tools) > 0 {
-		label = strings.Join(tools, " · ")
-	}
-	sb.WriteString(StyleDim.Render("tools: " + label))
-	if in.SystemPrompt != "" {
-		sb.WriteString("\n" + sectionRule(width) + "\n")
+	if prompt != "" {
+		sb.WriteString(sectionRule(width) + "\n")
 		sb.WriteString(StyleSecondaryBold.Render("System Prompt") + "\n")
-		sb.WriteString(m.renderMD(in.SystemPrompt, width))
+		sb.WriteString(m.renderMD(prompt, width))
 	}
 	if it.ResultIsError {
 		appendResult(&sb, it, width, m.renderToolText(agyResultBody(it.Result), width))
@@ -616,6 +783,7 @@ func parseAgyAnswers(result string) map[int]string {
 	return out
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) askPermissionDetail(it transcript.Entry, width int) string {
 	var in struct {
 		Action string `json:"Action"`
@@ -639,6 +807,7 @@ func (m model) askPermissionDetail(it transcript.Entry, width int) string {
 	return strings.TrimRight(sb.String(), "\n")
 }
 
+// agy-legacy: agy 1.0.x tool, absent in agy 1.5.25.
 func (m model) listPermissionsDetail(it transcript.Entry, width int) string {
 	body := agyResultBody(it.Result)
 	if body == "" {
@@ -668,23 +837,196 @@ func (m model) sendMessageDetail(it transcript.Entry, width int) string {
 
 func (m model) scheduleDetail(it transcript.Entry, width int) string {
 	var in struct {
-		DurationSeconds string `json:"DurationSeconds"`
-		Prompt          string `json:"Prompt"`
-		TimerCondition  string `json:"TimerCondition"`
+		DurationSeconds json.RawMessage `json:"DurationSeconds"` // number; agy-legacy: a string in agy 1.0.x
+		Prompt          string          `json:"Prompt"`
+		TimerCondition  string          `json:"TimerCondition"`
+		CronExpression  string          `json:"CronExpression"`
+		IsDaemon        bool            `json:"IsDaemon"`
 	}
 	unmarshalInput(it.ToolInput, &in)
+	dur := strings.Trim(string(in.DurationSeconds), `"`)
+	if dur == "null" {
+		dur = ""
+	}
 
 	var sb strings.Builder
-	if in.DurationSeconds != "" {
-		head := StyleSecondaryBold.Render("Timer " + in.DurationSeconds + "s")
+	if dur != "" {
+		head := StyleSecondaryBold.Render("Timer " + dur + "s")
 		if in.TimerCondition != "" {
 			head += StyleDim.Render("  (condition: " + in.TimerCondition + ")")
 		}
 		sb.WriteString(head + "\n")
 	}
-	if in.Prompt != "" {
-		sb.WriteString(StyleDim.Render("# " + in.Prompt))
+	if in.CronExpression != "" {
+		head := StyleSecondaryBold.Render("Cron " + in.CronExpression)
+		if in.IsDaemon {
+			head += StyleDim.Render("  (daemon)")
+		}
+		sb.WriteString(head + "\n")
 	}
+	if in.Prompt != "" {
+		sb.WriteString(StyleDim.Render("# "+in.Prompt) + "\n")
+	}
+	appendResult(&sb, it, width, m.renderToolText(stripAgyTaskInstructions(agyResultBody(it.Result)), width))
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (m model) updateStepsDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Steps []struct {
+			Title  string `json:"title"`
+			Status string `json:"status"`
+		} `json:"steps"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+	if len(in.Steps) == 0 {
+		return m.genericToolBody(it, width)
+	}
+	var rows []string
+	for _, s := range in.Steps {
+		rows = append(rows, taskRow(s.Status, s.Title))
+	}
+	return strings.Join(rows, "\n")
+}
+
+func (m model) runWorkflowDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Description string `json:"Description"`
+		Script      string `json:"Script"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+
+	var sb strings.Builder
+	if in.Description != "" {
+		sb.WriteString(StyleDim.Render("# "+in.Description) + "\n")
+	}
+	if in.Script != "" {
+		if sb.Len() > 0 {
+			sb.WriteString(sectionRule(width) + "\n")
+		}
+		script := strings.TrimRight(in.Script, "\n")
+		if out, ok := newCodeHighlighter(m.hasDark, "python").highlight(script); ok {
+			script = strings.TrimRight(out, "\n")
+		}
+		sb.WriteString(hardWrap(script, width) + "\n")
+	} else if in.Description == "" && it.ToolInput != "" {
+		sb.WriteString(m.renderToolText(it.ToolInput, width) + "\n")
+	}
+	if it.Result != "" {
+		appendResult(&sb, it, width, m.runCommandResultBody(agyResultBody(it.Result), width))
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+// agySwarmJSON decodes a swarm-family result body (JSON after the preamble).
+func agySwarmJSON(result string, v any) bool {
+	return json.Unmarshal([]byte(agyResultBody(result)), v) == nil
+}
+
+func (m model) swarmDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Action string `json:"action"`
+		Name   string `json:"name"`
+		Title  string `json:"title"`
+		Brief  string `json:"brief"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+
+	var sb strings.Builder
+	head := StyleSecondaryBold.Render(in.Action)
+	for _, v := range []string{in.Name, in.Title} {
+		if v != "" {
+			head += " " + v
+		}
+	}
+	sb.WriteString(head + "\n")
+	if in.Brief != "" {
+		sb.WriteString(m.renderMD(in.Brief, width) + "\n")
+	}
+	// note and open_board are instructions to the model, not reader signal.
+	var res map[string]any
+	if agySwarmJSON(it.Result, &res) {
+		var rows []string
+		for _, k := range []string{"status", "model_display_name", "conversation_id"} {
+			if v, ok := res[k].(string); ok && v != "" {
+				rows = append(rows, StyleDim.Render(k+": ")+v)
+			}
+		}
+		appendResult(&sb, it, width, strings.Join(rows, "\n"))
+	} else {
+		appendResult(&sb, it, width, m.renderToolText(agyResultBody(it.Result), width))
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (m model) postMessageDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Text string `json:"text"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+	var res struct {
+		Seq int `json:"seq"`
+	}
+
+	var sb strings.Builder
+	if agySwarmJSON(it.Result, &res) && res.Seq > 0 {
+		sb.WriteString(StyleDim.Render("posted as #"+strconv.Itoa(res.Seq)) + "\n")
+	}
+	if in.Text != "" {
+		sb.WriteString(m.renderMD(in.Text, width))
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (m model) readBoardDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Since int `json:"since"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+	var res struct {
+		Messages []struct {
+			Seq   int    `json:"seq"`
+			Agent string `json:"agent"`
+			Text  string `json:"text"`
+			Time  string `json:"time"`
+		} `json:"messages"`
+	}
+
+	var sb strings.Builder
+	sb.WriteString(StyleDim.Render("after #"+strconv.Itoa(in.Since)) + "\n")
+	if !agySwarmJSON(it.Result, &res) {
+		appendResult(&sb, it, width, m.renderToolText(agyResultBody(it.Result), width))
+		return strings.TrimRight(sb.String(), "\n")
+	}
+	if len(res.Messages) == 0 {
+		sb.WriteString(StyleDim.Render("no new messages"))
+	}
+	for i, msg := range res.Messages {
+		if i > 0 {
+			sb.WriteString("\n")
+		}
+		head := StyleSecondaryBold.Render("#" + strconv.Itoa(msg.Seq) + " " + msg.Agent)
+		if msg.Time != "" {
+			head += StyleDim.Render("  " + msg.Time)
+		}
+		sb.WriteString(head + "\n" + m.renderMD(msg.Text, width) + "\n")
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+func (m model) swarmWaitDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Since        int  `json:"since"`
+		MentionsOnly bool `json:"mentions_only"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+
+	var sb strings.Builder
+	head := "after #" + strconv.Itoa(in.Since)
+	if in.MentionsOnly {
+		head += ", mentions only"
+	}
+	sb.WriteString(StyleDim.Render(head) + "\n")
 	appendResult(&sb, it, width, m.renderToolText(agyResultBody(it.Result), width))
 	return strings.TrimRight(sb.String(), "\n")
 }
