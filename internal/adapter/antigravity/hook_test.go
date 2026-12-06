@@ -42,7 +42,8 @@ func TestHookOutput(t *testing.T) {
 	cases := map[string]string{
 		"Stop":          `{"decision":""}`,
 		"PreInvocation": `{}`,
-		"PostToolUse":   `{}`,
+		"PreToolUse":    `{"decision":"allow"}`,
+		"PostToolUse":   `{"decision":"allow"}`,
 	}
 	for event, want := range cases {
 		if got := HookOutput(event); got != want {

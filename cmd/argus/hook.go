@@ -51,6 +51,7 @@ func newHookCmd() *cobra.Command {
 				Payload:    payload,
 				AutoMode:   os.Getenv("CLAUDE_CODE_ENABLE_AUTO_MODE") == "1",
 				Env:        captureEnv([]string{"ANTIGRAVITY_CONVERSATION_ID"}),
+				ParentPID:  os.Getppid(),
 			}
 
 			// Blocking: wait for argusd's decision; on failure print nothing so the

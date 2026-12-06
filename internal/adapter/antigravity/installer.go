@@ -18,6 +18,21 @@ var DefaultHookEvents = []string{
 	"SessionStart",
 	"PreInvocation",
 	"Stop",
+	"PreToolUse",
+	"PostToolUse",
+}
+
+// askQuestionTool is the only tool argus hooks: PreToolUse shows its question,
+// PostToolUse takes the question down.
+const askQuestionTool = "ask_question"
+
+// hookMatcher limits the tool events to ask_question. Lifecycle events have no
+// matcher.
+func hookMatcher(event string) string {
+	if isToolEvent(event) {
+		return askQuestionTool
+	}
+	return ""
 }
 
 // isToolEvent reports whether agy expects an event's handlers wrapped in
@@ -63,9 +78,9 @@ func newStore(path string) store {
 }
 
 func specFor(s store) hookset.Spec {
-	// No matcher: argus installs only lifecycle events, which encodeEvent writes flat.
 	return hookset.Spec{
 		Marker:        hookset.ManagedMarker,
+		MatcherFor:    hookMatcher,
 		Command:       managedCommand,
 		Timeout:       hookTimeout,
 		DefaultEvents: DefaultHookEvents,

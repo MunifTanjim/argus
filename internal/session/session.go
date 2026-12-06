@@ -160,6 +160,10 @@ type Interaction struct {
 	// RequestID identifies the pending request this interaction shows, for agents
 	// that queue several (Codex). Clients echo it in RespondParams.RequestID.
 	RequestID string `json:"request_id,omitempty"`
+	// AgentOpened marks a terminal card for a dialog the agent opened during a
+	// turn (Antigravity's ask_question). The user can be away, so it sends a
+	// push. A dialog the user opened at the terminal does not.
+	AgentOpened bool `json:"agent_opened,omitempty"`
 }
 
 // Summary is a cached transcript digest for list views, computed node-side on hook

@@ -52,8 +52,8 @@ func assertArgusSet(t *testing.T, path string) {
 			t.Fatalf("%s: event %q not installed", path, ev)
 		}
 		for _, g := range groups {
-			if g.Matcher != "" {
-				t.Errorf("%s: event %q group matcher = %q; want it omitted", path, ev, g.Matcher)
+			if want := hookMatcher(ev); g.Matcher != want {
+				t.Errorf("%s: event %q group matcher = %q; want %q", path, ev, g.Matcher, want)
 			}
 		}
 	}
@@ -61,7 +61,7 @@ func assertArgusSet(t *testing.T, path string) {
 }
 
 // assertFlatLifecycle checks the on-disk shape: agy 1.5 rejects lifecycle
-// handlers wrapped in {"hooks": [...]} groups.
+// handlers wrapped in {"hooks": [...]} groups, and tool events need them.
 func assertFlatLifecycle(t *testing.T, path string, raw json.RawMessage) {
 	t.Helper()
 	var set map[string]json.RawMessage
@@ -74,7 +74,14 @@ func assertFlatLifecycle(t *testing.T, path string, raw json.RawMessage) {
 			t.Fatalf("%s: event %q: %v", path, ev, err)
 		}
 		for _, el := range elems {
-			if _, ok := el["hooks"]; ok {
+			_, grouped := el["hooks"]
+			if isToolEvent(ev) {
+				if !grouped {
+					t.Errorf("%s: event %q written flat; want a {matcher, hooks} group", path, ev)
+				}
+				continue
+			}
+			if grouped {
 				t.Errorf("%s: event %q written grouped; want a flat handler", path, ev)
 			}
 			if _, ok := el["command"]; !ok {

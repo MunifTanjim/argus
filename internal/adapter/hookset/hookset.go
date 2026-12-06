@@ -74,6 +74,8 @@ type Spec struct {
 	LegacyMarker string
 	// Matcher is set on every managed group. "" omits it.
 	Matcher string
+	// MatcherFor, when set, gives the matcher per event instead of Matcher.
+	MatcherFor func(event string) string
 	// Command builds the managed command for an event; Timeout its per-event timeout.
 	Command func(argusBin, event string) string
 	Timeout func(event string) int
@@ -152,13 +154,20 @@ func (s Spec) Uninstall() error {
 
 func (s Spec) managedGroup(argusBin, event string) Group {
 	return Group{
-		Matcher: s.Matcher,
+		Matcher: s.matcher(event),
 		Hooks: []Cmd{{
 			Type:    "command",
 			Command: s.Command(argusBin, event),
 			Timeout: s.Timeout(event),
 		}},
 	}
+}
+
+func (s Spec) matcher(event string) string {
+	if s.MatcherFor != nil {
+		return s.MatcherFor(event)
+	}
+	return s.Matcher
 }
 
 func (s Spec) reconcileNeeded(hooks Map, argusBin string) bool {
@@ -182,7 +191,7 @@ func (s Spec) managedMatches(groups []Group, argusBin, event string) bool {
 	for _, g := range groups {
 		for _, c := range g.Hooks {
 			if s.IsManaged(c) {
-				return c.Command == wantCmd && c.Timeout == s.Timeout(event) && g.Matcher == s.Matcher
+				return c.Command == wantCmd && c.Timeout == s.Timeout(event) && g.Matcher == s.matcher(event)
 			}
 		}
 	}

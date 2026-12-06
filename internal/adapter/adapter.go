@@ -89,6 +89,9 @@ type HookEvent struct {
 	// Env carries whitelisted environment variables captured by argus hook.
 	// nil for agents that don't use it.
 	Env map[string]string `json:"env,omitempty"`
+	// ParentPID is the pid of the process that ran argus hook: the agent, or a
+	// server that runs the agent's sessions (agy server).
+	ParentPID int `json:"parent_pid,omitempty"`
 }
 
 // PaneController is the tmux pane interface used by input preparation.

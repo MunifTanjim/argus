@@ -201,6 +201,53 @@ A cron task's description is `Cron: */3 * * * *, Prompt: …`. Text from
 
 Same as legacy: `{ "questions": [ { "question", "is_multi_select", "options": [string] } ] }`.
 Result body adds a `Duration: 4m15s` line before the `A<n>: <answer>` lines.
+A skipped question reads `A2: User Skipped`. A cancelled call is an `ERROR`
+result with `"error": "user cancelled ask_question"`.
+
+#### Answering from argus
+
+argus hooks PreToolUse and PostToolUse with matcher `ask_question`. The
+PreToolUse payload has `stepIdx` and `toolCall {id, name, args}`. PostToolUse
+adds `result` and `error`, and fires for an answer, a skip, and a cancel.
+
+Only `agy server` can take an answer from outside the terminal. It is hidden
+and opt-in in 1.5.25:
+
+```
+AGY_ENABLE_SHARED_SERVER=1 agy server start|status|stop|restart|run
+```
+
+An agy started with `AGY_ENABLE_SHARED_SERVER=1` while the server runs attaches
+to it. The server then runs the session's hooks, so a hook's parent pid is the
+server pid. A session started before the server, or without the variable, runs
+its own hooks. argus uses this to pick the card (`servesHook`):
+
+- attached: a question card, answered through the server;
+- not attached, or no server: a `terminal` card.
+
+The server writes `daemon/cli-server.json` (`pid`, `port`, `csrfToken`, and
+more) and serves Connect JSON RPCs on `127.0.0.1:<port>`. Every call needs the
+header `x-antigravity-csrf-token`. Respond uses two calls on
+`/exa.language_server_pb.LanguageServerService/`:
+
+```json
+// GetCascadeTrajectorySteps: find the step with type
+// CORTEX_STEP_TYPE_ASK_QUESTION and status CORTEX_STEP_STATUS_WAITING.
+{ "cascadeId": "<conversation id>" }
+// step.metadata.sourceTrajectoryStepInfo = { "trajectoryId", "stepIndex" }
+// step.askQuestion.questions = [ { "question", "options": [ { "id", "text" } ], "isMultiSelect" } ]
+
+// HandleCascadeUserInteraction: answer it.
+{ "cascadeId": "<conversation id>",
+  "interaction": { "trajectoryId": "…", "stepIndex": 2,
+    "askQuestion": { "responses": [
+      { "question": "Pick fruits", "selectedOptionIds": ["1", "3"] },
+      { "question": "Pick a color", "writeInResponse": "Purple" },
+      { "question": "Pick a size", "skipped": true } ] } } }
+// or "askQuestion": { "cancelled": true }
+```
+
+The terminal then shows "Answered from another device."
 
 ### send_message
 

@@ -99,8 +99,9 @@ func Watch(ctx context.Context, events <-chan registry.Event, sinks Sinks, log *
 			}
 			was, wasTerminal := prev[s.ID], prevTerminal[s.ID]
 			prev[s.ID] = s.Status
-			// A dialog only the terminal answers was opened there: no one to call.
-			terminal := s.Interaction != nil && s.Interaction.Kind == session.InteractionTerminal
+			// A dialog the user opened at the terminal needs no push: the user is
+			// there. A dialog the agent opened (AgentOpened) gets one.
+			terminal := s.Interaction != nil && s.Interaction.Kind == session.InteractionTerminal && !s.Interaction.AgentOpened
 			prevTerminal[s.ID] = terminal
 			// A decision queued behind the card heads the session once the card
 			// drops, with no change of status; an idle prompt there was announced
@@ -189,6 +190,11 @@ func notificationFor(s session.Session) Notification {
 			}
 		case session.InteractionPlan:
 			body = "Plan ready to review"
+		case session.InteractionTerminal:
+			body = "Answer in terminal"
+			if ix.Title != "" {
+				body += ": " + ix.Title
+			}
 		case session.InteractionIdle:
 			body = "Finished — waiting for your next message"
 			if ix.Message != "" {
