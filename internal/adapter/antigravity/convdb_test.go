@@ -10,6 +10,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// agy-legacy: conversation-db model lookup for agy 1.0.x transcripts.
 func TestExtractModelSlug(t *testing.T) {
 	cases := map[string]string{
 		"\x00gemini\x00gpt-oss-120b-medium\x00": "gpt-oss-120b-medium",
@@ -53,6 +54,7 @@ func writeConvDB(t *testing.T, convID, modelSlug string) {
 	}
 }
 
+// agy-legacy: conversation-db model lookup for agy 1.0.x transcripts.
 func TestReadTranscriptViewStampsModel(t *testing.T) {
 	setupHome(t)
 	convID := "conv-stamp"
@@ -82,6 +84,7 @@ func TestReadTranscriptViewStampsModel(t *testing.T) {
 	}
 }
 
+// agy-legacy: conversation-db model lookup for agy 1.0.x transcripts.
 func TestConversationModel(t *testing.T) {
 	setupHome(t)
 	writeConvDB(t, "conv-m", "gpt-oss-120b-medium")

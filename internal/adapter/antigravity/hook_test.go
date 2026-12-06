@@ -17,13 +17,13 @@ func TestEventNamePrefersEnvelope(t *testing.T) {
 }
 
 func TestRescanOnHook(t *testing.T) {
-	first, _ := json.Marshal(map[string]any{"invocationNum": 0})
-	if !RescanOnHook(HookEvent{Event: "PreInvocation", Payload: first}) {
-		t.Error("first PreInvocation (invocationNum 0) should trigger a rescan")
+	if !RescanOnHook(HookEvent{Event: "SessionStart"}) {
+		t.Error("SessionStart should trigger a rescan")
 	}
-	later, _ := json.Marshal(map[string]any{"invocationNum": 2})
-	if RescanOnHook(HookEvent{Event: "PreInvocation", Payload: later}) {
-		t.Error("later PreInvocation should not rescan")
+	// invocationNum restarts at 0 every turn in agy 1.5.
+	turnStart, _ := json.Marshal(map[string]any{"invocationNum": 0})
+	if RescanOnHook(HookEvent{Event: "PreInvocation", Payload: turnStart}) {
+		t.Error("PreInvocation should not rescan")
 	}
 	if RescanOnHook(HookEvent{Event: "Stop"}) {
 		t.Error("Stop should not rescan")
@@ -53,6 +53,7 @@ func TestHookOutput(t *testing.T) {
 
 func TestStatusForMapping(t *testing.T) {
 	cases := map[string]session.Status{
+		"SessionStart":  session.StatusIdle,
 		"PreInvocation": session.StatusWorking,
 		"Stop":          session.StatusAwaitingInput,
 	}
@@ -102,6 +103,16 @@ func TestProcessHookReadsConversationIDAndCwd(t *testing.T) {
 	}
 	if s.Cwd != "/home/u/proj" {
 		t.Errorf("Cwd = %q; want /home/u/proj", s.Cwd)
+	}
+
+	payload, _ = json.Marshal(map[string]any{
+		"conversationId": "conv-x",
+		"workspacePaths": []string{"/home/u/proj"},
+		"cwd":            "/home/u/proj/sub",
+	})
+	s, _ = ProcessHook(reg, HookEvent{Agent: Agent, Event: "PreInvocation", TmuxPane: "%3", Payload: payload})
+	if s.Cwd != "/home/u/proj/sub" {
+		t.Errorf("Cwd = %q; want payload cwd /home/u/proj/sub", s.Cwd)
 	}
 	if want := transcriptPathFor("conv-x"); s.TranscriptPath != want {
 		t.Errorf("TranscriptPath = %q; want canonical %q", s.TranscriptPath, want)

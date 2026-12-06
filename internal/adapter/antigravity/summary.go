@@ -7,12 +7,21 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
-// summarizeEntries omits tokens: agy's transcript carries none. Returns nil
-// when empty.
+// summarizeEntries reads the model and prompt tokens from the latest turn
+// footer that has them (agy 1.0 transcripts have neither). Returns nil when
+// empty.
 func summarizeEntries(entries []transcript.Entry) *session.Summary {
 	s := &session.Summary{}
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
+		if e.Kind == transcript.EntryTurnEnd {
+			if s.ModelName == "" && e.ModelName != "" {
+				s.ModelName, s.ModelColor = e.ModelName, e.ModelColor
+			}
+			if s.Tokens == 0 && e.Usage.Context() > 0 {
+				s.Tokens = e.Usage.Context()
+			}
+		}
 		if s.LastActivity == "" && e.Timestamp != "" {
 			s.LastActivity = e.Timestamp
 		}
@@ -23,7 +32,7 @@ func summarizeEntries(entries []transcript.Entry) *session.Summary {
 				s.Task = firstLine(e.Text)
 			}
 		}
-		if s.Task != "" && s.LastActivity != "" {
+		if s.Task != "" && s.LastActivity != "" && s.ModelName != "" && s.Tokens > 0 {
 			break
 		}
 	}
@@ -33,8 +42,8 @@ func summarizeEntries(entries []transcript.Entry) *session.Summary {
 	return s
 }
 
-// buildSummary assembles a session card. hookModel is a fallback when the
-// conversation db has no model.
+// buildSummary assembles a session card. The model comes from the transcript,
+// else the conversation db (agy 1.0), else hookModel.
 func buildSummary(convID, transcriptPath, hookModel string) *session.Summary {
 	var s *session.Summary
 	if transcriptPath != "" {
@@ -42,7 +51,10 @@ func buildSummary(convID, transcriptPath, hookModel string) *session.Summary {
 			s = summarizeEntries(entries)
 		}
 	}
-	name, color := conversationModel(convID)
+	if s != nil && s.ModelName != "" {
+		return s
+	}
+	name, color := conversationModel(convID) // agy-legacy: agy 1.0.x transcripts carry no model
 	if name == "" && hookModel != "" {
 		name, color = modelNameColor(hookModel)
 	}

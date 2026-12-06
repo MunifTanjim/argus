@@ -149,8 +149,8 @@ func TestReadTranscriptView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Entries) != 6 {
-		t.Fatalf("want 6 entries, got %d", len(v.Entries))
+	if len(v.Entries) != 7 {
+		t.Fatalf("want 7 entries, got %d", len(v.Entries))
 	}
 }
 
