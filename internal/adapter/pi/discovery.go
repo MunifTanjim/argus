@@ -99,6 +99,12 @@ func (c *card) hookUpdate(st session.Status, ix *session.Interaction, replace bo
 			u.CostUSD = &cost
 		}
 	}
+	if last := session.FileActivity(c.file); last != "" {
+		if u.Summary == nil {
+			u.Summary = &session.Summary{}
+		}
+		u.Summary.LastActivity = last
+	}
 	return u
 }
 
