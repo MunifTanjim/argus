@@ -3,6 +3,8 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -118,5 +120,47 @@ func TestUsageKeptOnANullStatsReply(t *testing.T) {
 	s := waitSummary(t, reg, func(s session.Session) bool { return s.Summary.ModelName == "m2" })
 	if !s.Summary.HasContext || s.Summary.Tokens != 84000 || s.Summary.CostUSD != 0.45 {
 		t.Fatalf("summary = %+v, want the last usage kept", s.Summary)
+	}
+}
+
+// touchAt sets path's mod time to mt, and creates the file if needed.
+func touchAt(t *testing.T, path string, mt time.Time) {
+	t.Helper()
+	if _, err := os.Stat(path); err != nil {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(path, mt, mt); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCardLastActivityFollowsSessionFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "ses-1.jsonl")
+	first := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	touchAt(t, file, first)
+	f := &fakePi{t: t, state: map[string]any{"sessionFile": file}}
+	d, reg, id := spawnWithStats(t, f)
+	waitSummary(t, reg, func(s session.Session) bool { return s.Summary.LastActivity == "2026-01-02T03:04:05Z" })
+
+	touchAt(t, file, first.Add(time.Hour))
+	d.handleEvent(id, "agent_start", json.RawMessage(`{"type":"agent_start"}`))
+	waitSummary(t, reg, func(s session.Session) bool { return s.Summary.LastActivity == "2026-01-02T04:04:05Z" })
+}
+
+func TestCardLastActivityBeforeUsage(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "s.jsonl")
+	touchAt(t, file, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	c := &card{id: "s1", file: file}
+	c.mu.Lock()
+	u := c.hookUpdate("", nil, false)
+	c.mu.Unlock()
+	if u.Summary == nil || u.Summary.LastActivity != "2026-01-02T03:04:05Z" {
+		t.Fatalf("summary = %+v, want last activity from the file with no usage yet", u.Summary)
+	}
+	c.file = ""
+	if u := c.hookUpdate("", nil, false); u.Summary != nil {
+		t.Errorf("summary = %+v, want nil with no file and no usage", u.Summary)
 	}
 }
