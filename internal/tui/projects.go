@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -295,8 +297,27 @@ func (m model) wsSessions(ws string) []session.Session {
 			out = append(out, s)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	slices.SortFunc(out, cmpStatusThenActivity)
 	return out
+}
+
+// cmpStatusThenActivity orders sessions as the app's status sections do:
+// blocked, then waiting, then by statusOrder, the most recently active first
+// in each.
+func cmpStatusThenActivity(a, b session.Session) int {
+	return cmp.Or(
+		cmp.Compare(statusRank(a), statusRank(b)),
+		cmpBlocked(a, b),
+		byActivity(a, b),
+	)
+}
+
+// statusRank puts awaiting input before the statusOrder statuses.
+func statusRank(s session.Session) int {
+	if s.Status == session.StatusAwaitingInput {
+		return -1
+	}
+	return statusIndex(s.Status)
 }
 
 func (m model) wsTerminals(ws string) []api.Terminal {

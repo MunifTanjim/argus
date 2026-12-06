@@ -23,7 +23,7 @@ func modelWith(sessions ...session.Session) model {
 	for _, s := range sessions {
 		m.sessions[s.ID] = s
 	}
-	m.reorder()
+	m.refilter(m.rootSessionID())
 	return m
 }
 

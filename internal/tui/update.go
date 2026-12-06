@@ -147,6 +147,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshes--
 		return m, nil
 	case sessionsReplacedMsg:
+		sel := m.rootSessionID() // before the workspace list re-sorts
 		m.sessions = make(map[string]session.Session, len(msg))
 		for _, s := range msg {
 			m.sessions[s.ID] = s
@@ -157,7 +158,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return !ok
 		})
 		m.syncRunning()
-		m.reorder()
+		m.refilter(sel)
 		return m, nil
 	case transcriptMsg:
 		if msg.err != nil {
@@ -171,7 +172,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		res, file := res.(model).updateFile(msg)
 		res, hist := res.(model).updateHistory(msg)
 		mm := res.(model)
-		mm.reorder() // project and workspace sections read the tree
+		mm.refilter(mm.rootSessionID()) // project and workspace sections read the tree
 		return mm, tea.Batch(cmd, file, hist)
 	case projectsActionMsg:
 		if msg.reloadChanges && msg.err == nil {
@@ -492,6 +493,7 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 	if err := json.Unmarshal(n.Params, &ev); err != nil {
 		return nil
 	}
+	sel := m.rootSessionID() // before the workspace list re-sorts
 	var cmd tea.Cmd
 	switch ev.Type {
 	case registry.EventAdded, registry.EventUpdated:
@@ -536,7 +538,7 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 	}
 	m.syncPromptDraft() // reset a stale draft if the open session's prompt changed
 	m.syncRunning()
-	m.reorder()
+	m.refilter(sel)
 	return cmd
 }
 
@@ -549,8 +551,10 @@ func bellCmd() tea.Cmd {
 	}
 }
 
-func (m *model) reorder() {
-	sel := m.rootSessionID() // read before m.order is rebuilt in place
+// refilter rebuilds the session order and puts the cursor on sel. Callers
+// read sel before they change m.sessions: the workspace list sorts
+// m.sessions on read.
+func (m *model) refilter(sel string) {
 	m.order = m.order[:0]
 	for id, s := range m.sessions {
 		if m.shows(s) {
@@ -570,16 +574,14 @@ func (m *model) reorder() {
 		if sa.key != sb.key {
 			return sa.key < sb.key
 		}
-		// Needs you spans hosts: blocked first, then host, then id.
+		// As in the app: blocked first in Needs you, then the most recently
+		// active.
 		if sa.needsYou {
 			if c := cmpBlocked(a, b); c != 0 {
 				return c < 0
 			}
-			if a.NodeLabel != b.NodeLabel {
-				return a.NodeLabel < b.NodeLabel
-			}
 		}
-		return a.ID < b.ID
+		return byActivity(a, b) < 0
 	})
 	clamp := func(c int) int { return max(0, min(c, len(m.order)-1)) }
 	present := func(id string) string {
@@ -638,11 +640,6 @@ func (m *model) cycleGroupBy() {
 	if err := saveGroupBy(m.statePath, m.groupBy); err != nil {
 		log.Printf("tui state: %v", err)
 	}
-}
-
-func (m *model) refilter(sel string) {
-	m.reorder()
-	m.selectRootID(sel)
 }
 
 func (m *model) selectRootID(sel string) {

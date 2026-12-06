@@ -229,7 +229,7 @@ func TestHomeHintShowsItsKeyWhileTheTreeHasFocus(t *testing.T) {
 		s.Status = session.StatusIdle
 		m.sessions[id] = s
 	}
-	m.reorder()
+	m.refilter(m.rootSessionID())
 	out := ansi.Strip(m.View().Content)
 	if !strings.Contains(out, "za shows all") {
 		t.Errorf("the Home hint should name za while the tree has focus:\n%s", out)
