@@ -63,6 +63,40 @@ final Map<String, Map<String, ToolMeta>> toolRegistry = {
   'antigravity': {
     'run_command': const ToolMeta(
         'Run Command', ToolCategory.bash, agyRunCommandDetail),
+    'read_file':
+        const ToolMeta('Read File', ToolCategory.read, agyReadFileDetail),
+    'write_file':
+        const ToolMeta('Write File', ToolCategory.write, agyWriteFileDetail),
+    'edit_file':
+        const ToolMeta('Edit File', ToolCategory.edit, agyEditFileDetail),
+    'update_steps': const ToolMeta(
+        'Update Steps', ToolCategory.todo, agyUpdateStepsDetail),
+    'run_workflow': const ToolMeta(
+        'Run Workflow', ToolCategory.other, agyRunWorkflowDetail),
+    'search_web':
+        const ToolMeta('Search Web', ToolCategory.web, agySearchWebDetail),
+    'invoke_subagent': const ToolMeta('Invoke Subagent', ToolCategory.task),
+    'define_subagent': const ToolMeta(
+        'Define Subagent', ToolCategory.task, agyDefineSubagentDetail),
+    'manage_subagents': const ToolMeta(
+        'Manage Subagents', ToolCategory.task, agyManageSubagentsDetail),
+    'manage_task':
+        const ToolMeta('Manage Task', ToolCategory.other, agyManageTaskDetail),
+    'ask_question':
+        const ToolMeta('Ask Question', ToolCategory.other, agyAskQuestionDetail),
+    'send_message': const ToolMeta(
+        'Send Message', ToolCategory.other, agySendMessageDetail),
+    'schedule':
+        const ToolMeta('Schedule', ToolCategory.other, agyScheduleDetail),
+    'swarm': const ToolMeta('Swarm', ToolCategory.task, agySwarmDetail),
+    'post_message': const ToolMeta(
+        'Post Message', ToolCategory.other, agyPostMessageDetail),
+    'read_board':
+        const ToolMeta('Read Board', ToolCategory.other, agyReadBoardDetail),
+    'swarm_wait':
+        const ToolMeta('Swarm Wait', ToolCategory.other, agySwarmWaitDetail),
+    // agy-legacy: agy 1.0.x tools, absent in agy 1.5.25. Kept for old
+    // conversations in history.
     'grep_search': const ToolMeta(
         'Grep Search', ToolCategory.grep, agyGrepSearchDetail),
     'list_dir':
@@ -75,27 +109,12 @@ final Map<String, Map<String, ToolMeta>> toolRegistry = {
         ToolCategory.edit, agyReplaceFileContentDetail),
     'multi_replace_file_content': const ToolMeta('Multi Replace File Content',
         ToolCategory.edit, agyMultiReplaceFileContentDetail),
-    'search_web':
-        const ToolMeta('Search Web', ToolCategory.web, agySearchWebDetail),
     'generate_image': const ToolMeta(
         'Generate Image', ToolCategory.other, agyGenerateImageDetail),
-    'invoke_subagent': const ToolMeta('Invoke Subagent', ToolCategory.task),
-    'define_subagent': const ToolMeta(
-        'Define Subagent', ToolCategory.task, agyDefineSubagentDetail),
-    'manage_subagents': const ToolMeta(
-        'Manage Subagents', ToolCategory.task, agyManageSubagentsDetail),
-    'manage_task':
-        const ToolMeta('Manage Task', ToolCategory.other, agyManageTaskDetail),
-    'ask_question':
-        const ToolMeta('Ask Question', ToolCategory.other, agyAskQuestionDetail),
     'ask_permission': const ToolMeta(
         'Ask Permission', ToolCategory.other, agyAskPermissionDetail),
     'list_permissions': const ToolMeta(
         'List Permissions', ToolCategory.other, agyListPermissionsDetail),
-    'send_message': const ToolMeta(
-        'Send Message', ToolCategory.other, agySendMessageDetail),
-    'schedule':
-        const ToolMeta('Schedule', ToolCategory.other, agyScheduleDetail),
   },
   'codex': {
     'exec_command': const ToolMeta(
