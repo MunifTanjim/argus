@@ -84,8 +84,10 @@ func allGroupable(es []transcript.Entry) bool {
 	return true
 }
 
-// buildRows folds each group the node marked.
-func buildRows(es []transcript.Entry, verbose bool, overrides map[string]bool) []displayRow {
+// buildRows folds each group the node marked. When live (the session is
+// working), the newest group's last tool stays out of its fold, so what runs
+// now is in view.
+func buildRows(es []transcript.Entry, verbose bool, overrides map[string]bool, live bool) []displayRow {
 	ends := groupEnds(es)
 	rows := make([]displayRow, 0, len(es))
 	for i := 0; i < len(es); {
@@ -103,6 +105,15 @@ func buildRows(es []transcript.Entry, verbose bool, overrides map[string]bool) [
 		expanded, ok := overrides[g.key]
 		if !ok {
 			expanded = verbose
+		}
+		if !expanded && live && g.last == len(es)-1 && es[g.last].IsToolCall() {
+			if g.last > g.first {
+				older := g
+				older.last--
+				rows = append(rows, displayRow{kind: groupSummary, group: older})
+			}
+			rows = append(rows, displayRow{kind: entryRow, entry: g.last})
+			continue
 		}
 		if !expanded {
 			rows = append(rows, displayRow{kind: groupSummary, group: g})

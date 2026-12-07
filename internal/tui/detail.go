@@ -84,7 +84,7 @@ func (m tview) frameRows(f *detailFrame) []displayRow {
 		}
 		return rows
 	}
-	return buildRows(f.items, m.c.m.verboseTranscript, f.groups)
+	return buildRows(f.items, m.c.m.verboseTranscript, f.groups, false)
 }
 
 func (m tview) frameCursorRow(f *detailFrame) (displayRow, bool) {

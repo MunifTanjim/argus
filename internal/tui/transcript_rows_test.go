@@ -79,19 +79,19 @@ func groupFixture() []transcript.Entry {
 
 func TestBuildRowsFoldsGroupsCollapsed(t *testing.T) {
 	es := groupFixture()
-	assertRows(t, es, buildRows(es, false, nil), "E:u1", "S:t1:3", "E:o1", "E:u2")
+	assertRows(t, es, buildRows(es, false, nil, false), "E:u1", "S:t1:3", "E:o1", "E:u2")
 }
 
 func TestBuildRowsExpanded(t *testing.T) {
 	es := groupFixture()
-	assertRows(t, es, buildRows(es, true, nil),
+	assertRows(t, es, buildRows(es, true, nil, false),
 		"E:u1", "H:t1", "E:t1", "E:x1", "E:x2", "F:t1", "E:o1", "E:u2")
 }
 
 func TestBuildRowsOverridesBeatVerbose(t *testing.T) {
 	es := groupFixture()
-	assertRows(t, es, buildRows(es, true, map[string]bool{"t1": false}), "E:u1", "S:t1:3", "E:o1", "E:u2")
-	assertRows(t, es, buildRows(es, false, map[string]bool{"t1": true}),
+	assertRows(t, es, buildRows(es, true, map[string]bool{"t1": false}, false), "E:u1", "S:t1:3", "E:o1", "E:u2")
+	assertRows(t, es, buildRows(es, false, map[string]bool{"t1": true}, false),
 		"E:u1", "H:t1", "E:t1", "E:x1", "E:x2", "F:t1", "E:o1", "E:u2")
 }
 
@@ -100,9 +100,26 @@ func grouped(e transcript.Entry, count int, summary string, kinds ...transcript.
 	return e
 }
 
+func TestBuildRowsLiveKeepsNewestToolOut(t *testing.T) {
+	es := []transcript.Entry{userEntry("u", "go"), rtThink("t"), rtTool("x1"), grouped(rtTool("x2"), 3, "Thought, read 2 files")}
+	assertRows(t, es, buildRows(es, false, nil, true), "E:u", "S:t:3", "E:x2")
+	// The older members alone fold; the summary is still the whole group's.
+	if r := buildRows(es, false, nil, true)[1]; r.group.first != 1 || r.group.last != 2 {
+		t.Errorf("summary range = %d..%d, want 1..2", r.group.first, r.group.last)
+	}
+	// A group of the running tool alone shows just the tool.
+	one := []transcript.Entry{userEntry("u", "go"), grouped(rtTool("x"), 1, "Read file-x")}
+	assertRows(t, one, buildRows(one, false, nil, true), "E:u", "E:x")
+	// Expanded, idle, or ending in thinking: the group stays whole.
+	assertRows(t, es, buildRows(es, true, nil, true), "E:u", "H:t", "E:t", "E:x1", "E:x2", "F:t")
+	assertRows(t, es, buildRows(es, false, nil, false), "E:u", "S:t:3")
+	think := []transcript.Entry{userEntry("u", "go"), rtTool("x"), grouped(rtThink("t"), 2, "Read file-x")}
+	assertRows(t, think, buildRows(think, false, nil, true), "E:u", "S:x:2")
+}
+
 func TestBuildRowsFoldsByGroup(t *testing.T) {
 	es := []transcript.Entry{rtText("o", "hi"), rtThink("t"), grouped(rtTool("x"), 2, "Thought, read 1 file"), rtText("p", "bye")}
-	rows := buildRows(es, false, nil)
+	rows := buildRows(es, false, nil, false)
 	assertRows(t, es, rows, "E:o", "S:t:2", "E:p")
 	if g := rows[1].group; g.first != 1 || g.last != 2 || g.group.Summary != "Thought, read 1 file" {
 		t.Errorf("group = %+v, want [1,2] with the last entry's Group", g)
@@ -111,29 +128,29 @@ func TestBuildRowsFoldsByGroup(t *testing.T) {
 
 func TestBuildRowsNoGroupUnfolded(t *testing.T) {
 	es := []transcript.Entry{rtText("o", "hi"), rtThink("t"), rtTool("x"), rtText("p", "bye")}
-	assertRows(t, es, buildRows(es, false, nil), "E:o", "E:t", "E:x", "E:p")
+	assertRows(t, es, buildRows(es, false, nil, false), "E:o", "E:t", "E:x", "E:p")
 }
 
 func TestBuildRowsIgnoresBadCount(t *testing.T) {
 	for _, count := range []int{9, 0, -1} {
 		es := []transcript.Entry{rtText("o", "hi"), rtThink("t"), grouped(rtTool("x"), count, "s"), rtText("p", "bye")}
-		assertRows(t, es, buildRows(es, false, nil), "E:o", "E:t", "E:x", "E:p")
+		assertRows(t, es, buildRows(es, false, nil, false), "E:o", "E:t", "E:x", "E:p")
 	}
 }
 
 func TestBuildRowsIgnoresGroupOverText(t *testing.T) {
 	es := []transcript.Entry{rtThink("t"), rtText("o", "hi"), grouped(rtTool("x"), 3, "s"), rtText("p", "bye")}
-	assertRows(t, es, buildRows(es, false, nil), "E:t", "E:o", "E:x", "E:p")
+	assertRows(t, es, buildRows(es, false, nil, false), "E:t", "E:o", "E:x", "E:p")
 }
 
 func TestBuildRowsIgnoresOverlappingGroup(t *testing.T) {
 	es := []transcript.Entry{grouped(rtTool("a"), 1, "one"), rtTool("b"), grouped(rtTool("c"), 3, "bad"), rtTool("d")}
-	assertRows(t, es, buildRows(es, false, nil), "S:a:1", "E:b", "E:c", "E:d")
+	assertRows(t, es, buildRows(es, false, nil, false), "S:a:1", "E:b", "E:c", "E:d")
 }
 
 func TestBuildRowsAdjacentGroups(t *testing.T) {
 	es := []transcript.Entry{grouped(rtTool("a"), 1, "one"), rtTool("b"), grouped(rtTool("c"), 2, "two")}
-	assertRows(t, es, buildRows(es, false, nil), "S:a:1", "S:b:2")
+	assertRows(t, es, buildRows(es, false, nil, false), "S:a:1", "S:b:2")
 }
 
 func TestControlTextStyles(t *testing.T) {
@@ -163,12 +180,12 @@ func TestControlTextStyles(t *testing.T) {
 
 func TestBuildRowsSingleEntryGroup(t *testing.T) {
 	es := []transcript.Entry{userEntry("u", "hi"), grouped(rtTool("x"), 1, "Read file-x")}
-	assertRows(t, es, buildRows(es, false, nil), "E:u", "S:x:1")
+	assertRows(t, es, buildRows(es, false, nil, false), "E:u", "S:x:1")
 }
 
 func TestBuildRowsGroupRange(t *testing.T) {
 	es := groupFixture()
-	rows := buildRows(es, false, nil)
+	rows := buildRows(es, false, nil, false)
 	if r := rows[1].group; r.first != 1 || r.last != 3 {
 		t.Errorf("group range = [%d,%d], want [1,3]", r.first, r.last)
 	}
