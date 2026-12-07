@@ -32,10 +32,22 @@ class AboutScreen extends StatelessWidget {
                 title: const Text('Open Source Licenses'),
                 subtitle: const Text('Licenses of the bundled software'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => showLicensePage(
-                  context: context,
-                  applicationName: 'Argus',
-                  applicationLegalese: '© 2026 Munif Tanjim · MIT License',
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (context) => ColoredBox(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      // Keeps the licenses from scrolling behind Android's
+                      // system buttons.
+                      child: const SafeArea(
+                        top: false,
+                        child: LicensePage(
+                          applicationName: 'Argus',
+                          applicationLegalese:
+                              '© 2026 Munif Tanjim · MIT License',
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
               ListTile(
