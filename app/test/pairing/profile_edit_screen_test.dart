@@ -113,6 +113,7 @@ void main() {
         tester.widget<TextField>(find.byKey(const Key('token')));
     expect(tokenField().obscureText, isTrue);
 
+    await tester.ensureVisible(find.byKey(const Key('token-visibility')));
     await tester.tap(find.byKey(const Key('token-visibility')));
     await tester.pumpAndSettle();
     expect(tokenField().obscureText, isFalse);
