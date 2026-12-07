@@ -5,6 +5,7 @@ import 'package:argus/state/tool_detail.dart';
 import 'package:argus/ui/item_detail_screen.dart';
 import 'package:argus/ui/item_row.dart';
 import 'package:argus/ui/theme.dart';
+import 'package:argus/ui/timeline_tile.dart';
 import 'package:argus/ui/transcript_feed.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -80,6 +81,14 @@ Widget _feed(
 
 Finder _inSheet(String text) =>
     find.descendant(of: find.byType(BottomSheet), matching: find.text(text));
+
+Finder _tiles() => find.descendant(
+  of: find.byType(BottomSheet),
+  matching: find.byType(TimelineTile),
+);
+
+Finder _railIn(Finder tile, String key) =>
+    find.descendant(of: tile, matching: find.byKey(Key(key)));
 
 Finder _itemRow(String name) =>
     find.ancestor(of: find.text(name), matching: find.byType(ItemRow));
@@ -263,7 +272,15 @@ void main() {
     await tester.pumpWidget(_feed({}));
     await tester.pumpAndSettle();
     expectWords('run:h', 'Used 2 other tools');
-    expect(inKey('run:h', find.byIcon(Icons.chevron_right)), findsOneWidget);
+    // It opens the sheet, so it is marked like a tool row, not as a fold.
+    expect(inKey('run:h', find.byIcon(Icons.chevron_right)), findsNothing);
+    final open = inKey('run:h', find.text(' ›'));
+    expect(open, findsOneWidget);
+    expect(
+      tester.getTopRight(open).dx,
+      tester.getTopRight(find.byKey(const ValueKey('run:h'))).dx,
+      reason: 'at the right edge, like a tool row',
+    );
     expect(find.bySemanticsLabel('thought, used 2 other tools'),
         findsOneWidget);
     expect(find.byKey(const ValueKey('run:f')), findsOneWidget);
@@ -341,9 +358,7 @@ void main() {
     expect(find.byKey(const ValueKey('run-top:h')), findsNothing);
     expect(find.byKey(const ValueKey('run:h')), findsOneWidget);
 
-    expect(_inSheet('hmm'), findsNothing);
-    await tester.tap(_inSheet('Thinking'));
-    await tester.pumpAndSettle();
+    // Thinking shows its first line, like a tool's input.
     expect(_inSheet('hmm'), findsOneWidget);
 
     await tester.tapAt(const Offset(10, 10));
@@ -510,6 +525,94 @@ void main() {
     await tester.drag(handle, const Offset(0, -400));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(handle).dy, lessThan(before - 200));
+  });
+
+  testWidgets('the run sheet lays its rows on a timeline', (tester) async {
+    await tester.pumpWidget(_feed({}));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+
+    expect(_tiles(), findsNWidgets(3));
+    expect(_railIn(_tiles().first, 'rail-above'), findsNothing);
+    expect(_railIn(_tiles().first, 'rail-below'), findsOneWidget);
+    expect(_railIn(_tiles().last, 'rail-above'), findsOneWidget);
+    expect(_railIn(_tiles().last, 'rail-below'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.textContaining('›'),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('a thinking row opens its text on the sheet', (tester) async {
+    const entries = [
+      Entry(id: 'u', kind: EntryKind.user, text: 'go'),
+      Entry(
+        id: 'h',
+        kind: EntryKind.thinking,
+        text: 'first idea\nsecond idea',
+      ),
+      Entry(id: 'a', kind: EntryKind.tool, toolName: 'ZZAlpha'),
+    ];
+    await tester.pumpWidget(_feed({}, entries: entries));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('run:h')));
+    await tester.pumpAndSettle();
+    final inSheet = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.textContaining('second idea'),
+    );
+    expect(inSheet, findsNothing);
+
+    await tester.tap(_inSheet('Thinking'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sheet-back')), findsOneWidget);
+    expect(inSheet, findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('sheet-back')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sheet-back')), findsNothing);
+    expect(_inSheet('ZZAlpha'), findsOneWidget);
+  });
+
+  testWidgets('the feed keeps its inline rows', (tester) async {
+    await tester.pumpWidget(_feed({'appearance.verboseTranscript': 'true'}));
+    await tester.pumpAndSettle();
+    expect(find.text('ZZAlpha'), findsOneWidget);
+    expect(find.byType(TimelineTile), findsNothing);
+  });
+
+  testWidgets('a growing run extends the line', (tester) async {
+    const first = [
+      Entry(id: 'u', kind: EntryKind.user, text: 'go'),
+      Entry(id: 'a', kind: EntryKind.tool, toolName: 'ZZAlpha'),
+      Entry(id: 'b', kind: EntryKind.tool, toolName: 'ZZBeta'),
+    ];
+    final kv = <String, String>{};
+    Widget feed(List<Entry> entries) =>
+        _feed(kv, entries: entries, live: true);
+    await tester.pumpWidget(feed(first));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('run:a')));
+    await tester.pumpAndSettle();
+    Finder tileOf(String name) => find.ancestor(
+      of: _inSheet(name),
+      matching: find.byType(TimelineTile),
+    );
+    expect(_railIn(tileOf('ZZBeta'), 'rail-below'), findsNothing);
+
+    await tester.pumpWidget(
+      feed(const [
+        ...first,
+        Entry(id: 'c', kind: EntryKind.tool, toolName: 'ZZGamma'),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(_railIn(tileOf('ZZBeta'), 'rail-below'), findsOneWidget);
+    expect(_railIn(tileOf('ZZGamma'), 'rail-below'), findsNothing);
   });
 
   testWidgets('an open run sheet follows a growing run', (tester) async {
