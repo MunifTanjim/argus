@@ -103,19 +103,29 @@ final _taskBoxRe = RegExp(r'^\s*\[[ xX]\]\s+');
 final _linkRe = RegExp(r'!?\[([^\]]*)\]\([^)]*\)');
 final _fenceRe = RegExp(r'^\s*(`{3,}|~{3,})');
 final _inlineCodeRe = RegExp(r'`[^`]+`');
+// Table separator rows, thematic breaks and setext underlines: no rendered text.
+final _ruleRe = RegExp(r'^[\s|:*_=-]+$');
 
-String _collapse(String s) => s.replaceAll(_wsRe, ' ').trim().toLowerCase();
+/// Drops all whitespace: rendered blocks join with no separator between them
+/// (a paragraph's last word runs straight into the next list item), so spacing
+/// can't be matched reliably.
+String _collapse(String s) => s.replaceAll(_wsRe, '').toLowerCase();
 
 /// Strips markdown markers from a source [line] so it reads like its rendered
 /// text. Inline-code spans are left intact (backticks aside): their `* _ |`
 /// render literally, so stripping them would break the match.
 String _normalizeMdLine(String line) {
+  if (_ruleRe.hasMatch(line)) return '';
   var s = line;
   s = s.replaceFirst(_blockquoteRe, '');
   s = s.replaceFirst(_headingRe, '');
   s = s.replaceFirst(_listMarkerRe, '');
   s = s.replaceFirst(_taskBoxRe, '');
+  return _normalizeInline(s);
+}
 
+/// Strips inline markers from [s] and collapses it.
+String _normalizeInline(String s) {
   final out = StringBuffer();
   var i = 0;
   for (final m in _inlineCodeRe.allMatches(s)) {
@@ -137,59 +147,201 @@ String _stripInlineMarkers(String s) => s
     .replaceAll('`', '')
     .replaceAll('|', ' ');
 
-/// Anchors [sel] to an inclusive source line range, or null when unmatched.
-///
-/// Grows a contiguous run downward from the first matching line while the join
-/// of normalized lines stays a prefix of [sel]. Staying contiguous is what keeps
-/// it from jumping to a distant duplicate line.
-(int, int)? _inferMarkdownRange(List<String> lines, String sel) {
-  final norm = [for (final l in lines) _normalizeMdLine(l)];
-  final lead = sel.substring(0, sel.length < 24 ? sel.length : 24);
-
-  var start = -1;
-  for (var i = 0; i < norm.length; i++) {
-    if (norm[i].isEmpty) continue;
-    if (sel.startsWith(norm[i]) || norm[i].contains(lead)) {
-      start = i;
-      break;
-    }
-  }
-  if (start == -1) return null;
-
-  // The selection may begin mid-line, so start from where [lead] appears.
-  final p = norm[start].indexOf(lead);
-  var acc = p > 0 ? norm[start].substring(p) : norm[start];
-
-  var end = start;
-  if (!acc.startsWith(sel)) {
-    for (var j = start + 1; j < norm.length; j++) {
-      if (norm[j].isEmpty) continue;
-      final cand = '$acc ${norm[j]}';
-      if (sel.startsWith(cand)) {
-        acc = cand;
-        end = j;
-        if (acc.length >= sel.length) break; // whole selection consumed
-      } else if (cand.startsWith(sel)) {
-        end = j; // selection ends partway through this line
-        break;
-      } else {
-        break;
-      }
-    }
-  }
-  return _expandToConstructs(lines, start, end);
+/// A source span that renders as one piece of text: a markdown line, a whole
+/// pipe table, or a whole fenced code block.
+class _Unit {
+  const _Unit(this.lo, this.hi, this.texts, {this.opaque = false});
+  final int lo, hi; // inclusive source line range
+  // Collapsed rendered text, one per layout it can render in (a table renders
+  // as a grid or as stacked records).
+  final List<String> texts;
+  // Rendered text that can differ from [texts] (a code block's label), so a
+  // mismatch skips the unit instead of ending the walk.
+  final bool opaque;
+  bool get isEmpty => texts.every((t) => t.isEmpty);
 }
 
-/// Grows [start]/[end] outward to fully cover any table or fenced-code block an
-/// anchor landed inside, so those are never copied half-cut.
-(int, int) _expandToConstructs(List<String> lines, int start, int end) {
-  // Single pass is safe because fence and table ranges are disjoint; a
-  // fixed-point loop would only be needed if overlapping constructs appear.
-  for (final (lo, hi) in [..._fenceRanges(lines), ..._tableRanges(lines)]) {
-    if (start > lo && start <= hi) start = lo;
-    if (end < hi && end >= lo) end = hi;
+List<_Unit> _units(List<String> lines) {
+  final fences = {for (final (lo, hi) in _fenceRanges(lines)) lo: hi};
+  bool isRow(int k) => lines[k].trimLeft().startsWith('|');
+  final out = <_Unit>[];
+  var i = 0;
+  while (i < lines.length) {
+    if (fences[i] case final hi?) {
+      out.add(_Unit(i, hi, [_fenceText(lines, i, hi)], opaque: true));
+      i = hi + 1;
+      continue;
+    }
+    var t = i;
+    while (t < lines.length && isRow(t)) {
+      t++;
+    }
+    if (t - i >= 2) {
+      final rows = lines.sublist(i, t);
+      final grid = [for (final r in rows) _normalizeMdLine(r)].join();
+      final stacked = _stackedText(rows);
+      out.add(_Unit(i, t - 1, [grid, ?stacked], opaque: true));
+      i = t;
+      continue;
+    }
+    out.add(_Unit(i, i, [_normalizeMdLine(lines[i])]));
+    i++;
   }
-  return (start, end);
+  return out;
+}
+
+final _cellSepRe = RegExp(r'(?<!\\)\|');
+
+/// The cells of a pipe table [row], untrimmed.
+List<String> _cells(String row) {
+  var s = row.trim();
+  if (s.startsWith('|')) s = s.substring(1);
+  if (s.endsWith('|') && !s.endsWith(r'\|')) s = s.substring(0, s.length - 1);
+  return s.split(_cellSepRe);
+}
+
+/// The collapsed text [markdownTable] renders for a table of [rows] in its
+/// stacked layout ("label: value" per non-empty cell), or null when the table
+/// never stacks.
+String? _stackedText(List<String> rows) {
+  final header = _cells(rows.first);
+  final cols = header.lastIndexWhere((c) => c.trim().isNotEmpty) + 1;
+  final body = [
+    for (final r in rows.skip(1))
+      if (!_ruleRe.hasMatch(r)) _cells(r)
+  ];
+  if (cols < 2 || body.isEmpty) return null;
+  final out = StringBuffer();
+  for (final r in body) {
+    for (var c = 0; c < cols && c < r.length; c++) {
+      final v = r[c].trim();
+      if (v.isEmpty) continue;
+      out.write('${stackedLabel(header[c], c + 1)}:');
+      out.write(_normalizeInline(v));
+    }
+  }
+  return _collapse(out.toString());
+}
+
+/// The collapsed text [codeView] renders for the fence at [lo]..[hi]: the
+/// header label, then the body verbatim (code is not markdown).
+String _fenceText(List<String> lines, int lo, int hi) {
+  final closed = hi > lo && _fenceRe.hasMatch(lines[hi]);
+  final body = lines.sublist(lo + 1, closed ? hi : hi + 1).join('\n');
+  if (body.trim().isEmpty) return _collapse(_emptyCodeMarker);
+  final lang = lines[lo].replaceFirst(_fenceRe, '').trim();
+  final pretty = _prettyJson(body);
+  String? detected;
+  if (pretty == null && _alias(lang) == null) {
+    try {
+      detected = _highlight.highlightAuto(body, _candidates(lang)).language;
+    } catch (_) {}
+  }
+  final label = _codeLabel(lang, pretty != null, detected);
+  return _collapse(label + (pretty ?? body));
+}
+
+/// Anchors [sel] to an inclusive source line range, or null when unmatched.
+///
+/// Every unit whose text ends with the start of [sel] is a candidate start.
+/// From each, the walk consumes [sel] unit by unit. The candidate that consumes
+/// the most wins, the earliest on a tie. Staying contiguous is what keeps it
+/// from jumping to a distant duplicate line.
+(int, int)? _inferMarkdownRange(List<String> lines, String sel) {
+  final units = _units(lines);
+  final memo = <(int, int), (int, int)>{};
+
+  // From unit [u] at [off] chars into [sel]: the last unit the rest of [sel]
+  // covers (-1 for none) and the chars of [sel] consumed by then.
+  late final (int, int) Function(int, int) walk;
+
+  // [u] is opaque and its rendered text did not match: take it whole and
+  // resume where the next unit's text appears in the rest of [sel].
+  (int, int) skip(int u, int off) {
+    var v = u + 1;
+    while (v < units.length && units[v].isEmpty) {
+      v++;
+    }
+    if (v == units.length) return (u, sel.length);
+    bool hitAt(String t, int at) {
+      if (t.isEmpty) return false;
+      final tail = sel.length - at;
+      return sel.startsWith(t, at) ||
+          (tail < t.length &&
+              tail >= (t.length < 8 ? t.length : 8) &&
+              t.startsWith(sel.substring(at)));
+    }
+
+    (int, int)? best;
+    for (var at = off; at < sel.length; at++) {
+      if (!units[v].texts.any((t) => hitAt(t, at))) continue;
+      // A short line can also appear inside the skipped unit, so keep the
+      // resume point that lets the walk get furthest.
+      final r = walk(v, at);
+      if (best == null || r.$2 > best.$2) best = r;
+    }
+    return best ?? (u, sel.length); // the selection ends inside [u]
+  }
+
+  walk = (u, off) {
+    if (off >= sel.length || u >= units.length) return (-1, off);
+    final key = (u, off);
+    if (memo[key] case final r?) return r;
+    final x = units[u];
+    if (x.isEmpty && !x.opaque) return memo[key] = walk(u + 1, off);
+    final rest = sel.substring(off);
+    (int, int)? r;
+    for (final t in x.texts) {
+      if (t.isEmpty) continue;
+      final (int, int) c;
+      if (sel.startsWith(t, off)) {
+        final next = walk(u + 1, off + t.length);
+        c = (next.$1 < 0 ? u : next.$1, next.$2);
+      } else if (t.startsWith(rest)) {
+        c = (u, sel.length); // the selection ends partway through [u]
+      } else {
+        continue;
+      }
+      if (r == null || c.$2 > r.$2) r = c;
+    }
+    r ??= x.opaque ? skip(u, off) : (-1, off);
+    return memo[key] = r;
+  };
+
+  var best = (-1, -1, -1); // (start unit, end unit, chars consumed)
+  for (var i = 0; i < units.length; i++) {
+    for (final t in units[i].texts) {
+      if (t.isEmpty) continue;
+      final p = _overlapAt(t, sel);
+      if (p < 0) continue;
+      final overlap = t.length - p;
+      var (end, off) = (i, sel.length);
+      if (overlap < sel.length) {
+        final r = walk(i + 1, overlap);
+        (end, off) = (r.$1 < 0 ? i : r.$1, r.$2);
+      }
+      // A short overlap that does not explain the whole selection is chance.
+      if (off < sel.length && overlap < (sel.length < 8 ? sel.length : 8)) {
+        continue;
+      }
+      if (off > best.$3) best = (i, end, off);
+    }
+  }
+  if (best.$1 < 0) return null;
+  return (units[best.$1].lo, units[best.$2].hi);
+}
+
+/// The first index in [t] from which [t] and [sel] agree for the length of the
+/// shorter one: a suffix of [t] that starts [sel], or [sel] inside [t]. -1 when
+/// none.
+int _overlapAt(String t, String sel) {
+  for (var p = 0; p < t.length; p++) {
+    final ok = t.length - p >= sel.length
+        ? t.startsWith(sel, p)
+        : sel.startsWith(t.substring(p));
+    if (ok) return p;
+  }
+  return -1;
 }
 
 /// Inclusive line ranges of fenced code blocks (``` or ~~~, 3+). An unclosed
@@ -207,25 +359,6 @@ List<(int, int)> _fenceRanges(List<String> lines) {
     }
   }
   if (open != null) out.add((open, lines.length - 1));
-  return out;
-}
-
-/// Inclusive line ranges of pipe tables (2+ contiguous lines starting with `|`).
-List<(int, int)> _tableRanges(List<String> lines) {
-  bool isRow(int k) => lines[k].trimLeft().startsWith('|');
-  final out = <(int, int)>[];
-  var i = 0;
-  while (i < lines.length) {
-    if (isRow(i)) {
-      final s = i;
-      while (i < lines.length && isRow(i)) {
-        i++;
-      }
-      if (i - s >= 2) out.add((s, i - 1));
-    } else {
-      i++;
-    }
-  }
   return out;
 }
 
@@ -268,6 +401,12 @@ Widget codeView(String body,
       prettyJson: prettyJson);
 }
 
+const _emptyCodeMarker = '(empty)';
+
+/// The header label of a code block. [extractMarkdown] matches it too.
+String _codeLabel(String? lang, bool isJson, String? detected) =>
+    (isJson ? 'json' : _alias(lang)) ?? detected ?? 'text';
+
 class _EmptyCodeBlock extends StatelessWidget {
   const _EmptyCodeBlock({required this.selectable});
   final bool selectable;
@@ -276,7 +415,9 @@ class _EmptyCodeBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.tokens;
     return _container(
-        Text('(empty)', style: _codeMono(t).copyWith(color: t.textDim)), t,
+        Text(_emptyCodeMarker,
+            style: _codeMono(t).copyWith(color: t.textDim)),
+        t,
         selectable: selectable);
   }
 }
@@ -332,8 +473,7 @@ class _CodeBlockState extends State<_CodeBlock> {
         span = TextSpan(text: source, style: codeMono);
       }
     }
-    final label =
-        (pretty != null ? 'json' : _alias(widget.lang)) ?? detected ?? 'text';
+    final label = _codeLabel(widget.lang, pretty != null, detected);
 
     // Without a gutter, the whole block is one paragraph. With one, each logical
     // line becomes its own row so its number stays aligned even when wrapped.
