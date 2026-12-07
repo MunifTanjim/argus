@@ -43,9 +43,10 @@ Future<void> showToolSheet(
   );
 }
 
-/// A bottom sheet that drags up to the top of the screen and closes when dragged
-/// down. [builder]'s scrollable must use the controller it gets, which is what
-/// drags the sheet. It opens on [context]'s own navigator.
+/// A bottom sheet that opens at half the screen, snaps to half or full screen,
+/// and closes when dragged down. [builder]'s scrollable must use the
+/// controller it gets, which is what drags the sheet. It opens on [context]'s
+/// own navigator.
 Future<void> _showTallSheet(
   BuildContext context,
   ScrollableWidgetBuilder builder,
@@ -58,9 +59,13 @@ Future<void> _showTallSheet(
     backgroundColor: context.tokens.surface,
     builder: (_) => DraggableScrollableSheet(
       expand: false,
-      initialChildSize: 0.55,
-      minChildSize: 0.3,
+      initialChildSize: 0.5,
+      // The modal closes when the sheet reaches minChildSize, so the sheet
+      // rests only at half and full: a snap to the minimum closes it.
+      minChildSize: 0.25,
+      snapSizes: const [0.5],
       maxChildSize: 1,
+      snap: true,
       builder: builder,
     ),
   );

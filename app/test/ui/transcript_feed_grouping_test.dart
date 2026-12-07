@@ -585,10 +585,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('group:h')));
     await tester.pumpAndSettle();
 
-    // Drag the sheet higher first: the detail keeps that height.
+    // The detail keeps the sheet's height.
     final handle = find.byKey(const Key('sheet-handle'));
-    await tester.drag(handle, const Offset(0, -150));
-    await tester.pumpAndSettle();
     final top = tester.getTopLeft(handle).dy;
 
     // The row, not the detail's title of the same name.
@@ -626,15 +624,16 @@ void main() {
 
     // A swipe to the right.
     await open();
-    await tester.flingFrom(const Offset(200, 500), const Offset(300, 0), 1500);
+    // In the header: a code block lower down scrolls sideways itself.
+    await tester.flingFrom(Offset(200, top + 40), const Offset(300, 0), 1500);
     await tester.pumpAndSettle();
     expectList();
 
     // The detail drags the sheet too.
     await open();
-    await tester.drag(handle, const Offset(0, -100));
+    await tester.drag(handle, const Offset(0, -200));
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(handle).dy, lessThan(top - 40));
+    expect(tester.getTopLeft(handle).dy, lessThan(top - 150));
 
     // Close shuts the whole sheet from a detail.
     await tester.tap(find.byKey(const Key('sheet-close')));
@@ -725,16 +724,48 @@ void main() {
     expect(tester.widget<ItemRow>(_itemRow('ZZBeta')).onTap, isNull);
   });
 
-  testWidgets('the group sheet drags higher', (tester) async {
+  testWidgets('the group sheet snaps to half or full screen', (tester) async {
     await tester.pumpWidget(_feed({}));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('group:h')));
     await tester.pumpAndSettle();
+    final sheet = find.byType(BottomSheet);
     final handle = find.byKey(const Key('sheet-handle'));
-    final before = tester.getTopLeft(handle).dy;
-    await tester.drag(handle, const Offset(0, -400));
+    double height() => tester.getSize(sheet).height;
+    final half = height();
+    final screen = tester.getSize(find.byType(Scaffold)).height;
+    expect(half, moreOrLessEquals(screen / 2, epsilon: 40), reason: 'opens at half');
+
+    // A short, slow drag up falls back to half.
+    await tester.timedDrag(handle, const Offset(0, -60), const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(handle).dy, lessThan(before - 200));
+    expect(height(), half);
+
+    // Past the middle, it goes to full screen.
+    await tester.timedDrag(handle, const Offset(0, -200), const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    final full = height();
+    expect(full, greaterThan(half + 150));
+
+    // A short, slow drag down from full goes back to full.
+    await tester.timedDrag(handle, const Offset(0, 60), const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(height(), full);
+
+    // Past the middle, it goes back to half.
+    await tester.timedDrag(handle, const Offset(0, 200), const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(height(), half);
+
+    // A short, slow drag down from half stays at half.
+    await tester.timedDrag(handle, const Offset(0, 30), const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(height(), half);
+
+    // Further down, it closes.
+    await tester.timedDrag(handle, const Offset(0, 120), const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(sheet, findsNothing);
   });
 
   testWidgets('the group sheet lays its rows on a timeline', (tester) async {
