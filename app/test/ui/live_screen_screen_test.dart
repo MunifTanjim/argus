@@ -262,6 +262,29 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('the keys keep their height under the compact theme', (
+    tester,
+  ) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        terminalRepositoryProvider.overrideWithValue(_FakeTerminalRepo()),
+      ],
+      child: MaterialApp(
+        theme: buildArgusTheme(),
+        home: LiveScreenScreen(session: _makeSession()),
+      ),
+    ));
+    await tester.pump();
+    for (final tip in const ['Escape', 'Tab']) {
+      final key = find.descendant(
+        of: find.byTooltip(tip),
+        matching: find.byType(OutlinedButton),
+      );
+      expect(tester.getSize(key).height, 28, reason: tip);
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Alt+Enter sends ESC+CR (meta-Enter for newline)', (tester) async {
     final repo = _FakeTerminalRepo();
     await _pump(tester, repo);
