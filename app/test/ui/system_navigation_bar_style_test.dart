@@ -46,4 +46,16 @@ void main() {
       expect(style.statusBarIconBrightness, isNotNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+
+  testWidgets('the system navigation bar follows a change of theme', (
+    tester,
+  ) async {
+    await _pump(tester, _theme(gruvboxDark));
+    final light = _theme(gruvboxLight);
+    await _pump(tester, light);
+    expect(
+      SystemChrome.latestStyle!.systemNavigationBarColor,
+      light.extension<ArgusTokens>()!.canvas,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }
