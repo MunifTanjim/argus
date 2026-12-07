@@ -1,4 +1,4 @@
-import type { EngineInterface, Next, Register } from 'claude-code'
+import type { AgentInfo, EngineInterface, Next, Register } from 'claude-code'
 
 // How long a forwarded event may hold Claude up before going on without argusd.
 const EVENT_TIMEOUT_MS = 2000
@@ -175,12 +175,7 @@ export const register: Register = (on, options) => {
     .catch(($, e, next) => next(e))
   on('classic.SubagentStart', async ($, e, next) => {
     const { agent_id, agent_type } = e as Record<string, unknown>
-    await reportSubagents($, { started: { id: String(agent_id ?? ''), type: String(agent_type ?? '') } })
-    return next(e)
-  })
-    .catch(($, e, next) => next(e))
-  on('classic.SubagentStop', async ($, e, next) => {
-    await reportSubagents($, { stopped: String((e as Record<string, unknown>).agent_id ?? '') })
+    await reportSubagents($, { id: String(agent_id ?? ''), type: String(agent_type ?? '') })
     return next(e)
   })
     .catch(($, e, next) => next(e))
@@ -339,10 +334,13 @@ export const register: Register = (on, options) => {
         ...(await sessionFields($)),
         stop_hook_active: false,
       })
-      // Every turn end re-sends both sets, so one that reached argusd out of
-      // order is corrected.
-      await Promise.all([reportSubagents($), reportShells($)])
     }
+    // Every main-loop turn end re-sends both sets, so one that reached argusd
+    // out of order is corrected. An agent's turn end is where the list tells
+    // its next state (waiting on its own background work, idle, ended or
+    // killed): at SubagentStop and TeammateIdle it still reads running, and a
+    // kill mid-turn fires neither.
+    await Promise.all([reportSubagents($), !e.agentId && reportShells($)])
     return done
   }).catch(($, e, next) => next(e))
 
@@ -651,23 +649,32 @@ async function reportCost($: EngineInterface, usd: number | undefined): Promise<
   }
 }
 
-// argusd replaces its set with this one. started and stopped fix up the hook's
-// own agent, which $.agent.list may not show yet or still show. Never throws.
-async function reportSubagents(
-  $: EngineInterface,
-  change: { started?: { id: string; type: string }; stopped?: string } = {},
-): Promise<void> {
+// The agent statuses argus shows as running: a subagent's, and a teammate's.
+// A teammate waiting on its own background work ended its turn, and the work
+// ending does not wake it.
+const RUNNING = new Set(['pending', 'running', 'waiting'])
+const TEAMMATE_RUNNING = new Set(['pending', 'running'])
+
+// Whether argus shows the agent: a running top-level one. A teammate in a pane
+// of its own is a session argus finds on its own: its id is its address.
+function isShown(a: AgentInfo): boolean {
+  if (a.parentId) return false
+  if (a.teammateId === undefined) return RUNNING.has(a.status)
+  return a.id !== a.teammateId && TEAMMATE_RUNNING.has(a.status)
+}
+
+// argusd replaces its set with this one. started fixes up the hook's own
+// agent, which $.agent.list may not show yet. Never throws.
+async function reportSubagents($: EngineInterface, started?: { id: string; type: string }): Promise<void> {
   try {
-    const listed = await $.agent.list()
+    // Raised in a subagent, $.session.cwd() is the subagent's.
+    const [listed, { cwd: _, ...fields }] = await Promise.all([$.agent.list(), sessionFields($)])
     const subagents = listed
-      .filter(a => ['pending', 'running', 'waiting'].includes(a.status) && !a.teammateId && !a.parentId && a.id !== change.stopped)
+      .filter(isShown)
       .map(a => ({ id: a.id, type: a.type, ...(a.name ? { name: a.name } : {}), desc: a.description }))
-    const { started } = change
     if (started && !listed.some(a => a.id === started.id)) {
       subagents.push({ id: started.id, type: started.type, desc: '' })
     }
-    // Raised in a subagent, $.session.cwd() is the subagent's.
-    const { cwd: _, ...fields } = await sessionFields($)
     await forward($, 'Subagents', { hook_event_name: 'Subagents', ...fields, subagents })
   } catch {
     // argusd hears of it on the next event
