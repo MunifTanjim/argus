@@ -309,6 +309,7 @@ class _ImportKeyDialogState extends ConsumerState<_ImportKeyDialog> {
               controller: _name,
               decoration: const InputDecoration(labelText: 'Name'),
             ),
+            const SizedBox(height: 16),
             TextField(
               key: const Key('key-import-pem'),
               controller: _pem,
@@ -316,6 +317,7 @@ class _ImportKeyDialogState extends ConsumerState<_ImportKeyDialog> {
               maxLines: 6,
               decoration: const InputDecoration(labelText: 'OpenSSH PEM'),
             ),
+            const SizedBox(height: 16),
             TextField(
               key: const Key('key-import-passphrase'),
               controller: _passphrase,

@@ -209,6 +209,7 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
                     controller: _name,
                     decoration: const InputDecoration(labelText: 'Name'),
                   ),
+                  const SizedBox(height: 16),
                   if (_mode == ProfileMode.direct)
                     TextField(
                       key: const Key('url'),
@@ -221,12 +222,14 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
                       controller: _host,
                       decoration: const InputDecoration(labelText: 'SSH host'),
                     ),
+                    const SizedBox(height: 16),
                     TextField(
                       key: const Key('ssh-user'),
                       controller: _user,
                       decoration: const InputDecoration(
                           labelText: 'SSH user (optional)', helperText: 'Defaults to root'),
                     ),
+                    const SizedBox(height: 16),
                     TextField(
                       key: const Key('ssh-port'),
                       controller: _sshPort,
@@ -234,13 +237,14 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
                       decoration: const InputDecoration(
                           labelText: 'SSH port (optional, default 22)'),
                     ),
+                    const SizedBox(height: 16),
                     TextField(
                       key: const Key('ssh-gateway-port'),
                       controller: _gatewayPort,
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(labelText: 'Gateway port'),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 16),
                     keys.maybeWhen(
                       data: (list) => DropdownButtonFormField<String>(
                         key: const Key('ssh-key-picker'),
@@ -255,6 +259,7 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
                       orElse: () => const LinearProgressIndicator(),
                     ),
                   ],
+                  const SizedBox(height: 16),
                   TextField(
                     key: const Key('token'),
                     controller: _token,
