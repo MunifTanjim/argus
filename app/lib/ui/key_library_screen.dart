@@ -19,30 +19,34 @@ class KeyLibraryScreen extends ConsumerWidget {
     final keys = ref.watch(keysProvider);
     return Scaffold(
       appBar: const TopBar(title: Text('SSH keys')),
-      body: keys.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('$e')),
-        data: (list) => ListView(
-          children: [
-            for (final k in list)
-              ListTile(
-                key: Key('key-${k.id}'),
-                title: Text(k.name),
-                subtitle: k.passphrase != null ? const Text('passphrase set') : null,
-                onTap: () => showDialog(
-                  context: context,
-                  builder: (_) => _PublicKeyDialog(libKey: k),
+      // Keeps the list from scrolling behind Android's system buttons.
+      body: SafeArea(
+        top: false,
+        child: keys.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (e, _) => Center(child: Text('$e')),
+          data: (list) => ListView(
+            children: [
+              for (final k in list)
+                ListTile(
+                  key: Key('key-${k.id}'),
+                  title: Text(k.name),
+                  subtitle: k.passphrase != null ? const Text('passphrase set') : null,
+                  onTap: () => showDialog(
+                    context: context,
+                    builder: (_) => _PublicKeyDialog(libKey: k),
+                  ),
+                  trailing: IconButton(
+                    key: Key('key-delete-${k.id}'),
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () => _confirmDelete(context, ref, k),
+                  ),
                 ),
-                trailing: IconButton(
-                  key: Key('key-delete-${k.id}'),
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => _confirmDelete(context, ref, k),
-                ),
-              ),
-            const Divider(),
-            _GenerateTile(),
-            const _ImportTile(),
-          ],
+              const Divider(),
+              _GenerateTile(),
+              const _ImportTile(),
+            ],
+          ),
         ),
       ),
     );

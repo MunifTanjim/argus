@@ -35,7 +35,22 @@ Future<ProviderContainer> _pump(WidgetTester tester,
   return container;
 }
 
+/// Height of Android's system buttons, in logical pixels. The test view has a
+/// device pixel ratio of 3.
+const _buttonsInset = 48.0;
+
 void main() {
+  testWidgets('the list stays clear of the system buttons', (tester) async {
+    tester.view.padding = const FakeViewPadding(bottom: _buttonsInset * 3);
+    addTearDown(tester.view.reset);
+    await _pump(tester, keys: KeyLibraryStore(MemKv()), profiles: ProfileStore(MemKv()));
+    final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+    expect(
+      tester.getRect(find.byType(ListView)).bottom,
+      screen.height - _buttonsInset,
+    );
+  });
+
   testWidgets('lists existing keys', (tester) async {
     final keys = KeyLibraryStore(MemKv());
     await keys.add(const LibraryKey(id: 'k1', name: 'laptop', pem: 'P'));
