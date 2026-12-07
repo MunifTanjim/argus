@@ -7,6 +7,7 @@ import 'package:argus/ui/entry_row.dart';
 import 'package:argus/ui/history_format.dart';
 import 'package:argus/ui/subagent_trace_screen.dart';
 import 'package:argus/ui/theme.dart';
+import 'package:argus/ui/timeline_tile.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +54,51 @@ TextSpan _span(WidgetTester tester, String text) {
 }
 
 void main() {
+  Future<List<Entry>> pumpTimelineThinking(
+      WidgetTester tester, Entry e) async {
+    final opened = <Entry>[];
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: EntryRow(
+          detailRef: const ToolDetailRef.live('s'),
+          entry: e,
+          timeline: const TimelineSlot(),
+          showItem: opened.add,
+        ),
+      ),
+    ));
+    return opened;
+  }
+
+  testWidgets('timeline: thinking shows its first line and opens on tap',
+      (tester) async {
+    const e = Entry(
+        id: 'h', kind: EntryKind.thinking, text: '\n  first idea  \nsecond idea');
+    final opened = await pumpTimelineThinking(tester, e);
+    expect(tester.getTopLeft(find.text('first idea')).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(find.text('Thinking')).dy));
+    expect(find.textContaining('second idea'), findsNothing);
+    expect(tester.widget<Icon>(find.byIcon(Icons.lightbulb)).size, 16);
+
+    await tester.tap(find.text('first idea'));
+    await tester.pump();
+    expect(opened, [e]);
+    expect(find.textContaining('second idea'), findsNothing,
+        reason: 'does not expand in place');
+  });
+
+  testWidgets('timeline: thinking with no text has no second line or tap',
+      (tester) async {
+    final opened = await pumpTimelineThinking(
+        tester,
+        const Entry(
+            id: 'h', kind: EntryKind.thinking, text: '', signature: true));
+    expect(tester.widget<TimelineTile>(find.byType(TimelineTile)).onTap,
+        isNull);
+    await tester.tap(find.text('Thinking'));
+    expect(opened, isEmpty);
+  });
+
   testWidgets('user entry renders as a full-width band', (tester) async {
     await _pump(
       tester,

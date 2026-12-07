@@ -483,7 +483,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                     ValueKey('run:$key'),
                     key,
                     true,
-                    Icons.chevron_right,
+                    null,
                     summary,
                     summaryStyle,
                   ),
@@ -512,7 +512,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
     Key key,
     String runKey,
     bool folded,
-    IconData chevron,
+    IconData? chevron,
     RunSummary summary,
     RunSummaryStyle choice,
   ) {
@@ -522,6 +522,39 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
     // A run of thinking alone has no words: its icon stands in.
     final showWords =
         choice == RunSummaryStyle.text && summary.words.isNotEmpty;
+    // Pairs wrap, not overflow: a run of every kind is wider than a narrow
+    // phone.
+    final Widget content = showWords
+        // What the run did, in words ("Created PR #142, ran ls").
+        ? Text(
+            summary.words,
+            key: const Key('run-words'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          )
+        : Wrap(
+            spacing: 10,
+            runSpacing: 2,
+            children: [
+              for (final (icon, n) in [
+                if (summary.thinking > 0)
+                  (Icons.lightbulb_outline, summary.thinking),
+                for (final (g, n) in summary.groups)
+                  (runGroupIcon(g), n),
+                if (summary.failed > 0)
+                  (Icons.error_outline, summary.failed),
+              ])
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 14, color: t.textDim),
+                    const SizedBox(width: 2),
+                    Text('$n', style: style),
+                  ],
+                ),
+            ],
+          );
     return Align(
       alignment: Alignment.centerLeft,
       child: Semantics(
@@ -534,48 +567,22 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
           onTap: () => folded ? _openRun(runKey) : _foldRun(runKey),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(chevron, size: 16, color: t.textDim),
-                const SizedBox(width: 8),
-                // Pairs wrap, not overflow: a run of every kind is wider
-                // than a narrow phone.
-                Flexible(
-                  child: showWords
-                      // What the run did, in words ("Created PR #142, ran ls").
-                      ? Text(
-                          summary.words,
-                          key: const Key('run-words'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: style,
-                        )
-                      : Wrap(
-                          spacing: 10,
-                          runSpacing: 2,
-                          children: [
-                            for (final (icon, n) in [
-                              if (summary.thinking > 0)
-                                (Icons.lightbulb_outline, summary.thinking),
-                              for (final (g, n) in summary.groups)
-                                (runGroupIcon(g), n),
-                              if (summary.failed > 0)
-                                (Icons.error_outline, summary.failed),
-                            ])
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(icon, size: 14, color: t.textDim),
-                                  const SizedBox(width: 2),
-                                  Text('$n', style: style),
-                                ],
-                              ),
-                          ],
-                        ),
-                ),
-              ],
-            ),
+            child: folded
+                // It opens the sheet, so it ends in the tool rows' open mark.
+                ? Row(
+                    children: [
+                      Expanded(child: content),
+                      Text(' ›', style: style),
+                    ],
+                  )
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(chevron, size: 16, color: t.textDim),
+                      const SizedBox(width: 8),
+                      Flexible(child: content),
+                    ],
+                  ),
           ),
         ),
       ),

@@ -7,10 +7,12 @@ import 'entry_row.dart';
 import 'item_detail_screen.dart';
 import 'run_summary.dart';
 import 'theme.dart';
+import 'timeline_tile.dart';
 
 /// Lists a folded run's thinking and tool rows in a bottom sheet. A tool's
-/// detail slides in from the right of the same sheet. [runOf] picks the run out
-/// of [entries], so the sheet follows a run that is still growing.
+/// detail, or a thinking entry's full text, slides in from the right of the
+/// same sheet. [runOf] picks the run out of [entries], so the sheet follows a
+/// run that is still growing.
 Future<void> showRunSheet(
   BuildContext context, {
   required ToolDetailRef detailRef,
@@ -90,9 +92,6 @@ class _RunSheet extends StatefulWidget {
 
 class _RunSheetState extends State<_RunSheet>
     with SingleTickerProviderStateMixin {
-  // Ids of thinking entries opened in the sheet.
-  final Set<String> _expanded = {};
-
   // The run as last found, and what it did: a reloaded transcript may no
   // longer hold it.
   List<Entry> _run = const [];
@@ -208,11 +207,8 @@ class _RunSheetState extends State<_RunSheet>
             key: ValueKey(e.id),
             detailRef: widget.detailRef,
             entry: e,
-            expanded: _expanded.contains(e.id),
-            onToggle: () => setState(() {
-              if (!_expanded.remove(e.id)) _expanded.add(e.id);
-            }),
             showItem: _show,
+            timeline: TimelineSlot(first: i == 0, last: i == _run.length - 1),
           );
         },
       ),
@@ -220,9 +216,24 @@ class _RunSheetState extends State<_RunSheet>
   }
 
   Widget _detail(Entry item) {
+    final scroll = _inDetail ? widget.scroll : _idle;
+    if (item.kind == EntryKind.thinking) {
+      return _SheetPage(
+        key: ValueKey(item.id),
+        scroll: scroll,
+        title: 'Thinking',
+        onBack: _back,
+        sliver: SliverToBoxAdapter(
+          child: SelectableText(
+            (item.text ?? '').trim(),
+            style: activityMono.copyWith(color: context.tokens.text),
+          ),
+        ),
+      );
+    }
     return _ToolPage(
       key: ValueKey(item.id),
-      scroll: _inDetail ? widget.scroll : _idle,
+      scroll: scroll,
       detailRef: widget.detailRef,
       item: item,
       onBack: _back,
@@ -272,6 +283,7 @@ class _ToolPage extends StatelessWidget {
 /// before the title.
 class _SheetPage extends StatelessWidget {
   const _SheetPage({
+    super.key,
     required this.scroll,
     required this.title,
     required this.sliver,

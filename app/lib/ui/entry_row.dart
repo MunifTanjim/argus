@@ -11,6 +11,7 @@ import 'item_row.dart';
 import 'subagent_trace_screen.dart';
 import 'text_measure.dart';
 import 'theme.dart';
+import 'timeline_tile.dart';
 import 'tool_registry.dart';
 import 'usage_format.dart';
 import 'workflow_screen.dart';
@@ -77,6 +78,7 @@ class EntryRow extends StatelessWidget {
     this.onToggle,
     this.showModel = true,
     required this.showItem,
+    this.timeline,
   });
 
   final ToolDetailRef detailRef;
@@ -89,6 +91,10 @@ class EntryRow extends StatelessWidget {
 
   /// See [drillFor].
   final ValueChanged<Entry> showItem;
+
+  /// When set, a tool or thinking row is a step of a timeline. Other kinds
+  /// ignore it.
+  final TimelineSlot? timeline;
 
   @override
   Widget build(BuildContext context) {
@@ -105,7 +111,13 @@ class EntryRow extends StatelessWidget {
           child: appMarkdown(e.text ?? ''),
         );
       case EntryKind.thinking:
-        return _ThinkingRow(entry: e, expanded: expanded, onToggle: onToggle);
+        return _ThinkingRow(
+          entry: e,
+          expanded: expanded,
+          onToggle: onToggle,
+          timeline: timeline,
+          showItem: showItem,
+        );
       case EntryKind.turnEnd:
         return _TurnEndDivider(entry: e, showModel: showModel);
       case EntryKind.system:
@@ -140,6 +152,7 @@ class EntryRow extends StatelessWidget {
           item: e,
           agent: detailRef.agent,
           onTap: drillFor(context, e, detailRef, showItem: showItem),
+          timeline: timeline,
         );
       case EntryKind.unknown:
         return const SizedBox.shrink();
@@ -371,15 +384,39 @@ class _ThinkingRow extends StatelessWidget {
     required this.entry,
     required this.expanded,
     required this.onToggle,
+    required this.showItem,
+    this.timeline,
   });
   final Entry entry;
   final bool expanded;
   final VoidCallback? onToggle;
+
+  /// When set, the row is a timeline step: it shows the text's first line and
+  /// a tap passes the entry to [showItem] instead of expanding in place.
+  final TimelineSlot? timeline;
+  final ValueChanged<Entry> showItem;
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
     final text = (entry.text ?? '').trim();
     final style = activityMono.copyWith(color: t.textDim);
+    final slot = timeline;
+    if (slot != null) {
+      final nl = text.indexOf('\n');
+      final first = (nl < 0 ? text : text.substring(0, nl)).trim();
+      return TimelineTile(
+        slot: slot,
+        onTap: text.isEmpty ? null : () => showItem(entry),
+        icon: Icon(Icons.lightbulb, size: 16, color: t.textDim),
+        subtitle: first.isEmpty ? null : first,
+        child: Row(
+          children: [
+            Text('Thinking', style: style),
+            if (entry.signature) Text(' 🔒', style: style),
+          ],
+        ),
+      );
+    }
     final row = Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(

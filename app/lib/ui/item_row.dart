@@ -2,11 +2,18 @@ import 'package:flutter/material.dart';
 
 import '../models/entry.dart';
 import 'theme.dart';
+import 'timeline_tile.dart';
 import 'tool_registry.dart';
 
 
 class ItemRow extends StatelessWidget {
-  const ItemRow({super.key, required this.item, this.agent, this.onTap});
+  const ItemRow({
+    super.key,
+    required this.item,
+    this.agent,
+    this.onTap,
+    this.timeline,
+  });
 
   final Entry item;
 
@@ -17,6 +24,10 @@ class ItemRow extends StatelessWidget {
   /// chevron.
   final VoidCallback? onTap;
 
+  /// When set, the row is a step of a timeline: its icon on the line, the
+  /// input on a line under the name, and no chevron.
+  final TimelineSlot? timeline;
+
   @override
   Widget build(BuildContext context) {
     switch (item.kind) {
@@ -24,8 +35,8 @@ class ItemRow extends StatelessWidget {
         final wf = item.workflow!;
         return _row(
           context,
-          leading: Icon(Icons.account_tree_outlined,
-              size: 14, color: context.tokens.accent),
+          icon: Icons.account_tree_outlined,
+          iconColor: context.tokens.accent,
           label: 'Workflow ${wf.name}'.trim(),
           labelColor: context.tokens.accent,
           preview: wf.status,
@@ -38,25 +49,24 @@ class ItemRow extends StatelessWidget {
             : (item.toolName ?? 'tool');
         return _row(
           context,
-          leading: Icon(
-              meta != null ? categoryIcon(meta.category) : Icons.play_arrow,
-              size: 14,
-              color: err
+          icon: meta != null ? categoryIcon(meta.category) : Icons.play_arrow,
+          iconColor: err
                   ? context.tokens.error
                   : (meta != null
                       ? categoryColor(meta.category, context.tokens)
-                      : context.tokens.accent)),
+                      : context.tokens.accent),
           label: name,
           labelColor: err ? context.tokens.error : context.tokens.accent,
           // Error is color-only visually; announce it for screen readers.
           labelSemantics: err ? '$name, error' : null,
+          isError: err,
           preview: item.inputPreview,
         );
       case EntryKind.skill:
         return _row(
           context,
-          leading: Icon(categoryIcon(ToolCategory.skill),
-              size: 14, color: categoryColor(ToolCategory.skill, context.tokens)),
+          icon: categoryIcon(ToolCategory.skill),
+          iconColor: categoryColor(ToolCategory.skill, context.tokens),
           label: 'Skill',
           labelColor: context.tokens.accent,
           preview: item.inputPreview,
@@ -69,8 +79,9 @@ class ItemRow extends StatelessWidget {
             context.tokens,
           );
           return _row(
-          context,
-            leading: Icon(Icons.forum_outlined, size: 14, color: tc),
+            context,
+            icon: Icons.forum_outlined,
+            iconColor: tc,
             label: tm.name.isNotEmpty ? tm.name : 'teammate',
             labelColor: tc,
             preview: tm.idle ? 'is done' : item.text,
@@ -78,9 +89,9 @@ class ItemRow extends StatelessWidget {
         }
         if (isAgentRefTool(item.toolName)) {
           return _row(
-          context,
-            leading: Icon(Icons.smart_toy_outlined,
-                size: 14, color: context.tokens.accent),
+            context,
+            icon: Icons.smart_toy_outlined,
+            iconColor: context.tokens.accent,
             label: toolMeta('codex', item.toolName)!.display,
             labelColor: context.tokens.accent,
             preview: item.subagents
@@ -97,8 +108,8 @@ class ItemRow extends StatelessWidget {
             : (type.isNotEmpty ? type : 'subagent');
         return _row(
           context,
-          leading: Icon(Icons.smart_toy_outlined,
-              size: 14, color: context.tokens.accent),
+          icon: Icons.smart_toy_outlined,
+          iconColor: context.tokens.accent,
           label: label,
           labelColor: context.tokens.accent,
           preview: sub?.desc,
@@ -110,14 +121,34 @@ class ItemRow extends StatelessWidget {
 
   Widget _row(
     BuildContext context, {
-    required Widget leading,
+    required IconData icon,
+    required Color iconColor,
     required String label,
     required Color labelColor,
     String? labelSemantics,
     String? preview,
+    bool isError = false,
   }) {
-    final monoDim = activityMono.copyWith(color: context.tokens.textDim);
+    final t = context.tokens;
+    final monoDim = activityMono.copyWith(color: t.textDim);
     final hasPreview = preview != null && preview.trim().isNotEmpty;
+    final slot = timeline;
+    if (slot != null) {
+      return TimelineTile(
+        slot: slot,
+        onTap: onTap,
+        icon: Icon(icon, size: 16, color: iconColor),
+        subtitle: hasPreview ? preview.trim() : null,
+        child: Text(
+          label,
+          semanticsLabel: labelSemantics,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: activityMono.copyWith(color: isError ? t.error : t.text),
+        ),
+      );
+    }
+    final leading = Icon(icon, size: 14, color: iconColor);
     final labelText = Text(label,
         semanticsLabel: labelSemantics,
         maxLines: 1,
