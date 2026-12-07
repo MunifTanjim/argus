@@ -462,15 +462,19 @@ test('a main-loop turn end is reported as a Stop', OPTIONS, async ($, on) => {
   }))
 })
 
-test("a subagent's turn end is not reported", OPTIONS, async ($, on) => {
+test("a subagent's turn end is not reported as a Stop", OPTIONS, async ($, on) => {
   world(on)
   const sent = argusd(on, () => ({}))
   on('turn.complete', ($, e) => ({ text: e.answer }) as never)
   await $.turn.complete({ ...TURN, agentId: 'a1' })
-  expect(sent.length).toBe(0)
+  expect(sent.filter(s => s.body.event === 'Stop').length).toBe(0)
 })
 
 type Listed = { id: string; type: string; description: string; status: string; teammateId?: string; parentId?: string }
+
+function l(id: string, status: string, extra: Partial<Listed> = {}): Listed {
+  return { id, type: 'Explore', description: id, status, ...extra }
+}
 
 function subagentEvents(sent: Sent[]) {
   return sent.filter(s => s.body.event === 'Subagents').map(s => s.body.payload as Record<string, unknown>)
@@ -500,29 +504,43 @@ test('a starting subagent not yet listed is still reported', OPTIONS, async ($, 
   expect(subagentEvents(sent)[0].subagents).toEqual([{ id: 'a1', type: 'Explore', desc: '' }])
 })
 
-test('a stopping subagent is left out even while still listed', OPTIONS, async ($, on) => {
+test("an agent's stop and idle send no snapshot", OPTIONS, async ($, on) => {
   world(on)
   on('agent.list', () => ({ value: [{ id: 'a1', type: 'Explore', description: 'map code', status: 'running' }] as Listed[] }) as never)
   const sent = argusd(on, () => ({}))
   on('classic.SubagentStop', () => ({}))
+  on('classic.TeammateIdle', () => ({}))
   await $.classic.SubagentStop({ agent_id: 'a1', agent_type: 'Explore', session_id: 's1' } as never)
-  expect(subagentEvents(sent)[0].subagents).toEqual([])
+  await $.classic.TeammateIdle({ agent_id: 'a1', teammate_name: 'a1', team_name: 'team', session_id: 's1' } as never)
+  expect(subagentEvents(sent).length).toBe(0)
+})
+
+test("an agent's turn end re-sends the snapshot", OPTIONS, async ($, on) => {
+  world(on)
+  on('agent.list', () => ({
+    value: [l('w', 'waiting'), l('i', 'idle'), l('c', 'completed'), l('k', 'killed'), l('r', 'running')],
+  }) as never)
+  const sent = argusd(on, () => ({}))
+  on('turn.complete', ($, e) => ({ text: e.answer }) as never)
+  await $.turn.complete({ ...TURN, agentId: 'k', reason: 'aborted', isAborted: true })
+  expect(subagentEvents(sent).map(e => (e.subagents as { id: string }[]).map(a => a.id))).toEqual([['w', 'r']])
 })
 
 test('only running top-level subagents are reported', OPTIONS, async ($, on) => {
   world(on)
-  const l = (id: string, status: string, extra: Partial<Listed> = {}): Listed => ({ id, type: 'Explore', description: id, status, ...extra })
   on('agent.list', () => ({
     value: [
       l('c', 'completed'), l('k', 'killed'), l('i', 'idle'),
-      l('t', 'running', { teammateId: 'tm' }), l('n', 'running', { parentId: 'p' }),
+      l('t', 'running', { teammateId: 't@team' }), l('tp', 'pending', { teammateId: 'tp@team' }),
+      l('ti', 'idle', { teammateId: 'ti@team' }), l('tw', 'waiting', { teammateId: 'tw@team' }),
+      l('pane@team', 'running', { teammateId: 'pane@team' }), l('n', 'running', { parentId: 'p' }),
       l('p1', 'pending'), l('r', 'running'), l('w', 'waiting'),
     ],
   }) as never)
   const sent = argusd(on, () => ({}))
   on('classic.SubagentStart', () => ({}))
   await $.classic.SubagentStart({ ...START, agent_id: 'r' } as never)
-  expect((subagentEvents(sent)[0].subagents as { id: string }[]).map(a => a.id)).toEqual(['p1', 'r', 'w'])
+  expect((subagentEvents(sent)[0].subagents as { id: string }[]).map(a => a.id)).toEqual(['t', 'tp', 'p1', 'r', 'w'])
 })
 
 test('session start re-sends the snapshot', OPTIONS, async ($, on) => {
