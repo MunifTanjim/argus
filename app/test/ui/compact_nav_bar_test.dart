@@ -52,8 +52,16 @@ Future<void> _pump(
   );
 }
 
-bool _cut(WidgetTester tester, String label) =>
-    tester.renderObject<RenderParagraph>(find.text(label)).didExceedMaxLines;
+/// Whether [label] shows in full inside its tab.
+bool _fits(WidgetTester tester, String label) {
+  final text = find.text(label);
+  final tab = find.ancestor(of: text, matching: find.byType(InkWell));
+  final cell = tester.getRect(tab);
+  final shown = tester.getRect(text);
+  return !tester.renderObject<RenderParagraph>(text).didExceedMaxLines &&
+      shown.left >= cell.left &&
+      shown.right <= cell.right;
+}
 
 void main() {
   // The real label font: the test font is far wider.
@@ -114,10 +122,43 @@ void main() {
     expect(tester.getRect(find.byType(Row).last).width, lessThanOrEqualTo(480));
   });
 
-  testWidgets('labels fit on a narrow phone', (tester) async {
-    await _pump(tester, width: 320);
-    expect(_cut(tester, 'Terminals'), isFalse);
+  testWidgets('a tap just under the top edge reaches a tab', (tester) async {
+    int? tapped;
+    await _pump(tester, onSelected: (i) => tapped = i);
+    final bar = tester.getRect(find.byType(CompactNavBar));
+    final files = tester.getCenter(find.text('Files'));
+    await tester.tapAt(Offset(files.dx, bar.top + 2));
+    expect(tapped, 2);
   });
+
+  testWidgets('a screen reader hears each tab\'s position', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _pump(tester);
+    expect(
+      tester.getSemantics(find.text('Files')),
+      matchesSemantics(
+        label: 'Files',
+        hint: 'Tab 3 of 4',
+        isButton: true,
+        hasSelectedState: true,
+        hasTapAction: true,
+        hasFocusAction: true,
+        isFocusable: true,
+      ),
+    );
+    semantics.dispose();
+  });
+
+  for (final (width, scale) in [(320.0, 1.0), (320.0, 1.3), (360.0, 1.3)]) {
+    testWidgets('labels fit at width $width and text size $scale', (
+      tester,
+    ) async {
+      await _pump(tester, selected: 3, width: width, textScale: scale);
+      for (final d in _destinations) {
+        expect(_fits(tester, d.label), isTrue, reason: d.label);
+      }
+    });
+  }
 
   testWidgets('a large text size does not overflow', (tester) async {
     await _pump(tester, selected: 3, textScale: 3);
