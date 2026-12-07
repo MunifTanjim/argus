@@ -16,6 +16,7 @@ import (
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/config"
+	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -147,7 +148,8 @@ func (m tview) setExpanded(i int, on bool) {
 }
 
 func (m tview) displayRows() []displayRow {
-	return buildRows(m.transcript.entries, m.c.m.verboseTranscript, m.transcript.groups)
+	working := m.live && m.c.m.sessions[m.sessionID].Status == session.StatusWorking
+	return buildRows(m.transcript.entries, m.c.m.verboseTranscript, m.transcript.groups, working)
 }
 
 func (m tview) cursorRow() (displayRow, bool) {
