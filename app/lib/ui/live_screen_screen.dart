@@ -437,6 +437,8 @@ class _InputBarState extends State<_InputBar> {
       OutlinedButton.styleFrom(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         minimumSize: const Size(0, 28),
+        // The theme's compact density would take 8 off the height above.
+        visualDensity: VisualDensity.standard,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         backgroundColor: active ? t.keycapArmed : t.keycapFill,
         foregroundColor: active ? t.keycapArmedText : t.keycapText,
