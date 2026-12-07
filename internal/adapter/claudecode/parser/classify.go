@@ -212,6 +212,7 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 			Model:         e.Message.Model,
 			Text:          SanitizeContent(contentStr),
 			ThinkingCount: thinking,
+			ThinkingMs:    e.ThinkingDurationMs,
 			ToolCalls:     toolCalls,
 			Blocks:        blocks,
 			Usage: Usage{

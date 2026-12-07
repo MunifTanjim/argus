@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/entry.dart';
 
-const _version = 1;
+const _version = 2;
 
 /// An unsaved transcript; [since] is its first unsaved change.
 typedef _Pending = ({

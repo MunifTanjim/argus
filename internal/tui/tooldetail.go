@@ -243,10 +243,6 @@ func (m model) execCommandResultBody(result string, width int) string {
 	return head + "\n" + m.renderToolText(body, width)
 }
 
-func isAgentRefTool(name string) bool {
-	return name == "wait_agent" || name == "close_agent"
-}
-
 func agentDisplayName(it transcript.Entry, agentID string) string {
 	for _, s := range it.Subagents {
 		if s.ID == agentID && s.Name != "" {
@@ -272,7 +268,7 @@ func agentTargetNames(it transcript.Entry) []string {
 }
 
 func agentToolLabel(it transcript.Entry) string {
-	meta, _ := lookupTool(agentCodex, it.ToolName)
+	meta, _ := lookupTool(transcript.AgentCodex, it.ToolName)
 	prefix := meta.display
 	names := agentTargetNames(it)
 	if len(names) == 0 {

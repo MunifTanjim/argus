@@ -23,7 +23,8 @@ type transcriptKey struct {
 type sharedTranscript struct {
 	mu          sync.Mutex
 	st          adapter.StreamingTranscript
-	last        []transcript.Entry
+	marker      groupMarker
+	last        []transcript.Entry // marked with groups
 	refreshedAt time.Time
 
 	// Guarded by transcriptCache.mu.
@@ -35,7 +36,7 @@ type sharedTranscript struct {
 }
 
 // Refresh reuses a fold from the last half poll interval, so subscriptions
-// that poll the same file do not each re-fold it.
+// that poll the same file do not each re-fold it or mark its groups.
 func (s *sharedTranscript) Refresh() ([]transcript.Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -46,8 +47,8 @@ func (s *sharedTranscript) Refresh() ([]transcript.Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.last, s.refreshedAt = entries, time.Now()
-	return entries, nil
+	s.last, s.refreshedAt = s.marker.mark(entries), time.Now()
+	return s.last, nil
 }
 
 func (s *sharedTranscript) Queue() (q []transcript.QueuedPrompt, ok bool) {
@@ -83,12 +84,12 @@ func newTranscriptCache(maxIdle int, idleTTL time.Duration) *transcriptCache {
 	return &transcriptCache{items: map[transcriptKey]*sharedTranscript{}, maxIdle: maxIdle, idleTTL: idleTTL}
 }
 
-func (c *transcriptCache) acquire(key transcriptKey, newStream func() adapter.StreamingTranscript) *sharedTranscript {
+func (c *transcriptCache) acquire(key transcriptKey, agent string, newStream func() adapter.StreamingTranscript) *sharedTranscript {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s, ok := c.items[key]
 	if !ok {
-		s = &sharedTranscript{st: newStream(), key: key}
+		s = &sharedTranscript{st: newStream(), marker: groupMarker{agent: agent}, key: key}
 		c.items[key] = s
 	}
 	if s.timer != nil {

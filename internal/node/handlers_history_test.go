@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/MunifTanjim/argus/internal/adapter"
@@ -13,43 +14,52 @@ import (
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
-// writeHistoryNestedFixture writes a session (general-purpose A → Explore B)
-// under a temp projects root and points HOME at it so safeProjectsPath accepts
-// the path. Returns the session transcript path.
-func writeHistoryNestedFixture(t *testing.T) string {
+const historyUserLine = `{"uuid":"u1","type":"user","timestamp":"2025-06-15T10:00:00Z","message":{"role":"user","content":"go"}}`
+
+// writeHistorySpawnFixture writes a session of before's lines and a Task that
+// spawns subagent A, with agentA's lines in A's transcript, under a temp
+// projects root. It points HOME at the root so safeProjectsPath accepts the
+// path. Returns the session transcript path and the subagents directory.
+func writeHistorySpawnFixture(t *testing.T, before, agentA []string) (root, sd string) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	proj := filepath.Join(home, ".claude", "projects", "demo")
-	if err := os.MkdirAll(proj, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	root := filepath.Join(proj, "sess.jsonl")
-	write := func(path string, lines ...string) {
-		content := ""
-		for _, l := range lines {
-			content += l + "\n"
-		}
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(root,
-		`{"uuid":"u1","type":"user","timestamp":"2025-06-15T10:00:00Z","message":{"role":"user","content":"go"}}`,
-		`{"uuid":"a1","type":"assistant","timestamp":"2025-06-15T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tool-gp","name":"Task","input":{"subagent_type":"general-purpose","description":"d"}}]}}`,
-		`{"uuid":"r1","type":"user","timestamp":"2025-06-15T10:00:30Z","isMeta":true,"sourceToolUseID":"tool-gp","toolUseResult":{"agentId":"A"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-gp","content":"done"}]}}`,
-	)
-	sd := filepath.Join(proj, "sess", "subagents")
+	sd = filepath.Join(proj, "sess", "subagents")
 	if err := os.MkdirAll(sd, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	write(filepath.Join(sd, "agent-A.jsonl"),
+	root = filepath.Join(proj, "sess.jsonl")
+	writeHistoryLines(t, root, append(before,
+		`{"uuid":"a1","type":"assistant","timestamp":"2025-06-15T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tool-gp","name":"Task","input":{"subagent_type":"general-purpose","description":"d"}}]}}`,
+		`{"uuid":"r1","type":"user","timestamp":"2025-06-15T10:00:30Z","isMeta":true,"sourceToolUseID":"tool-gp","toolUseResult":{"agentId":"A"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-gp","content":"done"}]}}`,
+	)...)
+	writeHistoryLines(t, filepath.Join(sd, "agent-A.jsonl"), agentA...)
+	writeHistoryLines(t, filepath.Join(sd, "agent-A.meta.json"), `{"agentType":"general-purpose","spawnDepth":1}`)
+	return root, sd
+}
+
+func writeHistoryLines(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	content := ""
+	for _, l := range lines {
+		content += strings.TrimSuffix(l, "\n") + "\n"
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeHistoryNestedFixture writes a session (general-purpose A → Explore B).
+// Returns the session transcript path.
+func writeHistoryNestedFixture(t *testing.T) string {
+	t.Helper()
+	root, sd := writeHistorySpawnFixture(t, []string{historyUserLine}, []string{
 		`{"uuid":"au1","type":"user","timestamp":"2025-06-15T10:00:02Z","isSidechain":true,"message":{"role":"user","content":"d"}}`,
 		`{"uuid":"aa1","type":"assistant","timestamp":"2025-06-15T10:00:03Z","isSidechain":true,"message":{"role":"assistant","content":[{"type":"tool_use","id":"tool-ex","name":"Task","input":{"subagent_type":"Explore","description":"e"}}]}}`,
 		`{"uuid":"ar1","type":"user","timestamp":"2025-06-15T10:00:20Z","isSidechain":true,"isMeta":true,"sourceToolUseID":"tool-ex","toolUseResult":{"agentId":"B"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool-ex","content":"f"}]}}`,
-	)
-	write(filepath.Join(sd, "agent-A.meta.json"), `{"agentType":"general-purpose","spawnDepth":1}`)
-	write(filepath.Join(sd, "agent-B.jsonl"),
+	})
+	writeHistoryLines(t, filepath.Join(sd, "agent-B.jsonl"),
 		`{"uuid":"bu1","type":"user","timestamp":"2025-06-15T10:00:04Z","isSidechain":true,"message":{"role":"user","content":"e"}}`,
 	)
 	return root
@@ -182,5 +192,38 @@ func TestHandleHistoryProjectsMarksMissingDirs(t *testing.T) {
 	}
 	if got["a"] || !got["b"] || got["c"] {
 		t.Fatalf("missing flags = %v, want only b", got)
+	}
+}
+
+func writeHistoryGroupFixture(t *testing.T) string {
+	t.Helper()
+	sideUser := strings.Replace(historyUserLine, `"type":"user"`, `"type":"user","isSidechain":true`, 1)
+	root, _ := writeHistorySpawnFixture(t,
+		[]string{historyUserLine, claudeToolLine("ta", "/x/a.go"), claudeToolLine("tb", "/x/b.go")},
+		[]string{sideUser, claudeToolLine("sa", "/y/a.go"), claudeToolLine("sb", "/y/b.go")},
+	)
+	return root
+}
+
+func TestHistoryTranscriptHasGroups(t *testing.T) {
+	root := writeHistoryGroupFixture(t)
+	d := &Node{adapterList: []adapter.Adapter{claudecode.New()}}
+
+	res, err := d.handleHistoryTranscript(context.Background(), mustJSON(api.HistoryTranscriptParams{TranscriptPath: root}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := res.(claudecode.TranscriptView).Entries
+	if len(es) < 3 || es[1].Group != nil || es[2].Group == nil || es[2].Group.Count != 2 {
+		t.Fatalf("main entries = %+v", es)
+	}
+
+	res, err = d.handleHistoryTranscript(context.Background(), mustJSON(api.HistoryTranscriptParams{TranscriptPath: root, AgentID: "A"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	es = res.(claudecode.TranscriptView).Entries
+	if len(es) < 3 || es[1].Group != nil || es[2].Group == nil || es[2].Group.Count != 2 {
+		t.Fatalf("subagent entries = %+v", es)
 	}
 }

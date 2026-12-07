@@ -30,7 +30,7 @@ type DisplayItem struct {
 	ToolResult  string
 	ToolError   bool
 	GitOp       *GitOp    // the git operation the call performed, when Claude Code recorded one
-	DurationMs  int64     // tool_use -> tool_result timestamp delta
+	DurationMs  int64     // tool_use -> tool_result timestamp delta; thinking: time spent thinking
 	Timestamp   time.Time // when the item was written (ItemQueuedPrompt only)
 
 	// SessionID is the snake_case session_id of the line this item came from,

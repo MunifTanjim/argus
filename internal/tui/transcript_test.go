@@ -81,7 +81,7 @@ func TestExpandDefaultsAndToggle(t *testing.T) {
 func TestFoldKeysExpandAndCollapse(t *testing.T) {
 	mm := withVerbose(loaded())
 	m := tvOf(&mm)
-	m.transcript.cursor = 2 // the expandable thinking entry, inside its run
+	m.transcript.cursor = 2 // the expandable thinking entry, inside its group
 	if m.entryExpanded(m.transcript.entries[1]) {
 		t.Fatal("thinking entry should start collapsed")
 	}

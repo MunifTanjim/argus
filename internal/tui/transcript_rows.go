@@ -4,40 +4,42 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
-// Display rows sit between entries and layout: a run of thinking/tool entries
-// folds into a one-line summary, or unfolds between a head and a foot control
-// row. The mobile app groups the same way (app/lib/ui/transcript_feed.dart).
+// Display rows sit between entries and layout: a group of thinking/tool
+// entries, as the node marked it, folds into a one-line summary, or unfolds
+// between a head and a foot control row. Entries without a Group render
+// unfolded.
 
 type rowKind int
 
 const (
-	entryRow   rowKind = iota
-	runSummary         // a collapsed run
-	runHead            // the top control row of an expanded run
-	runFoot            // the bottom control row of an expanded run
+	entryRow     rowKind = iota
+	groupSummary         // a collapsed group
+	groupHead            // the top control row of an expanded group
+	groupFoot            // the bottom control row of an expanded group
 )
 
-// runInfo describes a run: its key (the first entry's id), its counts, and its
-// [first,last] entry index range.
-type runInfo struct {
-	key             string
-	thinking, tools int
-	first, last     int
+// groupInfo describes a group: its key (the first entry's id), its [first,last]
+// entry index range, and the node's summary from the last entry.
+type groupInfo struct {
+	key         string
+	first, last int
+	group       *transcript.Group
 }
 
 type displayRow struct {
 	kind  rowKind
 	entry int // index into the entries, for entry rows
-	run   runInfo
+	group groupInfo
 }
 
 func (r displayRow) isControl() bool { return r.kind != entryRow }
 
 // rowRef is a row's identity across refreshes: the entry id for an entry row,
-// the run key for a control row.
+// the group key for a control row.
 type rowRef struct {
 	kind rowKind
 	id   string
@@ -47,61 +49,76 @@ func rowID(es []transcript.Entry, r displayRow) rowRef {
 	if r.kind == entryRow {
 		return rowRef{id: es[r.entry].ID}
 	}
-	return rowRef{kind: r.kind, id: r.run.key}
+	return rowRef{kind: r.kind, id: r.group.key}
 }
 
-// isSpawn reports a subagent spawn (not an agent-ref op like wait_agent): it
-// stands alone so it stays visible and drillable.
-func isSpawn(e transcript.Entry) bool {
-	return e.Kind == transcript.EntrySubagent && !e.IsTeammate() && !isAgentRefTool(e.ToolName)
+// groupEnds maps the start index of each group to its last index. A Group whose
+// range leaves the entries, overlaps the group before, or covers an entry that
+// transcript.InGroup rejects is ignored.
+func groupEnds(es []transcript.Entry) map[int]int {
+	var ends map[int]int
+	next := 0
+	for j, e := range es {
+		if e.Group == nil {
+			continue
+		}
+		start := j - e.Group.Count + 1
+		if e.Group.Count < 1 || start < 0 || start < next || !allGroupable(es[start:j+1]) {
+			continue
+		}
+		if ends == nil {
+			ends = map[int]int{}
+		}
+		ends[start] = j
+		next = j + 1
+	}
+	return ends
 }
 
-// A workflow row stands alone too, as an entry point to its page, and so does
-// the script row on that page.
-func inRun(e transcript.Entry) bool {
-	return e.Kind == transcript.EntryThinking || (e.IsToolCall() && !isSpawn(e) && !e.IsWorkflow() && !isWorkflowScript(e))
+func allGroupable(es []transcript.Entry) bool {
+	for _, e := range es {
+		if !transcript.InGroup(e) {
+			return false
+		}
+	}
+	return true
 }
 
-// buildRows folds each maximal run of thinking/tool entries.
+// buildRows folds each group the node marked.
 func buildRows(es []transcript.Entry, verbose bool, overrides map[string]bool) []displayRow {
+	ends := groupEnds(es)
 	rows := make([]displayRow, 0, len(es))
 	for i := 0; i < len(es); {
-		if !inRun(es[i]) {
+		last, ok := ends[i]
+		if !ok {
 			rows = append(rows, displayRow{kind: entryRow, entry: i})
 			i++
 			continue
 		}
-		run := runInfo{key: es[i].ID, first: i}
-		if run.key == "" {
-			run.key = "#" + strconv.Itoa(i)
+		g := groupInfo{key: es[i].ID, first: i, last: last, group: es[last].Group}
+		if g.key == "" {
+			g.key = "#" + strconv.Itoa(i)
 		}
-		for ; i < len(es) && inRun(es[i]); i++ {
-			if es[i].Kind == transcript.EntryThinking {
-				run.thinking++
-			} else {
-				run.tools++
-			}
-		}
-		run.last = i - 1
-		expanded, ok := overrides[run.key]
+		i = last + 1
+		expanded, ok := overrides[g.key]
 		if !ok {
 			expanded = verbose
 		}
 		if !expanded {
-			rows = append(rows, displayRow{kind: runSummary, run: run})
+			rows = append(rows, displayRow{kind: groupSummary, group: g})
 			continue
 		}
-		rows = append(rows, displayRow{kind: runHead, run: run})
-		for j := run.first; j <= run.last; j++ {
-			rows = append(rows, displayRow{kind: entryRow, entry: j, run: run})
+		rows = append(rows, displayRow{kind: groupHead, group: g})
+		for j := g.first; j <= g.last; j++ {
+			rows = append(rows, displayRow{kind: entryRow, entry: j, group: g})
 		}
-		rows = append(rows, displayRow{kind: runFoot, run: run})
+		rows = append(rows, displayRow{kind: groupFoot, group: g})
 	}
 	return rows
 }
 
-// rowIndexOf finds the row with identity ref. A control row of a run that
-// changed state, or an entry now folded into a run, resolves to the run's
+// rowIndexOf finds the row with identity ref. A control row of a group that
+// changed state, or an entry now folded into a group, resolves to the group's
 // summary or head.
 func rowIndexOf(es []transcript.Entry, rows []displayRow, ref rowRef) int {
 	if ref.id == "" {
@@ -113,14 +130,14 @@ func rowIndexOf(es []transcript.Entry, rows []displayRow, ref rowRef) int {
 		}
 	}
 	if ref.kind != entryRow {
-		return runRowIndex(rows, ref.id)
+		return groupRowIndex(rows, ref.id)
 	}
 	for j, e := range es {
 		if e.ID != ref.id {
 			continue
 		}
 		for i, r := range rows {
-			if (r.kind == runSummary || r.kind == runHead) && r.run.first <= j && j <= r.run.last {
+			if (r.kind == groupSummary || r.kind == groupHead) && r.group.first <= j && j <= r.group.last {
 				return i
 			}
 		}
@@ -140,43 +157,68 @@ func restoreRowCursor(es []transcript.Entry, rows []displayRow, ref rowRef, cur 
 	return max(0, min(cur, len(rows)-1))
 }
 
-// runRowIndex finds the summary (collapsed) or head (expanded) row of run key.
-func runRowIndex(rows []displayRow, key string) int {
+// groupRowIndex finds the summary (collapsed) or head (expanded) row of group key.
+func groupRowIndex(rows []displayRow, key string) int {
 	for i, r := range rows {
-		if (r.kind == runSummary || r.kind == runHead) && r.run.key == key {
+		if (r.kind == groupSummary || r.kind == groupHead) && r.group.key == key {
 			return i
 		}
 	}
 	return -1
 }
 
-// runCounts renders the thinking and tool counts with the turn footer's icons.
-func runCounts(thinking, tools int) string {
-	var parts []string
-	if thinking > 0 {
-		parts = append(parts, Icon.Thinking.WithColor(ColorRunThinking)+StyleDim.Render(" "+strconv.Itoa(thinking)))
+// groupKindIcon renders the icon of a Group.CountByKind kind: the group colors
+// for thinking and tool kinds, the error color for failed.
+func groupKindIcon(kind string) string {
+	switch kind {
+	case transcript.GroupKindThinking:
+		return Icon.Thinking.WithColor(ColorGroupThinking)
+	case transcript.GroupKindFailed:
+		return Icon.Tool.Err.Render()
 	}
-	if tools > 0 {
-		parts = append(parts, Icon.Tool.Ok.WithColor(ColorRunTool)+StyleDim.Render(" "+strconv.Itoa(tools)))
-	}
-	return strings.Join(parts, StyleDim.Render(" · "))
+	return categoryIcon(transcript.GroupKindCategory(kind)).WithColor(ColorGroupTool)
 }
 
-func controlText(r displayRow) string {
+// groupText renders a group's summary: the node's words, or an icon and count
+// per kind.
+func groupText(g groupInfo, style config.GroupSummaryStyle) string {
+	if g.group == nil {
+		return ""
+	}
+	if style == config.GroupSummaryIcons {
+		parts := make([]string, 0, len(g.group.CountByKind))
+		for _, kc := range g.group.CountByKind {
+			n := strconv.Itoa(kc.Count)
+			// Thinking shows its time, when known, in place of its count.
+			if kc.Kind == transcript.GroupKindThinking && g.group.ThinkingDuration > 0 {
+				n = transcript.Seconds(g.group.ThinkingDuration)
+			}
+			parts = append(parts, groupKindIcon(kc.Kind)+StyleDim.Render(" "+n))
+		}
+		return strings.Join(parts, StyleDim.Render(" · "))
+	}
+	if g.group.Summary != "" {
+		return StyleDim.Render(g.group.Summary)
+	}
+	// An older node sends no words for a group of thinking alone.
+	return Icon.Thinking.WithColor(ColorGroupThinking) + StyleDim.Render(" "+strconv.Itoa(g.group.Count))
+}
+
+func controlText(r displayRow, style config.GroupSummaryStyle) string {
 	var chev string
 	switch r.kind {
-	case runSummary:
+	case groupSummary:
 		chev = Icon.Collapsed.Render()
-	case runFoot:
+	case groupFoot:
 		chev = Icon.Collapse.Render()
 	default:
 		chev = Icon.Expanded.Render()
 	}
 	// Two spaces: nerd-font chevrons often draw wider than the one cell they
 	// measure, which would swallow a single space.
-	return chev + "  " + runCounts(r.run.thinking, r.run.tools)
+	return chev + "  " + groupText(r.group, style)
 }
 
-func controlBlock(r displayRow, selected, focused bool, width int) string {
-	return gutterBar(selected, focused) + truncateLine(controlText(r), max(width-detailGutter, 10))
+func controlBlock(r displayRow, style config.GroupSummaryStyle, selected, focused bool, width int) string {
+	return gutterBar(selected, focused) + truncateLine(controlText(r, style), max(width-detailGutter, 10))
 }

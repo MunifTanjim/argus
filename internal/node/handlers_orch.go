@@ -328,7 +328,7 @@ func (d *Node) transcript(ctx context.Context, id string, last int) (api.OrchTra
 	if err != nil {
 		return api.OrchTranscriptResult{}, err
 	}
-	entries := view.Entries
+	entries := transcript.MarkGroups(view.Entries, s.Agent)
 	if last > 0 && last < len(entries) {
 		entries = entries[len(entries)-last:]
 	}

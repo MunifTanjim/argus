@@ -42,7 +42,7 @@ func (m *model) resubscribeOnClear(prev session.Session, existed bool, cur sessi
 		// Entry ids are positional, so pre-clear expansion would land on
 		// unrelated entries of the new transcript.
 		clear(v.transcript.expanded)
-		clear(v.transcript.runs)
+		clear(v.transcript.groups)
 		return v.bindStream(ref)
 	})
 	return tea.Batch(m.unsubscribeCmd(old), bind)

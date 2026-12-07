@@ -36,7 +36,7 @@ type transcriptComp struct {
 
 func newTranscript() transcriptComp {
 	return transcriptComp{
-		transcript: transcriptState{expanded: map[string]bool{}, rows: map[rowRef]rowEntry{}, runs: map[string]bool{}},
+		transcript: transcriptState{expanded: map[string]bool{}, rows: map[rowRef]rowEntry{}, groups: map[string]bool{}},
 		toolBodies: map[string]toolBodyEntry{},
 		redact:     redactState{input: newRedactInput()},
 	}
@@ -567,7 +567,7 @@ func (m *model) editTranscript(i int, f func(v tview) tea.Cmd) tea.Cmd {
 	return tea.Batch(cmd, m.apply(c))
 }
 
-// toggleVerboseTranscript flips the default run expansion, keeping each cursor
+// toggleVerboseTranscript flips the default group expansion, keeping each cursor
 // (stream and frames) on the same row.
 func (m *model) toggleVerboseTranscript() tea.Cmd {
 	type cursors struct {

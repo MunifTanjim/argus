@@ -105,13 +105,17 @@ func mergeAIBuffer(buf []AIMsg) Chunk {
 		hasBlocks = true
 
 		if !m.IsMeta {
+			thinkingMs := m.ThinkingMs
 			for _, b := range m.Blocks {
 				switch b.Type {
 				case "thinking":
+					// The line's duration goes to its first thinking block.
 					items = append(items, DisplayItem{
-						Type: ItemThinking,
-						Text: b.Text,
+						Type:       ItemThinking,
+						Text:       b.Text,
+						DurationMs: thinkingMs,
 					})
+					thinkingMs = 0
 				case "text":
 					items = append(items, DisplayItem{
 						Type: ItemOutput,
@@ -341,7 +345,7 @@ func suppressInflatedDurations(items []DisplayItem) {
 	// Zero non-subagent tools over the threshold; they likely waited on the
 	// same background work.
 	for i := range items {
-		if items[i].Type == ItemSubagent || items[i].Type == ItemTeammateMessage {
+		if items[i].Type == ItemSubagent || items[i].Type == ItemTeammateMessage || items[i].Type == ItemThinking {
 			continue
 		}
 		if items[i].DurationMs > concurrentTaskDurationThreshold {

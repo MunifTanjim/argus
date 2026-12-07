@@ -320,7 +320,7 @@ func withTr(m model, edit func(t *transcriptComp)) model {
 }
 
 func withEntries(m model, entries []transcript.Entry) model {
-	return withTr(m, func(t *transcriptComp) { t.transcript.entries = entries })
+	return withTr(m, func(t *transcriptComp) { t.transcript.entries = autoGroup(entries) })
 }
 
 // tvOf's changes stay in the view until put stores them in m.

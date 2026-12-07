@@ -226,7 +226,7 @@ func TestTmuxMirrorSessionAffixDefaults(t *testing.T) {
 
 func TestValidateRejectsTmuxHostileAffixes(t *testing.T) {
 	// Defaults are valid.
-	valid := config.Config{Tmux: config.TmuxConfig{MirrorSessionPrefix: "_", MirrorSessionSuffix: "_"}, TUI: config.TUIConfig{Mouse: config.MouseOff}}
+	valid := config.Config{Tmux: config.TmuxConfig{MirrorSessionPrefix: "_", MirrorSessionSuffix: "_"}, TUI: config.TUIConfig{Mouse: config.MouseOff, GroupSummary: config.GroupSummaryText}}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid affixes should pass: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestValidateRejectsTmuxHostileAffixes(t *testing.T) {
 		{MirrorSessionPrefix: "_", MirrorSessionSuffix: "x:y"},
 	}
 	for _, tc := range bad {
-		if err := (config.Config{Tmux: tc, TUI: config.TUIConfig{Mouse: config.MouseOff}}).Validate(); err == nil {
+		if err := (config.Config{Tmux: tc, TUI: config.TUIConfig{Mouse: config.MouseOff, GroupSummary: config.GroupSummaryText}}).Validate(); err == nil {
 			t.Errorf("affix %+v should be rejected", tc)
 		}
 	}
@@ -364,14 +364,33 @@ func TestMouseOffFromFile(t *testing.T) {
 func TestValidateRejectsUnknownMouse(t *testing.T) {
 	tmux := config.TmuxConfig{MirrorSessionPrefix: "_", MirrorSessionSuffix: "_"}
 	for _, mode := range []config.MouseMode{config.MouseOn, config.MouseOff} {
-		if err := (config.Config{Tmux: tmux, TUI: config.TUIConfig{Mouse: mode}}).Validate(); err != nil {
+		if err := (config.Config{Tmux: tmux, TUI: config.TUIConfig{Mouse: mode, GroupSummary: config.GroupSummaryText}}).Validate(); err != nil {
 			t.Errorf("tui.mouse %q should pass: %v", mode, err)
 		}
 	}
 	for _, mode := range []config.MouseMode{"true", "yes", ""} {
-		if err := (config.Config{Tmux: tmux, TUI: config.TUIConfig{Mouse: mode}}).Validate(); err == nil {
+		if err := (config.Config{Tmux: tmux, TUI: config.TUIConfig{Mouse: mode, GroupSummary: config.GroupSummaryText}}).Validate(); err == nil {
 			t.Errorf("tui.mouse %q should be rejected", mode)
 		}
+	}
+}
+
+func TestGroupSummaryConfig(t *testing.T) {
+	isolateConfigDir(t)
+	if c := load(t, ""); c.TUI.GroupSummary != config.GroupSummaryIcons {
+		t.Errorf("tui.group-summary default = %q, want icons", c.TUI.GroupSummary)
+	}
+	c := load(t, writeConfig(t, "tui:\n  group-summary: text\n"))
+	if c.TUI.GroupSummary != config.GroupSummaryText {
+		t.Errorf("tui.group-summary = %q, want text", c.TUI.GroupSummary)
+	}
+	if err := c.Validate(); err != nil {
+		t.Errorf("text should pass: %v", err)
+	}
+	c.TUI.GroupSummary = "words"
+	want := `tui.group-summary "words" must be "text" or "icons"`
+	if err := c.Validate(); err == nil || err.Error() != want {
+		t.Errorf("Validate() = %v, want %q", err, want)
 	}
 }
 
@@ -428,14 +447,14 @@ func TestMCPPortDefault(t *testing.T) {
 
 func TestMCPPortValidate(t *testing.T) {
 	for _, port := range []int{-1, 70000} {
-		c := config.Config{TUI: config.TUIConfig{Mouse: config.MouseOff}, MCP: config.MCPConfig{Port: port}}
+		c := config.Config{TUI: config.TUIConfig{Mouse: config.MouseOff, GroupSummary: config.GroupSummaryText}, MCP: config.MCPConfig{Port: port}}
 		err := c.Validate()
 		if err == nil || !strings.Contains(err.Error(), "mcp.port") {
 			t.Errorf("port %d: want mcp.port error, got %v", port, err)
 		}
 	}
 	for _, port := range []int{0, 7734, 65535} {
-		c := config.Config{TUI: config.TUIConfig{Mouse: config.MouseOff}, MCP: config.MCPConfig{Port: port}}
+		c := config.Config{TUI: config.TUIConfig{Mouse: config.MouseOff, GroupSummary: config.GroupSummaryText}, MCP: config.MCPConfig{Port: port}}
 		if err := c.Validate(); err != nil {
 			t.Errorf("port %d should be valid: %v", port, err)
 		}

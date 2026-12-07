@@ -117,20 +117,37 @@ func (d *Node) transcriptSession(id string) (session.Session, error) {
 
 // resolveTranscriptPath returns the file to tail for a subscription: the session
 // transcript, or a subagent file when AgentID is set.
-func (d *Node) resolveTranscriptPath(p api.TranscriptSubscribeParams) (path, root, cwd string, a adapter.Adapter, err error) {
+func (d *Node) resolveTranscriptPath(p api.TranscriptSubscribeParams) (string, session.Session, error) {
 	s, err := d.transcriptSession(p.SessionID)
 	if err != nil {
-		return "", "", "", nil, err
+		return "", s, err
 	}
-	a = d.adapterFor(s.Agent)
 	if p.AgentID == "" {
-		return s.TranscriptPath, s.TranscriptPath, s.Cwd, a, nil
+		return s.TranscriptPath, s, nil
 	}
-	sub, ok := a.SubagentFilePath(s.TranscriptPath, p.AgentID)
+	sub, ok := d.adapterFor(s.Agent).SubagentFilePath(s.TranscriptPath, p.AgentID)
 	if !ok {
-		return "", "", "", nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown subagent: " + p.AgentID}
+		return "", s, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown subagent: " + p.AgentID}
 	}
-	return sub, s.TranscriptPath, s.Cwd, a, nil
+	return sub, s, nil
+}
+
+// groupMarker applies transcript.MarkGroups to a stream of folds. An unchanged
+// fold returns the same slice, which diffEntries relies on to skip the compare;
+// MarkGroups always copies, so the last result is reused while the input is
+// unchanged: the same slice, or a fresh fold equal to the last one (Claude's
+// Refresh folds into a new slice every tick).
+type groupMarker struct {
+	agent   string
+	in, out []transcript.Entry
+}
+
+func (m *groupMarker) mark(es []transcript.Entry) []transcript.Entry {
+	if _, changed := diffEntries(m.in, es); !changed && m.out != nil {
+		return m.out
+	}
+	m.in, m.out = es, transcript.MarkGroups(es, m.agent)
+	return m.out
 }
 
 // diffEntries returns the first index at which cur differs from old, and whether
@@ -200,10 +217,11 @@ func (d *Node) handleTranscriptSubscribe(ctx context.Context, params json.RawMes
 		return nil, &api.RPCError{Code: api.CodeInternalError, Message: "no connection notifier"}
 	}
 	cs := d.getOrCreateConnSubs(ctx, n)
-	path, root, cwd, a, err := d.resolveTranscriptPath(p)
+	path, s, err := d.resolveTranscriptPath(p)
 	if err != nil {
 		return nil, err
 	}
+	a, cwd := d.adapterFor(s.Agent), s.Cwd
 
 	// Opening a session is a reliable moment to refresh its git branch: a
 	// mid-session checkout fires no agent hook, so we recompute from cwd here.
@@ -212,7 +230,7 @@ func (d *Node) handleTranscriptSubscribe(ctx context.Context, params json.RawMes
 		d.reg.SetBranch(p.SessionID, gitmeta.Branch(cwd))
 	}
 
-	st, entries, err := d.openTranscript(a, path, root, p.AgentID != "")
+	st, entries, err := d.openTranscript(a, s.Agent, path, s.TranscriptPath, p.AgentID != "")
 	if err != nil {
 		return nil, err
 	}
@@ -248,8 +266,8 @@ func (d *Node) handleTranscriptSubscribe(ctx context.Context, params json.RawMes
 	return api.TranscriptDelta{SubID: p.SubID, FromIndex: from, Entries: entries[from:], Queue: queue}, nil
 }
 
-func (d *Node) openTranscript(a adapter.Adapter, path, root string, isSub bool) (*sharedTranscript, []transcript.Entry, error) {
-	st := d.transcripts.acquire(transcriptKey{path: path, isSubagent: isSub}, func() adapter.StreamingTranscript {
+func (d *Node) openTranscript(a adapter.Adapter, agent, path, root string, isSub bool) (*sharedTranscript, []transcript.Entry, error) {
+	st := d.transcripts.acquire(transcriptKey{path: path, isSubagent: isSub}, agent, func() adapter.StreamingTranscript {
 		return a.NewStreamingTranscript(path, root, isSub)
 	})
 	entries, err := st.Refresh()
@@ -290,11 +308,11 @@ func (d *Node) surfaceIdleAfterInterrupt(sessionID string) {
 // path. ok is false while the path is unchanged or the new file fails to open
 // (the caller keeps the old file and retries next tick).
 func (d *Node) nextTranscript(sessionID string, a adapter.Adapter, path string) (string, *sharedTranscript, []transcript.Entry, bool) {
-	next, root, _, _, err := d.resolveTranscriptPath(api.TranscriptSubscribeParams{SessionID: sessionID})
+	next, s, err := d.resolveTranscriptPath(api.TranscriptSubscribeParams{SessionID: sessionID})
 	if err != nil || next == path {
 		return "", nil, nil, false
 	}
-	st, entries, err := d.openTranscript(a, next, root, false)
+	st, entries, err := d.openTranscript(a, s.Agent, next, s.TranscriptPath, false)
 	if err != nil {
 		return "", nil, nil, false
 	}

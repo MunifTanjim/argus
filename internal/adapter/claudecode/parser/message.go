@@ -55,6 +55,7 @@ type AIMsg struct {
 	Model         string
 	Text          string // sanitized text content
 	ThinkingCount int    // count of thinking blocks
+	ThinkingMs    int64  // how long the model thought, from the line's thinkingDurationMs
 	ToolCalls     []ToolCall
 	Blocks        []ContentBlock // ordered content blocks, nil until populated
 	Usage         Usage

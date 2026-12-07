@@ -10,13 +10,12 @@ import '../state/tool_detail.dart';
 import 'entry_row.dart';
 import 'prompt_scrollbar.dart';
 import 'responsive.dart';
-import 'run_sheet.dart';
-import 'run_summary.dart';
+import 'group_sheet.dart';
 import 'theme.dart';
 import 'tool_registry.dart';
 
-/// A run expanded in place is flattened into its own rows (header, entries, footer) so
-/// the list stays virtualized.
+/// A group expanded in place is flattened into its own rows (header, entries,
+/// footer) so the list stays virtualized.
 sealed class FeedRow {
   const FeedRow();
 }
@@ -30,96 +29,87 @@ class EntryFeedRow extends FeedRow {
   final bool showModel;
 }
 
-/// Run summaries kept across rebuilds. Each delta makes new rows, but a run
-/// whose entries are the same objects keeps its summary.
-class RunSummaryCache {
-  RunSummaryCache({this.agent});
-  final String? agent;
-  final _byKey = <String, (List<Entry>, RunSummary)>{};
+/// A collapsed group.
+class GroupSummaryFeedRow extends FeedRow {
+  const GroupSummaryFeedRow(this.key, this.entries, this.group);
 
-  RunSummary of(String key, List<Entry> entries) {
-    final hit = _byKey[key];
-    if (hit != null && _same(hit.$1, entries)) return hit.$2;
-    final summary = summarizeRun(entries, agent: agent);
-    _byKey[key] = (entries, summary);
-    return summary;
-  }
-
-  static bool _same(List<Entry> a, List<Entry> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (!identical(a[i], b[i])) return false;
-    }
-    return true;
-  }
-}
-
-/// A collapsed run.
-class RunSummaryFeedRow extends FeedRow {
-  RunSummaryFeedRow(this.key, this.entries, this._summaries);
-
-  /// The run's first entry id: stable as the run grows, since entries are
+  /// The group's first entry id: stable as the group grows, since entries are
   /// append-only.
   final String key;
 
-  /// The entries the summary counts; a live run's newest tool is left out.
+  /// The entries the row folds; a live group's newest tool is left out.
   final List<Entry> entries;
-  final RunSummaryCache _summaries;
 
-  /// Made on the first build of the row.
-  late final RunSummary summary = _summaries.of(key, entries);
+  /// The node's summary of the whole group, from its last entry.
+  final Group group;
 }
 
-/// The header ([top]) or footer control row of an expanded run.
-class RunEdgeFeedRow extends FeedRow {
-  RunEdgeFeedRow(this.key, this.entries, this._summaries, {required this.top});
+/// The header ([top]) or footer control row of an expanded group.
+class GroupEdgeFeedRow extends FeedRow {
+  const GroupEdgeFeedRow(
+    this.key,
+    this.entries,
+    this.group, {
+    required this.top,
+  });
 
   final String key;
   final List<Entry> entries;
+  final Group group;
   final bool top;
-  final RunSummaryCache _summaries;
-
-  /// Made on the first build of the row.
-  late final RunSummary summary = _summaries.of(key, entries);
 }
 
-/// A subagent spawn (not an agent-ref op like wait_agent) stands alone so it
-/// stays visible and drillable.
-bool _isSpawn(Entry e) =>
-    e.kind == EntryKind.subagent &&
-    !e.isTeammate &&
-    !isAgentRefTool(e.toolName);
+/// Maps the start index of each group to its last index. The node marks a
+/// group's last entry with its [Group]; one whose range leaves the entries,
+/// overlaps the group before, or covers an entry that is not thinking or a
+/// tool call is ignored.
+Map<int, int> _groupEnds(List<Entry> entries) {
+  final ends = <int, int>{};
+  var next = 0;
+  for (var j = 0; j < entries.length; j++) {
+    final g = entries[j].group;
+    if (g == null) continue;
+    final start = j - g.count + 1;
+    if (g.count < 1 || start < 0 || start < next) continue;
+    if (!_allGroupable(entries, start, j)) continue;
+    ends[start] = j;
+    next = j + 1;
+  }
+  return ends;
+}
 
-/// A workflow row stands alone too, as an entry point to its page.
-bool _inRun(Entry e) =>
-    e.kind == EntryKind.thinking ||
-    (e.isToolCall && !_isSpawn(e) && e.workflow == null);
+bool _allGroupable(List<Entry> entries, int start, int end) {
+  for (var i = start; i <= end; i++) {
+    final e = entries[i];
+    if (e.kind != EntryKind.thinking && !e.isToolCall) return false;
+  }
+  return true;
+}
 
-/// The whole run that starts at the entry [key], including a live run's newest
-/// tool; empty when no entry has that id.
-List<Entry> runStartingAt(List<Entry> entries, String key) {
+/// The whole group that starts at the entry [key], including a live group's
+/// newest tool; empty when no group starts there.
+List<Entry> groupStartingAt(List<Entry> entries, String key) {
   final start = entries.indexWhere((e) => e.id == key);
-  if (start < 0) return const [];
-  return entries.skip(start).takeWhile(_inRun).toList();
+  final end = start < 0 ? null : _groupEnds(entries)[start];
+  return end == null ? const [] : entries.sublist(start, end + 1);
 }
 
-/// Folds each maximal run of thinking/tool entries. When [live] (the session
-/// is working), the newest run's last tool stays out of its fold, so what runs
-/// now is in view. [summaries] keeps run summaries across calls.
+/// Folds each group the node marked. When [live] (the session is working), the
+/// newest group's last tool stays out of its fold, so what runs now is in view.
 List<FeedRow> groupEntries(
   List<Entry> entries, {
   required bool verbose,
   Set<String> folded = const {},
   bool live = false,
-  RunSummaryCache? summaries,
 }) {
-  final cache = summaries ?? RunSummaryCache();
+  final ends = _groupEnds(entries);
   final rows = <FeedRow>[];
   String? lastModel;
   var i = 0;
   while (i < entries.length) {
     final e = entries[i];
-    if (!_inRun(e)) {
+    final end = ends[i];
+    if (end == null) {
       var showModel = true;
       if (e.kind == EntryKind.turnEnd) {
         final model = e.modelName;
@@ -132,28 +122,66 @@ List<FeedRow> groupEntries(
       i++;
       continue;
     }
-    final run = <Entry>[];
-    while (i < entries.length && _inRun(entries[i])) {
-      run.add(entries[i++]);
-    }
-    final key = run.first.id;
+    final members = entries.sublist(i, end + 1);
+    i = end + 1;
+    final key = members.first.id;
+    final group = members.last.group!;
     if (verbose && !folded.contains(key)) {
-      rows.add(RunEdgeFeedRow(key, run, cache, top: true));
-      for (final e in run) {
+      rows.add(GroupEdgeFeedRow(key, members, group, top: true));
+      for (final e in members) {
         rows.add(EntryFeedRow(e));
       }
-      rows.add(RunEdgeFeedRow(key, run, cache, top: false));
-    } else if (live && i == entries.length && run.last.isToolCall) {
-      final older = run.sublist(0, run.length - 1);
+      rows.add(GroupEdgeFeedRow(key, members, group, top: false));
+    } else if (live && i == entries.length && members.last.isToolCall) {
+      final older = members.sublist(0, members.length - 1);
       if (older.isNotEmpty) {
-        rows.add(RunSummaryFeedRow(key, older, cache));
+        rows.add(GroupSummaryFeedRow(key, older, group));
       }
-      rows.add(EntryFeedRow(run.last));
+      rows.add(EntryFeedRow(members.last));
     } else {
-      rows.add(RunSummaryFeedRow(key, run, cache));
+      rows.add(GroupSummaryFeedRow(key, members, group));
     }
   }
   return rows;
+}
+
+/// The icon for a kind in a group's counts: the tool rows' category icon, so
+/// a folded group and its open rows match.
+IconData _kindIcon(String kind) => switch (kind) {
+  'thinking' => Icons.lightbulb_outline,
+  'failed' => Icons.error_outline,
+  _ => categoryIcon(switch (kind) {
+    'read' => ToolCategory.read,
+    'search' => ToolCategory.grep,
+    'edit' => ToolCategory.edit,
+    'bash' => ToolCategory.bash,
+    'web' => ToolCategory.web,
+    'todo' => ToolCategory.todo,
+    'skill' => ToolCategory.skill,
+    'task' => ToolCategory.task,
+    _ => ToolCategory.other,
+  }),
+};
+
+/// [ms] as "42s", "1m 5s" or "1h 2m", rounded to the second and never under
+/// 1s, as the node writes it in a group's words.
+String thinkingTime(int ms) {
+  final s = math.max((ms + 500) ~/ 1000, 1);
+  if (s >= 3600) return '${s ~/ 3600}h ${s % 3600 ~/ 60}m';
+  if (s >= 60) return '${s ~/ 60}m ${s % 60}s';
+  return '${s}s';
+}
+
+/// What a screen reader says for a folded group. Commas, not dots: a screen
+/// reader can say "middle dot" aloud.
+String _groupLabel(Group g) {
+  final thought = g.countByKind.any((p) => p.$1 == 'thinking' && p.$2 > 0);
+  if (!thought) return g.summary;
+  if (g.summary.isEmpty) return 'thought';
+  // The node's words name the thinking when its time is known, or when the
+  // group is thinking alone.
+  if (g.thinkingDuration > 0 || g.countByKind.length == 1) return g.summary;
+  return 'thought, ${g.summary}';
 }
 
 /// Used by both the session detail and subagent trace screens.
@@ -246,10 +274,10 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
   );
   final ListController _lc = ListController();
 
-  // The entries a run's sheet follows.
+  // The entries a group's sheet follows.
   late final _liveEntries = ValueNotifier(widget.entries);
 
-  // Runs the user folded in a verbose transcript.
+  // Groups the user folded in a verbose transcript.
   final Set<String> _folded = {};
 
   // Ids of entries whose body the user expanded. Kept here, not in the rows,
@@ -262,7 +290,6 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
   List<Entry>? _rowsEntries;
   bool? _rowsVerbose;
   bool? _rowsLive;
-  RunSummaryCache? _summaries;
 
   // Whether the view is currently tailing the bottom. Starts true so a freshly
   // opened feed lands on the newest content.
@@ -320,13 +347,13 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
     report(shown);
   }
 
-  /// A tap on a folded run lists its rows in a sheet.
-  void _openRun(String key) {
-    showRunSheet(
+  /// A tap on a folded group lists its rows in a sheet.
+  void _openGroup(String key) {
+    showGroupSheet(
       context,
       detailRef: widget.detailRef,
       entries: _liveEntries,
-      runOf: (entries) => runStartingAt(entries, key),
+      groupOf: (entries) => groupStartingAt(entries, key),
     );
   }
 
@@ -335,8 +362,8 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
     showToolSheet(context, detailRef: widget.detailRef, item: item);
   }
 
-  /// Folds a run the verbose transcript shows in place.
-  void _foldRun(String key) => setState(() {
+  /// Folds a group the verbose transcript shows in place.
+  void _foldGroup(String key) => setState(() {
     _folded.add(key);
     _rowsEntries = null;
   });
@@ -418,7 +445,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
     // subscription.
     final (verbose, summaryStyle) = ref.watch(
       appearancePrefsProvider.select(
-        (p) => (p.verboseTranscript, p.runSummary),
+        (p) => (p.verboseTranscript, p.groupSummary),
       ),
     );
     if (!identical(_rowsEntries, widget.entries) ||
@@ -427,16 +454,11 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
       _rowsEntries = widget.entries;
       _rowsVerbose = verbose;
       _rowsLive = widget.live;
-      final agent = widget.detailRef.agent;
-      if (_summaries?.agent != agent) {
-        _summaries = RunSummaryCache(agent: agent);
-      }
       _rows = groupEntries(
         widget.entries,
         verbose: verbose,
         folded: _folded,
         live: widget.live,
-        summaries: _summaries,
       );
     }
     final rows = _rows;
@@ -479,23 +501,10 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                       if (!_expanded.remove(entry.id)) _expanded.add(entry.id);
                     }),
                   ),
-                  RunSummaryFeedRow(:final key, :final summary) => _runToggle(
-                    ValueKey('run:$key'),
-                    key,
-                    true,
-                    null,
-                    summary,
-                    summaryStyle,
-                  ),
-                  RunEdgeFeedRow(:final key, :final summary, :final top) =>
-                    _runToggle(
-                      ValueKey('${top ? 'run-top' : 'run-bottom'}:$key'),
-                      key,
-                      false,
-                      top ? Icons.expand_more : Icons.expand_less,
-                      summary,
-                      summaryStyle,
-                    ),
+                  GroupSummaryFeedRow(:final key, :final group) =>
+                    _groupToggle(key, group, summaryStyle),
+                  GroupEdgeFeedRow(:final key, :final group, :final top) =>
+                    _groupToggle(key, group, summaryStyle, top: top),
                 },
               ),
             ),
@@ -508,27 +517,34 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
     return FocusScope(child: feed);
   }
 
-  Widget _runToggle(
-    Key key,
-    String runKey,
-    bool folded,
-    IconData? chevron,
-    RunSummary summary,
-    RunSummaryStyle choice,
-  ) {
+  /// The row of a folded group, or with [top] set, the header or footer of a
+  /// group shown in place.
+  Widget _groupToggle(
+    String groupKey,
+    Group group,
+    GroupSummaryStyle choice, {
+    bool? top,
+  }) {
+    final folded = top == null;
+    final key = ValueKey(switch (top) {
+      null => 'group:$groupKey',
+      true => 'group-top:$groupKey',
+      false => 'group-bottom:$groupKey',
+    });
     final t = context.tokens;
-    final label = summary.label;
+    final label = _groupLabel(group);
     final style = activityMono.copyWith(color: t.textDim);
-    // A run of thinking alone has no words: its icon stands in.
+    // An older node sends no words for a group of thinking alone: its icon
+    // stands in.
     final showWords =
-        choice == RunSummaryStyle.text && summary.words.isNotEmpty;
-    // Pairs wrap, not overflow: a run of every kind is wider than a narrow
+        choice == GroupSummaryStyle.text && group.summary.isNotEmpty;
+    // Pairs wrap, not overflow: a group of every kind is wider than a narrow
     // phone.
     final Widget content = showWords
-        // What the run did, in words ("Created PR #142, ran ls").
+        // What the group did, in words ("Created PR #142, ran ls").
         ? Text(
-            summary.words,
-            key: const Key('run-words'),
+            group.summary,
+            key: const Key('group-words'),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: style,
@@ -537,20 +553,20 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
             spacing: 10,
             runSpacing: 2,
             children: [
-              for (final (icon, n) in [
-                if (summary.thinking > 0)
-                  (Icons.lightbulb_outline, summary.thinking),
-                for (final (g, n) in summary.groups)
-                  (runGroupIcon(g), n),
-                if (summary.failed > 0)
-                  (Icons.error_outline, summary.failed),
-              ])
+              for (final (kind, n) in group.countByKind)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(icon, size: 14, color: t.textDim),
+                    Icon(_kindIcon(kind), size: 14, color: t.textDim),
                     const SizedBox(width: 2),
-                    Text('$n', style: style),
+                    // Thinking shows its time, when known, in place of its
+                    // count.
+                    Text(
+                      kind == 'thinking' && group.thinkingDuration > 0
+                          ? thinkingTime(group.thinkingDuration)
+                          : '$n',
+                      style: style,
+                    ),
                   ],
                 ),
             ],
@@ -564,7 +580,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
         child: InkWell(
           key: key,
           borderRadius: BorderRadius.circular(context.tokens.radiusSmall),
-          onTap: () => folded ? _openRun(runKey) : _foldRun(runKey),
+          onTap: () => folded ? _openGroup(groupKey) : _foldGroup(groupKey),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: folded
@@ -578,7 +594,11 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                 : Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(chevron, size: 16, color: t.textDim),
+                      Icon(
+                        top ? Icons.expand_more : Icons.expand_less,
+                        size: 16,
+                        color: t.textDim,
+                      ),
                       const SizedBox(width: 8),
                       Flexible(child: content),
                     ],

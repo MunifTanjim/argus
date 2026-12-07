@@ -11,9 +11,9 @@ export '../ui/theme/palettes.dart' show AccentChoice;
 
 enum InterfaceFont { sans, mono }
 
-/// How a folded transcript run sums up its tool calls: [icons] with a count for
-/// each kind of call, or [text] saying what the run did.
-enum RunSummaryStyle { icons, text }
+/// How a folded group of tool calls sums itself up: [icons] with a count for
+/// each kind of call, or [text] saying what the group did.
+enum GroupSummaryStyle { icons, text }
 
 enum CornerRadius {
   sharp(2),
@@ -45,7 +45,7 @@ class AppearancePrefs {
 
   /// Expand thinking/tool runs in the transcript by default.
   final bool verboseTranscript;
-  final RunSummaryStyle runSummary;
+  final GroupSummaryStyle groupSummary;
 
   const AppearancePrefs({
     this.palette = ArgusPaletteId.gruvbox,
@@ -56,7 +56,7 @@ class AppearancePrefs {
     this.radius = CornerRadius.medium,
     this.statusStyle = StatusStyle.stripe,
     this.verboseTranscript = false,
-    this.runSummary = RunSummaryStyle.text,
+    this.groupSummary = GroupSummaryStyle.icons,
   });
 
   AppearancePrefs copyWith({
@@ -68,7 +68,7 @@ class AppearancePrefs {
     CornerRadius? radius,
     StatusStyle? statusStyle,
     bool? verboseTranscript,
-    RunSummaryStyle? runSummary,
+    GroupSummaryStyle? groupSummary,
   }) => AppearancePrefs(
     palette: palette ?? this.palette,
     mode: mode ?? this.mode,
@@ -78,7 +78,7 @@ class AppearancePrefs {
     radius: radius ?? this.radius,
     statusStyle: statusStyle ?? this.statusStyle,
     verboseTranscript: verboseTranscript ?? this.verboseTranscript,
-    runSummary: runSummary ?? this.runSummary,
+    groupSummary: groupSummary ?? this.groupSummary,
   );
 }
 
@@ -96,7 +96,7 @@ class AppearanceStore {
   static const _radiusKey = 'appearance.radius';
   static const _statusStyleKey = 'appearance.statusStyle';
   static const _verboseTranscriptKey = 'appearance.verboseTranscript';
-  static const _runSummaryKey = 'appearance.runSummary';
+  static const _groupSummaryKey = 'appearance.groupSummary';
 
   static T _enumOr<T extends Enum>(List<T> values, String? raw, T fallback) {
     for (final v in values) {
@@ -124,7 +124,7 @@ class AppearanceStore {
       radius,
       statusStyle,
       verboseTranscript,
-      runSummary,
+      groupSummary,
     ] = await Future.wait([
       _kv.read(_paletteKey),
       _kv.read(_modeKey),
@@ -134,7 +134,7 @@ class AppearanceStore {
       _kv.read(_radiusKey),
       _kv.read(_statusStyleKey),
       _kv.read(_verboseTranscriptKey),
-      _kv.read(_runSummaryKey),
+      _kv.read(_groupSummaryKey),
     ]);
     return AppearancePrefs(
       palette: _enumOr(ArgusPaletteId.values, palette, d.palette),
@@ -145,7 +145,7 @@ class AppearanceStore {
       radius: _enumOr(CornerRadius.values, radius, d.radius),
       statusStyle: _enumOr(StatusStyle.values, statusStyle, d.statusStyle),
       verboseTranscript: verboseTranscript == 'true',
-      runSummary: _enumOr(RunSummaryStyle.values, runSummary, d.runSummary),
+      groupSummary: _enumOr(GroupSummaryStyle.values, groupSummary, d.groupSummary),
     );
   }
 
@@ -159,8 +159,8 @@ class AppearanceStore {
       _kv.write(_statusStyleKey, v.name);
   Future<void> setVerboseTranscript(bool v) =>
       _kv.write(_verboseTranscriptKey, v ? 'true' : 'false');
-  Future<void> setRunSummary(RunSummaryStyle v) =>
-      _kv.write(_runSummaryKey, v.name);
+  Future<void> setGroupSummary(GroupSummaryStyle v) =>
+      _kv.write(_groupSummaryKey, v.name);
 }
 
 final appearanceStoreProvider =
@@ -175,7 +175,7 @@ enum _Pref {
   radius,
   statusStyle,
   verboseTranscript,
-  runSummary,
+  groupSummary,
 }
 
 class AppearanceController extends Notifier<AppearancePrefs> {
@@ -212,7 +212,7 @@ class AppearanceController extends Notifier<AppearancePrefs> {
         verboseTranscript: t(_Pref.verboseTranscript)
             ? c.verboseTranscript
             : l.verboseTranscript,
-        runSummary: t(_Pref.runSummary) ? c.runSummary : l.runSummary,
+        groupSummary: t(_Pref.groupSummary) ? c.groupSummary : l.groupSummary,
       );
     } catch (_) {
       // Keep the default on read failure (e.g. secure storage unavailable).
@@ -280,10 +280,10 @@ class AppearanceController extends Notifier<AppearancePrefs> {
     return _persist((s) => s.setVerboseTranscript(v));
   }
 
-  Future<void> setRunSummary(RunSummaryStyle v) {
-    _touched.add(_Pref.runSummary);
-    state = state.copyWith(runSummary: v);
-    return _persist((s) => s.setRunSummary(v));
+  Future<void> setGroupSummary(GroupSummaryStyle v) {
+    _touched.add(_Pref.groupSummary);
+    state = state.copyWith(groupSummary: v);
+    return _persist((s) => s.setGroupSummary(v));
   }
 }
 

@@ -15,12 +15,13 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	xansi "github.com/charmbracelet/x/ansi"
 
+	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
-// Transcript viewer: a flat stream of display rows (entries, with runs of
-// thinking/tool calls folded; see buildRows) and a row-level cursor.
-// Expansion is keyed by stable entry id or run key so it survives the 1s
+// Transcript viewer: a flat stream of display rows (entries, with groups
+// of thinking/tool calls folded; see buildRows) and a row-level cursor.
+// Expansion is keyed by stable entry id or group key so it survives the 1s
 // refresh. Full per-entry bodies live in the detail drill-down (detail.go).
 
 const (
@@ -146,7 +147,7 @@ func (m tview) setExpanded(i int, on bool) {
 }
 
 func (m tview) displayRows() []displayRow {
-	return buildRows(m.transcript.entries, m.c.m.verboseTranscript, m.transcript.runs)
+	return buildRows(m.transcript.entries, m.c.m.verboseTranscript, m.transcript.groups)
 }
 
 func (m tview) cursorRow() (displayRow, bool) {
@@ -166,48 +167,48 @@ func (m tview) currentRowID() (ref rowRef, last bool) {
 	return rowID(m.transcript.entries, rows[c]), c == len(rows)-1
 }
 
-// setRun expands or collapses run key, keeping the cursor on the run's summary
+// setGroup expands or collapses group key, keeping the cursor on the group's summary
 // or head row, and fetches the bodies of expanded tools it reveals.
-func (m tview) setRun(key string, on bool) tea.Cmd {
-	m.transcript.runs[key] = on
+func (m tview) setGroup(key string, on bool) tea.Cmd {
+	m.transcript.groups[key] = on
 	rows := m.displayRows()
-	if i := runRowIndex(rows, key); i >= 0 {
+	if i := groupRowIndex(rows, key); i >= 0 {
 		m.transcript.cursor = i
 	}
 	m.ensureEntryVisible()
 	if !on {
 		return nil
 	}
-	m.revealRun(key)
+	m.revealGroup(key)
 	var cmds []tea.Cmd
 	for _, r := range rows {
-		if r.kind == entryRow && r.run.key == key {
+		if r.kind == entryRow && r.group.key == key {
 			cmds = append(cmds, m.fetchIfExpandedTool(r.entry))
 		}
 	}
 	return tea.Batch(cmds...)
 }
 
-func runEdges(rows []displayRow, key string) (head, foot int, ok bool) {
+func groupEdges(rows []displayRow, key string) (head, foot int, ok bool) {
 	head, foot = -1, -1
 	for i, r := range rows {
-		if r.run.key != key {
+		if r.group.key != key {
 			continue
 		}
 		switch r.kind {
-		case runHead:
+		case groupHead:
 			head = i
-		case runFoot:
+		case groupFoot:
 			foot = i
 		}
 	}
 	return head, foot, head >= 0 && foot >= 0
 }
 
-// revealRun scrolls a just-expanded run into view: as much of it as fits, from
+// revealGroup scrolls a just-expanded group into view: as much of it as fits, from
 // its head down.
-func (m tview) revealRun(key string) {
-	head, foot, ok := runEdges(m.displayRows(), key)
+func (m tview) revealGroup(key string) {
+	head, foot, ok := groupEdges(m.displayRows(), key)
 	if !ok {
 		return
 	}
@@ -217,8 +218,8 @@ func (m tview) revealRun(key string) {
 	m.transcript.scroll = windowScroll(len(lines), start, end, m.viewportHeight(), m.transcript.scroll)
 }
 
-func (m tview) toggleRunRow(r displayRow) tea.Cmd {
-	return m.setRun(r.run.key, r.kind == runSummary)
+func (m tview) toggleGroupRow(r displayRow) tea.Cmd {
+	return m.setGroup(r.group.key, r.kind == groupSummary)
 }
 
 // -- Rendering helpers --------------------------------------------------------
@@ -330,7 +331,7 @@ func gutterBar(selected, focused bool) string {
 // renderRow renders a display row of the main stream (no centering).
 func (m tview) renderRow(r displayRow, selected bool) string {
 	if r.isControl() {
-		return controlBlock(r, selected, m.c.m.mainFocused(), m.c.m.transcriptWidth())
+		return controlBlock(r, m.c.m.groupSummary, selected, m.c.m.mainFocused(), m.c.m.transcriptWidth())
 	}
 	return m.renderEntry(r.entry, selected)
 }
@@ -404,7 +405,7 @@ func (m tview) callRow(e transcript.Entry, expanded, full bool, iw int) (string,
 	}
 	var body string
 	var spans []cardSpan
-	if s, ok := soleSubagent(e); ok && e.Kind == transcript.EntrySubagent && !isAgentRefTool(e.ToolName) {
+	if s, ok := soleSubagent(e); ok && e.Kind == transcript.EntrySubagent && !transcript.IsAgentRefTool(e.ToolName) {
 		// The row above already names the agent; under it go only the status
 		// and the Input section from the spawn's header block.
 		parts := subagentHeaderLines(s.Type, s.Name, "", s.Desc, iw-2)[1:]
@@ -624,7 +625,7 @@ func itemRow(agent string, it transcript.Entry) string {
 	}
 	if it.Kind == transcript.EntrySubagent {
 		var name string
-		if isAgentRefTool(it.ToolName) {
+		if transcript.IsAgentRefTool(it.ToolName) {
 			name = agentToolLabel(it)
 		} else {
 			s, _ := soleSubagent(it)
@@ -643,11 +644,12 @@ func itemRow(agent string, it transcript.Entry) string {
 
 // rowKey holds the inputs besides the entry itself that a rendered block
 // depends on. Entry content changes drop the cached block instead (setEntries,
-// applyEntryDelta). A control row's counts are its content.
+// applyEntryDelta). A control row's content is its group and summary style.
 type rowKey struct {
 	width                       int
 	selected, focused, expanded bool
-	thinking, tools             int
+	group                       *transcript.Group
+	style                       config.GroupSummaryStyle
 }
 
 type rowEntry struct {
@@ -669,7 +671,7 @@ func (m tview) layoutEntries() (lines []string, first []int) {
 		selected := i == m.transcript.cursor
 		key := rowKey{width: bodyW, selected: selected, focused: focused}
 		if dr.isControl() {
-			key.thinking, key.tools = dr.run.thinking, dr.run.tools
+			key.group, key.style = dr.group.group, m.c.m.groupSummary
 		} else {
 			key.expanded = m.entryExpanded(m.transcript.entries[dr.entry])
 		}

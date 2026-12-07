@@ -56,6 +56,9 @@ In a transcript, each run of thinking and tool calls is folded. Press `l` or
 either end of an expanded run to fold it again. To show runs expanded by
 default, set `tui.verbose-transcript` to `true`, or run the
 `toggle verbose-transcript` command. The command applies until you quit the TUI.
+A folded run reads as an icon and count for each kind of call. This is the
+default, `tui.group-summary: icons`. To show a summary in words, such as
+"Thought for 42s, ran 2 commands", set `tui.group-summary` to `text`.
 
 In a live Claude Code session, run `open subagent` to pick one of the subagents
 that the session runs now and open its transcript. Run `open shell` to pick one
@@ -109,6 +112,7 @@ tui:
   key-timeout: 1s
   mouse: on
   verbose-transcript: false
+  group-summary: icons
   keymap:
     global:
       "<C-q>": ":quit<CR>"

@@ -603,3 +603,33 @@ func TestParentRefIsAgentID(t *testing.T) {
 		t.Fatalf("gone parent = %+v", p)
 	}
 }
+
+func TestTranscriptViewHasGroups(t *testing.T) {
+	d, b := toolNode(t)
+	d.adapters["codex"] = transcriptAdapter{Adapter: d.adapters["codex"], view: transcript.TranscriptView{Entries: []transcript.Entry{
+		{ID: "0", Kind: transcript.EntryUser, Text: "go"},
+		{ID: "1", Kind: transcript.EntryTool, ToolName: "Read", InputPreview: "a.go"},
+		{ID: "2", Kind: transcript.EntryTool, ToolName: "Read", InputPreview: "b.go"},
+	}}}
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{
+		Agent: "codex", Server: session.TmuxServerDefault, PaneID: "%g1",
+		AgentSessionID: "g1", Status: session.StatusIdle, TranscriptPath: "/g1.jsonl",
+	})
+	res, err := d.handleTranscriptView(context.Background(), mustJSON(api.TranscriptParams{SessionID: s.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := res.(transcript.TranscriptView)
+	if v.Entries[1].Group != nil || v.Entries[2].Group == nil || v.Entries[2].Group.Count != 2 {
+		t.Fatalf("entries = %+v", v.Entries)
+	}
+
+	var tr api.OrchTranscriptResult
+	r := b.Call(t.Context(), "codex", "get_session_transcript", nil, json.RawMessage(`{"session_id":"home:codex:g1","last":2}`))
+	if r.IsError || json.Unmarshal([]byte(r.Text), &tr) != nil {
+		t.Fatalf("res = %+v", r)
+	}
+	if len(tr.Entries) != 2 || tr.Entries[0].Group != nil || tr.Entries[1].Group == nil || tr.Entries[1].Group.Count != 2 {
+		t.Fatalf("orch transcript entries = %+v", tr.Entries)
+	}
+}

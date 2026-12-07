@@ -259,3 +259,28 @@ func TestReadTranscriptViewGitOperation(t *testing.T) {
 		t.Errorf("T3 GitOp = %+v, want none", g)
 	}
 }
+
+func TestReadTranscriptViewThinkingDuration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "44444444-4444-4444-4444-444444444444.jsonl")
+	session := `{"type":"user","uuid":"u1","timestamp":"2026-06-12T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"go"}]}}
+{"type":"assistant","uuid":"a1","timestamp":"2026-06-12T10:00:42Z","thinkingDurationMs":41800,"message":{"id":"m1","role":"assistant","model":"claude-opus-4-8","content":[{"type":"thinking","thinking":"hmm","signature":"s"}]}}
+{"type":"assistant","uuid":"a2","timestamp":"2026-06-12T10:00:43Z","message":{"id":"m1","role":"assistant","model":"claude-opus-4-8","stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}
+`
+	if err := os.WriteFile(path, []byte(session), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	view, err := ReadTranscriptView(path)
+	if err != nil {
+		t.Fatalf("ReadTranscriptView: %v", err)
+	}
+	for _, e := range view.Entries {
+		if e.Kind == EntryThinking {
+			if e.DurationMs != 41800 {
+				t.Errorf("thinking DurationMs = %d, want 41800", e.DurationMs)
+			}
+			return
+		}
+	}
+	t.Fatalf("no thinking entry in %+v", view.Entries)
+}

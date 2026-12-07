@@ -31,7 +31,7 @@ type detailFrame struct {
 	scroll          int                // top line offset
 	defaultExpanded bool
 	expanded        map[int]bool    // by item index, not display row
-	runs            map[string]bool // run key -> expanded, overriding verboseTranscript
+	groups          map[string]bool // group key -> expanded, overriding verboseTranscript
 	focused         bool            // single-item focus frame: no further drilling
 	visual          *selection      // visual-mode selection; nil outside visual mode
 
@@ -84,7 +84,7 @@ func (m tview) frameRows(f *detailFrame) []displayRow {
 		}
 		return rows
 	}
-	return buildRows(f.items, m.c.m.verboseTranscript, f.runs)
+	return buildRows(f.items, m.c.m.verboseTranscript, f.groups)
 }
 
 func (m tview) frameCursorRow(f *detailFrame) (displayRow, bool) {
@@ -102,17 +102,17 @@ func (m tview) frameRowID(f *detailFrame) rowRef {
 	return rowRef{}
 }
 
-// toggleFrameRun acts on a control row of the top frame: a summary expands its
-// run, a head or a foot collapses it, keeping the cursor on the run's summary
+// toggleFrameGroup acts on a control row of the top frame: a summary expands
+// its group, a head or a foot collapses it, keeping the cursor on the group's summary
 // or head row. It fetches the bodies of expanded tools it reveals.
-func (m tview) toggleFrameRun(f *detailFrame, r displayRow) tea.Cmd {
-	on := r.kind == runSummary
-	if f.runs == nil {
-		f.runs = map[string]bool{}
+func (m tview) toggleFrameGroup(f *detailFrame, r displayRow) tea.Cmd {
+	on := r.kind == groupSummary
+	if f.groups == nil {
+		f.groups = map[string]bool{}
 	}
-	f.runs[r.run.key] = on
+	f.groups[r.group.key] = on
 	rows := m.frameRows(f)
-	if i := runRowIndex(rows, r.run.key); i >= 0 {
+	if i := groupRowIndex(rows, r.group.key); i >= 0 {
 		f.cursor = i
 	}
 	lines, first := m.frameLines(f, m.c.m.transcriptWidth())
@@ -122,7 +122,7 @@ func (m tview) toggleFrameRun(f *detailFrame, r displayRow) tea.Cmd {
 	if !on {
 		return nil
 	}
-	if head, foot, ok := runEdges(rows, r.run.key); ok {
+	if head, foot, ok := groupEdges(rows, r.group.key); ok {
 		start, _ := itemSpan(head, first, total)
 		_, end := itemSpan(foot, first, total)
 		f.scroll = windowScroll(total, start, end, h, f.scroll)
@@ -130,7 +130,7 @@ func (m tview) toggleFrameRun(f *detailFrame, r displayRow) tea.Cmd {
 	}
 	var cmds []tea.Cmd
 	for _, dr := range rows {
-		if dr.kind == entryRow && dr.run.key == r.run.key && f.isExpanded(dr.entry) {
+		if dr.kind == entryRow && dr.group.key == r.group.key && f.isExpanded(dr.entry) {
 			cmds = append(cmds, m.fetchToolBodyCmd(f.items[dr.entry], f.toolAgent()))
 		}
 	}
@@ -384,10 +384,10 @@ func (m tview) actDetailCollapse(tea.KeyPressMsg) tea.Cmd {
 	f := m.topFrame()
 	r, ok := m.frameCursorRow(f)
 	switch {
-	case !ok || r.kind == runSummary:
+	case !ok || r.kind == groupSummary:
 		return nil
 	case r.isControl():
-		return m.toggleFrameRun(f, r)
+		return m.toggleFrameGroup(f, r)
 	}
 	if f.isExpanded(r.entry) {
 		f.toggle(r.entry)
@@ -403,10 +403,10 @@ func (m tview) actDetailExpand(tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if r.isControl() {
-		if r.kind != runSummary {
+		if r.kind != groupSummary {
 			return nil
 		}
-		return m.toggleFrameRun(f, r)
+		return m.toggleFrameGroup(f, r)
 	}
 	if !f.isExpanded(r.entry) {
 		f.toggle(r.entry)
@@ -468,7 +468,7 @@ func (m tview) actDetailDrill(tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if r.isControl() {
-		return m.toggleFrameRun(f, r)
+		return m.toggleFrameGroup(f, r)
 	}
 	if !m.c.m.detailable(f.items[r.entry]) {
 		return nil
@@ -549,7 +549,7 @@ func (m tview) frameLayout(f *detailFrame, width int) (lines []string, first []i
 		first[i] = len(lines)
 		var block string
 		if r.isControl() {
-			block = controlBlock(r, i == f.cursor, true, width)
+			block = controlBlock(r, m.c.m.groupSummary, i == f.cursor, true, width)
 		} else {
 			block = m.entryBlock(f.items[r.entry], f.isExpanded(r.entry), i == f.cursor, true, f.focused, width)
 		}
@@ -785,7 +785,7 @@ func (m tview) clickItem(i int, focused bool) tea.Cmd {
 	}
 	if rows[i].isControl() {
 		f.cursor = i
-		return m.toggleFrameRun(f, rows[i])
+		return m.toggleFrameGroup(f, rows[i])
 	}
 	if focused && i == f.cursor {
 		return m.actDetailDrill(tea.KeyPressMsg{})

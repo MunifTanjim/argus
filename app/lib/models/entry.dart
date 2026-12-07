@@ -157,6 +157,43 @@ class GitOp {
   };
 }
 
+/// The node's summary of a run of tool calls, carried on the run's last entry.
+class Group {
+  final String summary;
+  final int count;
+  final List<(String, int)> countByKind;
+
+  /// The time spent in the group's thinking, in milliseconds; 0 when the
+  /// agent does not record it.
+  final int thinkingDuration;
+
+  const Group({
+    this.summary = '',
+    this.count = 0,
+    this.countByKind = const [],
+    this.thinkingDuration = 0,
+  });
+
+  factory Group.fromJson(Map<String, dynamic> j) => Group(
+    summary: j['summary'] as String? ?? '',
+    count: (j['count'] as num?)?.toInt() ?? 0,
+    countByKind: [
+      for (final p in (j['countByKind'] as List?) ?? const [])
+        if (p case [final String k, final num n]) (k, n.toInt()),
+    ],
+    thinkingDuration: (j['thinkingDuration'] as num?)?.toInt() ?? 0,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'summary': summary,
+    'count': count,
+    'countByKind': [
+      for (final (k, n) in countByKind) [k, n],
+    ],
+    if (thinkingDuration > 0) 'thinkingDuration': thinkingDuration,
+  };
+}
+
 /// Teammates are also modeled as subagents (with [isTeammate] set).
 class Subagent {
   final String id;
@@ -268,6 +305,8 @@ class Entry {
   final WorkflowRef? workflow;
   // The node says there is no input or result to fetch; false from older nodes.
   final bool noBody;
+  // The node's summary of the tool-call group this entry ends.
+  final Group? group;
   // turn_end
   final String? modelName;
   final String? modelColor;
@@ -305,6 +344,7 @@ class Entry {
     this.subagents = const [],
     this.workflow,
     this.noBody = false,
+    this.group,
     this.modelName,
     this.modelColor,
     this.usage = const Usage(),
@@ -357,6 +397,9 @@ class Entry {
         ? null
         : WorkflowRef.fromJson(j['workflow'] as Map<String, dynamic>),
     noBody: j['noBody'] as bool? ?? false,
+    group: j['group'] == null
+        ? null
+        : Group.fromJson(j['group'] as Map<String, dynamic>),
     modelName: j['modelName'] as String?,
     modelColor: j['modelColor'] as String?,
     usage: Usage.fromJson(j['usage'] as Map<String, dynamic>?),
@@ -396,6 +439,8 @@ class Entry {
       'subagents': subagents.map((s) => s.toJson()).toList(),
     if (workflow != null) 'workflow': workflow!.toJson(),
     if (gitOp != null) 'gitOp': gitOp!.toJson(),
+    if (noBody) 'noBody': noBody,
+    if (group != null) 'group': group!.toJson(),
     if (modelName != null) 'modelName': modelName,
     if (modelColor != null) 'modelColor': modelColor,
     'usage': usage.toJson(),
@@ -432,6 +477,7 @@ class Entry {
     resultIsError: d.resultIsError,
     gitOp: gitOp,
     subagents: subagents,
+    group: group,
   );
 }
 

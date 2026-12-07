@@ -11,6 +11,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/bundle"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
 // fileClient is an offline tui.Client backed by an extracted .argus bundle. It
@@ -91,17 +92,16 @@ func (c *fileClient) Call(method string, params, out any) error {
 		if err != nil {
 			return err
 		}
+		var v transcript.TranscriptView
 		if p.AgentID != "" {
-			v, _, err := c.adapter.ReadSubagentView(c.entryPath, p.AgentID)
-			if err != nil {
-				return err
-			}
-			return assign(out, v)
+			v, _, err = c.adapter.ReadSubagentView(c.entryPath, p.AgentID)
+		} else {
+			v, err = c.adapter.ReadTranscriptView(c.entryPath)
 		}
-		v, err := c.adapter.ReadTranscriptView(c.entryPath)
 		if err != nil {
 			return err
 		}
+		v.Entries = transcript.MarkGroups(v.Entries, c.manifest.Agent)
 		return assign(out, v)
 	case api.MethodSessionHistoryToolDetail:
 		p, err := decodeParams[api.HistoryToolDetailParams](params)

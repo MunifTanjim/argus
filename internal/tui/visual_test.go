@@ -52,7 +52,7 @@ func TestCopyCardCopiesSource(t *testing.T) {
 func TestCopyCardTool(t *testing.T) {
 	got := captureClipboard(t)
 	m := copyModel(transcript.Entry{ID: "x1", Kind: transcript.EntryTool, ToolName: "Bash", ToolInput: `{"command":"ls"}`, Result: "a\nb"})
-	// A lone tool starts as a collapsed run summary; unfold it and step onto the card.
+	// A lone tool starts as a collapsed group summary; unfold it and step onto the card.
 	m, _ = upd(m, keyMsg("l"))
 	m, _ = upd(m, keyMsg("j"))
 	m, cmd := upd(m, keyMsg("y"))
@@ -436,7 +436,7 @@ func TestVisualCopyWholeUserPrompt(t *testing.T) {
 func TestVisualCopyWholeToolCard(t *testing.T) {
 	got := captureClipboard(t)
 	m := visualModel(transcript.Entry{ID: "x1", Kind: transcript.EntryTool, ToolName: "Bash", ToolInput: `{"command":"ls"}`, Result: "a\nb"})
-	// Unfold the run, step onto the tool, and expand it.
+	// Unfold the group, step onto the tool, and expand it.
 	m = typeKeys(m, "ljl")
 	v := tvIn(m)
 	lines, first := v.layoutEntries()
@@ -477,15 +477,15 @@ func TestVisualSurvivesExpandAbove(t *testing.T) {
 	before := tvIn(m).displayRows()
 	m, _ = onTr(m, func(v tview) tea.Cmd {
 		for _, r := range v.displayRows() {
-			if r.kind == runSummary {
-				v.transcript.runs[r.run.key] = true
+			if r.kind == groupSummary {
+				v.transcript.groups[r.group.key] = true
 			}
 		}
 		return nil
 	})
 	m.View()
 	if after := tvIn(m).displayRows(); len(after) <= len(before) {
-		t.Fatalf("rows %d -> %d, want the run above to unfold", len(before), len(after))
+		t.Fatalf("rows %d -> %d, want the group above to unfold", len(before), len(after))
 	}
 	if !trOf(m).visualActive() {
 		t.Fatal("unfolding a card above must not end visual mode")
@@ -826,7 +826,7 @@ func TestCloseClickInVisualLeavesNoSelection(t *testing.T) {
 }
 
 func TestFoldClickInVisualExits(t *testing.T) {
-	m := withMouse(runModel(false))
+	m := withMouse(groupModel(false))
 	m = typeKeys(m, "v")
 	if !trOf(m).visualActive() {
 		t.Fatal("v must start visual mode")
@@ -925,12 +925,12 @@ func TestMenuOffersNoCopyWithoutSource(t *testing.T) {
 	wantMenu(t, m, "copy")
 }
 
-func TestMenuOffersNoCopyOnRunSummary(t *testing.T) {
-	m := withMouse(runModel(false))
-	x, y := itemCell(t, m, regMain, 1) // the run's summary row
+func TestMenuOffersNoCopyOnGroupSummary(t *testing.T) {
+	m := withMouse(groupModel(false))
+	x, y := itemCell(t, m, regMain, 1) // the group's summary row
 	m, _ = rightClick(m, x, y)
 	if p, ok := m.popups.front().(contextMenu); ok {
-		t.Errorf("menu on a run summary = %v, want none", menuNames(p))
+		t.Errorf("menu on a group summary = %v, want none", menuNames(p))
 	}
 }
 
@@ -970,7 +970,7 @@ func TestClickInAnotherPaneEndsVisual(t *testing.T) {
 }
 
 func TestFoldCommandInVisualEndsIt(t *testing.T) {
-	m := runModel(true)
+	m := groupModel(true)
 	m = withTr(m, func(t *transcriptComp) {
 		v := t.bind(&ctx{m: &m})
 		t.transcript.cursor = rowIndexOf(t.transcript.entries, v.displayRows(), rowRef{id: "x1"})
@@ -1098,7 +1098,7 @@ func TestVisualLineCopyTool(t *testing.T) {
 	if got := lineCopy(t, m, "package", 0, "func", 0); got != "1\tpackage a\n2\tfunc A() {}" {
 		t.Errorf("read result: got %q", got)
 	}
-	if got := lineCopy(t, m, "Read", 0, "Read", 0); got != "Read" {
+	if got := lineCopy(t, m, "Read", 1, "Read", 1); got != "Read" {
 		t.Errorf("read header: got %q", got)
 	}
 }

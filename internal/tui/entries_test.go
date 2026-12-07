@@ -13,13 +13,13 @@ import (
 )
 
 func sampleEntries() []transcript.Entry {
-	return []transcript.Entry{
+	return transcript.MarkGroups([]transcript.Entry{
 		{ID: "0", Kind: transcript.EntryUser, Text: "fix the bug", Timestamp: "2026-10-06T14:31:00Z"},
 		{ID: "1.0", Kind: transcript.EntryThinking, Text: "reasoning"},
 		{ID: "1.1", Kind: transcript.EntryText, Text: "I'll check the handler."},
 		{ID: "1.2", Kind: transcript.EntryTool, ToolName: "Bash", ToolID: "tu1", InputPreview: "go test ./..."},
 		{ID: "1.end", Kind: transcript.EntryTurnEnd, ModelName: "Opus 4.8", Usage: transcript.Usage{Output: 12300}, DurationMs: 62000},
-	}
+	}, "")
 }
 
 func liveWith(es []transcript.Entry) model {
@@ -29,7 +29,7 @@ func liveWith(es []transcript.Entry) model {
 	return withEntries(m, es)
 }
 
-// withVerbose shows runs of thinking/tool entries expanded, for tests about
+// withVerbose shows groups of thinking/tool entries expanded, for tests about
 // per-entry behaviour.
 func withVerbose(m model) model {
 	m.verboseTranscript = true
@@ -130,7 +130,7 @@ func TestEntryCursorMovesPerEntry(t *testing.T) {
 
 func TestDrillToolOpensFocusedLeaf(t *testing.T) {
 	m := withVerbose(liveWith(sampleEntries()))
-	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 6 }) // the tool, inside its run
+	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 6 }) // the tool, inside its group
 	m, _ = onTr(m, func(v tview) tea.Cmd { return v.actDrill(tea.KeyPressMsg{}) })
 	tr := trOf(m)
 	if tr.historyView != histDetail || len(tr.transcript.detailStack) != 1 {
@@ -321,7 +321,7 @@ func TestPromptJumps(t *testing.T) {
 
 func TestExpandToolFetchesOnce(t *testing.T) {
 	m := withVerbose(liveWith(twoTurns()))
-	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 5 }) // the tool, inside its run
+	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 5 }) // the tool, inside its group
 	m, cmd := onTr(m, func(v tview) tea.Cmd { return v.actExpand(tea.KeyPressMsg{}) })
 	if cmd == nil {
 		t.Fatal("expanding a tool should fetch its body")

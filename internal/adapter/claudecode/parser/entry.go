@@ -5,12 +5,15 @@ import "encoding/json"
 // Entry represents a raw JSONL line from a Claude Code session file.
 // Fields map directly to the on-disk format at ~/.claude/projects/{project}/{session}.jsonl.
 type Entry struct {
-	Type        string `json:"type"`
-	Subtype     string `json:"subtype"` // system entries only (e.g. "away_summary")
-	UUID        string `json:"uuid"`
-	Timestamp   string `json:"timestamp"`
-	IsSidechain bool   `json:"isSidechain"`
-	IsMeta      bool   `json:"isMeta"`
+	Type      string `json:"type"`
+	Subtype   string `json:"subtype"` // system entries only (e.g. "away_summary")
+	UUID      string `json:"uuid"`
+	Timestamp string `json:"timestamp"`
+	// ThinkingDurationMs is how long the model thought, on an assistant line
+	// with a thinking block.
+	ThinkingDurationMs int64 `json:"thinkingDurationMs"`
+	IsSidechain        bool  `json:"isSidechain"`
+	IsMeta             bool  `json:"isMeta"`
 	// Content is the top-level payload on system entries (the recap text on
 	// away_summary) and queue-operation entries (the queued text); distinct from
 	// Message.Content on user/assistant entries.

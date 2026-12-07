@@ -118,6 +118,10 @@ type Entry struct {
 	GitOp         *GitOp     `json:"gitOp,omitempty"` // tool: a git or GitHub operation the call performed
 	Subagents     []Subagent `json:"subagents,omitempty"`
 
+	// The last entry of a run of thinking and tool calls: the run's summary.
+	// Set by MarkGroups, not by the folders.
+	Group *Group `json:"group,omitempty"`
+
 	// tool: set when the call is a Workflow run. The kind stays "tool" so
 	// older clients still render the row.
 	Workflow *WorkflowRef `json:"workflow,omitempty"`
@@ -133,9 +137,9 @@ type Entry struct {
 	ModelColor  string `json:"modelColor,omitempty"` // hex like "#d3869b"; "" = uncolored
 	Usage       Usage  `json:"usage,omitzero"`
 	StopReason  string `json:"stopReason,omitempty"`
-	DurationMs  int64  `json:"durationMs,omitempty"`
-	Thinking    int    `json:"thinking,omitempty"`  // thinking entries in the turn
-	ToolCount   int    `json:"toolCount,omitempty"` // tool/skill/subagent-op entries in the turn
+	DurationMs  int64  `json:"durationMs,omitempty"` // thinking too: time spent thinking, when the agent records it
+	Thinking    int    `json:"thinking,omitempty"`   // thinking entries in the turn
+	ToolCount   int    `json:"toolCount,omitempty"`  // tool/skill/subagent-op entries in the turn
 	Interrupted bool   `json:"interrupted,omitempty"`
 
 	// turn_end: context-window evolution across the turn.
