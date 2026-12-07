@@ -55,12 +55,22 @@ type TUIConfig struct {
 	// Mouse captures the mouse on every screen when on. When off, the terminal
 	// keeps text selection, and only the live screen takes the wheel.
 	Mouse MouseMode
-	// VerboseTranscript shows runs of thinking and tool calls expanded by
+	// VerboseTranscript shows groups of thinking and tool calls expanded by
 	// default instead of folded into a one-line summary.
 	VerboseTranscript bool
+	// GroupSummary is how a folded group reads: the node's summary words, or an
+	// icon and count per kind.
+	GroupSummary GroupSummaryStyle
 	// Keymaps is tui.keymap as written: screen → key sequence → mapping.
 	Keymaps map[string]map[string]Mapping
 }
+
+type GroupSummaryStyle string
+
+const (
+	GroupSummaryText  GroupSummaryStyle = "text"
+	GroupSummaryIcons GroupSummaryStyle = "icons"
+)
 
 type MouseMode string
 
@@ -184,6 +194,7 @@ var defaults = map[string]any{
 	"tui.leader-key":                  "<Space>",
 	"tui.mouse":                       "on",
 	"tui.verbose-transcript":          false,
+	"tui.group-summary":               "icons",
 	"mcp.port":                        7734,
 }
 
@@ -251,6 +262,9 @@ func (c Config) Validate() error {
 	}
 	if m := c.TUI.Mouse; m != MouseOn && m != MouseOff {
 		return fmt.Errorf("tui.mouse %q must be %q or %q", m, MouseOn, MouseOff)
+	}
+	if g := c.TUI.GroupSummary; g != GroupSummaryText && g != GroupSummaryIcons {
+		return fmt.Errorf("tui.group-summary %q must be %q or %q", g, GroupSummaryText, GroupSummaryIcons)
 	}
 	if c.MCP.Port < 0 || c.MCP.Port > 65535 {
 		return fmt.Errorf("mcp.port %d must be between 0 and 65535", c.MCP.Port)
@@ -323,6 +337,7 @@ func FromViper(v *viper.Viper) Config {
 			LeaderKey:         v.GetString("tui.leader-key"),
 			Mouse:             MouseMode(v.GetString("tui.mouse")),
 			VerboseTranscript: v.GetBool("tui.verbose-transcript"),
+			GroupSummary:      GroupSummaryStyle(v.GetString("tui.group-summary")),
 		},
 		MCP: MCPConfig{
 			Port: v.GetInt("mcp.port"),

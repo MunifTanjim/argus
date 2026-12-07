@@ -535,3 +535,143 @@ func TestIdleSessionDropsAStaleQueue(t *testing.T) {
 	}
 	d.dropConn(fn)
 }
+
+func claudeToolLine(id, file string) string {
+	return `{"type":"assistant","uuid":"` + id + `","timestamp":"2026-06-12T10:00:02Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"` + id + `","name":"Read","input":{"file_path":"` + file + `"}}]}}` + "\n"
+}
+
+func TestPollGrowingGroupSendsFromOldLast(t *testing.T) {
+	d := newNode(nil)
+	tmp := writeTempTranscript(t)
+	if err := os.WriteFile(tmp, []byte(`{"type":"user","uuid":"u1","timestamp":"2026-06-12T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"go"}]}}`+"\n"+
+		claudeToolLine("ta", "/x/a.go")+claudeToolLine("tb", "/x/b.go")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{
+		Agent: "claude", Server: session.TmuxServerDefault, PaneID: "%0",
+		AgentSessionID: "g1", TranscriptPath: tmp, Status: session.StatusIdle,
+	})
+	fn := &fakeNotifier{ch: make(chan api.Notification, 8)}
+	d.registerConn(fn)
+	defer d.dropConn(fn)
+	ctx := api.WithNotifier(context.Background(), fn)
+	res, err := d.handleTranscriptSubscribe(ctx, mustJSON(api.TranscriptSubscribeParams{SubID: "x", SessionID: s.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := res.(api.TranscriptDelta)
+	if len(first.Entries) != 3 || first.Entries[2].Group == nil || first.Entries[2].Group.Count != 2 || first.Entries[1].Group != nil {
+		t.Fatalf("initial entries = %+v", first.Entries)
+	}
+
+	appendRaw(t, tmp, claudeToolLine("tc", "/x/c.go"))
+	select {
+	case n := <-fn.ch:
+		var got api.TranscriptDelta
+		if err := json.Unmarshal(n.Params, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.FromIndex != 2 || len(got.Entries) != 2 {
+			t.Fatalf("from=%d entries=%d, want 2 and 2", got.FromIndex, len(got.Entries))
+		}
+		if got.Entries[0].Group != nil {
+			t.Errorf("old last entry still has group: %+v", got.Entries[0].Group)
+		}
+		if g := got.Entries[1].Group; g == nil || g.Count != 3 {
+			t.Errorf("new last group = %+v, want count 3", g)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no delta after append")
+	}
+}
+
+func TestGroupMarkerReusesUnchangedInput(t *testing.T) {
+	m := &groupMarker{agent: "claude"}
+	in := []transcript.Entry{
+		{ID: "0", Kind: transcript.EntryUser},
+		{ID: "1", Kind: transcript.EntryTool, ToolName: "Read", InputPreview: "a.go"},
+	}
+	first := m.mark(in)
+	if first[1].Group == nil {
+		t.Fatalf("not marked: %+v", first)
+	}
+	if again := m.mark(in); &again[0] != &first[0] {
+		t.Error("unchanged input must return the previous marked slice")
+	}
+	grown := append(in[:2:2], transcript.Entry{ID: "2", Kind: transcript.EntryTool, ToolName: "Read", InputPreview: "b.go"})
+	next := m.mark(grown)
+	if &next[0] == &first[0] || len(next) != 3 || next[2].Group == nil || next[1].Group != nil {
+		t.Errorf("changed input must be re-marked: %+v", next)
+	}
+}
+
+// Claude's Refresh folds into a new slice every tick; an unchanged transcript
+// must not be marked again.
+func TestGroupMarkerReusesEqualFreshInput(t *testing.T) {
+	m := &groupMarker{agent: "claude"}
+	fold := func(preview string) []transcript.Entry {
+		return []transcript.Entry{
+			{ID: "0", Kind: transcript.EntryUser},
+			{ID: "1", Kind: transcript.EntryTool, ToolName: "Read", InputPreview: preview},
+		}
+	}
+	first := m.mark(fold("a.go"))
+	if again := m.mark(fold("a.go")); &again[0] != &first[0] {
+		t.Error("an equal fresh fold must return the previous marked slice")
+	}
+	next := m.mark(fold("b.go"))
+	if &next[0] == &first[0] || next[1].Group == nil || next[1].InputPreview != "b.go" {
+		t.Errorf("a changed fold must be re-marked: %+v", next)
+	}
+}
+
+func TestSubscribeCatchUpResendsGrownGroup(t *testing.T) {
+	d := newNode(nil)
+	tmp := writeTempTranscript(t)
+	if err := os.WriteFile(tmp, []byte(`{"type":"user","uuid":"u1","timestamp":"2026-06-12T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"go"}]}}`+"\n"+
+		claudeToolLine("ta", "/x/a.go")+claudeToolLine("tb", "/x/b.go")+claudeToolLine("tc", "/x/c.go")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{
+		Agent: "claude", Server: session.TmuxServerDefault, PaneID: "%0",
+		AgentSessionID: "g2", TranscriptPath: tmp, Status: session.StatusIdle,
+	})
+	fn := &fakeNotifier{ch: make(chan api.Notification, 8)}
+	d.registerConn(fn)
+	defer d.dropConn(fn)
+	ctx := api.WithNotifier(context.Background(), fn)
+	res, err := d.handleTranscriptSubscribe(ctx, mustJSON(api.TranscriptSubscribeParams{SubID: "x", SessionID: s.ID, HaveEntries: 3}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta := res.(api.TranscriptDelta)
+	if delta.FromIndex > 2 || len(delta.Entries) < 2 {
+		t.Fatalf("from=%d entries=%d", delta.FromIndex, len(delta.Entries))
+	}
+	es := delta.Entries
+	b, c := es[2-delta.FromIndex], es[3-delta.FromIndex]
+	if b.Group != nil || c.Group == nil || c.Group.Count != 3 {
+		t.Fatalf("b.group=%+v c.group=%+v", b.Group, c.Group)
+	}
+}
+
+func TestSubscribeSubagentHasGroups(t *testing.T) {
+	d := newNode(nil)
+	root := writeHistoryGroupFixture(t)
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{
+		Agent: "claude", Server: session.TmuxServerDefault, PaneID: "%0",
+		AgentSessionID: "sess", TranscriptPath: root, Status: session.StatusIdle,
+	})
+	fn := &fakeNotifier{ch: make(chan api.Notification, 8)}
+	d.registerConn(fn)
+	defer d.dropConn(fn)
+	ctx := api.WithNotifier(context.Background(), fn)
+	res, err := d.handleTranscriptSubscribe(ctx, mustJSON(api.TranscriptSubscribeParams{SubID: "x", SessionID: s.ID, AgentID: "A"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := res.(api.TranscriptDelta).Entries
+	if len(es) < 3 || es[1].Group != nil || es[2].Group == nil || es[2].Group.Count != 2 {
+		t.Fatalf("subagent entries = %+v", es)
+	}
+}

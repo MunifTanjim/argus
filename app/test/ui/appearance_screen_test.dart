@@ -129,12 +129,12 @@ void main() {
   testWidgets('tool call summary persists', (tester) async {
     final kv = await _pump(tester);
     await tester.scrollUntilVisible(
-      find.text('Icons'),
+      find.text('Text'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('Icons'));
+    await tester.tap(find.text('Text'));
     await tester.pumpAndSettle();
-    expect(kv.m['appearance.runSummary'], 'icons');
+    expect(kv.m['appearance.groupSummary'], 'text');
   });
 }

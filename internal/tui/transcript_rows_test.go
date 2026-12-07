@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -40,7 +41,7 @@ func rtTeammate(id string) transcript.Entry {
 		Subagents: []transcript.Subagent{{Name: "bob", IsTeammate: true}}}
 }
 
-// rowsDesc describes rows compactly: E:<entry id>, S:<key>:<thinking>:<tools>,
+// rowsDesc describes rows compactly: E:<entry id>, S:<key>:<count>,
 // H:<key>, F:<key>.
 func rowsDesc(es []transcript.Entry, rows []displayRow) []string {
 	var out []string
@@ -48,12 +49,12 @@ func rowsDesc(es []transcript.Entry, rows []displayRow) []string {
 		switch r.kind {
 		case entryRow:
 			out = append(out, "E:"+es[r.entry].ID)
-		case runSummary:
-			out = append(out, fmt.Sprintf("S:%s:%d:%d", r.run.key, r.run.thinking, r.run.tools))
-		case runHead:
-			out = append(out, "H:"+r.run.key)
-		case runFoot:
-			out = append(out, "F:"+r.run.key)
+		case groupSummary:
+			out = append(out, fmt.Sprintf("S:%s:%d", r.group.key, r.group.group.Count))
+		case groupHead:
+			out = append(out, "H:"+r.group.key)
+		case groupFoot:
+			out = append(out, "F:"+r.group.key)
 		}
 	}
 	return out
@@ -66,80 +67,120 @@ func assertRows(t *testing.T, es []transcript.Entry, rows []displayRow, want ...
 	}
 }
 
-func runFixture() []transcript.Entry {
+func groupFixture() []transcript.Entry {
 	return []transcript.Entry{
 		userEntry("u1", "fix it"),
-		rtThink("t1"), rtTool("x1"), rtTool("x2"),
+		rtThink("t1"), rtTool("x1"), grouped(rtTool("x2"), 3, "Thought, read 2 files",
+			transcript.KindCount{Kind: "thinking", Count: 1}, transcript.KindCount{Kind: "read", Count: 2}),
 		rtText("o1", "done"),
 		userEntry("u2", "thanks"),
 	}
 }
 
-func TestBuildRowsFoldsRunsCollapsed(t *testing.T) {
-	es := runFixture()
-	assertRows(t, es, buildRows(es, false, nil), "E:u1", "S:t1:1:2", "E:o1", "E:u2")
+func TestBuildRowsFoldsGroupsCollapsed(t *testing.T) {
+	es := groupFixture()
+	assertRows(t, es, buildRows(es, false, nil), "E:u1", "S:t1:3", "E:o1", "E:u2")
 }
 
 func TestBuildRowsExpanded(t *testing.T) {
-	es := runFixture()
+	es := groupFixture()
 	assertRows(t, es, buildRows(es, true, nil),
 		"E:u1", "H:t1", "E:t1", "E:x1", "E:x2", "F:t1", "E:o1", "E:u2")
 }
 
 func TestBuildRowsOverridesBeatVerbose(t *testing.T) {
-	es := runFixture()
-	assertRows(t, es, buildRows(es, true, map[string]bool{"t1": false}), "E:u1", "S:t1:1:2", "E:o1", "E:u2")
+	es := groupFixture()
+	assertRows(t, es, buildRows(es, true, map[string]bool{"t1": false}), "E:u1", "S:t1:3", "E:o1", "E:u2")
 	assertRows(t, es, buildRows(es, false, map[string]bool{"t1": true}),
 		"E:u1", "H:t1", "E:t1", "E:x1", "E:x2", "F:t1", "E:o1", "E:u2")
 }
 
-func TestBuildRowsSpawnSplitsAgentRefStays(t *testing.T) {
-	es := []transcript.Entry{rtTool("a"), rtSpawn("s"), rtTool("b"), rtWait("w"), rtThink("c")}
-	assertRows(t, es, buildRows(es, false, nil), "S:a:0:1", "E:s", "S:b:1:2")
+func grouped(e transcript.Entry, count int, summary string, kinds ...transcript.KindCount) transcript.Entry {
+	e.Group = &transcript.Group{Summary: summary, Count: count, CountByKind: kinds}
+	return e
 }
 
-func TestBuildRowsTeammateSplits(t *testing.T) {
-	es := []transcript.Entry{rtTool("a"), rtTeammate("tm"), rtTool("b")}
-	assertRows(t, es, buildRows(es, false, nil), "S:a:0:1", "E:tm", "S:b:0:1")
-}
-
-func TestBuildRowsSingleEntryRun(t *testing.T) {
-	es := []transcript.Entry{userEntry("u", "hi"), rtTool("x")}
-	assertRows(t, es, buildRows(es, false, nil), "E:u", "S:x:0:1")
-}
-
-func TestBuildRowsRunRange(t *testing.T) {
-	es := runFixture()
+func TestBuildRowsFoldsByGroup(t *testing.T) {
+	es := []transcript.Entry{rtText("o", "hi"), rtThink("t"), grouped(rtTool("x"), 2, "Thought, read 1 file"), rtText("p", "bye")}
 	rows := buildRows(es, false, nil)
-	if r := rows[1].run; r.first != 1 || r.last != 3 {
-		t.Errorf("run range = [%d,%d], want [1,3]", r.first, r.last)
+	assertRows(t, es, rows, "E:o", "S:t:2", "E:p")
+	if g := rows[1].group; g.first != 1 || g.last != 2 || g.group.Summary != "Thought, read 1 file" {
+		t.Errorf("group = %+v, want [1,2] with the last entry's Group", g)
 	}
 }
 
-func TestRunCounts(t *testing.T) {
-	th, tl := Icon.Thinking.Glyph, Icon.Tool.Ok.Glyph
-	for _, c := range []struct {
-		thinking, tools int
-		want            string
-	}{
-		{2, 5, th + " 2 · " + tl + " 5"},
-		{0, 1, tl + " 1"},
-		{3, 0, th + " 3"},
-		{1, 1, th + " 1 · " + tl + " 1"},
-	} {
-		if got := ansi.Strip(runCounts(c.thinking, c.tools)); got != c.want {
-			t.Errorf("runCounts(%d,%d) = %q, want %q", c.thinking, c.tools, got, c.want)
-		}
+func TestBuildRowsNoGroupUnfolded(t *testing.T) {
+	es := []transcript.Entry{rtText("o", "hi"), rtThink("t"), rtTool("x"), rtText("p", "bye")}
+	assertRows(t, es, buildRows(es, false, nil), "E:o", "E:t", "E:x", "E:p")
+}
+
+func TestBuildRowsIgnoresBadCount(t *testing.T) {
+	for _, count := range []int{9, 0, -1} {
+		es := []transcript.Entry{rtText("o", "hi"), rtThink("t"), grouped(rtTool("x"), count, "s"), rtText("p", "bye")}
+		assertRows(t, es, buildRows(es, false, nil), "E:o", "E:t", "E:x", "E:p")
 	}
 }
 
-// runModel is a live transcript holding runFixture, focused, the cursor on top.
-func runModel(verbose bool) model {
+func TestBuildRowsIgnoresGroupOverText(t *testing.T) {
+	es := []transcript.Entry{rtThink("t"), rtText("o", "hi"), grouped(rtTool("x"), 3, "s"), rtText("p", "bye")}
+	assertRows(t, es, buildRows(es, false, nil), "E:t", "E:o", "E:x", "E:p")
+}
+
+func TestBuildRowsIgnoresOverlappingGroup(t *testing.T) {
+	es := []transcript.Entry{grouped(rtTool("a"), 1, "one"), rtTool("b"), grouped(rtTool("c"), 3, "bad"), rtTool("d")}
+	assertRows(t, es, buildRows(es, false, nil), "S:a:1", "E:b", "E:c", "E:d")
+}
+
+func TestBuildRowsAdjacentGroups(t *testing.T) {
+	es := []transcript.Entry{grouped(rtTool("a"), 1, "one"), rtTool("b"), grouped(rtTool("c"), 2, "two")}
+	assertRows(t, es, buildRows(es, false, nil), "S:a:1", "S:b:2")
+}
+
+func TestControlTextStyles(t *testing.T) {
+	g := groupInfo{group: &transcript.Group{Summary: "Read 2 files, ran 1 command, 1 failed", Count: 5, CountByKind: []transcript.KindCount{
+		{Kind: "thinking", Count: 1}, {Kind: "read", Count: 2}, {Kind: "bash", Count: 1}, {Kind: "failed", Count: 1}}}}
+	r := displayRow{kind: groupSummary, group: g}
+	if got := ansi.Strip(controlText(r, config.GroupSummaryText)); !strings.HasSuffix(got, "  Read 2 files, ran 1 command, 1 failed") {
+		t.Errorf("text style = %q", got)
+	}
+	want := strings.Join([]string{
+		Icon.Thinking.Glyph + " 1", categoryIcon(transcript.CatRead).Glyph + " 2",
+		categoryIcon(transcript.CatBash).Glyph + " 1", Icon.Tool.Err.Glyph + " 1"}, " · ")
+	if got := ansi.Strip(controlText(r, config.GroupSummaryIcons)); !strings.HasSuffix(got, "  "+want) {
+		t.Errorf("icons style = %q, want suffix %q", got, want)
+	}
+	r.group.group.ThinkingDuration = 41_800
+	want = Icon.Thinking.Glyph + " 42s · " + categoryIcon(transcript.CatRead).Glyph + " 2"
+	if got := ansi.Strip(controlText(r, config.GroupSummaryIcons)); !strings.Contains(got, "  "+want) {
+		t.Errorf("icons style with thinking time = %q, want %q", got, want)
+	}
+	r.group.group.ThinkingDuration = 0
+	r.group.group.Summary = ""
+	if got := ansi.Strip(controlText(r, config.GroupSummaryText)); !strings.HasSuffix(got, "  "+Icon.Thinking.Glyph+" 5") {
+		t.Errorf("empty summary = %q, want thinking icon and count", got)
+	}
+}
+
+func TestBuildRowsSingleEntryGroup(t *testing.T) {
+	es := []transcript.Entry{userEntry("u", "hi"), grouped(rtTool("x"), 1, "Read file-x")}
+	assertRows(t, es, buildRows(es, false, nil), "E:u", "S:x:1")
+}
+
+func TestBuildRowsGroupRange(t *testing.T) {
+	es := groupFixture()
+	rows := buildRows(es, false, nil)
+	if r := rows[1].group; r.first != 1 || r.last != 3 {
+		t.Errorf("group range = [%d,%d], want [1,3]", r.first, r.last)
+	}
+}
+
+// groupModel is a live transcript holding groupFixture, focused, the cursor on top.
+func groupModel(verbose bool) model {
 	m := deltaModel()
 	m.height = 40
 	m.verboseTranscript = verbose
 	m = withTr(m, func(t *transcriptComp) {
-		t.transcript.entries = runFixture()
+		t.transcript.entries = groupFixture()
 		t.transcript.cursor, t.transcript.scroll = 0, 0
 	})
 	return withFocus(m, mainPane)
@@ -150,37 +191,37 @@ func layoutText(m model) string {
 	return ansi.Strip(strings.Join(lines, "\n"))
 }
 
-func TestRunRowsRender(t *testing.T) {
-	m := runModel(false)
+func TestGroupRowsRender(t *testing.T) {
+	m := groupModel(false)
 	out := layoutText(m)
-	if !strings.Contains(out, Icon.Collapsed.Glyph+"  "+Icon.Thinking.Glyph+" 1 · "+Icon.Tool.Ok.Glyph+" 2") {
-		t.Errorf("collapsed run should show its summary:\n%s", out)
+	if !strings.Contains(out, Icon.Collapsed.Glyph+"  Thought, read 2 files") {
+		t.Errorf("collapsed group should show its summary:\n%s", out)
 	}
-	if strings.Contains(out, "thinking") || strings.Contains(out, "tools") {
-		t.Errorf("run summary should use icons, not words:\n%s", out)
+	if strings.Contains(out, Icon.Thinking.Glyph) {
+		t.Errorf("group summary should use words, not icons:\n%s", out)
 	}
 	if strings.Contains(out, "Thinking") || strings.Contains(out, "file-x1") {
-		t.Errorf("collapsed run should hide its entries:\n%s", out)
+		t.Errorf("collapsed group should hide its entries:\n%s", out)
 	}
-	m = runModel(true)
+	m = groupModel(true)
 	out = layoutText(m)
-	for _, want := range []string{Icon.Expanded.Glyph + "  " + Icon.Thinking.Glyph + " 1 · " + Icon.Tool.Ok.Glyph + " 2", "Thinking", "file-x1", "file-x2"} {
+	for _, want := range []string{Icon.Expanded.Glyph + "  Thought, read 2 files", "Thinking", "file-x1", "file-x2"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("expanded run missing %q:\n%s", want, out)
+			t.Errorf("expanded group missing %q:\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, Icon.Collapsed.Glyph) {
-		t.Errorf("expanded run should not show the summary:\n%s", out)
+		t.Errorf("expanded group should not show the summary:\n%s", out)
 	}
-	counts := Icon.Thinking.Glyph + " 1 · " + Icon.Tool.Ok.Glyph + " 2"
+	counts := "Thought, read 2 files"
 	head, foot := Icon.Expanded.Glyph+"  "+counts, Icon.Collapse.Glyph+"  "+counts
 	if strings.Count(out, head) != 1 || strings.Count(out, foot) != 1 || strings.Contains(out, "collapse") {
 		t.Errorf("want one head %q (chevron down) and one foot %q (chevron up), no \"collapse\" text:\n%s", head, foot, out)
 	}
 }
 
-func TestRunRowsCarryTheCursorGutter(t *testing.T) {
-	m := runModel(false)
+func TestGroupRowsCarryTheCursorGutter(t *testing.T) {
+	m := groupModel(false)
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 })
 	lines, first := tvOf(&m).layoutEntries()
 	if got := ansi.Strip(lines[first[1]]); !strings.HasPrefix(got, GlyphAccentBarFocused+" "+Icon.Collapsed.Glyph) {
@@ -194,52 +235,52 @@ func TestRunRowsCarryTheCursorGutter(t *testing.T) {
 func cursorOf(m model) int { return trOf(m).transcript.cursor }
 
 func TestCursorWalksControlRows(t *testing.T) {
-	m := runModel(false)
+	m := groupModel(false)
 	m, _ = upd(m, keyMsg("j"))
 	if cursorOf(m) != 1 {
 		t.Fatalf("j from the top: cursor = %d, want 1 (the summary row)", cursorOf(m))
 	}
 	m, _ = upd(m, keyMsg("j"))
 	if cursorOf(m) != 2 {
-		t.Fatalf("j: cursor = %d, want 2 (the output after the run)", cursorOf(m))
+		t.Fatalf("j: cursor = %d, want 2 (the output after the group)", cursorOf(m))
 	}
 }
 
-func TestExpandAndCollapseRunByKeys(t *testing.T) {
-	m := runModel(false)
+func TestExpandAndCollapseGroupByKeys(t *testing.T) {
+	m := groupModel(false)
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 })
 	m, _ = upd(m, keyMsg("l"))
 	if !strings.Contains(layoutText(m), Icon.Expanded.Glyph) || cursorOf(m) != 1 {
-		t.Fatalf("l on the summary should expand the run, cursor on its head (got %d)", cursorOf(m))
+		t.Fatalf("l on the summary should expand the group, cursor on its head (got %d)", cursorOf(m))
 	}
 	m, _ = upd(m, keyMsg("h"))
 	if strings.Contains(layoutText(m), Icon.Expanded.Glyph) || cursorOf(m) != 1 {
-		t.Fatalf("h on the head should collapse the run, cursor on its summary (got %d)", cursorOf(m))
+		t.Fatalf("h on the head should collapse the group, cursor on its summary (got %d)", cursorOf(m))
 	}
 	m, _ = upd(m, keyMsg("enter"))
 	if !strings.Contains(layoutText(m), Icon.Expanded.Glyph) {
-		t.Fatal("<CR> on the summary should expand the run")
+		t.Fatal("<CR> on the summary should expand the group")
 	}
 	if trOf(m).historyView != histTranscript {
 		t.Fatal("<CR> on a control row must not drill")
 	}
 	m, _ = upd(m, keyMsg("enter"))
 	if strings.Contains(layoutText(m), Icon.Expanded.Glyph) {
-		t.Fatal("<CR> on the head should collapse the run")
+		t.Fatal("<CR> on the head should collapse the group")
 	}
-	// l on the head does nothing: the run stays expanded.
+	// l on the head does nothing: the group stays expanded.
 	m, _ = upd(m, keyMsg("l"))
 	m, _ = upd(m, keyMsg("l"))
 	if !strings.Contains(layoutText(m), Icon.Expanded.Glyph) || cursorOf(m) != 1 {
-		t.Fatalf("l on the head should leave the run expanded (cursor %d)", cursorOf(m))
+		t.Fatalf("l on the head should leave the group expanded (cursor %d)", cursorOf(m))
 	}
 }
 
 func TestCollapseFromFootLandsOnSummary(t *testing.T) {
-	m := runModel(false)
+	m := groupModel(false)
 	m.height = 12
 	m = withTr(m, func(t *transcriptComp) {
-		t.transcript.runs["t1"] = true
+		t.transcript.groups["t1"] = true
 		t.transcript.cursor = 5 // the foot row
 	})
 	tv := tvOf(&m)
@@ -253,22 +294,22 @@ func TestCollapseFromFootLandsOnSummary(t *testing.T) {
 	}
 }
 
-func TestEntryInsideRunKeepsItsOwnFold(t *testing.T) {
-	m := runModel(true)
+func TestEntryInsideGroupKeepsItsOwnFold(t *testing.T) {
+	m := groupModel(true)
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 2 }) // the thinking entry
 	m, _ = upd(m, keyMsg("l"))
 	if !strings.Contains(layoutText(m), "pondering t1") {
-		t.Fatalf("l on an entry inside a run should expand the entry:\n%s", layoutText(m))
+		t.Fatalf("l on an entry inside a group should expand the entry:\n%s", layoutText(m))
 	}
 	m, _ = upd(m, keyMsg("h"))
 	out := layoutText(m)
 	if strings.Contains(out, "pondering t1") || !strings.Contains(out, Icon.Expanded.Glyph) {
-		t.Fatalf("h on the entry should fold the entry, not the run:\n%s", out)
+		t.Fatalf("h on the entry should fold the entry, not the group:\n%s", out)
 	}
 }
 
 func TestPromptJumpsSkipControlRows(t *testing.T) {
-	m := runModel(false)
+	m := groupModel(false)
 	m, _ = upd(m, keyMsg("}"))
 	if cursorOf(m) != 3 {
 		t.Fatalf("} from the top: cursor = %d, want 3 (u2)", cursorOf(m))
@@ -277,29 +318,29 @@ func TestPromptJumpsSkipControlRows(t *testing.T) {
 	if cursorOf(m) != 0 {
 		t.Fatalf("{: cursor = %d, want 0 (u1)", cursorOf(m))
 	}
-	m = runModel(true)
+	m = groupModel(true)
 	m, _ = upd(m, keyMsg("}"))
 	if cursorOf(m) != 7 {
-		t.Fatalf("} over an expanded run: cursor = %d, want 7 (u2)", cursorOf(m))
+		t.Fatalf("} over an expanded group: cursor = %d, want 7 (u2)", cursorOf(m))
 	}
 }
 
-func TestClickExpandsAndCollapsesRun(t *testing.T) {
-	m := withMouse(runModel(false))
+func TestClickExpandsAndCollapsesGroup(t *testing.T) {
+	m := withMouse(groupModel(false))
 	x, y := itemCell(t, m, regMain, 1)
 	m, _ = click(m, x+4, y)
 	if !strings.Contains(layoutText(m), Icon.Expanded.Glyph) || cursorOf(m) != 1 {
-		t.Fatalf("a click on the summary should expand the run (cursor %d)", cursorOf(m))
+		t.Fatalf("a click on the summary should expand the group (cursor %d)", cursorOf(m))
 	}
 	x, y = itemCell(t, m, regMain, 5) // the foot
 	m, _ = click(m, x+4, y)
 	if strings.Contains(layoutText(m), Icon.Expanded.Glyph) || cursorOf(m) != 1 {
-		t.Fatalf("a click on the foot should collapse the run, cursor on the summary (got %d)", cursorOf(m))
+		t.Fatalf("a click on the foot should collapse the group, cursor on the summary (got %d)", cursorOf(m))
 	}
 }
 
-func TestClickFoldMarkerExpandsRun(t *testing.T) {
-	m := withMouse(runModel(false))
+func TestClickFoldMarkerExpandsGroup(t *testing.T) {
+	m := withMouse(groupModel(false))
 	m.View()
 	x, y, found := 0, 0, false
 	for _, a := range m.hits.areas {
@@ -314,48 +355,52 @@ func TestClickFoldMarkerExpandsRun(t *testing.T) {
 	}
 	m, _ = click(m, x, y)
 	if !strings.Contains(layoutText(m), Icon.Expanded.Glyph) {
-		t.Fatal("a click on the ▸ should expand the run")
+		t.Fatal("a click on the ▸ should expand the group")
 	}
 }
 
-func TestDrillOnEntryRowInsideRun(t *testing.T) {
-	m := runModel(true)
+func TestDrillOnEntryRowInsideGroup(t *testing.T) {
+	m := groupModel(true)
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 3 }) // x1
 	m, _ = upd(m, keyMsg("enter"))
 	tr := trOf(m)
 	if tr.historyView != histDetail || len(tr.transcript.detailStack) != 1 ||
 		tr.transcript.detailStack[0].items[0].ID != "x1" {
-		t.Fatalf("<CR> on an entry row inside a run should drill into it")
+		t.Fatalf("<CR> on an entry row inside a group should drill into it")
 	}
 }
 
-// runDeltaModel is a live transcript ending in a run, which deltas grow.
-func runDeltaModel(verbose bool) model {
+// groupDeltaModel is a live transcript ending in a group, which deltas grow.
+func groupDeltaModel(verbose bool) model {
 	m := deltaModel()
 	m.verboseTranscript = verbose
-	es := append(userEntries(20), rtTool("r1"))
+	es := append(userEntries(20), grouped(rtTool("r1"), 1, "ran 1"))
 	return withTr(m, func(t *transcriptComp) { t.transcript.entries = es })
 }
 
-func growRun(from int, ids ...string) transcriptDeltaMsg {
+// growGroup resends the run from its first entry, as the node does when the
+// group's last entry changes: the last of ids carries the Group.
+func growGroup(ids ...string) transcriptDeltaMsg {
 	var es []transcript.Entry
 	for _, id := range ids {
 		es = append(es, rtTool(id))
 	}
-	return transcriptDeltaMsg{ref: subRef{subID: "x", sessionID: "s1"}, delta: api.TranscriptDelta{FromIndex: from, Entries: es}}
+	n := len(es)
+	es[n-1] = grouped(es[n-1], n, fmt.Sprintf("ran %d", n))
+	return transcriptDeltaMsg{ref: subRef{subID: "x", sessionID: "s1"}, delta: api.TranscriptDelta{FromIndex: 20, Entries: es}}
 }
 
-func TestFollowStaysOnLastRowAsRunGrows(t *testing.T) {
-	m := runDeltaModel(false)
+func TestFollowStaysOnLastRowAsGroupGrows(t *testing.T) {
+	m := groupDeltaModel(false)
 	m = withTr(m, func(t *transcriptComp) {
-		t.transcript.cursor = 20 // the run's summary, the last row
+		t.transcript.cursor = 20 // the group's summary, the last row
 		t.transcript.scroll = tvOf(&m).maxScroll()
 	})
-	m, _ = upd(m, growRun(21, "r2"))
+	m, _ = upd(m, growGroup("r1", "r2"))
 	if cursorOf(m) != 20 {
 		t.Fatalf("cursor = %d, want 20 (still the last row)", cursorOf(m))
 	}
-	if !strings.Contains(layoutText(m), Icon.Collapsed.Glyph+"  "+Icon.Tool.Ok.Glyph+" 2") {
+	if !strings.Contains(layoutText(m), Icon.Collapsed.Glyph+"  ran 2") {
 		t.Fatalf("summary should count the new tool:\n%s", layoutText(m))
 	}
 	m, _ = upd(m, transcriptDeltaMsg{ref: subRef{subID: "x", sessionID: "s1"},
@@ -368,11 +413,11 @@ func TestFollowStaysOnLastRowAsRunGrows(t *testing.T) {
 	}
 }
 
-func TestRestoreByRowIdentityAcrossGrowingRun(t *testing.T) {
-	m := runDeltaModel(true)
+func TestRestoreByRowIdentityAcrossGrowingGroup(t *testing.T) {
+	m := groupDeltaModel(true)
 	// Rows: 20 users, head(20), r1(21), foot(22). Cursor on the foot, scrolled up.
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor, t.transcript.scroll = 22, 0 })
-	m, _ = upd(m, growRun(21, "r2"))
+	m, _ = upd(m, growGroup("r1", "r2"))
 	if cursorOf(m) != 23 {
 		t.Fatalf("cursor = %d, want 23 (the same foot row, moved down by the new entry)", cursorOf(m))
 	}
@@ -381,24 +426,24 @@ func TestRestoreByRowIdentityAcrossGrowingRun(t *testing.T) {
 	}
 	// The head row keeps its index.
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 20 })
-	m, _ = upd(m, growRun(22, "r3"))
+	m, _ = upd(m, growGroup("r1", "r2", "r3"))
 	if cursorOf(m) != 20 {
 		t.Fatalf("cursor = %d, want 20 (the head row)", cursorOf(m))
 	}
 }
 
-func TestRunOverridesSurviveRefresh(t *testing.T) {
-	m := runModel(false)
+func TestGroupOverridesSurviveRefresh(t *testing.T) {
+	m := groupModel(false)
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 })
 	m, _ = upd(m, keyMsg("l"))
-	m, _ = upd(m, transcriptMsg{id: "s1", entries: runFixture()})
+	m, _ = upd(m, transcriptMsg{id: "s1", entries: groupFixture()})
 	if !strings.Contains(layoutText(m), Icon.Expanded.Glyph) {
-		t.Fatal("an expanded run should stay expanded across a refresh")
+		t.Fatal("an expanded group should stay expanded across a refresh")
 	}
 }
 
 func TestToggleVerboseTranscriptCommand(t *testing.T) {
-	m := runModel(false)
+	m := groupModel(false)
 	m, _ = upd(m, cmdMsg(projectsKeys.ToggleVerbose.name))
 	if !m.verboseTranscript || m.flash != "verbose transcript on" {
 		t.Fatalf("verbose=%v flash=%q, want on", m.verboseTranscript, m.flash)
@@ -410,13 +455,13 @@ func TestToggleVerboseTranscriptCommand(t *testing.T) {
 	if m.verboseTranscript || m.flash != "verbose transcript off" {
 		t.Fatalf("verbose=%v flash=%q, want off", m.verboseTranscript, m.flash)
 	}
-	if out := ansi.Strip(m.View().Content); !strings.Contains(out, Icon.Collapsed.Glyph+"  "+Icon.Thinking.Glyph+" 1") {
+	if out := ansi.Strip(m.View().Content); !strings.Contains(out, Icon.Collapsed.Glyph+"  Thought, read 2 files") {
 		t.Fatalf("the open transcript should re-render collapsed:\n%s", out)
 	}
 }
 
-// runFrameModel drills into an inline subagent trace holding a run.
-func runFrameModel() tview {
+// groupFrameModel drills into an inline subagent trace holding a group.
+func groupFrameModel() tview {
 	return detailTestModel(traceFixture("Explore",
 		userEntry("fu", "explore"), rtThink("ft"), rtTool("fx1"), rtTool("fx2"), rtText("fo", "found it")))
 }
@@ -426,11 +471,11 @@ func frameText(m tview) string {
 	return ansi.Strip(strings.Join(lines, "\n"))
 }
 
-func TestFrameRunsCollapsedByDefault(t *testing.T) {
-	m := runFrameModel()
+func TestFrameGroupsCollapsedByDefault(t *testing.T) {
+	m := groupFrameModel()
 	out := frameText(m)
-	if !strings.Contains(out, Icon.Collapsed.Glyph+"  "+Icon.Thinking.Glyph+" 1 · "+Icon.Tool.Ok.Glyph+" 2") || strings.Contains(out, "file-fx1") {
-		t.Fatalf("a trace frame should fold its run:\n%s", out)
+	if !strings.Contains(out, Icon.Collapsed.Glyph+"  Read 2 files") || strings.Contains(out, "file-fx1") {
+		t.Fatalf("a trace frame should fold its group:\n%s", out)
 	}
 	first, _ := m.frameItemStarts(m.topFrame(), m.c.m.transcriptWidth())
 	if len(first) != 3 {
@@ -438,8 +483,8 @@ func TestFrameRunsCollapsedByDefault(t *testing.T) {
 	}
 }
 
-func TestFrameRunExpandCollapseByKeys(t *testing.T) {
-	m := runFrameModel()
+func TestFrameGroupExpandCollapseByKeys(t *testing.T) {
+	m := groupFrameModel()
 	f := m.topFrame()
 	k := tea.KeyPressMsg{}
 	m.actDetailDown(k)
@@ -447,30 +492,30 @@ func TestFrameRunExpandCollapseByKeys(t *testing.T) {
 		t.Fatalf("down: cursor = %d, want 1 (the summary)", f.cursor)
 	}
 	m.actDetailExpand(k)
-	if !strings.Contains(frameText(m), Icon.Expanded.Glyph+"  "+Icon.Thinking.Glyph+" 1 · "+Icon.Tool.Ok.Glyph+" 2") || f.cursor != 1 {
-		t.Fatalf("l on the summary should expand the run, cursor on its head (got %d):\n%s", f.cursor, frameText(m))
+	if !strings.Contains(frameText(m), Icon.Expanded.Glyph+"  Read 2 files") || f.cursor != 1 {
+		t.Fatalf("l on the summary should expand the group, cursor on its head (got %d):\n%s", f.cursor, frameText(m))
 	}
 	m.actDetailCollapse(k)
 	if strings.Contains(frameText(m), Icon.Expanded.Glyph) || f.cursor != 1 {
-		t.Fatalf("h on the head should collapse the run (cursor %d)", f.cursor)
+		t.Fatalf("h on the head should collapse the group (cursor %d)", f.cursor)
 	}
 	m.actDetailDrill(k)
 	if len(m.transcript.detailStack) != 1 || !strings.Contains(frameText(m), Icon.Expanded.Glyph) {
-		t.Fatal("<CR> on the summary should expand the run, not drill")
+		t.Fatal("<CR> on the summary should expand the group, not drill")
 	}
 	f.cursor = 5 // the foot
 	m.actDetailDrill(k)
 	if len(m.transcript.detailStack) != 1 || strings.Contains(frameText(m), Icon.Expanded.Glyph) || f.cursor != 1 {
-		t.Fatalf("<CR> on the foot should collapse the run onto its summary (cursor %d)", f.cursor)
+		t.Fatalf("<CR> on the foot should collapse the group onto its summary (cursor %d)", f.cursor)
 	}
 	m.clickItem(1, false)
 	if !strings.Contains(frameText(m), Icon.Expanded.Glyph) {
-		t.Fatal("a click on the summary should expand the run")
+		t.Fatal("a click on the summary should expand the group")
 	}
-	f.cursor = 3 // fx1, inside the run
+	f.cursor = 3 // fx1, inside the group
 	m.actDetailDrill(k)
 	if len(m.transcript.detailStack) != 2 || m.topFrame().items[0].ID != "fx1" {
-		t.Fatal("<CR> on an entry row inside a run should drill")
+		t.Fatal("<CR> on an entry row inside a group should drill")
 	}
 }
 
@@ -501,15 +546,15 @@ func frameOf(m model) detailFrame { return trOf(m).transcript.detailStack[0] }
 
 func TestFrameFollowsOnLastRow(t *testing.T) {
 	m, deliver := streamedFrame(t)
-	deliver(0, rtText("s0", "step 0"), rtTool("r1"))
+	deliver(0, rtText("s0", "step 0"), grouped(rtTool("r1"), 1, "ran 1"))
 	if f := frameOf(*m); f.cursor != 1 {
-		t.Fatalf("first load: cursor = %d, want 1 (the run's summary, the last row)", f.cursor)
+		t.Fatalf("first load: cursor = %d, want 1 (the group's summary, the last row)", f.cursor)
 	}
-	deliver(2, rtTool("r2"))
+	deliver(1, rtTool("r1"), grouped(rtTool("r2"), 2, "ran 2"))
 	if f := frameOf(*m); f.cursor != 1 {
-		t.Fatalf("a growing run: cursor = %d, want 1 (still the last row)", f.cursor)
+		t.Fatalf("a growing group: cursor = %d, want 1 (still the last row)", f.cursor)
 	}
-	if !strings.Contains(viewText(*m), Icon.Collapsed.Glyph+"  "+Icon.Tool.Ok.Glyph+" 2") {
+	if !strings.Contains(viewText(*m), Icon.Collapsed.Glyph+"  ran 2") {
 		t.Fatalf("the summary should count the new tool:\n%s", viewText(*m))
 	}
 	deliver(3, rtText("s3", "step 3"))
@@ -518,20 +563,20 @@ func TestFrameFollowsOnLastRow(t *testing.T) {
 	}
 }
 
-func TestFrameRestoresRowAcrossGrowingRun(t *testing.T) {
+func TestFrameRestoresRowAcrossGrowingGroup(t *testing.T) {
 	m, deliver := streamedFrame(t)
 	var es []transcript.Entry
 	for i := range 30 {
 		es = append(es, rtText(fmt.Sprint(i), fmt.Sprint("step ", i)))
 	}
-	deliver(0, append(es, rtTool("r1"))...)
+	deliver(0, append(es, grouped(rtTool("r1"), 1, "ran 1"))...)
 	// Rows: 30 steps, head(30), r1(31), foot(32). Cursor on the foot, scrolled up.
 	*m = withTr(*m, func(t *transcriptComp) {
 		f := &t.transcript.detailStack[0]
-		f.runs = map[string]bool{"r1": true}
+		f.groups = map[string]bool{"r1": true}
 		f.cursor, f.scroll = 32, 0
 	})
-	deliver(31, rtTool("r2"))
+	deliver(30, rtTool("r1"), grouped(rtTool("r2"), 2, "ran 2"))
 	if f := frameOf(*m); f.cursor != 33 || f.scroll != 0 {
 		t.Fatalf("cursor=%d scroll=%d, want 33 (the same foot row) and 0", f.cursor, f.scroll)
 	}
@@ -539,18 +584,18 @@ func TestFrameRestoresRowAcrossGrowingRun(t *testing.T) {
 
 func TestToggleVerboseReachesFrames(t *testing.T) {
 	m, deliver := streamedFrame(t)
-	deliver(0, rtText("s0", "step 0"), rtTool("r1"))
+	deliver(0, rtText("s0", "step 0"), grouped(rtTool("r1"), 1, "ran 1"))
 	*m, _ = upd(*m, cmdMsg(projectsKeys.ToggleVerbose.name))
-	if out := viewText(*m); !strings.Contains(out, Icon.Expanded.Glyph+"  "+Icon.Tool.Ok.Glyph+" 1") {
+	if out := viewText(*m); !strings.Contains(out, Icon.Expanded.Glyph+"  ran 1") {
 		t.Fatalf("the open frame should re-render expanded:\n%s", out)
 	}
 	if f := frameOf(*m); f.cursor != 1 {
-		t.Errorf("cursor = %d, want 1 (the head of the run the summary folded)", f.cursor)
+		t.Errorf("cursor = %d, want 1 (the head of the group the summary folded)", f.cursor)
 	}
 }
 
-// Expanding a run near the bottom of the screen scrolls its entries into view.
-func TestExpandRevealsRun(t *testing.T) {
+// Expanding a group near the bottom of the screen scrolls its entries into view.
+func TestExpandRevealsGroup(t *testing.T) {
 	var es []transcript.Entry
 	for i := range 20 {
 		es = append(es, transcript.Entry{ID: fmt.Sprint("p", i), Kind: transcript.EntryText, Text: fmt.Sprint("prose ", i)})
@@ -558,26 +603,39 @@ func TestExpandRevealsRun(t *testing.T) {
 	for i := range 4 {
 		es = append(es, transcript.Entry{ID: fmt.Sprint("t", i), Kind: transcript.EntryTool, ToolName: "Bash", ToolID: fmt.Sprint("tu", i), InputPreview: fmt.Sprint("cmd-", i)})
 	}
+	es[len(es)-1] = grouped(es[len(es)-1], 4, "ran 4")
 	m := deltaModel()
 	m.height = 20
 	m = withFocus(m, mainPane)
 	m = withTr(m, func(t *transcriptComp) {
 		t.transcript.entries = es
-		t.transcript.cursor = 20 // the run's summary, the last row
+		t.transcript.cursor = 20 // the group's summary, the last row
 	})
 	m = withTr(m, func(t *transcriptComp) { t.transcript.scroll = tvOver(&m, *t).maxScroll() })
 	m, _ = upd(m, keyMsg("l"))
 	v := tvOf(&m)
 	rows := v.displayRows()
-	head, foot, ok := runEdges(rows, "t0")
+	head, foot, ok := groupEdges(rows, "t0")
 	if !ok {
-		t.Fatal("run did not expand")
+		t.Fatal("group did not expand")
 	}
 	lines, first := v.layoutEntries()
 	_, end := itemSpan(foot, first, len(lines))
 	start, _ := itemSpan(head, first, len(lines))
 	scroll, h := trOf(m).transcript.scroll, v.viewportHeight()
 	if end > scroll+h || start < scroll {
-		t.Errorf("run lines [%d,%d) not within viewport [%d,%d)", start, end, scroll, scroll+h)
+		t.Errorf("group lines [%d,%d) not within viewport [%d,%d)", start, end, scroll, scroll+h)
+	}
+}
+
+// autoGroup marks Group as the node does.
+func autoGroup(es []transcript.Entry) []transcript.Entry { return transcript.MarkGroups(es, "") }
+
+func TestGroupRowsRenderIconsStyle(t *testing.T) {
+	m := groupModel(false)
+	m.groupSummary = config.GroupSummaryIcons
+	want := Icon.Collapsed.Glyph + "  " + Icon.Thinking.Glyph + " 1 · " + categoryIcon(transcript.CatRead).Glyph + " 2"
+	if out := layoutText(m); !strings.Contains(out, want) {
+		t.Errorf("icons style should show %q:\n%s", want, out)
 	}
 }

@@ -525,7 +525,7 @@ func TestFocusedDockExpandsToShowSubmitTab(t *testing.T) {
 
 func TestDetailEscPopsThenLeaves(t *testing.T) {
 	sub := transcript.Entry{Kind: transcript.EntrySubagent, Subagents: []transcript.Subagent{{Type: "explorer", HasTrace: true,
-		Trace: []transcript.Entry{{Kind: transcript.EntryTool, ToolName: "Read"}}}}}
+		Trace: autoGroup([]transcript.Entry{{Kind: transcript.EntryTool, ToolName: "Read"}})}}}
 	m := sessionModel(nil)
 	m.verboseTranscript = true // the trace lists its tool, not the run's summary
 	v := tvOf(&m)
@@ -594,9 +594,9 @@ func TestSubagentLeafBackDoesNotTearDownSubscription(t *testing.T) {
 		subID:    subAgentSubID, // this is what Finding 1 requires to be set
 		expanded: map[int]bool{},
 		cursor:   1, // the tool, past the run's head row
-		items: []transcript.Entry{
+		items: autoGroup([]transcript.Entry{
 			{Kind: transcript.EntryTool, ToolName: "Read"},
-		},
+		}),
 	})
 	// Stack is now 2 deep: root + subagent.
 	if len(v.transcript.detailStack) != 2 {

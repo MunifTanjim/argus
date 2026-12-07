@@ -65,7 +65,7 @@ func userEntry(id, text string) transcript.Entry {
 func liveDeltas(m model, cmd tea.Cmd, entries []transcript.Entry) model {
 	for _, msg := range execCmd(cmd) {
 		if d, ok := msg.(transcriptDeltaMsg); ok {
-			d.delta.SubID, d.delta.Entries = d.ref.subID, entries
+			d.delta.SubID, d.delta.Entries = d.ref.subID, autoGroup(entries)
 			m, _ = upd(m, d)
 		}
 	}
@@ -362,7 +362,7 @@ func toolEntry() transcript.Entry {
 }
 
 // expandTool drills into the tool and returns its body's fetch without running
-// it. The lone tool is a run, so the runs show expanded to reach its row.
+// it. The lone tool is a group, so the groups show expanded to reach its row.
 func expandTool(m model) (model, tea.Cmd) {
 	m.verboseTranscript = true
 	m = withTr(m, func(t *transcriptComp) {
@@ -489,7 +489,7 @@ func TestClearThroughUpdateMovesTheStream(t *testing.T) {
 	m = resumeInto(m, "n1:s1", userEntry("l1", "before clear"))
 	m = withTr(m, func(t *transcriptComp) {
 		t.transcript.expanded["l1"] = true
-		t.transcript.runs = map[string]bool{"l1": true}
+		t.transcript.groups = map[string]bool{"l1": true}
 	})
 	old := trOf(m).activeSub
 	s.AgentSessionID = "c1"
@@ -500,8 +500,8 @@ func TestClearThroughUpdateMovesTheStream(t *testing.T) {
 		t.Fatalf("/clear should move the transcript to a new stream on c1: %+v", sub)
 	}
 	assertUnsubscribed(t, rc, old.subID)
-	if tr := trOf(m).transcript; len(tr.expanded) != 0 || len(tr.runs) != 0 {
-		t.Errorf("/clear should drop expansion state: expanded=%v runs=%v", tr.expanded, tr.runs)
+	if tr := trOf(m).transcript; len(tr.expanded) != 0 || len(tr.groups) != 0 {
+		t.Errorf("/clear should drop expansion state: expanded=%v groups=%v", tr.expanded, tr.groups)
 	}
 }
 
@@ -527,7 +527,7 @@ func toolResultDelta(m model) transcriptDeltaMsg {
 func TestRunningToolBodyRefetchedWhenResent(t *testing.T) {
 	rc := &recordingClient{}
 	m := withVerbose(resumeInto(streamModel(rc), "n1:s1", userEntry("u", "go"), toolEntry()))
-	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 2 }) // the tool, inside its run
+	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 2 }) // the tool, inside its group
 	m, cmd := onTr(m, func(v tview) tea.Cmd { return v.actExpand(tea.KeyPressMsg{}) })
 	m = deliver(m, cmd) // the tool is still running: its body comes back empty
 	if e := trOf(m).toolBodies["tool1"]; !e.done || e.result != "" {

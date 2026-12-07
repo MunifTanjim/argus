@@ -73,11 +73,11 @@ func TestTranscriptDiskUnknownVersionDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := jsonFiles(t, d.dir)[0]
-	if err := os.WriteFile(f, []byte(`{"version":2,"agentSessionId":"a1","entries":[]}`), 0o600); err != nil {
+	if err := os.WriteFile(f, []byte(`{"version":1,"agentSessionId":"a1","entries":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := d.load("k", "a1"); ok || got != nil {
-		t.Error("unknown version should not load")
+		t.Error("a stale version (a cache without group) should not load")
 	}
 	if len(jsonFiles(t, d.dir)) != 0 {
 		t.Error("file should be deleted")

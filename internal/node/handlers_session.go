@@ -183,7 +183,12 @@ func (d *Node) handleTranscriptView(_ context.Context, params json.RawMessage) (
 	if !ok {
 		return nil, fmt.Errorf("unknown session: %s", p.SessionID)
 	}
-	return d.transcriptView(s)
+	v, err := d.transcriptView(s)
+	if err != nil {
+		return v, err
+	}
+	v.Entries = transcript.MarkGroups(v.Entries, s.Agent)
+	return v, nil
 }
 
 // handleSessionToolDetail returns one tool entry's full input/result by tool_use

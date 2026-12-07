@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	transcriptDiskVersion = 1
+	transcriptDiskVersion = 2
 	transcriptDiskKeep    = 50
 	staleTempAge          = time.Minute
 )

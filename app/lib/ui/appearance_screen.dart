@@ -94,12 +94,12 @@ class AppearanceScreen extends ConsumerWidget {
                 },
               ),
               const _Label('Tool call summary'),
-              _Segments<RunSummaryStyle>(
-                value: prefs.runSummary,
-                onChanged: c.setRunSummary,
+              _Segments<GroupSummaryStyle>(
+                value: prefs.groupSummary,
+                onChanged: c.setGroupSummary,
                 options: const {
-                  RunSummaryStyle.icons: 'Icons',
-                  RunSummaryStyle.text: 'Text',
+                  GroupSummaryStyle.icons: 'Icons',
+                  GroupSummaryStyle.text: 'Text',
                 },
               ),
               SwitchListTile(

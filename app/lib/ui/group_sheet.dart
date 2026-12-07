@@ -5,27 +5,26 @@ import '../models/entry.dart';
 import '../state/tool_detail.dart';
 import 'entry_row.dart';
 import 'item_detail_screen.dart';
-import 'run_summary.dart';
 import 'theme.dart';
 import 'timeline_tile.dart';
 
-/// Lists a folded run's thinking and tool rows in a bottom sheet. A tool's
+/// Lists a folded group's thinking and tool rows in a bottom sheet. A tool's
 /// detail, or a thinking entry's full text, slides in from the right of the
-/// same sheet. [runOf] picks the run out of [entries], so the sheet follows a
-/// run that is still growing.
-Future<void> showRunSheet(
+/// same sheet. [groupOf] picks the group out of [entries], so the sheet follows
+/// a group that is still growing.
+Future<void> showGroupSheet(
   BuildContext context, {
   required ToolDetailRef detailRef,
   required ValueListenable<List<Entry>> entries,
-  required List<Entry> Function(List<Entry> entries) runOf,
+  required List<Entry> Function(List<Entry> entries) groupOf,
 }) {
   return _showTallSheet(
     context,
-    (_, scroll) => _RunSheet(
+    (_, scroll) => _GroupSheet(
       scroll: scroll,
       detailRef: detailRef,
       entries: entries,
-      runOf: runOf,
+      groupOf: groupOf,
     ),
   );
 }
@@ -72,30 +71,28 @@ const _slideDuration = Duration(milliseconds: 250);
 /// A rightward fling this fast, in pixels a second, goes back from a detail.
 const _backFling = 300.0;
 
-class _RunSheet extends StatefulWidget {
-  const _RunSheet({
+class _GroupSheet extends StatefulWidget {
+  const _GroupSheet({
     required this.scroll,
     required this.detailRef,
     required this.entries,
-    required this.runOf,
+    required this.groupOf,
   });
 
   /// Drags the sheet; the page in view scrolls with it.
   final ScrollController scroll;
   final ToolDetailRef detailRef;
   final ValueListenable<List<Entry>> entries;
-  final List<Entry> Function(List<Entry> entries) runOf;
+  final List<Entry> Function(List<Entry> entries) groupOf;
 
   @override
-  State<_RunSheet> createState() => _RunSheetState();
+  State<_GroupSheet> createState() => _GroupSheetState();
 }
 
-class _RunSheetState extends State<_RunSheet>
+class _GroupSheetState extends State<_GroupSheet>
     with SingleTickerProviderStateMixin {
-  // The run as last found, and what it did: a reloaded transcript may no
-  // longer hold it.
-  List<Entry> _run = const [];
-  String _words = '';
+  // The group as last found: a reloaded transcript may no longer hold it.
+  List<Entry> _group = const [];
 
   late final _slide = AnimationController(
     vsync: this,
@@ -120,7 +117,7 @@ class _RunSheetState extends State<_RunSheet>
   @override
   void initState() {
     super.initState();
-    _findRun();
+    _findGroup();
     widget.entries.addListener(_onEntries);
   }
 
@@ -132,19 +129,18 @@ class _RunSheetState extends State<_RunSheet>
     super.dispose();
   }
 
-  /// Takes the run from the latest entries; false when it did not change.
-  bool _findRun() {
-    final found = widget.runOf(widget.entries.value);
-    // Entries compare by identity, so an unchanged run costs no summary.
-    if (found.isEmpty || listEquals(found, _run)) return false;
-    _run = found;
-    _words = summarizeRun(found, agent: widget.detailRef.agent).words;
+  /// Takes the group from the latest entries; false when it did not change.
+  bool _findGroup() {
+    final found = widget.groupOf(widget.entries.value);
+    // Entries compare by identity, so an unchanged group costs no rebuild.
+    if (found.isEmpty || listEquals(found, _group)) return false;
+    _group = found;
     return true;
   }
 
-  // A live transcript changes on every delta, mostly outside this run.
+  // A live transcript changes on every delta, mostly outside this group.
   void _onEntries() {
-    if (_findRun()) setState(() {});
+    if (_findGroup()) setState(() {});
   }
 
   void _show(Entry item) {
@@ -196,19 +192,21 @@ class _RunSheetState extends State<_RunSheet>
   }
 
   Widget _list() {
+    // The node's summary rides on the group's last entry.
+    final summary = _group.lastOrNull?.group?.summary ?? '';
     return _SheetPage(
       scroll: _inDetail ? _idle : widget.scroll,
-      title: _words.isEmpty ? 'Thinking' : _words,
+      title: summary.isEmpty ? 'Thinking' : summary,
       sliver: SliverList.builder(
-        itemCount: _run.length,
+        itemCount: _group.length,
         itemBuilder: (_, i) {
-          final e = _run[i];
+          final e = _group[i];
           return EntryRow(
             key: ValueKey(e.id),
             detailRef: widget.detailRef,
             entry: e,
             showItem: _show,
-            timeline: TimelineSlot(first: i == 0, last: i == _run.length - 1),
+            timeline: TimelineSlot(first: i == 0, last: i == _group.length - 1),
           );
         },
       ),

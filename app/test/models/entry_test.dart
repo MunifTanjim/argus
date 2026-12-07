@@ -180,6 +180,16 @@ void main() {
         kind: EntryKind.tool,
         gitOp: GitOp(kind: 'push', branch: 'fix/a'),
       ),
+      const Entry(
+        id: 'e8',
+        kind: EntryKind.tool,
+        noBody: true,
+        group: Group(
+          summary: 'Read 2 files, 1 failed',
+          count: 3,
+          countByKind: [('read', 2), ('failed', 1)],
+        ),
+      ),
     ];
     for (final e in entries) {
       final j = e.toJson();
@@ -216,6 +226,77 @@ void main() {
     });
     expect(push.gitOp?.branch, 'fix/a');
     expect(Entry.fromJson({'id': 'c', 'kind': 'tool'}).gitOp, isNull);
+  });
+
+  test('group parses and round-trips', () {
+    final j = {
+      'id': 'a',
+      'kind': 'tool',
+      'group': {
+        'summary': 'Read 2 files, ran flutter test, 1 failed',
+        'count': 5,
+        'countByKind': [
+          ['thinking', 1],
+          ['read', 2],
+          ['bash', 1],
+          ['failed', 1],
+        ],
+      },
+    };
+    final e = Entry.fromJson(j);
+    expect(e.group?.summary, 'Read 2 files, ran flutter test, 1 failed');
+    expect(e.group?.count, 5);
+    expect(e.group?.countByKind, [
+      ('thinking', 1),
+      ('read', 2),
+      ('bash', 1),
+      ('failed', 1),
+    ]);
+    expect(jsonDecode(jsonEncode(e.toJson()))['group'], j['group']);
+    expect(Entry.fromJson({'id': 'b', 'kind': 'tool'}).group, isNull);
+    expect(
+      Entry.fromJson({'id': 'b', 'kind': 'tool'}).toJson(),
+      isNot(contains('group')),
+    );
+    final d = e.withToolBody(const ToolDetail(toolInput: 'x'));
+    expect(d.group?.count, 5);
+  });
+
+  test('group: the thinking time parses and round-trips', () {
+    final j = {
+      'id': 'a',
+      'kind': 'tool',
+      'group': {
+        'summary': 'Thought for 42s, ran ls',
+        'count': 2,
+        'countByKind': [
+          ['thinking', 1],
+          ['bash', 1],
+        ],
+        'thinkingDuration': 41800,
+      },
+    };
+    final e = Entry.fromJson(j);
+    expect(e.group?.thinkingDuration, 41800);
+    expect(jsonDecode(jsonEncode(e.toJson()))['group'], j['group']);
+  });
+
+  test('group: a bad countByKind pair is skipped, not thrown', () {
+    final e = Entry.fromJson({
+      'id': 'a',
+      'kind': 'tool',
+      'group': {
+        'count': 3,
+        'countByKind': [
+          ['read', 2],
+          'bash',
+          ['bash'],
+          [1, 'x'],
+          ['other', 1.0],
+        ],
+      },
+    });
+    expect(e.group?.countByKind, [('read', 2), ('other', 1)]);
   });
 
   test('noBody: parses; absent from an older node is false', () {
@@ -274,6 +355,10 @@ void expectSameEntry(Entry a, Entry b, {bool withBody = true}) {
   expect(a.workflow?.name, b.workflow?.name);
   expect(a.workflow?.status, b.workflow?.status);
   expect(a.workflow?.remote, b.workflow?.remote);
+  expect(a.noBody, b.noBody);
+  expect(a.group?.summary, b.group?.summary);
+  expect(a.group?.count, b.group?.count);
+  expect(a.group?.countByKind, b.group?.countByKind);
   expect(a.gitOp?.kind, b.gitOp?.kind);
   expect(a.gitOp?.number, b.gitOp?.number);
   expect(a.gitOp?.url, b.gitOp?.url);

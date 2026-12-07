@@ -158,3 +158,42 @@ func TestFileClientServesHistoryWorkflow(t *testing.T) {
 		t.Fatal("unknown run: want error")
 	}
 }
+
+// The bundle's transcript files carry no Group: the viewer marks groups
+// itself, for the main transcript and for a subagent.
+func TestFileClientMarksGroups(t *testing.T) {
+	fixture := filepath.Join("..", "adapter", "claudecode", "parser", "testdata", "multi_turn.jsonl")
+	dir := t.TempDir()
+	entry := "root/session.jsonl"
+	entryAbs := filepath.Join(dir, filepath.FromSlash(entry))
+	if err := copyFileForTest(t, fixture, entryAbs); err != nil {
+		t.Fatalf("fixture unavailable: %v", err)
+	}
+	subFile := filepath.Join(filepath.Dir(entryAbs), "session", "subagents", "agent-abc1234.jsonl")
+	if err := copyFileForTest(t, fixture, subFile); err != nil {
+		t.Fatalf("subagent fixture unavailable: %v", err)
+	}
+	fc, err := newFileClient(dir, bundle.Manifest{Agent: "claude", Entry: entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fc.Close()
+
+	for _, agentID := range []string{"", "abc1234"} {
+		var view transcript.TranscriptView
+		if err := fc.Call(api.MethodSessionsHistoryTranscript, api.HistoryTranscriptParams{
+			TranscriptPath: entryAbs, Agent: "claude", AgentID: agentID,
+		}, &view); err != nil {
+			t.Fatalf("agent %q: %v", agentID, err)
+		}
+		var groups []*transcript.Group
+		for _, e := range view.Entries {
+			if e.Group != nil {
+				groups = append(groups, e.Group)
+			}
+		}
+		if len(groups) != 1 || groups[0].Count != 1 || groups[0].Summary == "" {
+			t.Fatalf("agent %q: groups = %+v, want one group of 1 with a summary", agentID, groups)
+		}
+	}
+}

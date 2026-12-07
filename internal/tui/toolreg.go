@@ -2,51 +2,27 @@ package tui
 
 import "github.com/MunifTanjim/argus/internal/transcript"
 
-const (
-	agentClaude      = "claude"
-	agentCodex       = "codex"
-	agentAntigravity = "antigravity"
-	agentOpenCode    = "opencode"
-	agentPi          = "pi"
-)
-
-type toolCategory int
-
-const (
-	catOther toolCategory = iota
-	catRead
-	catEdit
-	catWrite
-	catBash
-	catGrep
-	catGlob
-	catTask
-	catTodo
-	catSkill
-	catWeb
-)
-
-func categoryIcon(c toolCategory) StyledIcon {
+func categoryIcon(c transcript.ToolCategory) StyledIcon {
 	switch c {
-	case catRead:
+	case transcript.CatRead:
 		return Icon.Tool.Read
-	case catEdit:
+	case transcript.CatEdit:
 		return Icon.Tool.Edit
-	case catWrite:
+	case transcript.CatWrite:
 		return Icon.Tool.Write
-	case catBash:
+	case transcript.CatBash:
 		return Icon.Tool.Bash
-	case catGrep:
+	case transcript.CatGrep:
 		return Icon.Tool.Grep
-	case catGlob:
+	case transcript.CatGlob:
 		return Icon.Tool.Glob
-	case catTask:
+	case transcript.CatTask:
 		return Icon.Tool.Task
-	case catTodo:
+	case transcript.CatTodo:
 		return Icon.Tool.Todo
-	case catSkill:
+	case transcript.CatSkill:
 		return Icon.Tool.Skill
-	case catWeb:
+	case transcript.CatWeb:
 		return Icon.Tool.Web
 	default:
 		return Icon.Tool.Misc
@@ -55,139 +31,112 @@ func categoryIcon(c toolCategory) StyledIcon {
 
 type toolMeta struct {
 	display  string
-	category toolCategory
+	category transcript.ToolCategory
 	detail   func(m model, it transcript.Entry, width int) string
 }
 
-// toolRegistry holds each agent's tools. Lookup prefers the session's agent, so
-// two agents may use one name for different tools. Unregistered tools fall back
-// to the generic body and misc icon.
-var toolRegistry = map[string]map[string]toolMeta{
-	agentClaude: {
-		"Read":            {"", catRead, (model).readDetail},
-		"NotebookRead":    {"", catRead, (model).readDetail},
-		"Edit":            {"", catEdit, (model).editToolDetail},
-		"MultiEdit":       {"", catEdit, (model).editToolDetail},
-		"NotebookEdit":    {"", catEdit, (model).editToolDetail},
-		"Write":           {"", catWrite, (model).editToolDetail},
-		"Bash":            {"", catBash, (model).bashDetail},
-		"BashOutput":      {"", catBash, nil},
-		"KillShell":       {"", catBash, nil},
-		"Grep":            {"", catGrep, (model).grepDetail},
-		"Glob":            {"", catGlob, (model).globDetail},
-		"LS":              {"", catGlob, (model).globDetail},
-		"WebFetch":        {"", catWeb, (model).webDetail},
-		"WebSearch":       {"", catWeb, (model).webDetail},
-		"AskUserQuestion": {"", catOther, (model).askUserQuestionDetail},
-		"ExitPlanMode":    {"", catOther, nil},
-		"EnterPlanMode":   {"", catOther, nil},
-		"TodoWrite":       {"", catTodo, (model).todoDetail},
-		"TaskCreate":      {"Task Create", catTodo, (model).taskCreateDetail},
-		"TaskUpdate":      {"Task Update", catTodo, (model).taskUpdateDetail},
-		"TaskList":        {"Task List", catTodo, nil},
-		"TaskGet":         {"Task Get", catTodo, nil},
-		"TaskOutput":      {"Task Output", catTodo, nil},
-		"TaskStop":        {"Task Stop", catTodo, nil},
-		"ToolSearch":      {"Tool Search", catGrep, nil},
-		"LSP":             {"LSP", catOther, nil},
-		"Task":            {"", catTask, nil},  // ItemSubagent: subagent view
-		"Agent":           {"", catTask, nil},  // ItemSubagent: subagent view
-		"Skill":           {"", catSkill, nil}, // ItemSubagent: subagent view
-		"Workflow":        {"", catOther, (model).workflowDetail},
+// toolDetails holds each agent's detail renderers. Names, categories and the
+// agent-aware lookup are in transcript.LookupTool. Tools without an entry fall
+// back to the generic body.
+var toolDetails = map[string]map[string]func(m model, it transcript.Entry, width int) string{
+	transcript.AgentClaude: {
+		"Read":            (model).readDetail,
+		"NotebookRead":    (model).readDetail,
+		"Edit":            (model).editToolDetail,
+		"MultiEdit":       (model).editToolDetail,
+		"NotebookEdit":    (model).editToolDetail,
+		"Write":           (model).editToolDetail,
+		"Bash":            (model).bashDetail,
+		"Grep":            (model).grepDetail,
+		"Glob":            (model).globDetail,
+		"LS":              (model).globDetail,
+		"WebFetch":        (model).webDetail,
+		"WebSearch":       (model).webDetail,
+		"AskUserQuestion": (model).askUserQuestionDetail,
+		"TodoWrite":       (model).todoDetail,
+		"TaskCreate":      (model).taskCreateDetail,
+		"TaskUpdate":      (model).taskUpdateDetail,
+		"Workflow":        (model).workflowDetail,
 	},
-	agentCodex: {
-		"exec_command":             {"Exec Command", catBash, (model).execCommandDetail},
-		"apply_patch":              {"Apply Patch", catEdit, (model).applyPatchDetail},
-		"update_plan":              {"Update Plan", catOther, (model).planDetail},
-		"view_image":               {"View Image", catRead, (model).viewImageDetail},
-		"exec":                     {"Exec", catBash, (model).codexExecDetail},
-		"request_user_input":       {"Question", catOther, (model).codexQuestionDetail},
-		"request_user_input_async": {"Async Question", catOther, (model).codexAsyncQuestionDetail},
-		"web_search":               {"Web Search", catWeb, (model).webDetail},
-		"wait_agent":               {"Wait Agent", catTask, (model).waitAgentDetail},   // ItemSubagent: status view
-		"close_agent":              {"Close Agent", catTask, (model).closeAgentDetail}, // ItemSubagent: status view
-		"spawn_agent":              {"Spawn Agent", catTask, nil},                      // ItemSubagent: rendered by the subagent view
-		"wait":                     {"Wait", catBash, (model).codexWaitCellDetail},
-		"clock.sleep":              {"Sleep", catOther, (model).codexSleepDetail},
-		"permissions":              {"Permissions", catOther, nil}, // approval prompts only
+	transcript.AgentCodex: {
+		"exec_command":             (model).execCommandDetail,
+		"apply_patch":              (model).applyPatchDetail,
+		"update_plan":              (model).planDetail,
+		"view_image":               (model).viewImageDetail,
+		"exec":                     (model).codexExecDetail,
+		"request_user_input":       (model).codexQuestionDetail,
+		"request_user_input_async": (model).codexAsyncQuestionDetail,
+		"web_search":               (model).webDetail,
+		"wait_agent":               (model).waitAgentDetail,
+		"close_agent":              (model).closeAgentDetail,
+		"wait":                     (model).codexWaitCellDetail,
+		"clock.sleep":              (model).codexSleepDetail,
 		// codex multi-agent v2: agents are addressed by path
-		"collaboration.spawn_agent":     {"Spawn Agent", catTask, nil},
-		"collaboration.wait_agent":      {"Wait Agent", catTask, (model).codexV2WaitAgentDetail},
-		"collaboration.send_message":    {"Send Message", catTask, (model).codexAgentMessageDetail},
-		"collaboration.followup_task":   {"Follow-up Task", catTask, (model).codexAgentMessageDetail},
-		"collaboration.interrupt_agent": {"Interrupt Agent", catTask, (model).codexInterruptAgentDetail},
-		"collaboration.list_agents":     {"List Agents", catTask, (model).codexListAgentsDetail},
-		"Skill":                         {"", catSkill, nil}, // skill loads, shown like Claude's Skill rows
+		"collaboration.wait_agent":      (model).codexV2WaitAgentDetail,
+		"collaboration.send_message":    (model).codexAgentMessageDetail,
+		"collaboration.followup_task":   (model).codexAgentMessageDetail,
+		"collaboration.interrupt_agent": (model).codexInterruptAgentDetail,
+		"collaboration.list_agents":     (model).codexListAgentsDetail,
 	},
-	agentOpenCode: {
-		"read":      {"Read", catRead, (model).readDetail},
-		"edit":      {"Edit", catEdit, (model).editToolDetail},
-		"write":     {"Write", catWrite, (model).editToolDetail},
-		"bash":      {"Bash", catBash, (model).bashDetail},
-		"shell":     {"Shell", catBash, (model).bashDetail},
-		"execute":   {"Execute", catBash, (model).opencodeExecuteDetail},
-		"grep":      {"Grep", catGrep, (model).grepDetail},
-		"glob":      {"Glob", catGlob, (model).globDetail},
-		"webfetch":  {"Webfetch", catWeb, (model).webDetail},
-		"websearch": {"Websearch", catWeb, (model).webDetail},
-		"todowrite": {"Todo", catTodo, (model).todoDetail},
-		"skill":     {"Skill", catSkill, (model).opencodeSkillDetail},
-		"task":      {"Task", catTask, (model).opencodeTaskDetail},
-		"subagent":  {"Subagent", catTask, (model).opencodeTaskDetail},
-		"question":  {"Question", catOther, (model).opencodeQuestionDetail},
+	transcript.AgentOpenCode: {
+		"read":      (model).readDetail,
+		"edit":      (model).editToolDetail,
+		"write":     (model).editToolDetail,
+		"bash":      (model).bashDetail,
+		"shell":     (model).bashDetail,
+		"execute":   (model).opencodeExecuteDetail,
+		"grep":      (model).grepDetail,
+		"glob":      (model).globDetail,
+		"webfetch":  (model).webDetail,
+		"websearch": (model).webDetail,
+		"todowrite": (model).todoDetail,
+		"skill":     (model).opencodeSkillDetail,
+		"task":      (model).opencodeTaskDetail,
+		"subagent":  (model).opencodeTaskDetail,
+		"question":  (model).opencodeQuestionDetail,
 	},
-	agentPi: {
+	transcript.AgentPi: {
 		// Pi's built-ins share opencode's lowercase names and input shapes
 		// (path/command/pattern keys), so the same renderers apply.
-		"read":  {"Read", catRead, (model).readDetail},
-		"edit":  {"Edit", catEdit, (model).editToolDetail},
-		"write": {"Write", catWrite, (model).editToolDetail},
-		"bash":  {"Bash", catBash, (model).bashDetail},
-		"grep":  {"Grep", catGrep, (model).grepDetail},
-		"find":  {"Find", catGlob, (model).globDetail},
-		"ls":    {"Ls", catGlob, (model).globDetail},
+		"read":  (model).readDetail,
+		"edit":  (model).editToolDetail,
+		"write": (model).editToolDetail,
+		"bash":  (model).bashDetail,
+		"grep":  (model).grepDetail,
+		"find":  (model).globDetail,
+		"ls":    (model).globDetail,
 	},
-	agentAntigravity: {
-		"run_command":                {"Run Command", catBash, (model).runCommandDetail},
-		"grep_search":                {"Grep Search", catGrep, (model).grepSearchDetail},
-		"list_dir":                   {"List Dir", catGlob, (model).listDirDetail},
-		"view_file":                  {"View File", catRead, (model).viewFileDetail},
-		"write_to_file":              {"Write to File", catWrite, (model).writeToFileDetail},
-		"replace_file_content":       {"Replace File Content", catEdit, (model).replaceFileContentDetail},
-		"multi_replace_file_content": {"Multi Replace File Content", catEdit, (model).multiReplaceFileContentDetail},
-		"search_web":                 {"Search Web", catWeb, (model).searchWebDetail},
-		"generate_image":             {"Generate Image", catOther, (model).generateImageDetail},
-		"invoke_subagent":            {"Invoke Subagent", catTask, nil}, // ItemSubagent: rendered by the subagent view
-		"define_subagent":            {"Define Subagent", catTask, (model).defineSubagentDetail},
-		"manage_subagents":           {"Manage Subagents", catTask, (model).manageSubagentsDetail},
-		"manage_task":                {"Manage Task", catOther, (model).manageTaskDetail},
-		"ask_question":               {"Ask Question", catOther, (model).askQuestionDetail},
-		"ask_permission":             {"Ask Permission", catOther, (model).askPermissionDetail},
-		"list_permissions":           {"List Permissions", catOther, (model).listPermissionsDetail},
-		"send_message":               {"Send Message", catOther, (model).sendMessageDetail},
-		"schedule":                   {"Schedule", catOther, (model).scheduleDetail},
+	transcript.AgentAntigravity: {
+		"run_command":                (model).runCommandDetail,
+		"grep_search":                (model).grepSearchDetail,
+		"list_dir":                   (model).listDirDetail,
+		"view_file":                  (model).viewFileDetail,
+		"write_to_file":              (model).writeToFileDetail,
+		"replace_file_content":       (model).replaceFileContentDetail,
+		"multi_replace_file_content": (model).multiReplaceFileContentDetail,
+		"search_web":                 (model).searchWebDetail,
+		"generate_image":             (model).generateImageDetail,
+		"define_subagent":            (model).defineSubagentDetail,
+		"manage_subagents":           (model).manageSubagentsDetail,
+		"manage_task":                (model).manageTaskDetail,
+		"ask_question":               (model).askQuestionDetail,
+		"ask_permission":             (model).askPermissionDetail,
+		"list_permissions":           (model).listPermissionsDetail,
+		"send_message":               (model).sendMessageDetail,
+		"schedule":                   (model).scheduleDetail,
 	},
 }
 
-// registryOrder is the search order when the agent is unknown.
-var registryOrder = []string{agentClaude, agentCodex, agentOpenCode, agentAntigravity}
-
-// lookupTool resolves agent's entry for a tool. An unknown agent ("") falls back
-// to any agent's entry, in registryOrder. MCP tools (mcp__<server>__<tool>), named
-// the same by every agent, share one entry whose display name is "server › tool".
+// lookupTool resolves a tool's display name and category from transcript.LookupTool
+// and its detail renderer from toolDetails. MCP tools share mcpDetail.
 func lookupTool(agent, name string) (toolMeta, bool) {
-	if meta, ok := toolRegistry[agent][name]; ok {
-		return meta, true
+	info, owner, ok := transcript.ResolveTool(agent, name)
+	if !ok {
+		return toolMeta{}, false
 	}
-	if agent == "" {
-		for _, a := range registryOrder {
-			if meta, ok := toolRegistry[a][name]; ok {
-				return meta, true
-			}
-		}
+	detail := toolDetails[owner][name]
+	if owner == "" {
+		detail = (model).mcpDetail
 	}
-	if display, ok := transcript.MCPDisplayName(name); ok {
-		return toolMeta{display: display, category: catOther, detail: (model).mcpDetail}, true
-	}
-	return toolMeta{}, false
+	return toolMeta{display: info.Display, category: info.Category, detail: detail}, true
 }

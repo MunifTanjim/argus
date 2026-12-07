@@ -10,6 +10,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/bundle"
+	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/logbuf"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
@@ -133,7 +134,8 @@ type model struct {
 	drag      dragTarget  // the divider that the mouse drags
 	sel       selectDrag  // the press a text drag starts from
 
-	verboseTranscript bool // transcript runs of thinking/tool calls start expanded
+	groupSummary      config.GroupSummaryStyle // how a folded group reads: text or icons
+	verboseTranscript bool                     // transcript groups of thinking/tool calls start expanded
 
 	keyBuf    []tea.KeyPressMsg // keys of a pending sequence
 	keyMatch  string            // id of the complete match inside keyBuf, "" when none
@@ -151,7 +153,7 @@ type transcriptState struct {
 	detailStack []detailFrame       // deepest = active
 	expanded    map[string]bool     // entry id -> expanded
 	rows        map[rowRef]rowEntry // rendered row lines
-	runs        map[string]bool     // run key -> expanded, overriding verboseTranscript
+	groups      map[string]bool     // group key -> expanded, overriding verboseTranscript
 	visual      *selection          // visual-mode selection in the stream; nil outside visual mode
 }
 

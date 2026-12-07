@@ -144,10 +144,10 @@ func (m tview) actBottom(tea.KeyPressMsg) tea.Cmd {
 func (m tview) actCollapse(tea.KeyPressMsg) tea.Cmd {
 	r, ok := m.cursorRow()
 	switch {
-	case !ok || r.kind == runSummary:
+	case !ok || r.kind == groupSummary:
 		return nil
 	case r.isControl():
-		return m.toggleRunRow(r)
+		return m.toggleGroupRow(r)
 	}
 	m.setExpanded(r.entry, false)
 	m.ensureEntryVisible()
@@ -160,10 +160,10 @@ func (m tview) actExpand(tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if r.isControl() {
-		if r.kind != runSummary {
+		if r.kind != groupSummary {
 			return nil
 		}
-		return m.toggleRunRow(r)
+		return m.toggleGroupRow(r)
 	}
 	m.setExpanded(r.entry, true)
 	m.ensureEntryVisible()
@@ -188,7 +188,7 @@ func (m tview) actDrill(tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	if r.isControl() {
-		return m.toggleRunRow(r)
+		return m.toggleGroupRow(r)
 	}
 	if !m.c.m.detailable(m.transcript.entries[r.entry]) {
 		return nil
@@ -204,7 +204,7 @@ func (m tview) clickEntry(i int, focused bool) tea.Cmd {
 	}
 	if rows[i].isControl() {
 		m.transcript.cursor = i
-		return m.toggleRunRow(rows[i])
+		return m.toggleGroupRow(rows[i])
 	}
 	if focused && i == m.transcript.cursor {
 		return m.actDrill(tea.KeyPressMsg{})
@@ -221,7 +221,7 @@ func (m tview) clickFold(i int) tea.Cmd {
 	}
 	m.transcript.cursor = i
 	if rows[i].isControl() {
-		return m.toggleRunRow(rows[i])
+		return m.toggleGroupRow(rows[i])
 	}
 	e := rows[i].entry
 	m.setExpanded(e, !m.entryExpanded(m.transcript.entries[e]))

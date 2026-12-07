@@ -215,6 +215,7 @@ func (f *folder) foldItem(pit parser.DisplayItem, id string) (Entry, bool) {
 	case parser.ItemThinking:
 		e.Kind = EntryThinking
 		e.Text = pit.Text
+		e.DurationMs = pit.DurationMs
 	case parser.ItemOutput:
 		if strings.TrimSpace(pit.Text) == "" {
 			return Entry{}, false

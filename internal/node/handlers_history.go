@@ -7,6 +7,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
 // History RPC handlers serve past sessions discovered on disk (read-only). They
@@ -61,17 +62,22 @@ func (d *Node) handleHistoryTranscript(_ context.Context, params json.RawMessage
 	if p.TranscriptPath == "" {
 		return nil, fmt.Errorf("historyTranscript: transcript_path is required")
 	}
+	a := d.adapterFor(p.Agent)
+	var v transcript.TranscriptView
 	if p.AgentID != "" {
-		v, found, err := d.adapterFor(p.Agent).ReadHistorySubagentView(p.TranscriptPath, p.AgentID)
-		if err != nil {
-			return nil, err
+		var found bool
+		v, found, err = a.ReadHistorySubagentView(p.TranscriptPath, p.AgentID)
+		if err == nil && !found {
+			err = &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown subagent: " + p.AgentID}
 		}
-		if !found {
-			return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown subagent: " + p.AgentID}
-		}
-		return v, nil
+	} else {
+		v, err = a.ReadHistoryTranscript(p.TranscriptPath)
 	}
-	return d.adapterFor(p.Agent).ReadHistoryTranscript(p.TranscriptPath)
+	if err != nil {
+		return nil, err
+	}
+	v.Entries = transcript.MarkGroups(v.Entries, p.Agent)
+	return v, nil
 }
 
 func (d *Node) handleHistoryToolDetail(_ context.Context, params json.RawMessage) (any, error) {

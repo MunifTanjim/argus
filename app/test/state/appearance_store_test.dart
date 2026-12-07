@@ -41,16 +41,16 @@ void main() {
     expect(prefs.verboseTranscript, isFalse);
   });
 
-  test('runSummary defaults to text and persists', () async {
+  test('groupSummary defaults to icons and persists', () async {
     final kv = _FakeKv();
     expect(
-      (await AppearanceStore(kv).load()).runSummary,
-      RunSummaryStyle.text,
+      (await AppearanceStore(kv).load()).groupSummary,
+      GroupSummaryStyle.icons,
     );
-    await AppearanceStore(kv).setRunSummary(RunSummaryStyle.icons);
+    await AppearanceStore(kv).setGroupSummary(GroupSummaryStyle.text);
     expect(
-      (await AppearanceStore(kv).load()).runSummary,
-      RunSummaryStyle.icons,
+      (await AppearanceStore(kv).load()).groupSummary,
+      GroupSummaryStyle.text,
     );
   });
 }

@@ -43,10 +43,24 @@ void main() {
   test('load deletes a file with an unknown version', () async {
     final f = File(fileFor('k'));
     await f.writeAsString(
-      jsonEncode({'version': 2, 'agentSessionId': '', 'entries': []}),
+      jsonEncode({'version': 3, 'agentSessionId': '', 'entries': []}),
     );
     expect(await cache.load('k'), isNull);
     expect(f.existsSync(), isFalse);
+  });
+
+  test('the disk cache drops files from before groups', () async {
+    final f = File(fileFor('k'));
+    await f.writeAsString(
+      jsonEncode({
+        'version': 1,
+        'agentSessionId': '',
+        'entries': [
+          {'id': '1', 'kind': 'text', 'text': 'hi'},
+        ],
+      }),
+    );
+    expect(await cache.load('k'), isNull);
   });
 
   test('load deletes a corrupt file', () async {

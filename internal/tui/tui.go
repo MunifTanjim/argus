@@ -72,6 +72,7 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 	m.left.tab = tab
 	m.mouse = cfg.Mouse == config.MouseOn
 	m.verboseTranscript = cfg.VerboseTranscript
+	m.groupSummary = cfg.GroupSummary
 	go sendTermKeyLoop(swap, m.termKeyCh) // single ordered sender for live-terminal input
 	f := newInputFilter()
 	p := tea.NewProgram(m, tea.WithFilter(f.filter))
@@ -277,6 +278,7 @@ func RunViewer(client *fileClient, bundlePath string, redact bool, cfg config.TU
 	m := newViewerModel(client, hasDark).withKeymaps(cfg, luaPath)
 	m.mouse = cfg.Mouse == config.MouseOn
 	m.verboseTranscript = cfg.VerboseTranscript
+	m.groupSummary = cfg.GroupSummary
 	m.redactMode = redact
 	m.bundlePath = bundlePath
 	m.redactSrcDir = client.destDir

@@ -309,7 +309,14 @@ void main() {
         transcriptProvider('mac:%1').overrideWith(() => _SeededTranscript(const [
               Entry(id: 'u', kind: EntryKind.user, text: 'go'),
               Entry(id: 'a', kind: EntryKind.tool, toolName: 'ZZAlpha'),
-              Entry(id: 'b', kind: EntryKind.tool, toolName: 'ZZBeta'),
+              Entry(
+                  id: 'b',
+                  kind: EntryKind.tool,
+                  toolName: 'ZZBeta',
+                  group: Group(
+                      summary: 'Used 2 other tools',
+                      count: 2,
+                      countByKind: [('other', 2)])),
             ])),
       ], session: _s(status: status)));
       await tester.pumpAndSettle();

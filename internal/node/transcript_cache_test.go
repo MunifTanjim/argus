@@ -39,12 +39,12 @@ func waitTranscriptEvicted(t *testing.T, c *transcriptCache, key transcriptKey) 
 func TestTranscriptCacheSharesItem(t *testing.T) {
 	c := newTranscriptCache(8, time.Hour)
 	key := transcriptKey{path: "/a"}
-	a := c.acquire(key, newFakeStream)
-	b := c.acquire(key, newFakeStream)
+	a := c.acquire(key, "", newFakeStream)
+	b := c.acquire(key, "", newFakeStream)
 	if a != b {
 		t.Fatal("two acquires of one key should share the item")
 	}
-	if c.acquire(transcriptKey{path: "/a", isSubagent: true}, newFakeStream) == a {
+	if c.acquire(transcriptKey{path: "/a", isSubagent: true}, "", newFakeStream) == a {
 		t.Fatal("subagent flag should be part of the key")
 	}
 }
@@ -52,9 +52,9 @@ func TestTranscriptCacheSharesItem(t *testing.T) {
 func TestTranscriptCacheKeepsReleasedItem(t *testing.T) {
 	c := newTranscriptCache(8, time.Hour)
 	key := transcriptKey{path: "/a"}
-	a := c.acquire(key, newFakeStream)
+	a := c.acquire(key, "", newFakeStream)
 	c.release(a)
-	if c.acquire(key, newFakeStream) != a {
+	if c.acquire(key, "", newFakeStream) != a {
 		t.Fatal("a released item should be reused within the idle window")
 	}
 }
@@ -62,10 +62,10 @@ func TestTranscriptCacheKeepsReleasedItem(t *testing.T) {
 func TestTranscriptCacheIdleLimitEvictsOldest(t *testing.T) {
 	c := newTranscriptCache(2, time.Hour)
 	k1, k2, k3 := transcriptKey{path: "/1"}, transcriptKey{path: "/2"}, transcriptKey{path: "/3"}
-	live := c.acquire(transcriptKey{path: "/live"}, newFakeStream)
-	i1 := c.acquire(k1, newFakeStream)
-	i2 := c.acquire(k2, newFakeStream)
-	i3 := c.acquire(k3, newFakeStream)
+	live := c.acquire(transcriptKey{path: "/live"}, "", newFakeStream)
+	i1 := c.acquire(k1, "", newFakeStream)
+	i2 := c.acquire(k2, "", newFakeStream)
+	i3 := c.acquire(k3, "", newFakeStream)
 	c.release(i1)
 	c.release(i2)
 	if !c.has(k1) || !c.has(k2) {
@@ -87,16 +87,16 @@ func TestTranscriptCacheIdleLimitEvictsOldest(t *testing.T) {
 func TestTranscriptCacheIdleTimeoutEvicts(t *testing.T) {
 	c := newTranscriptCache(8, 20*time.Millisecond)
 	key := transcriptKey{path: "/a"}
-	c.release(c.acquire(key, newFakeStream))
+	c.release(c.acquire(key, "", newFakeStream))
 	waitTranscriptEvicted(t, c, key)
 }
 
 func TestTranscriptCacheAcquireStopsIdleTimeout(t *testing.T) {
 	c := newTranscriptCache(8, 20*time.Millisecond)
 	key := transcriptKey{path: "/a"}
-	a := c.acquire(key, newFakeStream)
+	a := c.acquire(key, "", newFakeStream)
 	c.release(a)
-	c.acquire(key, newFakeStream)
+	c.acquire(key, "", newFakeStream)
 	time.Sleep(60 * time.Millisecond)
 	if !c.has(key) {
 		t.Fatal("an item with a subscriber should outlive the idle timeout")
@@ -106,10 +106,10 @@ func TestTranscriptCacheAcquireStopsIdleTimeout(t *testing.T) {
 func TestTranscriptCacheReleaseRestartsTimeout(t *testing.T) {
 	c := newTranscriptCache(8, 40*time.Millisecond)
 	key := transcriptKey{path: "/a"}
-	a := c.acquire(key, newFakeStream)
+	a := c.acquire(key, "", newFakeStream)
 	c.release(a)
 	time.Sleep(25 * time.Millisecond)
-	c.acquire(key, newFakeStream)
+	c.acquire(key, "", newFakeStream)
 	c.release(a)
 	time.Sleep(25 * time.Millisecond)
 	if !c.has(key) {
