@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.1.6](https://github.com/MunifTanjim/argus/compare/0.1.5...0.1.6) (2026-12-08)
+
+
+### Features
+
+* add project.add method ([b14d00d](https://github.com/MunifTanjim/argus/commit/b14d00d9f0951f6009b616787bdc7c7c4735069e))
+* **claude:** answer claude's "switch model?" question in the app ([156df5e](https://github.com/MunifTanjim/argus/commit/156df5eaf74efaa466e53bbf899ee3f81b51312a))
+* **claude:** show a card while Claude shows its own dialog ([831a209](https://github.com/MunifTanjim/argus/commit/831a209abe9a56384d3475c52371e8f887537c71))
+* **cli:** add project add command ([d36db5a](https://github.com/MunifTanjim/argus/commit/d36db5a406d69825fd7c1f9c13b6ef949d7a6c98))
+* **codex:** report session last activity from the rollout ([fb1d81d](https://github.com/MunifTanjim/argus/commit/fb1d81daafe2c8d853598486d0ae6b3a43da7dd8))
+* open a run in a sheet, with a setting for how it is summed up ([5e65703](https://github.com/MunifTanjim/argus/commit/5e657030fce539220774fca1a828be729291f51a))
+* **pi:** report session last activity from the session file ([16eb8b7](https://github.com/MunifTanjim/argus/commit/16eb8b78f5246f19d0fd34ac0ca82bebd21d744f))
+* record all worktrees of known projects ([9eb9770](https://github.com/MunifTanjim/argus/commit/9eb9770a17085516cf4bef1ce5163f9f494710a3))
+* summarize a folded run in words, with its git operations ([c806f79](https://github.com/MunifTanjim/argus/commit/c806f79ae418d6e32004054e97b6b60f89bc19bd))
+* summarize tool call groups on the node ([f5d1cad](https://github.com/MunifTanjim/argus/commit/f5d1cad941eb8356cd37e414f90f6808ad3d2808))
+* **tui:** add project from projects view ([9b2dcfd](https://github.com/MunifTanjim/argus/commit/9b2dcfda986288fe92e3193cf5bfd20853eb0782))
+* **tui:** cache transcripts on disk ([327c4fc](https://github.com/MunifTanjim/argus/commit/327c4fc6905963566fbdb67790e21f477dc5388a))
+* **tui:** keep the running tool out of its folded group ([daf1181](https://github.com/MunifTanjim/argus/commit/daf1181c7c19bac80920b5704fcfb0aeda5c608d))
+* **tui:** move focus with &lt;C-w&gt; pane keys from the composer ([8bbd035](https://github.com/MunifTanjim/argus/commit/8bbd035ab1531eed4ceed8d21dc6fd481a6c63fe))
+* **tui:** show the switch question and the terminal dialog card ([a3c33e4](https://github.com/MunifTanjim/argus/commit/a3c33e490abe362597f2808df919b3281a8d7531))
+* **tui:** sort session lists by last activity like the app ([db37f38](https://github.com/MunifTanjim/argus/commit/db37f38739bc4f5c09cb8d216a47f245f1eb2a32))
+
+
+### Bug Fixes
+
+* **claude:** keep the session at its prompt after a switch is answered ([b24a5b6](https://github.com/MunifTanjim/argus/commit/b24a5b68c90d9169acc22464263555d1f0d1ed6d))
+* **claude:** stay working while subagents run ([9011eb4](https://github.com/MunifTanjim/argus/commit/9011eb49e7fd50f20853e36911e975f72cd6ed31))
+* **claude:** track subagents and teammates by their turn ends ([12a82cb](https://github.com/MunifTanjim/argus/commit/12a82cb4f115726270c595d35ae56d287709537a))
+* **claude:** type prompts held after an interrupt ([5a9e567](https://github.com/MunifTanjim/argus/commit/5a9e5675d37ea95e4ec2db11909fa832b6bebd30))
+* harden binary install script ([2cd5c80](https://github.com/MunifTanjim/argus/commit/2cd5c80a4b11258c37ad2817d5fdd0b081c05743))
+* **node:** take a mod event's tmux pane from the agent's terminal ([fc270ac](https://github.com/MunifTanjim/argus/commit/fc270aca27e9c439bc03c99dd5a786f49228bd5b))
+* **tui:** keep focus in the composer after sending a message ([47cd1e8](https://github.com/MunifTanjim/argus/commit/47cd1e8a3a09892c600eed2113bd1ba8fdf2487b))
+
 ## [0.1.5](https://github.com/MunifTanjim/argus/compare/0.1.4...0.1.5) (2026-11-29)
 
 
