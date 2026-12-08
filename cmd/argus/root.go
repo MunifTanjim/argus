@@ -128,9 +128,10 @@ func newRootCmd(version string) *cobra.Command {
 				}
 			}
 
-			var logs *logbuf.Buffer
+			// The Logs tab always shows the client's own log; the servers' log
+			// files only when this TUI started them.
+			logs := logbuf.New(1000)
 			if st != nil {
-				logs = logbuf.New(1000)
 				go followLog(ctx, serverLogPath(cfg.Socket, roleNode), logs)
 				if st.needsGateway() {
 					go followLog(ctx, serverLogPath(cfg.Socket, roleGateway), logs)
@@ -156,7 +157,7 @@ func newRootCmd(version string) *cobra.Command {
 
 	addClientFlags(cmd.Flags())
 
-	cmd.AddCommand(newStartCmd(version), newSpawnCmd(), newHooksCmd(), newHookCmd(), newPingCmd(), newPairCmd(), newUnpairCmd(), newFocusCmd(), newPiHostCmd(), newUpgradeCmd(), newStopCmd(), newConfigCmd(), newViewCmd(), newLockCmd(), newProjectCmd(), newWorkspaceCmd(), newSessionCmd(), newPushPortCmd(pushPortAppID, pushPortBaseURL))
+	cmd.AddCommand(newStartCmd(version), newSpawnCmd(), newHooksCmd(), newHookCmd(), newPingCmd(), newPairCmd(), newUnpairCmd(), newFocusCmd(), newBridgeCmd(), newPiHostCmd(), newUpgradeCmd(), newStopCmd(), newConfigCmd(), newViewCmd(), newLockCmd(), newProjectCmd(), newWorkspaceCmd(), newSessionCmd(), newPushPortCmd(pushPortAppID, pushPortBaseURL))
 
 	cmd.InitDefaultCompletionCmd()
 	if subcmd, _, _ := cmd.Find([]string{"completion"}); subcmd != nil && subcmd.Name() == "completion" {

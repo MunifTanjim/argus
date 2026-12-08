@@ -331,10 +331,11 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 	switch s.step {
 	case spawnStepNode:
 		cards := nodeChoiceCards(s.nodes, s.cursor, cardW, func(n api.NodeInfo) string {
-			if !n.Capabilities.SpawnSession {
-				return "no tmux" // disabled: can't spawn here
+			sub := m.nodeVias[n.ID]
+			if !n.Capabilities.SpawnSession { // disabled: can't spawn here
+				return strings.TrimSuffix("no tmux · "+sub, " · ")
 			}
-			return ""
+			return sub
 		})
 		body = StyleSecondaryBold.Render("Spawn on which node?") + "\n\n" +
 			renderCardList(c.below(4), "spawn", cards, s.cursor, max(1, avail-2))

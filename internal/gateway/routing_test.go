@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -171,12 +174,17 @@ func isFrame(ev any) bool { _, ok := ev.(api.RelayFrame); return ok }
 
 func connectNode(t *testing.T, srv *Server, id string) (*api.Peer, *nodeTap) {
 	t.Helper()
+	return connectNodeCaps(t, srv, id, api.NodeCapabilities{})
+}
+
+func connectNodeCaps(t *testing.T, srv *Server, id string, caps api.NodeCapabilities) (*api.Peer, *nodeTap) {
+	t.Helper()
 	tap := &nodeTap{events: make(chan any, 1024)}
 	gwConn, nodeConn := net.Pipe()
 	peer := api.NewPeer(nodeConn, api.PeerOptions{
 		Dispatch: func(_ context.Context, method string, _ json.RawMessage) (any, error) {
 			if method == api.MethodNodeIdentify {
-				return api.IdentifyResult{ID: id, Label: id}, nil
+				return api.IdentifyResult{ID: id, Label: id, Capabilities: caps}, nil
 			}
 			return nil, nil
 		},
@@ -405,5 +413,67 @@ func TestNodeRelayOpenCapHoldsUnderConcurrency(t *testing.T) {
 	wg.Wait()
 	if n := int(ok.Load()); n > maxChannelsPerNode {
 		t.Fatalf("%d channels opened, limit %d", n, maxChannelsPerNode)
+	}
+}
+
+func TestNodeUpdateReplacesEndpoints(t *testing.T) {
+	srv := NewServer(New(0), nil, nil)
+	a, _ := connectNode(t, srv, "na")
+	want := []string{"ws://100.64.0.1:7800/p2p"}
+	eventually(t, func() bool {
+		return a.Call(api.MethodNodeUpdate, api.NodeUpdateParams{P2PEndpoints: want}, nil) == nil
+	})
+	roster := srv.agg.Roster()
+	if len(roster) != 1 || !reflect.DeepEqual(roster[0].P2PEndpoints, want) {
+		t.Fatalf("roster = %+v, want na with %v", roster, want)
+	}
+}
+
+func TestNodeUpdatePublishesUpdated(t *testing.T) {
+	srv := NewServer(New(0), nil, nil)
+	a, _ := connectNode(t, srv, "na")
+	eventually(t, func() bool { return a.Call(api.MethodNodeUpdate, api.NodeUpdateParams{}, nil) == nil })
+	events, cancel := srv.agg.SubscribeRoster()
+	defer cancel()
+	want := []string{"ws://100.64.0.1:7800/p2p"}
+	if err := a.Call(api.MethodNodeUpdate, api.NodeUpdateParams{P2PEndpoints: want}, nil); err != nil {
+		t.Fatalf("node.update: %v", err)
+	}
+	select {
+	case ev := <-events:
+		if ev.Type != api.NodeEventUpdated || ev.Node.ID != "na" || !ev.Node.Online || !reflect.DeepEqual(ev.Node.P2PEndpoints, want) {
+			t.Fatalf("event = %+v, want updated na online with %v", ev, want)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no roster event after node.update")
+	}
+}
+
+func TestSanitizeEndpoints(t *testing.T) {
+	long := "ws://h/" + strings.Repeat("x", maxP2PEndpointLen)
+	in := []string{"http://h/p2p", "ws:///p2p", "::bad", long, "ws://a/p2p", "wss://b/p2p"}
+	for i := range maxP2PEndpoints {
+		in = append(in, fmt.Sprintf("ws://n%d/p2p", i))
+	}
+	got := sanitizeEndpoints(in)
+	if len(got) != maxP2PEndpoints || got[0] != "ws://a/p2p" || got[1] != "wss://b/p2p" || got[2] != "ws://n0/p2p" {
+		t.Fatalf("sanitized = %v", got)
+	}
+}
+
+// node.update names no node: it changes the caller's own descriptor, and an
+// uplink that a newer one with the same id replaced changes nothing.
+func TestNodeUpdateFromReplacedUplinkRejected(t *testing.T) {
+	srv := NewServer(New(0), nil, nil)
+	old, _ := connectNode(t, srv, "na")
+	cur, _ := connectNode(t, srv, "na")
+	want := []string{"ws://100.64.0.1:7800/p2p"}
+	eventually(t, func() bool {
+		return cur.Call(api.MethodNodeUpdate, api.NodeUpdateParams{P2PEndpoints: want}, nil) == nil
+	})
+	err := old.Call(api.MethodNodeUpdate, api.NodeUpdateParams{P2PEndpoints: []string{"ws://100.64.0.9:7800/p2p"}}, nil)
+	wantInvalidRequest(t, err)
+	if roster := srv.agg.Roster(); len(roster) != 1 || !reflect.DeepEqual(roster[0].P2PEndpoints, want) {
+		t.Fatalf("roster = %+v, want na with %v", roster, want)
 	}
 }

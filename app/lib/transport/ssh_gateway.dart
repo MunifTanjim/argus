@@ -32,6 +32,27 @@ int parsePort(String s, {String? source}) {
   return p;
 }
 
+/// A user or host starting with `-` would be read as an ssh option.
+void rejectDashTarget(String user, String host, String raw) {
+  if (user.startsWith('-')) {
+    throw FormatException("ssh url user must not start with '-'", raw);
+  }
+  if (host.startsWith('-')) {
+    throw FormatException("ssh url host must not start with '-'", raw);
+  }
+}
+
+/// The ssh port of [u], or null when it has none. Uri parses the port's digits
+/// but does not range-check it; enforce here so a bogus ssh port is rejected at
+/// parse time, not at connect time.
+int? sshUrlPort(Uri u, String raw) {
+  if (!u.hasPort) return null;
+  if (u.port < 1 || u.port > 65535) {
+    throw FormatException('ssh port must be in 1..65535', raw);
+  }
+  return u.port;
+}
+
 SshGatewayConfig parseSshGatewayUrl(String raw) {
   final u = Uri.parse(raw.trim());
   if (u.scheme != 'ssh') {
@@ -44,25 +65,15 @@ SshGatewayConfig parseSshGatewayUrl(String raw) {
     throw FormatException(
         'ssh gateway url takes no path (it dials the gateway directly)', raw);
   }
+  rejectDashTarget(u.userInfo, u.host, raw);
   final portParam = u.queryParameters['port'];
   final gatewayPort = (portParam == null || portParam.isEmpty)
       ? kDefaultGatewayPort
       : parsePort(portParam, source: raw);
-  // Uri parses the port's digits but does not range-check it; enforce here so a
-  // bogus ssh port is rejected at parse time, not at connect time.
-  final int? sshPort;
-  if (u.hasPort) {
-    if (u.port < 1 || u.port > 65535) {
-      throw FormatException('ssh port must be in 1..65535', raw);
-    }
-    sshPort = u.port;
-  } else {
-    sshPort = null;
-  }
   return SshGatewayConfig(
     host: u.host,
     user: u.userInfo.isEmpty ? null : u.userInfo,
-    sshPort: sshPort,
+    sshPort: sshUrlPort(u, raw),
     gatewayPort: gatewayPort,
   );
 }

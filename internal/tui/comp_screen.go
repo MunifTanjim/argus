@@ -125,9 +125,12 @@ func (s screenComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 	case api.TerminalExited:
 		s.gone = true
 		c.closeScreen(s.termID)
-		if msg.Reason == api.TermExitedEvicted {
+		switch msg.Reason {
+		case api.TermExitedEvicted:
 			c.setFlash("terminal opened elsewhere")
-		} else {
+		case api.TermExitedDetached:
+			c.setFlash("terminal detached")
+		default:
 			c.setFlash("terminal exited")
 		}
 	case connStateMsg:

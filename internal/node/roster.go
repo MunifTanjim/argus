@@ -50,7 +50,9 @@ func (r *peerRoster) apply(ev api.NodeEvent) {
 	if id == "" {
 		return
 	}
-	if prev, ok := r.nodes[id]; (ok && prev.Online) || ev.Node.Online || ev.Type == api.NodeEventOnline {
+	// updated keeps the node's online state, so only its prior state counts.
+	claimsOnline := ev.Node.Online && ev.Type != api.NodeEventUpdated
+	if prev, ok := r.nodes[id]; (ok && prev.Online) || claimsOnline || ev.Type == api.NodeEventOnline {
 		r.seen[id] = time.Now()
 	}
 	switch ev.Type {
@@ -64,6 +66,16 @@ func (r *peerRoster) apply(ev api.NodeEvent) {
 		ev.Node.Online = true
 		r.nodes[id] = ev.Node
 		r.uplinks[id]++
+	case api.NodeEventUpdated:
+		// The same uplink: channels to the node stay open, so its identity key
+		// is kept and only a new uplink (added or online) can change it.
+		prev, ok := r.nodes[id]
+		if !ok {
+			return
+		}
+		ev.Node.IdentityPubKey = prev.IdentityPubKey
+		ev.Node.Online = prev.Online
+		r.nodes[id] = ev.Node
 	case api.NodeEventOffline:
 		n, ok := r.nodes[id]
 		if !ok {

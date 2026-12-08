@@ -31,10 +31,12 @@ type ReconnectingE2EClient struct {
 
 	events chan api.Notification
 	states chan bool
+	paths  chan NodePath
 	kick   chan struct{}
 
 	mu  sync.Mutex
 	cur *E2EClient // nil while disconnected
+	p2p P2POptions // applied to every E2EClient
 }
 
 // NewReconnectingE2EClient dials + handshakes once (so startup failure surfaces),
@@ -75,6 +77,7 @@ func newReconnecting(ctx context.Context, dial api.Dialer, genesisHash []byte, s
 		cancel:      cancel,
 		events:      make(chan api.Notification, 256),
 		states:      make(chan bool, 8),
+		paths:       make(chan NodePath, 256),
 		kick:        make(chan struct{}, 1),
 	}
 	cur, err := c.connectOnce()
@@ -105,6 +108,10 @@ func (c *ReconnectingE2EClient) connectOnce() (*E2EClient, error) {
 		_ = conn.Close()
 		return nil, err
 	}
+	c.mu.Lock()
+	p2p := c.p2p
+	c.mu.Unlock()
+	cur.SetP2POptions(p2p)
 	if err := cur.Connect(); err != nil {
 		cur.Close()
 		return nil, err
@@ -157,7 +164,17 @@ func (c *ReconnectingE2EClient) forward(cur *E2EClient) {
 			case c.events <- ev:
 			default: // drop for a slow consumer
 			}
+		case p := <-cur.Paths():
+			c.sendPath(p)
 		}
+	}
+}
+
+// sendPath forwards p; a dropped one is covered by the next NodeVias read.
+func (c *ReconnectingE2EClient) sendPath(p NodePath) {
+	select {
+	case c.paths <- p:
+	default:
 	}
 }
 
@@ -222,6 +239,38 @@ func (c *ReconnectingE2EClient) Events() <-chan api.Notification { return c.even
 
 // States reports connection transitions (false on drop, true on reconnect).
 func (c *ReconnectingE2EClient) States() <-chan bool { return c.states }
+
+// Paths reports node link changes, stable across reconnects.
+func (c *ReconnectingE2EClient) Paths() <-chan NodePath { return c.paths }
+
+// NodeVias returns the link each open node uses (empty while disconnected).
+func (c *ReconnectingE2EClient) NodeVias() map[string]string {
+	if cur := c.current(); cur != nil {
+		return cur.NodeVias()
+	}
+	return map[string]string{}
+}
+
+// UpgradesPending returns the nodes whose first direct-link attempt has not
+// finished (empty while disconnected).
+func (c *ReconnectingE2EClient) UpgradesPending() map[string]bool {
+	if cur := c.current(); cur != nil {
+		return cur.UpgradesPending()
+	}
+	return map[string]bool{}
+}
+
+// SetP2POptions sets the direct-link options for the live client and every
+// reconnect.
+func (c *ReconnectingE2EClient) SetP2POptions(o P2POptions) {
+	c.mu.Lock()
+	c.p2p = o
+	cur := c.cur
+	c.mu.Unlock()
+	if cur != nil {
+		cur.SetP2POptions(o)
+	}
+}
 
 // Reconnect forces an immediate reconnect attempt (resets backoff). No-op while connected.
 func (c *ReconnectingE2EClient) Reconnect() {

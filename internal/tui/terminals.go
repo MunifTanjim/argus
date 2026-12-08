@@ -4,6 +4,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
@@ -16,13 +17,47 @@ import (
 // loadTerminalsCmd also reads server.info, so the node list that picks where a
 // terminal runs stays as fresh as the terminals.
 func (m model) loadTerminalsCmd() tea.Cmd {
-	client := m.client
-	return func() tea.Msg {
+	client, loads := m.client, m.terminalLoads
+	load := func() tea.Msg {
 		var info api.ServerInfo
 		_ = client.Call(api.MethodServerInfo, nil, &info)
 		var res api.TerminalListResult
 		err := client.Call(api.MethodTerminalList, nil, &res)
 		return terminalsMsg{list: res.Terminals, failed: res.FailedNodes, nodes: info.Nodes, err: err}
+	}
+	if loads == nil {
+		return load
+	}
+	return func() tea.Msg { return loads.run(load) }
+}
+
+// loadCoalescer runs one load at a time. A load requested while one runs is
+// folded into a single rerun after it, whose result is the one delivered.
+type loadCoalescer struct {
+	mu      sync.Mutex
+	running bool
+	again   bool
+}
+
+func (c *loadCoalescer) run(load func() tea.Msg) tea.Msg {
+	c.mu.Lock()
+	if c.running {
+		c.again = true
+		c.mu.Unlock()
+		return nil
+	}
+	c.running = true
+	c.mu.Unlock()
+	for {
+		msg := load()
+		c.mu.Lock()
+		if !c.again {
+			c.running = false
+			c.mu.Unlock()
+			return msg
+		}
+		c.again = false
+		c.mu.Unlock()
 	}
 }
 
@@ -177,7 +212,7 @@ func (p terminalNodePicker) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
 	f.help = c.m.hints(f.innerWidth(), hint("↑/↓", "move"), hint("enter", "select"), hint("esc", "cancel"))
 	l := itemLines{key: "terminal-node-picker"}
 	for i, n := range p.nodes {
-		l.add(i, spawnChoiceRow(nodeName(n.Label, n.ID), "", i == p.cursor, f.innerWidth()))
+		l.add(i, spawnChoiceRow(nodeName(n.Label, n.ID), c.m.nodeVias[n.ID], i == p.cursor, f.innerWidth()))
 	}
 	f.parts = l.window(f.bodyCtx(c), p.cursor, f.bodyHeight())
 	c.hitRect(drawCenter(scr, area, f.render()))

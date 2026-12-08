@@ -135,6 +135,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.applyEvent(api.Notification(msg))
 		return m, cmd
 	case connStateMsg:
+		m.nodeVias = linkVias(m.client)
 		if msg.connected {
 			// Reconnected: resync authoritatively; live events resume on their own.
 			m.reconnecting = false
@@ -143,6 +144,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.reconnecting = true // keep the last-known list visible meanwhile
 		return m.updateScreens(msg)
+	case linksChangedMsg:
+		m.nodeVias = linkVias(m.client)
+		return m, nil
 	case sessionsRefreshedMsg:
 		m.refreshes--
 		return m, nil
@@ -853,4 +857,14 @@ func (m model) quit() (tea.Model, tea.Cmd) {
 	}
 	cmds = append(cmds, m.apply(c), tea.Quit)
 	return m, tea.Batch(cmds...)
+}
+
+// linkVias is the link each node uses, from c when it reports links.
+func linkVias(c Client) map[string]string {
+	if ls, ok := c.(interface{ NodeVias() map[string]string }); ok {
+		if v := ls.NodeVias(); v != nil {
+			return v
+		}
+	}
+	return map[string]string{}
 }

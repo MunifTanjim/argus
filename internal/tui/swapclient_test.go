@@ -6,11 +6,14 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/client"
 )
 
 type swapFakeClient struct {
 	events      chan api.Notification
 	states      chan bool
+	paths       chan client.NodePath
+	vias        map[string]string
 	quarantined bool
 
 	mu     sync.Mutex
@@ -22,6 +25,7 @@ func newSwapFakeClient(quarantined bool) *swapFakeClient {
 	return &swapFakeClient{
 		events:      make(chan api.Notification, 4),
 		states:      make(chan bool, 4),
+		paths:       make(chan client.NodePath, 4),
 		quarantined: quarantined,
 	}
 }
@@ -36,6 +40,8 @@ func (c *swapFakeClient) Events() <-chan api.Notification { return c.events }
 func (c *swapFakeClient) States() <-chan bool             { return c.states }
 func (c *swapFakeClient) Reconnect()                      {}
 func (c *swapFakeClient) Quarantined() bool               { return c.quarantined }
+func (c *swapFakeClient) Paths() <-chan client.NodePath   { return c.paths }
+func (c *swapFakeClient) NodeVias() map[string]string     { return c.vias }
 func (c *swapFakeClient) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -201,4 +207,34 @@ func TestSwapClientLatestInnerStateWinsOverThePendingConnected(t *testing.T) {
 		t.Fatalf("got a second state %v, want one", st)
 	case <-time.After(50 * time.Millisecond):
 	}
+}
+
+// Links signals each path the current client reports, and NodeVias reads
+// the current client's state, so a swap drops the old client's links.
+func TestSwapClientReportsTheCurrentClientsLinks(t *testing.T) {
+	old, next := newSwapFakeClient(false), newSwapFakeClient(false)
+	old.vias = map[string]string{"n1": "tcp"}
+	next.vias = map[string]string{"n2": "gateway"}
+	s := newSwapClient(old)
+	defer s.Close()
+	recv := func() {
+		t.Helper()
+		select {
+		case <-s.Links():
+		case <-time.After(time.Second):
+			t.Fatal("no link change")
+		}
+	}
+
+	old.paths <- client.NodePath{NodeID: "n1", Via: "tcp"}
+	recv()
+	if v := s.NodeVias(); v["n1"] != "tcp" || len(v) != 1 {
+		t.Fatalf("vias = %v", v)
+	}
+	s.swap(next)
+	if v := s.NodeVias(); v["n2"] != "gateway" || len(v) != 1 {
+		t.Fatalf("vias after swap = %v", v)
+	}
+	next.paths <- client.NodePath{NodeID: "n2", Via: "gateway"}
+	recv()
 }

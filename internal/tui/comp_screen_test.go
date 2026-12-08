@@ -105,6 +105,7 @@ func TestLiveScreenTerminalExitedPopsWithoutClose(t *testing.T) {
 	}{
 		{"", "terminal exited"},
 		{api.TermExitedEvicted, "terminal opened elsewhere"},
+		{api.TermExitedDetached, "terminal detached"},
 	} {
 		m, c := liveSession(t)
 		n := len(m.main)

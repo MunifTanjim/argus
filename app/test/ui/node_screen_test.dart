@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:argus/models/host_info.dart';
 import 'package:argus/state/control.dart';
+import 'package:argus/state/gateway.dart'
+    show nodeLinkFailuresProvider, nodeViasProvider;
 import 'package:argus/state/grouping.dart';
 import 'package:argus/state/host_api.dart';
 import 'package:argus/ui/node_screen.dart';
@@ -38,10 +40,18 @@ class _FakeApi implements HostApi {
   }
 }
 
-Future<void> _pump(WidgetTester tester, _FakeApi api, {bool wakelock = true}) async {
+Future<void> _pump(
+  WidgetTester tester,
+  _FakeApi api, {
+  bool wakelock = true,
+  String? via,
+  Map<String, ({String kind, String reason})> failures = const {},
+}) async {
   await tester.pumpWidget(ProviderScope(
     overrides: [
       hostApiProvider.overrideWithValue(api),
+      nodeViasProvider.overrideWith((ref) => {if (via != null) 'A': via}),
+      nodeLinkFailuresProvider.overrideWith((ref) => failures),
       serverInfoProvider.overrideWith((ref) async => ServerInfo(
         version: '',
         nodes: [NodeRef('A', 'macbook', hostWakelockSupported: wakelock)],
@@ -91,6 +101,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.set, [wakelockIndefinite, '']);
     expect(find.text('This node can sleep when idle.'), findsOneWidget);
+  });
+
+  testWidgets('shows why a node on the gateway has no direct link', (tester) async {
+    const f = {'A': (kind: 'ssh', reason: 'no SSH key configured for node links')};
+    await _pump(tester, _FakeApi(_full), via: 'gateway', failures: f);
+    expect(find.text('No SSH link'), findsOneWidget);
+    expect(find.text('no SSH key configured for node links'), findsOneWidget);
+  });
+
+  testWidgets('hides the failure once the node is on a direct link', (tester) async {
+    const f = {'A': (kind: 'ssh', reason: 'no SSH key configured for node links')};
+    await _pump(tester, _FakeApi(_full), via: 'tcp', failures: f);
+    expect(find.text('Via'), findsOneWidget);
+    expect(find.byKey(const Key('node-link-failure')), findsNothing);
   });
 
   testWidgets('the title shows the node label', (tester) async {
