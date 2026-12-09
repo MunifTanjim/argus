@@ -49,7 +49,7 @@ func TestHistorySessionsClickSelectsThenOpens(t *testing.T) {
 		t.Fatal("the history must show the project's sessions")
 	}
 	y, x := findBlock(t, m, "second")
-	y += 2 // the card's last row catches an offset that is too small
+	y++ // the card's bottom edge row catches an offset that is too small
 	m, _ = click(m, x, y)
 	if h := historyOf(m); h.sessCursor != 1 {
 		t.Fatalf("sessCursor = %d, want 1", h.sessCursor)

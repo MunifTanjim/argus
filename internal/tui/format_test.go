@@ -72,16 +72,3 @@ func TestSessionColor(t *testing.T) {
 		t.Fatal("ColorBlocked must differ from ColorAccent")
 	}
 }
-
-func TestInteractionHintColor(t *testing.T) {
-	initTheme(true)
-	blockedStyle := StyleAccentBold.Foreground(ColorBlocked)
-	perm := interactionHint("claude", &session.Interaction{Kind: session.InteractionPermission, ToolName: "Bash"})
-	if want := blockedStyle.Render("needs permission · Bash"); perm != want {
-		t.Errorf("permission hint = %q, want %q", perm, want)
-	}
-	idle := interactionHint("claude", &session.Interaction{Kind: session.InteractionIdle})
-	if want := StyleAccentBold.Render("waiting"); idle != want {
-		t.Errorf("idle hint = %q, want %q", idle, want)
-	}
-}

@@ -2,7 +2,6 @@ package tui
 
 import (
 	_ "embed"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -60,37 +59,6 @@ func statusGlyph(s session.Status) string {
 		return "✗"
 	default:
 		return "·"
-	}
-}
-
-// interactionHint renders a short, attention-colored summary of what a waiting
-// session needs.
-func interactionHint(agent string, ix *session.Interaction) string {
-	if ix == nil {
-		return StyleAccentBold.Render("needs input")
-	}
-	switch ix.Kind {
-	case session.InteractionPermission:
-		s := "needs permission"
-		if ix.ToolName != "" {
-			s += " · " + toolDisplayName(agent, ix.ToolName)
-		}
-		return StyleBlockedBold.Render(s)
-	case session.InteractionQuestion:
-		if len(ix.Questions) > 1 {
-			return StyleBlockedBold.Render(fmt.Sprintf("questions · %d", len(ix.Questions)))
-		}
-		if len(ix.Questions) == 1 && ix.Questions[0].Question != "" {
-			return StyleBlockedBold.Render("question · " + truncate(ix.Questions[0].Question, 40))
-		}
-		return StyleBlockedBold.Render("question")
-	case session.InteractionPlan:
-		return StyleBlockedBold.Render("plan approval")
-	default: // idle / generic notification
-		if ix.Message != "" {
-			return StyleAccentBold.Render(truncate(ix.Message, 50))
-		}
-		return StyleAccentBold.Render("waiting")
 	}
 }
 

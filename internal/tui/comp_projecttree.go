@@ -59,7 +59,7 @@ func (t projectTreeComp) fullScreen(*ctx) fullLevel { return notFull }
 func (t projectTreeComp) close(*ctx) tea.Cmd        { return nil }
 func (t projectTreeComp) offers(*ctx) []binding     { return sectionOffers[t.section()].keys }
 func (t projectTreeComp) commands(*ctx) []binding   { return sectionLists[t.section()].own }
-func (t projectTreeComp) pageStep(c *ctx) int       { return c.m.baseComp().pageStep(c) }
+func (t projectTreeComp) pageStep(c *ctx) int       { return c.m.basePageStep(c) }
 func (t projectTreeComp) layer() layer              { return baseLayer }
 
 func (t projectTreeComp) spins(c *ctx) bool {

@@ -76,63 +76,55 @@ func TestSessionCardShowsRichMetadata(t *testing.T) {
 			Task: "Revamp the session list view", LastActivity: time.Now().Add(-2 * time.Hour).Format(time.RFC3339),
 		},
 	}
-	out := m.sessionCard(s, false, true, 78, false, false)
+	out := m.sessionCard(s, false, 78, false, false)
 
 	for _, want := range []string{
-		"╭", "╰", // card border
+		"▗", "▝", // card edges, with the stripe through them
 		"api-refactor",
 		"argus",    // repo
 		"Opus 4.8", // short model
-		"ctx 42%",
+		"42% ctx",
+		"128.0k tok",
 		"Revamp the session list view", // task
 		"2h",                           // relative last-activity
-		"%3",                           // pane
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("card should contain %q:\n%s", want, out)
 		}
 	}
-	// The tmux fields render as one contiguous group on the right (single styled
-	// span, so no ANSI breaks the run).
-	if !strings.Contains(out, "api-refactor · %3 · default") {
-		t.Errorf("tmux fields should be grouped (name · pane · server):\n%s", out)
+	// The tmux pane and server are gone from the card, as in the app.
+	if plain := ansi.Strip(out); strings.Contains(plain, "%3") || strings.Contains(plain, "default") {
+		t.Errorf("card should not show the tmux pane or server:\n%s", plain)
 	}
 }
 
-// The focused card uses a heavy border; an unfocused one uses the rounded border.
-// This color-independent cue keeps focus visible even on an awaiting-input card
-// whose border color is already the accent.
-func TestSessionCardFocusUsesHeavyBorder(t *testing.T) {
+// The selected card is raised, and its stripe keeps the status color.
+func TestSessionCardSelectionUsesRaisedSurface(t *testing.T) {
 	m := testModel()
 	s := session.Session{
-		ID:   "s1",
+		ID: "s1", Status: session.StatusAwaitingInput,
 		Tmux: session.TmuxLocation{SessionName: "api-refactor", PaneID: "%3"},
 	}
-	focused := m.sessionCard(s, true, true, 78, false, false)
-	for _, want := range []string{"┏", "┗"} {
-		if !strings.Contains(focused, want) {
-			t.Errorf("focused card should use a heavy border (%q):\n%s", want, focused)
-		}
+	selected := m.sessionCard(s, true, 78, false, false)
+	if !painted(selected, "▗", sessionColor(s)) || !hasBg(selected, ColorSurfaceRaised) {
+		t.Errorf("selected card should be raised with the status stripe:\n%q", selected)
 	}
-	if strings.Contains(focused, "╭") || strings.Contains(focused, "╰") {
-		t.Errorf("focused card should not use rounded corners:\n%s", focused)
-	}
-	unfocused := m.sessionCard(s, false, true, 78, false, false)
-	if !strings.Contains(unfocused, "╭") || strings.Contains(unfocused, "┏") {
-		t.Errorf("unfocused card should keep the rounded border:\n%s", unfocused)
+	plain := m.sessionCard(s, false, 78, false, false)
+	if hasBg(plain, ColorSurfaceRaised) {
+		t.Errorf("unselected card should not be raised:\n%q", plain)
 	}
 }
 
-func TestSessionCardAwaitingShowsHint(t *testing.T) {
+func TestSessionCardAwaitingShowsMessage(t *testing.T) {
 	m := testModel()
 	s := session.Session{
 		ID: "s1", Status: session.StatusAwaitingInput,
 		Tmux:        session.TmuxLocation{SessionName: "bugfix", PaneID: "%5"},
-		Interaction: &session.Interaction{Kind: session.InteractionPermission, ToolName: "Bash"},
+		Interaction: &session.Interaction{Kind: session.InteractionIdle, Message: "Claude is waiting for your input"},
 	}
-	out := m.sessionCard(s, true, true, 78, false, false)
-	if !strings.Contains(out, "needs permission") || !strings.Contains(out, "Bash") {
-		t.Errorf("awaiting card should show the interaction hint:\n%s", out)
+	out := m.sessionCard(s, true, 78, false, false)
+	if !strings.Contains(out, "Claude is waiting for your input") {
+		t.Errorf("awaiting card should show the interaction message as its task:\n%s", out)
 	}
 }
 
@@ -169,15 +161,22 @@ func TestStatusColorDistinguishesStates(t *testing.T) {
 func TestSessionCardPrefersClaudeName(t *testing.T) {
 	m := testModel()
 	base := session.Session{
-		ID:   "s1",
+		ID: "s1", Repo: "argus",
 		Tmux: session.TmuxLocation{SessionName: "tmux-name", PaneID: "%3", Server: session.TmuxServerDefault},
 	}
 	withName := base
 	withName.Name = "claude-name"
-	if out := m.sessionCard(withName, false, true, 78, false, false); !strings.Contains(out, "claude-name") {
-		t.Errorf("card should show Claude's name:\n%s", out)
+	line2 := func(s session.Session) string {
+		rows := strings.Split(ansi.Strip(m.sessionCard(s, false, 78, false, false)), "\n")
+		return strings.TrimSpace(strings.TrimPrefix(rows[2], "▐"))
 	}
-	if out := m.sessionCard(base, false, true, 78, false, false); !strings.Contains(out, "tmux-name") {
-		t.Errorf("card should fall back to the tmux name:\n%s", out)
+	if got := line2(withName); got != "claude-name" {
+		t.Errorf("line 2 = %q, want Claude's name", got)
+	}
+	if got := line2(base); got != "tmux-name" {
+		t.Errorf("line 2 = %q, want the tmux name as fallback", got)
+	}
+	if out := ansi.Strip(m.sessionCard(withName, false, 78, false, false)); strings.Contains(out, "%3") {
+		t.Errorf("card should not show the tmux pane tag:\n%s", out)
 	}
 }

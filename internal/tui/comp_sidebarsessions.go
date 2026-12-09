@@ -32,7 +32,7 @@ func (s sidebarSessionsComp) fullScreen(*ctx) fullLevel { return notFull }
 func (s sidebarSessionsComp) close(*ctx) tea.Cmd        { return nil }
 func (s sidebarSessionsComp) offers(*ctx) []binding     { return sectionOffers[s.section()].keys }
 func (s sidebarSessionsComp) commands(*ctx) []binding   { return sectionLists[s.section()].own }
-func (s sidebarSessionsComp) pageStep(c *ctx) int       { return c.m.baseComp().pageStep(c) }
+func (s sidebarSessionsComp) pageStep(c *ctx) int       { return c.m.basePageStep(c) }
 func (s sidebarSessionsComp) layer() layer              { return baseLayer }
 
 func (s sidebarSessionsComp) update(*ctx, tea.Msg) (component, tea.Cmd) { return s, nil }

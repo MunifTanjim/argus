@@ -132,7 +132,7 @@ func (a addProjectComp) view(c *ctx, w, h int) string {
 	case addProjectStepNode:
 		cards := nodeChoiceCards(a.nodes, a.cursor, cardW, nil)
 		body = StyleSecondaryBold.Render("Add on which node?") + "\n\n" +
-			renderCardList(c.below(4), "add-project", cards, a.cursor, max(1, avail-2))
+			renderCardList(c.below(4), "add-project", cards, a.cursor, max(1, avail-2), true)
 	case addProjectStepPath:
 		body = StyleSecondaryBold.Render("Project directory") + "\n\n" + a.path.view(cardW, avail-3)
 	}

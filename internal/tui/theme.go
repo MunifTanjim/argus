@@ -31,6 +31,15 @@ var (
 	ColorBorder color.Color
 	ColorUserBg color.Color // user-prompt band background
 
+	// Session card surfaces (temporary values until the theme work)
+	ColorSurface       color.Color
+	ColorSurfaceRaised color.Color
+	ColorLine          color.Color
+	ColorWaitingBorder color.Color
+	ColorBlockedBorder color.Color
+	ColorQuietTitle    color.Color // an idle or dead session's title: dimmed, but still body text
+	ColorCardText      color.Color // primary text on a card: the terminal's own foreground
+
 	// Assistant accent (brand/selection markers, footers)
 	ColorAssistant color.Color
 
@@ -64,7 +73,6 @@ var (
 
 	// Git
 	ColorGitBranch color.Color
-	ColorRepo      color.Color
 
 	// Tool category colors (per-category icons in the item rows).
 	ColorToolRead  color.Color
@@ -133,6 +141,21 @@ func initTheme(hasDarkBg bool) {
 	// Surfaces
 	ColorBorder = ld(lipgloss.Color("250"), lipgloss.Color("60"))
 	ColorUserBg = ld(lipgloss.Color("254"), lipgloss.Color("236"))
+	ColorSurface = ld(lipgloss.Color("254"), lipgloss.Color("235"))
+	// The cursor bar marks the selected card, so the raised surface stays
+	// close enough to the surface that dim text stays readable on it. The
+	// 256-color palette has no subtle tints, so waiting and blocked cards use
+	// the plain surface and only their border carries the status.
+	// TestCardContrast holds these values to their contrast targets.
+	ColorSurfaceRaised = ld(lipgloss.Color("252"), lipgloss.Color("237"))
+	ColorLine = ColorBorder
+	ColorWaitingBorder = lipgloss.Color("32")
+	ColorBlockedBorder = lipgloss.Color("136")
+	ColorQuietTitle = ld(lipgloss.Color("240"), lipgloss.Color("247"))
+	// Not ANSI 0 in light mode: some light themes set color 0 to their
+	// background, which hides the text. The terminal's foreground always
+	// reads on its own theme.
+	ColorCardText = lipgloss.NoColor{}
 
 	// Assistant accent (brand/selection markers, footers)
 	ColorAssistant = ld(lipgloss.Color("1"), lipgloss.Color("204"))
@@ -167,7 +190,6 @@ func initTheme(hasDarkBg bool) {
 
 	// Git
 	ColorGitBranch = ld(lipgloss.Color("2"), lipgloss.Color("114"))
-	ColorRepo = ld(lipgloss.Color("5"), lipgloss.Color("135"))
 
 	// Tool category colors (adaptive light/dark).
 	ColorToolRead = ld(lipgloss.Color("6"), lipgloss.Color("80"))   // cyan

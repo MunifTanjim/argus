@@ -41,6 +41,8 @@ type luaRuntime struct {
 	cur      *model
 	cmds     []tea.Cmd
 	deadline *luaDeadline
+
+	appearance appearance
 }
 
 // luaDeadline is a context that expires luaCallTimeout after it starts, not
@@ -152,7 +154,7 @@ func loadLua(path string) (*luaRuntime, []string) {
 
 func loadLuaSource(src, dir string) (*luaRuntime, []string) {
 	L := lua.NewState()
-	rt := &luaRuntime{L: L, loading: true, actions: map[string]luaAction{}}
+	rt := &luaRuntime{L: L, loading: true, actions: map[string]luaAction{}, appearance: defaultAppearance()}
 
 	disabled := func(msg string) *lua.LFunction {
 		return L.NewFunction(func(L *lua.LState) int {
@@ -214,6 +216,7 @@ func loadLuaSource(src, dir string) (*luaRuntime, []string) {
 	L.SetField(argus, "bind", L.NewFunction(rt.bind))
 	L.SetField(argus, "invoke", L.NewFunction(rt.invoke))
 	L.SetField(argus, "exec", L.NewFunction(rt.exec))
+	L.SetField(argus, "set", L.NewFunction(rt.set))
 	L.SetGlobal("argus", argus)
 
 	fn, err := L.Load(strings.NewReader(src), "init.lua")
@@ -517,6 +520,10 @@ func luaExecBool(L *lua.LState, name string, v lua.LValue) bool {
 
 func (m model) withLua(rt *luaRuntime) model {
 	m.lua = rt
+	m.appearance = defaultAppearance()
+	if rt != nil {
+		m.appearance = rt.appearance
+	}
 	if rt != nil && len(rt.keys) > 0 {
 		km := *m.keymap()
 		km.resolve(rt.keys)

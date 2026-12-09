@@ -29,9 +29,10 @@ func testModel() model {
 		height:      24,
 		// No sidebars: views get the full width under the frame header, so view
 		// tests need not account for the tree or file columns.
-		left:  leftSidebarState{hidden: true},
-		right: rightSidebarState{hidden: true},
-		main:  backStack{homeComp{}},
+		left:       leftSidebarState{hidden: true},
+		right:      rightSidebarState{hidden: true},
+		main:       backStack{homeComp{}},
+		appearance: defaultAppearance(),
 	}
 }
 

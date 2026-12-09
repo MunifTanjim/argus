@@ -10,12 +10,23 @@ import (
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
-// heavyLead is how a selected card's top edge starts.
-var heavyLead = cardHeavy.tl + cardHeavy.h + " "
-
 // painted reports whether s draws glyph in color c.
 func painted(s, glyph string, c color.Color) bool {
 	return strings.Contains(s, lipgloss.NewStyle().Foreground(c).Render(glyph))
+}
+
+// paintedOn reports whether s draws glyph in color c on background bg.
+func paintedOn(s, glyph string, c, bg color.Color) bool {
+	return strings.Contains(s, lipgloss.NewStyle().Foreground(c).Background(bg).Render(glyph))
+}
+
+// cursorBar reports whether s draws the card cursor bar in color c: col0's
+// left half, as the background behind the stripe or the dot style's bar.
+func cursorBar(s string, c color.Color) bool {
+	r := lipgloss.NewStyle().Background(c).Render("x")
+	params := r[2:strings.Index(r, "m")] // "48;5;51"
+	return strings.Contains(s, ";"+params+"m▐") || strings.Contains(s, "["+params+"m▐") ||
+		paintedOn(s, "┌", c, ColorSurface) || paintedOn(s, "┌", c, ColorSurfaceRaised)
 }
 
 func TestTranscriptCursorDimsWithoutFocus(t *testing.T) {
@@ -31,18 +42,15 @@ func TestTranscriptCursorDimsWithoutFocus(t *testing.T) {
 	}
 }
 
-func TestSessionCardSelectionDimsWithoutFocus(t *testing.T) {
+func TestSessionCardSelectionKeepsStatusStripe(t *testing.T) {
 	m := homeTestModel()
 	s := session.Session{ID: "s1", Status: session.StatusIdle}
-	if card := m.sessionCard(s, true, true, 40, false, false); !painted(card, heavyLead, ColorFocus) {
-		t.Fatal("a selected card in a focused pane should have the bright border")
+	card := m.sessionCard(s, true, 40, false, false)
+	if !painted(card, "▗", ColorTextDim) || !cursorBar(card, ColorFocus) || !hasBg(card, ColorSurfaceRaised) {
+		t.Fatal("a selected card should be raised, with the status stripe and the cursor bar")
 	}
-	card := m.sessionCard(s, true, false, 40, false, false)
-	if painted(card, heavyLead, ColorFocus) || !painted(card, heavyLead, ColorTextDim) {
-		t.Fatal("a selected card in an unfocused pane should keep the heavy border, in gray")
-	}
-	if card := m.sessionCard(s, false, true, 40, false, false); !strings.Contains(card, cardRounded.tl) {
-		t.Fatal("an unselected card keeps the light border")
+	if card := m.sessionCard(s, false, 40, false, false); hasBg(card, ColorSurfaceRaised) {
+		t.Fatal("an unselected card is not raised")
 	}
 }
 
@@ -59,12 +67,14 @@ func TestHomeCardSelectionFollowsFocus(t *testing.T) {
 	m := homeTestModel()
 	m.width = 160
 	main := func(m model) string { return m.mainColumn(&ctx{m: &m}, m.layout()) }
-	if !painted(main(m), heavyLead, ColorFocus) {
-		t.Fatal("home with focus: the selected card should be bright")
-	}
-	m = withFocus(m, leftSidebar)
-	if out := main(m); painted(out, heavyLead, ColorFocus) || !painted(out, heavyLead, ColorTextDim) {
-		t.Fatal("home without focus: the selected card should be gray")
+	for k, bar := range map[container]color.Color{mainPane: ColorFocus, leftSidebar: ColorTextDim} {
+		out := main(withFocus(m, k))
+		if !cursorBar(out, bar) || !hasBg(out, ColorSurfaceRaised) {
+			t.Fatalf("focus on %v: the selected card should be raised, with the cursor bar in %v", k, bar)
+		}
+		if k != mainPane && cursorBar(out, ColorFocus) {
+			t.Fatalf("focus on %v: the cursor bar should not be bright", k)
+		}
 	}
 }
 

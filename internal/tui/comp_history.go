@@ -42,7 +42,13 @@ func (h historyComp) spins(*ctx) bool           { return false }
 func (h historyComp) fullScreen(*ctx) fullLevel { return notFull }
 func (h historyComp) close(*ctx) tea.Cmd        { return nil }
 func (h historyComp) layer() layer              { return baseLayer }
-func (h historyComp) pageStep(c *ctx) int       { return c.m.listPageStep() }
+func (h historyComp) pageStep(c *ctx) int {
+	// The session list uses session cards; the project list keeps box cards.
+	if h.inProject {
+		return sessionCardPageStep(c.m.paneRows() - 2)
+	}
+	return c.m.listPageStep()
+}
 
 // openHistory opens h as the History tab: Home's when h is zero, else the
 // scope's.
@@ -449,7 +455,7 @@ func (h historyComp) projectsView(c *ctx, w, ht int) string {
 		prevNode = p.NodeID
 		cards[i] = card
 	}
-	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-projects", cards, h.projCursor, historyListHeight(title, ht))
+	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-projects", cards, h.projCursor, historyListHeight(title, ht), true)
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
 
@@ -486,9 +492,9 @@ func (h historyComp) sessionsView(c *ctx, w, ht int) string {
 	showAgent := historyMultiAgent(h.sessions)
 	cards := make([]string, len(shown))
 	for i, s := range shown {
-		cards[i] = historySessionRow(s, i == h.sessCursor, c.m.mainFocused(), cardW, showAgent)
+		cards[i] = c.m.historySessionCard(s, i == h.sessCursor, cardW, showAgent)
 	}
-	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-sessions", cards, h.sessCursor, historyListHeight(title, ht))
+	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-sessions", cards, h.sessCursor, historyListHeight(title, ht), c.m.cardGap())
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
 

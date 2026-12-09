@@ -35,7 +35,7 @@ func (f fileComp) spins(*ctx) bool           { return false }
 func (f fileComp) fullScreen(*ctx) fullLevel { return notFull }
 func (f fileComp) close(*ctx) tea.Cmd        { return nil }
 func (f fileComp) offers(c *ctx) []binding   { return c.m.baseComp().offers(c) }
-func (f fileComp) pageStep(c *ctx) int       { return c.m.baseComp().pageStep(c) }
+func (f fileComp) pageStep(c *ctx) int       { return c.m.basePageStep(c) }
 func (f fileComp) layer() layer              { return fileLayer }
 
 func (f fileComp) commands(c *ctx) []binding {

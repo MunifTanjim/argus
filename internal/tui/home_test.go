@@ -116,7 +116,7 @@ func TestTreeShowsHomeWhileProjectsLoadOrFail(t *testing.T) {
 func TestHomeUnderTheTreeHasASelectedCard(t *testing.T) {
 	m := pressKeys(homeTestModel(), cw('h')...)
 	out := m.View().Content
-	if !strings.Contains(out, "┏") { // the selected card uses heavy chrome
+	if !hasBg(out, ColorSurfaceRaised) { // the selected card is raised
 		t.Error("Home under the tree should highlight its cursor card")
 	}
 	if !strings.Contains(ansi.Strip(out), "repo") {
@@ -489,10 +489,10 @@ func TestWorkspaceRowKeepsFrameHeader(t *testing.T) {
 	}
 }
 
-// cardColumn is the display column of the first session-card border in out.
+// cardColumn is the display column of the first session-card top edge in out.
 func cardColumn(out string) int {
 	for _, ln := range strings.Split(ansi.Strip(out), "\n") {
-		for _, border := range []string{"┏", "╭"} {
+		for _, border := range []string{"▗", "▄", "┌"} {
 			if i := strings.Index(ln, border); i >= 0 {
 				return lipgloss.Width(ln[:i])
 			}

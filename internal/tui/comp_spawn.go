@@ -337,7 +337,7 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 			return ""
 		})
 		body = StyleSecondaryBold.Render("Spawn on which node?") + "\n\n" +
-			renderCardList(c.below(4), "spawn", cards, s.cursor, max(1, avail-2))
+			renderCardList(c.below(4), "spawn", cards, s.cursor, max(1, avail-2), true)
 	case spawnStepAgent:
 		if s.agents == nil {
 			body = StyleSecondaryBold.Render("Which agent?") + "\n\n" +
@@ -349,7 +349,7 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 			cards[i] = spawnChoiceRow(a.Name, "", i == s.cursor, cardW)
 		}
 		body = StyleSecondaryBold.Render("Which agent?") + "\n\n" +
-			renderCardList(c.below(4), "spawn", cards, s.cursor, max(1, avail-2))
+			renderCardList(c.below(4), "spawn", cards, s.cursor, max(1, avail-2), true)
 	case spawnStepModel:
 		cards := []string{spawnChoiceRow("Default", "", s.cursor == 0, cardW)}
 		for i, mi := range s.shownModels() {
@@ -368,7 +368,7 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 		if status != "" {
 			listRows-- // the status line under the list
 		}
-		body = head + "\n\n" + renderCardList(c.below(2+rows), "spawn", cards, s.cursor, max(1, listRows))
+		body = head + "\n\n" + renderCardList(c.below(2+rows), "spawn", cards, s.cursor, max(1, listRows), true)
 		if status != "" {
 			body += "\n" + dimStyle.Render(status)
 		}
@@ -385,7 +385,7 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 		cards = append(cards, spawnChoiceRow("Custom path…", "", s.cursor == len(dirs), cardW))
 		head, rows := s.filterHead("Choose a directory")
 		body = head + "\n\n" +
-			renderCardList(c.below(2+rows), "spawn", cards, s.cursor, max(1, avail-rows))
+			renderCardList(c.below(2+rows), "spawn", cards, s.cursor, max(1, avail-rows), true)
 	case spawnStepPrompt:
 		head := StyleSecondaryBold.Render("Initial prompt") + " " + dimStyle.Render("(required)")
 		rows := avail - 2

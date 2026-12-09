@@ -214,10 +214,10 @@ func TestHomeKillTargetsTheSessionAskedAbout(t *testing.T) {
 
 func TestTreeAboveHomeKeepsTheHomeCursor(t *testing.T) {
 	m := pressKeys(typeKeys(homeTestModel(), "j"), cw('h')...)
-	out := ansi.Strip(m.View().Content)
-	if !strings.Contains(out, "┏") {
+	if !hasBg(m.View().Content, ColorSurfaceRaised) {
 		t.Error("Home under the tree should draw its cursor card")
 	}
+	out := ansi.Strip(m.View().Content)
 	if !strings.Contains(out, "s spawn · / filter") {
 		t.Errorf("the tree's footer should show:\n%s", out)
 	}

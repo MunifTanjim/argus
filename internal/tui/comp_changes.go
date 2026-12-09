@@ -39,7 +39,7 @@ func (ch changesComp) spins(*ctx) bool           { return false }
 func (ch changesComp) fullScreen(*ctx) fullLevel { return notFull }
 func (ch changesComp) close(*ctx) tea.Cmd        { return nil }
 func (ch changesComp) offers(c *ctx) []binding   { return c.m.baseComp().offers(c) }
-func (ch changesComp) pageStep(c *ctx) int       { return c.m.baseComp().pageStep(c) }
+func (ch changesComp) pageStep(c *ctx) int       { return c.m.basePageStep(c) }
 func (ch changesComp) layer() layer              { return baseLayer }
 
 // commands leaves out the diff mode in a commit's files, and collapse, which

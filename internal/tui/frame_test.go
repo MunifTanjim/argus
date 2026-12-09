@@ -331,6 +331,8 @@ func TestSpinnerStartsWhenASpinningComponentShows(t *testing.T) {
 // TestCardListPageStepMatchesTheBase pins the half-page step of every state
 // that pages a card list. The steps are the base code's: (H-4)/10 where the
 // tree screen or a bare pane showed, (H-6)/10 under the frame elsewhere.
+// Session card lists (Home, workspace) page by their taller cards: (H-4)/12
+// and (H-6)/12.
 func TestCardListPageStepMatchesTheBase(t *testing.T) {
 	onTree := func(m model) model { return pressKeys(m, cw('h')...) }
 	wide := func(m model) model {
@@ -341,24 +343,26 @@ func TestCardListPageStepMatchesTheBase(t *testing.T) {
 	}
 	treeScreen := map[int]int{23: 1, 24: 2, 25: 2, 26: 2, 30: 2, 31: 2, 34: 3, 35: 3}
 	framedStep := map[int]int{23: 1, 24: 1, 25: 1, 26: 2, 30: 2, 31: 2, 34: 2, 35: 2}
+	sessionTree := map[int]int{23: 1, 27: 1, 28: 2, 29: 2, 30: 2, 39: 2, 40: 3, 41: 3}
+	sessionFramed := map[int]int{23: 1, 27: 1, 28: 1, 29: 1, 30: 2, 39: 2, 40: 2, 41: 2}
 	cases := []struct {
 		name  string
 		build func() model
 		want  map[int]int
 	}{
-		{"home", homeTestModel, framedStep},
+		{"home", homeTestModel, sessionFramed},
 		{"home splash", func() model {
 			m := homeTestModel()
 			m.sessions, m.order = map[string]session.Session{}, nil
 			return m
-		}, treeScreen},
+		}, sessionTree},
 		{"history projects", func() model { return withHistoryProjects(homeTestModel(), historyProjects()...) }, framedStep},
-		{"history sessions", func() model { return withHistorySessions(homeTestModel(), histProj, historyPage()) }, framedStep},
+		{"history sessions", func() model { return withHistorySessions(homeTestModel(), histProj, historyPage()) }, sessionFramed},
 		{"tree focused over History", func() model {
 			return withFocus(withHistoryProjects(homeTestModel(), historyProjects()...), leftSidebar)
 		}, framedStep},
 		{"tree over Home", func() model { return onTree(homeTestModel()) }, framedStep},
-		{"workspace pane", func() model { return pressKeys(typeKeys(onTree(homeTestModel()), "jjj"), keyMsg("enter")) }, treeScreen},
+		{"workspace pane", func() model { return pressKeys(typeKeys(onTree(homeTestModel()), "jjj"), keyMsg("enter")) }, sessionTree},
 		{"files tab on the tree screen", filesFocused, treeScreen},
 		{"changes tab on the tree screen", func() model { return changesFocused() }, treeScreen},
 		{"file over a workspace", func() model { return withFocus(openedFile(wideWorkspace()), mainPane) }, treeScreen},
