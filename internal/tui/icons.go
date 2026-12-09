@@ -45,6 +45,11 @@ const (
 	glyphSidebarRightOff = "\uEC00" // nf-cod-layout_sidebar_right_off
 
 	glyphClose = "\uEA76" // nf-cod-close
+
+	glyphShield   = "\U000F0498" // nf-md-shield_outline
+	glyphHelp     = "\U000F02D7" // nf-md-help_circle_outline
+	glyphDocument = "\U000F0219" // nf-md-file_document_outline
+	glyphBell     = "\U000F009C" // nf-md-bell_outline
 )
 
 // brandGlyphs are the title icons that a click on the icon cycles through.

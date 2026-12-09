@@ -26,7 +26,7 @@ func (p workspaceComp) close(*ctx) tea.Cmd                        { return nil }
 func (p workspaceComp) offers(*ctx) []binding                     { return sectionOffers[p.section()].keys }
 func (p workspaceComp) commands(*ctx) []binding                   { return sectionLists[p.section()].own }
 func (p workspaceComp) layer() layer                              { return baseLayer }
-func (p workspaceComp) pageStep(c *ctx) int                       { return cardPageStep(c.m.paneRows()) }
+func (p workspaceComp) pageStep(c *ctx) int                       { return sessionCardPageStep(c.m.paneRows()) } // basePageStep repeats this; keep in sync
 func (p workspaceComp) workspace(*ctx) string                     { return p.ws }
 func (p workspaceComp) spins(c *ctx) bool                         { return c.m.anyWorking() }
 
@@ -226,9 +226,9 @@ func (p workspaceComp) sessions(c *ctx, w, avail int) string {
 	cardW := min(w, maxCardWidth)
 	cards := make([]string, len(ss))
 	for i, s := range ss {
-		cards[i] = m.sessionCard(s, i == p.cursor, m.mainFocused(), cardW, true, s.Status == session.StatusAwaitingInput && m.grouped())
+		cards[i] = m.sessionCard(s, i == p.cursor, cardW, true, s.Status == session.StatusAwaitingInput && m.grouped())
 	}
-	return block + renderCardList(c.below(strings.Count(block, "\n")), "workspace:"+p.ws, cards, p.cursor, avail)
+	return block + renderCardList(c.below(strings.Count(block, "\n")), "workspace:"+p.ws, cards, p.cursor, avail, m.cardGap())
 }
 
 func (p workspaceComp) footerPrompt(c *ctx) string {

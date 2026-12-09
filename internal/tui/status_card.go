@@ -1,0 +1,147 @@
+package tui
+
+import (
+	"image/color"
+	"regexp"
+	"strings"
+
+	lipgloss "charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// cardFrame is what statusCard needs to know about a card besides its body.
+type cardFrame struct {
+	mark     color.Color // stripe color: sessionColor, or ColorBlocked
+	border   color.Color // filled style only; ColorLine unless waiting/blocked
+	selected bool        // the cursor's card: raised surface and the cursor bar; the stripe keeps its color
+}
+
+func (m model) cardGap() bool { return m.appearance.statusStyle == styleFilled }
+
+func (m model) cardInnerWidth(cardW int) int {
+	if m.appearance.statusStyle == styleFilled {
+		return max(cardW-4, 0)
+	}
+	// col0 (stripe or blank), one space of padding, the line, one space.
+	return max(cardW-3, 0)
+}
+
+// bgPrefix returns the escape sequence that sets c as the background.
+func bgPrefix(c color.Color) string {
+	s := lipgloss.NewStyle().Background(c).Render("x")
+	return s[:strings.Index(s, "x")]
+}
+
+// sgrReset matches an SGR sequence that starts with a reset: \x1b[m, \x1b[0m
+// or \x1b[0;31m.
+var sgrReset = regexp.MustCompile(`\x1b\[0*(?:[;:][0-9;:]*)?m`)
+
+// onSurface paints s on the surface background. Styled spans in s end with a
+// reset, so the background is set again after each one.
+func onSurface(s string, bg string) string {
+	s = sgrReset.ReplaceAllStringFunc(s, func(r string) string { return r + bg })
+	return bg + s + "\x1b[m"
+}
+
+// statusCard draws body inside the frame. Every row is exactly cardW wide;
+// when cardW is smaller than the frame chrome, rows are cut to cardW.
+func (m model) statusCard(f cardFrame, body []string, cardW int) string {
+	rows := m.cardRows(f, body, cardW)
+	for i, r := range rows {
+		rows[i] = ansi.Truncate(r, cardW, "")
+	}
+	return strings.Join(rows, "\n")
+}
+
+func (m model) cardRows(f cardFrame, body []string, cardW int) []string {
+	surface := ColorSurface
+	if f.selected {
+		surface = ColorSurfaceRaised
+	}
+	bg := bgPrefix(surface)
+	inner := m.cardInnerWidth(cardW)
+	edge := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
+	fill := lipgloss.NewStyle().Background(surface)
+	// cell is a body line cut to inner width, on the surface, followed by
+	// one trailing space and padding that carry the surface background.
+	cell := func(line string) string {
+		if inner == 0 {
+			line = ""
+		} else {
+			line = truncateLine(line, inner)
+		}
+		n := max(inner-lipgloss.Width(line), 0) + 1
+		return onSurface(line, bg) + fill.Render(strings.Repeat(" ", n))
+	}
+	// glyphs renders each glyph separately so each carries its own color.
+	glyphs := func(st lipgloss.Style, gs ...string) string {
+		var sb strings.Builder
+		for _, g := range gs {
+			sb.WriteString(st.Render(g))
+		}
+		return sb.String()
+	}
+
+	// The selected card gets the cursor bar at its left edge, as the sidebar
+	// trees do: bright while the main pane has focus, dim otherwise.
+	var cursor color.Color
+	if f.selected {
+		cursor = ColorTextDim
+		if m.mainFocused() {
+			cursor = ColorFocus
+		}
+	}
+
+	rows := make([]string, 0, len(body)+2)
+	if m.appearance.statusStyle == styleFilled {
+		// The border cells carry the surface, so no terminal background
+		// shows between the line and the fill.
+		// The selected card draws its whole border in the cursor color.
+		line := f.border
+		if cursor != nil {
+			line = cursor
+		}
+		b := edge(line).Background(surface)
+		h := strings.Repeat("─", max(cardW-2, 0))
+		rows = append(rows, glyphs(b, "┌", h, "┐"))
+		v := b.Render("│") + fill.Render(" ")
+		for _, l := range body {
+			rows = append(rows, v+cell(l)+b.Render("│"))
+		}
+		rows = append(rows, glyphs(b, "└", h, "┘"))
+		return rows
+	}
+
+	top, bot := strings.Repeat("▄", cardW), strings.Repeat("▀", cardW)
+	topRow, botRow := edge(surface).Render(top), edge(surface).Render(bot)
+	col0 := bg + " " + "\x1b[m"
+	if cursor != nil {
+		col0 = edge(cursor).Background(surface).Render("▌")
+	}
+	if m.appearance.statusStyle == styleStripe {
+		// The stripe is the right half of col0, on the terminal background,
+		// so the surface starts in the next cell. Each cell then holds two
+		// colors only, and the stripe runs through the edge rows to span the
+		// card's whole height.
+		// The cursor bar takes col0's left half on the text rows. The corner
+		// cells already hold two colors, so the bar stops short of them.
+		col0 = edge(f.mark).Render("▐")
+		if cursor != nil {
+			col0 = edge(f.mark).Background(cursor).Render("▐")
+		}
+		if cardW > 0 {
+			topRow = edge(f.mark).Render("▗") + edge(surface).Render(strings.Repeat("▄", cardW-1))
+			botRow = edge(f.mark).Render("▝") + edge(surface).Render(strings.Repeat("▀", cardW-1))
+		}
+	}
+	pad := fill.Render(" ")
+	if cardW < 2 {
+		pad = ""
+	}
+	rows = append(rows, topRow)
+	for _, l := range body {
+		rows = append(rows, col0+pad+cell(l))
+	}
+	rows = append(rows, botRow)
+	return rows
+}

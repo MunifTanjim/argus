@@ -174,16 +174,18 @@ func (h homeComp) view(c *ctx, w, ht int) string {
 	for i, id := range m.order {
 		s := m.sessions[id]
 		sec := m.sessionSection(s)
-		if i > 0 {
+		hdr := ""
+		if i == 0 || !sec.same(prev) {
+			hdr = m.sectionHeader(sec)
+		}
+		if i > 0 && (m.cardGap() || hdr != "") {
 			l.text("")
 		}
-		if i == 0 || !sec.same(prev) {
-			if hdr := m.sectionHeader(sec); hdr != "" {
-				l.text(hdr)
-			}
+		if hdr != "" {
+			l.text(hdr)
 		}
 		prev = sec
-		l.add(i, m.sessionCard(s, i == sel, m.mainFocused(), cardW, showAgent, grouped && !sec.namesHost))
+		l.add(i, m.sessionCard(s, i == sel, cardW, showAgent, grouped && !sec.namesHost))
 	}
 	lines := l.window(c.below(lipgloss.Height(title)+1), sel, max(1, ht-chrome))
 	return centerBlock(title+"\n\n"+strings.Join(lines, "\n"), cardW, w)
@@ -303,4 +305,5 @@ func jump(c *ctx, s session.Session) tea.Cmd {
 	return jumpCmd(paneID)
 }
 
-func (h homeComp) pageStep(c *ctx) int { return c.m.listPageStep() }
+// pageStep: basePageStep repeats this step for the panes above home; keep them in sync.
+func (h homeComp) pageStep(c *ctx) int { return sessionCardPageStep(c.m.paneRows() - 2) }

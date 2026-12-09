@@ -131,13 +131,14 @@ func TestOfflineGroupAndCard(t *testing.T) {
 	off.Offline = true
 	off.Repo = "argus"
 	m := modelWith(off)
-	out := ansi.Strip(paneView(m))
+	view := paneView(m)
+	out := ansi.Strip(view)
 
 	if !strings.Contains(out, hostHeader("home")) || !strings.Contains(out, "(OFFLINE)") {
 		t.Fatalf("offline node header should be flagged:\n%s", out)
 	}
-	if !strings.Contains(out, "(node offline)") {
-		t.Fatalf("offline session card should show the offline task line:\n%s", out)
+	if !painted(view, "○", ColorBorder) || !painted(view, "argus", ColorTextMuted) {
+		t.Fatalf("offline session card should show the offline mark and muted text:\n%s", out)
 	}
 }
 

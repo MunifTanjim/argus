@@ -22,10 +22,3 @@ func agentLabel(agent string) (string, color.Color) {
 		return agent, ColorTextDim
 	}
 }
-
-func agentLabelColor(accent color.Color, selected bool) color.Color {
-	if selected {
-		return accent
-	}
-	return ColorTextDim
-}

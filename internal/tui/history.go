@@ -127,12 +127,13 @@ func historyResume(c *ctx, s session.HistorySession, p session.HistoryProject) t
 
 // --- views --------------------------------------------------------------------
 
-// renderCardList lays out blank-line-separated cards, windowed to avail height
-// with the cursor card kept fully visible. key names the list's saved scroll.
-func renderCardList(c *ctx, key string, cards []string, cursor, avail int) string {
+// renderCardList lays out cards, windowed to avail height with the cursor card
+// kept fully visible; gap puts a blank line between cards. key names the
+// list's saved scroll.
+func renderCardList(c *ctx, key string, cards []string, cursor, avail int, gap bool) string {
 	l := itemLines{key: key}
 	for i, card := range cards {
-		if i > 0 {
+		if i > 0 && gap {
 			l.text("")
 		}
 		l.add(i, card)
@@ -258,39 +259,67 @@ func groupProjectsByNode(ps []session.HistoryProject) []session.HistoryProject {
 	return out
 }
 
-func historySessionRow(s session.HistorySession, sel, focused bool, w int, showAgent bool) string {
-	border, chrome := historyCardChrome(sel, focused)
+// historySessionCard draws a past session in the session card frame: the
+// mark, the title and the time; the first message when it is not the title;
+// then agent, model, turns, tokens and duration.
+func (m model) historySessionCard(s session.HistorySession, sel bool, cardW int, showAgent bool) string {
+	filled := m.appearance.statusStyle == styleFilled
+	w := m.cardInnerWidth(cardW)
 	title := historySessionTitle(s)
-	titleLeft := dimStyle.Render("○") + " " + headlineStyle(sel).Render(title)
-	titleRight := dimStyle.Render(relTime(s.LastActivity))
 
-	var parts []string
-	if s.ModelName != "" {
-		st := StyleDim
-		if sel {
-			st = lipgloss.NewStyle().Foreground(modelColorOf(s.ModelColor))
+	titleStyle := lipgloss.NewStyle().Foreground(ColorCardText)
+	var trailing []string
+	if filled {
+		titleStyle = titleStyle.Bold(true)
+		if showAgent {
+			if label, accent := agentLabel(s.Agent); label != "" {
+				trailing = append(trailing, lipgloss.NewStyle().Foreground(accent).Render(label))
+			}
 		}
-		parts = append(parts, st.Render(s.ModelName))
 	}
-	if s.TurnCount > 0 {
-		parts = append(parts, dimStyle.Render(fmt.Sprintf("%d turns", s.TurnCount)))
+	trailing = append(trailing, dimStyle.Render(relTime(s.LastActivity)))
+	lines := []string{cardHeaderLine(w, "○", ColorTextMuted, title, titleStyle, trailing)}
+
+	if s.FirstMessage != "" && s.FirstMessage != title {
+		st := dimStyle
+		if filled {
+			st = StyleSecondary
+		}
+		for _, l := range wrapLines(s.FirstMessage, w, 2) {
+			lines = append(lines, st.Render(l))
+		}
+	}
+
+	sep := " · "
+	var meta []string
+	if filled {
+		sep = "  ·  "
+	} else if showAgent {
+		if label, _ := agentLabel(s.Agent); label != "" {
+			meta = append(meta, dimStyle.Render(label))
+		}
+	}
+	if s.ModelName != "" {
+		meta = append(meta, lipgloss.NewStyle().Foreground(modelColorOf(s.ModelColor)).Render(s.ModelName))
+	}
+	switch {
+	case s.TurnCount == 1:
+		meta = append(meta, dimStyle.Render("1 turn"))
+	case s.TurnCount > 1:
+		meta = append(meta, dimStyle.Render(fmt.Sprintf("%d turns", s.TurnCount)))
 	}
 	if s.Tokens > 0 {
-		parts = append(parts, dimStyle.Render(formatTokens(s.Tokens)))
+		meta = append(meta, dimStyle.Render(formatTokens(s.Tokens)+" tok"))
 	}
 	if s.DurationMs > 0 {
-		parts = append(parts, dimStyle.Render(formatDuration(s.DurationMs)))
+		meta = append(meta, dimStyle.Render(formatDuration(s.DurationMs)))
 	}
-	body := []string{strings.Join(parts, dimStyle.Render(" · "))}
-	// First-message preview, only when it differs from the title.
-	if s.FirstMessage != "" && s.FirstMessage != title {
-		body = append(body, StyleDim.Render(s.FirstMessage))
+	if len(meta) > 0 {
+		lines = append(lines, cutText(strings.Join(meta, dimStyle.Render(sep)), w))
 	}
-	agentTxt, agentCol := "", color.Color(nil)
-	if showAgent {
-		agentTxt, agentCol = agentLabel(s.Agent)
-	}
-	return cardTitled(titleLeft, titleRight, body, w, border, chrome, agentTxt, agentCol)
+
+	f := cardFrame{mark: ColorTextMuted, border: ColorLine, selected: sel}
+	return m.statusCard(f, lines, cardW)
 }
 
 func historyMultiAgent(ss []session.HistorySession) bool {

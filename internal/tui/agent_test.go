@@ -28,12 +28,3 @@ func TestAgentLabel(t *testing.T) {
 		}
 	}
 }
-
-func TestAgentLabelColorDimUntilFocused(t *testing.T) {
-	if got := agentLabelColor(ColorAgentCodex, false); got != ColorTextDim {
-		t.Errorf("unfocused label should be dimmed, got %v", got)
-	}
-	if got := agentLabelColor(ColorAgentCodex, true); got != ColorAgentCodex {
-		t.Errorf("focused label should keep the agent accent, got %v", got)
-	}
-}

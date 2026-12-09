@@ -236,6 +236,26 @@ A non-zero exit is a result, not an error. If the program does not start,
 or option of the wrong type, and a `timeout` that is not a positive number
 raise an error.
 
+### argus.set
+
+`argus.set(key, value)`
+
+Sets an appearance setting. `argus.set` works at load and inside a bound
+function or an action. An unknown key or value raises an error, which is a load
+error at load, and leaves the setting unchanged.
+
+| Key | Values | Default |
+|---|---|---|
+| `appearance.status_style` | `stripe`, `dot`, `filled` | `stripe` |
+| `appearance.radius` | any | — |
+
+The TUI draws square corners and ignores `appearance.radius`. It accepts the
+key so that one `init.lua` can set the app's corner radius too.
+
+```lua
+argus.set("appearance.status_style", "dot")
+```
+
 ## End-to-End Encryption
 
 `e2ee.enabled` (default `false`) turns on the blind-relay encrypted transport.

@@ -384,6 +384,26 @@ func (m model) cardListPageStep() int { return m.focusedComp().pageStep(&ctx{m: 
 // card's nominal line count (~5).
 func cardPageStep(rows int) int { return max(1, max(1, rows)/5/2) }
 
+// basePageStep is the page step of a pane that pages with the base pane.
+// Home, workspace and history sessions page by their session card height; the panes over them
+// keep the card step.
+func (m model) basePageStep(c *ctx) int {
+	switch b := m.baseComp().(type) {
+	case homeComp:
+		return m.listPageStep()
+	case workspaceComp:
+		return cardPageStep(m.paneRows())
+	case historyComp:
+		return m.listPageStep()
+	default:
+		return b.pageStep(c)
+	}
+}
+
+// sessionCardPageStep is cardPageStep for a session card list: a session
+// card's typical height is 2 edge rows and about 4 content rows.
+func sessionCardPageStep(rows int) int { return max(1, max(1, rows)/6/2) }
+
 func (m model) paneRows() int { return m.layout().h - footerRows }
 
 // listPageStep is the page step of a card list below a title and a blank line.

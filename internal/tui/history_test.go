@@ -3,7 +3,9 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
+	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/session"
@@ -62,11 +64,12 @@ func TestHistorySessionsViewShowsFlash(t *testing.T) {
 
 func TestHistorySessionRowShowsAgentWhenMixed(t *testing.T) {
 	s := session.HistorySession{SessionID: "s1", Agent: "codex", LastActivity: "2026-01-01T00:00:00Z"}
-	shown := ansi.Strip(historySessionRow(s, false, true, 78, true))
+	m := testModel()
+	shown := ansi.Strip(m.historySessionCard(s, false, 78, true))
 	if !strings.Contains(shown, "Codex") {
 		t.Errorf("showAgent=true should render agent label:\n%s", shown)
 	}
-	hidden := ansi.Strip(historySessionRow(s, false, true, 78, false))
+	hidden := ansi.Strip(m.historySessionCard(s, false, 78, false))
 	if strings.Contains(hidden, "Codex") {
 		t.Errorf("showAgent=false should not render agent label:\n%s", hidden)
 	}
@@ -206,5 +209,39 @@ func TestHistoryFilterShowsNoMatchHint(t *testing.T) {
 	out := ansi.Strip(m.View().Content)
 	if !strings.Contains(out, "no projects match /zzz") {
 		t.Errorf("the empty filter result should say so:\n%s", out)
+	}
+}
+
+// A past session uses the session card: mark, title and time, the first
+// message, then agent, model, turns, tokens and duration.
+func TestHistorySessionCard(t *testing.T) {
+	m := testModel()
+	s := session.HistorySession{
+		SessionID: "s1", Agent: "claude", Title: "Fix the login", FirstMessage: "the login loops after the OAuth callback",
+		ModelName: "Opus 4.8", TurnCount: 1, Tokens: 12300, DurationMs: 90_000,
+		LastActivity: time.Now().Add(-2*time.Hour - 30*time.Second).Format(time.RFC3339),
+	}
+	rows := strings.Split(ansi.Strip(m.historySessionCard(s, false, 60, true)), "\n")
+	want := []string{"▐ ○ Fix the login", "▐ the login loops after the OAuth callback", "▐ Claude · Opus 4.8 · 1 turn · 12.3k tok · 1m 30s"}
+	if len(rows) != len(want)+2 {
+		t.Fatalf("rows = %q", rows)
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(rows[i+1], w) {
+			t.Errorf("row %d = %q, want prefix %q", i+1, rows[i+1], w)
+		}
+	}
+	if !strings.HasSuffix(strings.TrimRight(rows[1], " "), "2h") {
+		t.Errorf("row 1 = %q, want the time at the right", rows[1])
+	}
+	for _, r := range rows {
+		if lipgloss.Width(r) != 60 {
+			t.Errorf("row width = %d, want 60: %q", lipgloss.Width(r), r)
+		}
+	}
+	// The title alone leaves out the first-message line.
+	s.FirstMessage = s.Title
+	if got := strings.Count(m.historySessionCard(s, false, 60, true), "\n"); got != 3 {
+		t.Errorf("rows without a preview = %d, want 4", got+1)
 	}
 }
