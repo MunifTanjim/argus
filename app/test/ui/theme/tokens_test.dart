@@ -256,4 +256,59 @@ void main() {
     );
     expect(identical(got, custom), isTrue);
   });
+
+  // The TUI ports ArgusTokens.from to Go, and these values are the ones
+  // TestCuratedGruvboxDark and TestCuratedLightMarksMatchApp in
+  // internal/tui/tokens_curated_test.go hold. Keep both in step.
+  test('gruvbox dark tokens the TUI ports', () {
+    final t = ArgusTokens.from(gruvboxDark);
+    expect(t.surface, const Color(0xFF282828));
+    expect(t.surfaceRaised, const Color(0xFF3c3836));
+    expect(t.line, const Color(0xFF3c3836));
+    expect(t.text, const Color(0xFFebdbb2));
+    expect(t.textSecondary, const Color(0xFFd5c4a1));
+    expect(t.textDim, const Color(0xFF928374));
+    expect(t.idle, const Color(0xFF928374));
+    expect(t.accent, const Color(0xFF8ec07c));
+    expect(t.waiting, const Color(0xFF83a598));
+    expect(t.working, const Color(0xFFb8bb26));
+    expect(t.blocked, const Color(0xFFfabd2f));
+    expect(t.error, const Color(0xFFfb4934));
+    expect(t.link, const Color(0xFF83a598));
+    expect(t.toolShell, const Color(0xFFfe8019));
+    expect(t.syntaxTitle, const Color(0xFFfabd2f));
+  });
+
+  test('light marks the TUI ports', () {
+    const want = {
+      ArgusPaletteId.gruvbox: [0xFF076678, 0xFF79740e, 0xFFb57614, 0xFF9d0006],
+      ArgusPaletteId.catppuccin: [
+        0xFF1e66f5,
+        0xFF3d9829,
+        0xFFb97618,
+        0xFFd20f39,
+      ],
+      ArgusPaletteId.tokyoNight: [
+        0xFF2074e8,
+        0xFF587539,
+        0xFF8c6c3e,
+        0xFFeb0b4c,
+      ],
+      ArgusPaletteId.nord: [0xFF5e81ac, 0xFF6d8e50, 0xFFad7d1e, 0xFFbf616a],
+      ArgusPaletteId.solarized: [
+        0xFF268bd2,
+        0xFF7a8c00,
+        0xFFa87f00,
+        0xFFdc322f,
+      ],
+      ArgusPaletteId.kanagawa: [0xFF4d699b, 0xFF6b844b, 0xFF77713f, 0xFFc84053],
+    };
+    for (final MapEntry(key: id, value: w) in want.entries) {
+      final t = ArgusTokens.from(paletteFor(id, Brightness.light));
+      expect(t.waiting, Color(w[0]), reason: '$id waiting');
+      expect(t.working, Color(w[1]), reason: '$id working');
+      expect(t.blocked, Color(w[2]), reason: '$id blocked');
+      expect(t.error, Color(w[3]), reason: '$id error');
+    }
+  });
 }

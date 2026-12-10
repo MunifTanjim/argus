@@ -107,6 +107,7 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
     required this.statusStyle,
   });
 
+  // The TUI ports this in internal/tui/tokens_curated.go.
   /// Derives the tokens from [p]'s base colors, then applies [p]'s overrides.
   /// [accent] wins over both.
   factory ArgusTokens.from(

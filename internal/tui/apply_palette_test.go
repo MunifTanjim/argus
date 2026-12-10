@@ -170,10 +170,11 @@ func TestApplyPaletteRedrawsOpenFile(t *testing.T) {
 	}
 }
 
+// The curated gruvbox pair shares its dim color, so the test uses catppuccin.
 func TestApplyPaletteRedrawsDetailBody(t *testing.T) {
 	defer setTestTheme()
 	m := paletteModel()
-	m.applyPalette(fixture("gruvbox"))
+	m.applyPalette(fixture("catppuccin-mocha"))
 	tv := tvOf(&m)
 	tv.drillEntry(transcript.Entry{ID: "s", Kind: transcript.EntrySystem, Detail: "the details"}, "")
 	tv.put()
@@ -182,7 +183,7 @@ func TestApplyPaletteRedrawsDetailBody(t *testing.T) {
 		t.Fatalf("the dark body does not draw the dim color %q:\n%q", oldDim, body)
 	}
 
-	m.applyPalette(fixture("gruvbox-light"))
+	m.applyPalette(fixture("catppuccin-latte"))
 	newDim := fgParams(ColorTextDim)
 	body := tvOf(&m).topFrame().body
 	if !strings.Contains(body, newDim) {
@@ -225,5 +226,17 @@ func TestApplyPaletteRedrawsOpenDiff(t *testing.T) {
 		if strings.Contains(got, c) {
 			t.Errorf("the light diff still draws the old color %q:\n%q", c, got)
 		}
+	}
+}
+
+func TestApplyPaletteUsesCurated(t *testing.T) {
+	defer setTestTheme()
+	m := paletteModel()
+	m.applyPalette(userGruvbox())
+	if got := hexOf(ColorSurface); got != "#282828" {
+		t.Errorf("surface %s, want #282828", got)
+	}
+	if got := hexOf(ColorSurfaceRaised); got != "#3c3836" {
+		t.Errorf("raised surface %s, want #3c3836", got)
 	}
 }

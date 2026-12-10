@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/MunifTanjim/argus/internal/palette"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
@@ -67,6 +68,9 @@ func TestNoIndexedColors(t *testing.T) {
 		themes[name] = deriveTokens(fixture(name), colorprofile.TrueColor)
 		themes[name+" middle"] = deriveTokens(middlePalette(name), colorprofile.TrueColor)
 	}
+	for _, p := range palette.All() {
+		themes[p.Name+" curated"] = curatedTokens(p, p.TerminalBg, p.TerminalFg)
+	}
 	for theme, tk := range themes {
 		initTheme(tk)
 		for name, c := range themeColors() {
@@ -114,77 +118,166 @@ func TestThemeColorsListsEveryColor(t *testing.T) {
 	}
 }
 
-// TestCardContrast holds the session card colors to their contrast targets
-// on every fixture palette, in the full and the middle theme. With C the
-// foreground-on-background contrast of the palette, a fixed target T becomes
-// min(T, 0.9*C), and a ΔL* target is scaled by min(1, 0.9*C/4.5). Primary
-// text on either surface keeps 0.7*C. The middle theme takes its hues from
-// the terminal, so only the colors it derives are checked.
+// cardCheck is one card rule: got must reach min.
+type cardCheck struct {
+	name     string
+	got, min float64
+}
+
+// cardChecks applies tk and measures the session card colors against their
+// targets on the terminal colors fg and bg. With C the foreground-on-background
+// contrast, a fixed target T becomes min(T, 0.9*C), and a ΔL* target is scaled
+// by min(1, 0.9*C/4.5). Primary text on either surface keeps 0.7*C. A middle
+// theme takes its hues from the terminal, so only the colors it derives are
+// checked.
+func cardChecks(tk themeTokens, fg, bg color.Color) []cardCheck {
+	type pair struct {
+		name string
+		fg   color.Color
+		bg   color.Color
+		min  float64
+	}
+	initTheme(tk)
+	c := contrastRatio(fg, bg)
+	limit := func(target float64) float64 { return math.Min(target, 0.9*c) }
+	scale := math.Min(1, 0.9*c/4.5)
+	canvas := bg
+
+	// The card must stand off the terminal, and the selected card must stand
+	// off the others.
+	var out []cardCheck
+	for n, s := range map[string]color.Color{"surface": ColorSurface, "raised surface": ColorSurfaceRaised, "line": ColorLine} {
+		out = append(out, cardCheck{n + " vs terminal background ΔL*", math.Abs(lstar(s) - lstar(canvas)), 4 * scale})
+	}
+	out = append(out, cardCheck{"raised surface vs surface ΔL*", math.Abs(lstar(ColorSurfaceRaised) - lstar(ColorSurface)), 6 * scale})
+
+	// Text: primary is body text; dim is the meta line, the time and the
+	// idle mark. On the raised surface, dim text gets a lower target: the
+	// cursor bar marks the selection, so the surface stays near the base. A
+	// quiet title cannot read better than the text.
+	pairs := []pair{
+		{"primary text on surface", ColorCardText, ColorSurface, math.Min(limit(4.5), 0.7*c)},
+		{"primary text on raised surface", ColorCardText, ColorSurfaceRaised, math.Min(limit(4.5), 0.7*c)},
+		{"dim text on surface", ColorTextDim, ColorSurface, limit(3)},
+		{"dim text on raised surface", ColorTextDim, ColorSurfaceRaised, limit(2.4)},
+		{"quiet title on surface", ColorQuietTitle, ColorSurface, math.Min(limit(4.5), contrastRatio(ColorCardText, ColorSurface))},
+		{"quiet title on raised surface", ColorQuietTitle, ColorSurfaceRaised, math.Min(limit(4), contrastRatio(ColorCardText, ColorSurfaceRaised))},
+	}
+	if tk.mode == themeFull {
+		// The waiting and blocked borders carry the status in the filled
+		// style.
+		pairs = append(pairs,
+			pair{"waiting border", ColorWaitingBorder, canvas, limit(3)},
+			pair{"blocked border", ColorBlockedBorder, canvas, limit(3)},
+		)
+		for n, s := range map[string]color.Color{
+			"working": ColorOngoing, "waiting": ColorWaiting, "blocked": ColorBlocked,
+			"idle": ColorTextDim, "cursor bar": ColorFocus,
+		} {
+			pairs = append(pairs, pair{n + " stripe", s, canvas, limit(3)})
+		}
+		for n, s := range map[string]color.Color{"working": ColorOngoing, "waiting": ColorWaiting, "blocked": ColorBlocked} {
+			pairs = append(pairs,
+				pair{n + " mark on surface", s, ColorSurface, limit(3)},
+				pair{n + " mark on raised surface", s, ColorSurfaceRaised, limit(3)},
+			)
+		}
+	}
+	for _, pr := range pairs {
+		out = append(out, cardCheck{pr.name, contrastRatio(pr.fg, pr.bg), pr.min})
+	}
+	return out
+}
+
+// TestCardContrast holds the session card colors to the targets of
+// cardChecks on every fixture palette, in the full and the middle theme.
 func TestCardContrast(t *testing.T) {
 	defer setTestTheme()
-	type pair struct {
-		name   string
-		fg, bg color.Color
-		min    float64
-	}
 	for _, name := range fixtureNames() {
 		for _, p := range []termPalette{fixture(name), middlePalette(name)} {
 			tk := deriveTokens(p, colorprofile.TrueColor)
-			initTheme(tk)
 			theme := name + " " + tk.mode.String()
-			c := contrastRatio(p.fg, p.bg)
-			limit := func(target float64) float64 { return math.Min(target, 0.9*c) }
-			scale := math.Min(1, 0.9*c/4.5)
-			canvas := p.bg
+			for _, c := range cardChecks(tk, p.fg, p.bg) {
+				if c.got < c.min {
+					t.Errorf("%s: %s: %.2f, want ≥ %.2f", theme, c.name, c.got, c.min)
+				}
+			}
+		}
+	}
+}
 
-			// The card must stand off the terminal, and the selected card
-			// must stand off the others.
-			for n, s := range map[string]color.Color{"surface": ColorSurface, "raised surface": ColorSurfaceRaised, "line": ColorLine} {
-				if d := math.Abs(lstar(s) - lstar(canvas)); d < 4*scale {
-					t.Errorf("%s: %s vs terminal background: ΔL* %.1f, want ≥ %.1f", theme, n, d, 4*scale)
-				}
-			}
-			if d := math.Abs(lstar(ColorSurfaceRaised) - lstar(ColorSurface)); d < 6*scale {
-				t.Errorf("%s: raised surface vs surface: ΔL* %.1f, want ≥ %.1f", theme, d, 6*scale)
-			}
+// curatedCardAllowed are the card rules a curated palette misses, as
+// "palette: rule". The test fails on a stale entry.
+var curatedCardAllowed = map[string]bool{
+	// App parity: the app's surfaces sit this close to the background.
+	"Gruvbox Light: surface vs terminal background ΔL*":    true,
+	"Catppuccin Latte: surface vs terminal background ΔL*": true,
+	"Nord Light: surface vs terminal background ΔL*":       true,
+	"Nord: raised surface vs surface ΔL*":                  true,
+	"Nord Light: raised surface vs surface ΔL*":            true,
+	"Kanagawa Wave: raised surface vs surface ΔL*":         true,
+	"Kanagawa Lotus: raised surface vs surface ΔL*":        true,
+	// App parity: the raised surface override is bg1, the surface.
+	"Solarized Dark: raised surface vs surface ΔL*":  true,
+	"Solarized Light: raised surface vs surface ΔL*": true,
+	// The palette's waiting and blocked border overrides, kept as the app
+	// draws them.
+	"Gruvbox: blocked border": true,
+	// App parity: the app darkens the light marks to 3:1 on the canvas and
+	// the surface, not the raised surface.
+	"Gruvbox Light: blocked mark on raised surface":    true,
+	"Catppuccin Latte: working mark on raised surface": true,
+	"Catppuccin Latte: waiting mark on raised surface": true,
+	"Catppuccin Latte: blocked mark on raised surface": true,
+	"Tokyo Night Day: working mark on raised surface":  true,
+	"Tokyo Night Day: waiting mark on raised surface":  true,
+	"Tokyo Night Day: blocked mark on raised surface":  true,
+	"Nord Light: working mark on raised surface":       true,
+	"Nord Light: waiting mark on raised surface":       true,
+	"Nord Light: blocked mark on raised surface":       true,
+	"Kanagawa Lotus: working mark on raised surface":   true,
+	// The terminal foreground on the palette's raised surface.
+	"Catppuccin Latte: primary text on raised surface": true,
+	"Tokyo Night Day: primary text on raised surface":  true,
+	// The palette's dim color, which is also the idle stripe.
+	"Tokyo Night: dim text on raised surface":     true,
+	"Tokyo Night Day: dim text on raised surface": true,
+	"Nord: dim text on surface":                   true,
+	"Nord: dim text on raised surface":            true,
+	"Nord: idle stripe":                           true,
+	"Solarized Dark: dim text on surface":         true,
+	"Solarized Dark: idle stripe":                 true,
+	"Solarized Light: dim text on surface":        true,
+	"Solarized Light: dim text on raised surface": true,
+	"Solarized Light: idle stripe":                true,
+	"Kanagawa Lotus: dim text on surface":         true,
+	"Kanagawa Lotus: dim text on raised surface":  true,
+	"Kanagawa Lotus: idle stripe":                 true,
+	// The palette's accent, Solarized's cyan.
+	"Solarized Light: cursor bar stripe": true,
+}
 
-			// Text: primary is body text; dim is the meta line, the time and
-			// the idle mark. On the raised surface, dim text gets a lower
-			// target: the cursor bar marks the selection, so the surface stays
-			// near the base. A quiet title cannot read better than the text.
-			pairs := []pair{
-				{"primary text on surface", ColorCardText, ColorSurface, math.Min(limit(4.5), 0.7*c)},
-				{"primary text on raised surface", ColorCardText, ColorSurfaceRaised, math.Min(limit(4.5), 0.7*c)},
-				{"dim text on surface", ColorTextDim, ColorSurface, limit(3)},
-				{"dim text on raised surface", ColorTextDim, ColorSurfaceRaised, limit(2.4)},
-				{"quiet title on surface", ColorQuietTitle, ColorSurface, math.Min(limit(4.5), contrastRatio(ColorCardText, ColorSurface))},
-				{"quiet title on raised surface", ColorQuietTitle, ColorSurfaceRaised, math.Min(limit(4), contrastRatio(ColorCardText, ColorSurfaceRaised))},
+// TestCuratedCardContrast holds the curated palettes, on their own terminal
+// colors, to the card rules of TestCardContrast.
+func TestCuratedCardContrast(t *testing.T) {
+	defer setTestTheme()
+	keys := map[string]bool{}
+	for _, p := range palette.All() {
+		for _, c := range cardChecks(curatedTokens(p, p.TerminalBg, p.TerminalFg), p.TerminalFg, p.TerminalBg) {
+			key := p.Name + ": " + c.name
+			keys[key] = true
+			ok := c.got >= c.min
+			switch {
+			case !ok && !curatedCardAllowed[key]:
+				t.Errorf("%s: %.2f, want ≥ %.2f", key, c.got, c.min)
+			case ok && curatedCardAllowed[key]:
+				t.Errorf("%s: %.2f passes now; remove it from curatedCardAllowed", key, c.got)
 			}
-			if tk.mode == themeFull {
-				// The waiting and blocked borders carry the status in the
-				// filled style.
-				pairs = append(pairs,
-					pair{"waiting border", ColorWaitingBorder, canvas, limit(3)},
-					pair{"blocked border", ColorBlockedBorder, canvas, limit(3)},
-				)
-				for n, s := range map[string]color.Color{
-					"working": ColorOngoing, "waiting": ColorWaiting, "blocked": ColorBlocked,
-					"idle": ColorTextDim, "cursor bar": ColorFocus,
-				} {
-					pairs = append(pairs, pair{n + " stripe", s, canvas, limit(3)})
-				}
-				for n, s := range map[string]color.Color{"working": ColorOngoing, "waiting": ColorWaiting, "blocked": ColorBlocked} {
-					pairs = append(pairs,
-						pair{n + " mark on surface", s, ColorSurface, limit(3)},
-						pair{n + " mark on raised surface", s, ColorSurfaceRaised, limit(3)},
-					)
-				}
-			}
-			for _, pr := range pairs {
-				if r := contrastRatio(pr.fg, pr.bg); r < pr.min {
-					t.Errorf("%s: %s (%v on %v): %.2f, want ≥ %.2f", theme, pr.name, pr.fg, pr.bg, r, pr.min)
-				}
-			}
+		}
+	}
+	for k := range curatedCardAllowed {
+		if !keys[k] {
+			t.Errorf("curatedCardAllowed entry %q names no checked rule", k)
 		}
 	}
 }
@@ -199,6 +292,19 @@ func TestPrimaryTextIsTerminalForeground(t *testing.T) {
 		}
 		if c == ansi.BasicColor(0) {
 			t.Errorf("%s is ANSI color 0, which some light themes set to their background", name)
+		}
+	}
+}
+
+// A curated palette draws primary text in the terminal foreground too.
+func TestCuratedPrimaryTextIsTerminalForeground(t *testing.T) {
+	defer setTestTheme()
+	for _, p := range palette.All() {
+		initTheme(curatedTokens(p, p.TerminalBg, p.TerminalFg))
+		for name, c := range map[string]color.Color{"ColorTextPrimary": ColorTextPrimary, "ColorCardText": ColorCardText} {
+			if hexOf(c) != hexOf(p.TerminalFg) {
+				t.Errorf("%s: %s = %s, want the terminal foreground %s", p.Name, name, hexOf(c), hexOf(p.TerminalFg))
+			}
 		}
 	}
 }

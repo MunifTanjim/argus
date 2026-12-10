@@ -129,17 +129,7 @@ func baseTokens(fg, bg color.Color) themeTokens {
 		kDim -= mixStep
 	}
 	dim := mixColor(fg, bg, kDim)
-
-	// The quiet title cannot read better than the text, so when the text
-	// misses a target, the quiet title may be the text.
-	kQuiet := mixQuiet
-	reads := func(x color.Color) bool {
-		return contrastRatio(x, surface) >= math.Min(limit(4.5), contrastRatio(fg, surface)) &&
-			contrastRatio(x, raised) >= math.Min(limit(4), contrastRatio(fg, raised))
-	}
-	for kQuiet > 0 && !reads(mixColor(fg, dim, kQuiet)) {
-		kQuiet -= mixStep
-	}
+	quiet, muted := quietAndMuted(fg, bg, surface, raised, dim, kDim)
 
 	return themeTokens{
 		dark:          relLuminance(bg) < 0.5,
@@ -150,10 +140,43 @@ func baseTokens(fg, bg color.Color) themeTokens {
 		text:          fg,
 		textSecondary: mixColor(fg, bg, mixSecondary),
 		textDim:       dim,
-		textMuted:     mixColor(fg, bg, kDim+mixMuted),
-		quietTitle:    mixColor(fg, dim, kQuiet),
+		textMuted:     muted,
+		quietTitle:    quiet,
 		idle:          dim,
 	}
+}
+
+// quietAndMuted derives the quiet title and the muted text. dim lies dimAt
+// of the way from text to bg. The quiet title is the text mixed toward dim,
+// at most mixQuiet, while it still reads on both surfaces. The muted text lies
+// mixMuted further than dim from the text toward the background.
+func quietAndMuted(text, bg, surface, raised, dim color.Color, dimAt float64) (quiet, muted color.Color) {
+	limit := func(target float64) float64 { return math.Min(target, 0.9*contrastRatio(text, bg)) }
+
+	// The quiet title cannot read better than the text, so when the text
+	// misses a target, the quiet title may be the text.
+	kQuiet := mixQuiet
+	reads := func(x color.Color) bool {
+		return contrastRatio(x, surface) >= math.Min(limit(4.5), contrastRatio(text, surface)) &&
+			contrastRatio(x, raised) >= math.Min(limit(4), contrastRatio(text, raised))
+	}
+	for kQuiet > 0 && !reads(mixColor(text, dim, kQuiet)) {
+		kQuiet -= mixStep
+	}
+	return mixColor(text, dim, kQuiet), mixColor(text, bg, dimAt+mixMuted)
+}
+
+// statusBorder is the border of a waiting or blocked card. It starts at the
+// canvas mixed mixBorder toward the hue, and moves toward the hue until it
+// reaches target on the canvas. When the hue itself misses it, the border is
+// the mark.
+func statusBorder(canvas, hue, mark color.Color, target float64) color.Color {
+	for k := mixBorder; k <= 1; k += mixStep {
+		if b := mixColor(canvas, hue, k); contrastRatio(b, canvas) >= target {
+			return b
+		}
+	}
+	return mark
 }
 
 func fullTokens(p termPalette) themeTokens {
@@ -182,43 +205,22 @@ func fullTokens(p termPalette) themeTokens {
 	// reads on those two reads on all three.
 	markTarget := math.Min(3, 0.9*contrastRatio(t.text, t.canvas))
 	mark := func(c color.Color) color.Color {
-		if t.dark {
-			return lightenToMark(c, t.canvas, t.surfaceRaised, markTarget)
-		}
-		return darkenToMark(c, t.canvas, t.surfaceRaised, markTarget)
-	}
-	// A border starts at the canvas mixed mixBorder toward the hue, and
-	// moves toward the hue until it reaches the mark target on the canvas.
-	// When the hue itself misses it, the border is the mark.
-	border := func(hue, mark color.Color) color.Color {
-		for k := mixBorder; k <= 1; k += mixStep {
-			if b := mixColor(t.canvas, hue, k); contrastRatio(b, t.canvas) >= markTarget {
-				return b
-			}
-		}
-		return mark
+		return toMark(t.dark, c, t.canvas, t.surfaceRaised, markTarget)
 	}
 	t.accent = mark(t.aqua)
 	t.onAccent = moreReadableOn(t.accent, t.canvas, t.text)
 	t.waiting = mark(t.blue)
 	t.waitingSurface = mixColor(t.canvas, t.blue, mixTint)
-	t.waitingBorder = border(t.blue, t.waiting)
+	t.waitingBorder = statusBorder(t.canvas, t.blue, t.waiting, markTarget)
 	t.blocked = mark(t.yellow)
 	t.blockedSurface = mixColor(t.canvas, t.yellow, mixTint)
-	t.blockedBorder = border(t.yellow, t.blocked)
+	t.blockedBorder = statusBorder(t.canvas, t.yellow, t.blocked, markTarget)
 	t.teal = mark(mixColor(t.aqua, t.green, 0.5))
 	t.indigo = mark(mixColor(t.blue, t.purple, 0.5))
 	t.working = mark(t.green)
 	t.errorColor = mark(t.red)
 	setHueRoles(&t)
-	// Code spans are the string color, moved until they read as text on the
-	// raised surface they sit on.
-	codeTarget := math.Min(4.5, 0.9*contrastRatio(t.text, t.canvas))
-	if t.dark {
-		t.inlineCode = lightenToMark(t.syntax.str, t.surfaceRaised, t.surfaceRaised, codeTarget)
-	} else {
-		t.inlineCode = darkenToMark(t.syntax.str, t.surfaceRaised, t.surfaceRaised, codeTarget)
-	}
+	t.inlineCode = inlineCodeFor(t)
 	return t
 }
 

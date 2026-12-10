@@ -13,7 +13,7 @@ argus.set("appearance.radius", "sharp")
 	if len(errs) != 0 {
 		t.Fatalf("errs = %v", errs)
 	}
-	want := appearance{styleDot}
+	want := appearance{statusStyle: styleDot, palette: choiceAuto}
 	if rt.appearance != want {
 		t.Errorf("rt.appearance = %+v, want %+v", rt.appearance, want)
 	}
@@ -74,11 +74,18 @@ func TestLuaSetRejects(t *testing.T) {
 
 func runSetAction(t *testing.T, value string) model {
 	t.Helper()
-	rt, errs := loadSrc(t, `argus.bind("x", function() argus.set("appearance.status_style", "`+value+`") end)`)
+	return runSetOn(t, testModel(), "appearance.status_style", value)
+}
+
+// runSetOn runs argus.set(key, value) inside a bound function on m, the path a
+// reloaded init.lua uses.
+func runSetOn(t *testing.T, m model, key, value string) model {
+	t.Helper()
+	rt, errs := loadSrc(t, `argus.bind("x", function() argus.set("`+key+`", "`+value+`") end)`)
 	if len(errs) != 0 {
 		t.Fatalf("errs = %v", errs)
 	}
-	m := testModel().withLua(rt)
+	m = m.withLua(rt)
 	m, _, _ = rt.call(m, rt.keys[0])
 	return m
 }
@@ -105,5 +112,73 @@ func TestNewModelStartsWithDefaultAppearance(t *testing.T) {
 	}
 	if got := newViewerModel(&fileClient{}).appearance; got != defaultAppearance() {
 		t.Errorf("newViewerModel appearance = %+v, want default", got)
+	}
+}
+
+func TestSetAppearancePalette(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		want  paletteChoice
+	}{
+		{"nord", "nord"},
+		{"tokyoNight", "tokyo-night"},
+		{"derived", choiceDerived},
+		{"auto", choiceAuto},
+	} {
+		rt, errs := loadSrc(t, `argus.set("appearance.palette", "`+tt.value+`")`)
+		if len(errs) != 0 {
+			t.Errorf("%s: errs = %v", tt.value, errs)
+			continue
+		}
+		if rt.appearance.palette != tt.want {
+			t.Errorf("%s: palette = %q, want %q", tt.value, rt.appearance.palette, tt.want)
+		}
+	}
+
+	rt, errs := loadSrc(t, `argus.set("appearance.palette", "nord")
+argus.set("appearance.palette", "dracula")`)
+	if len(errs) != 1 {
+		t.Fatalf("errs = %v, want 1", errs)
+	}
+	for _, w := range []string{"appearance.palette", `invalid value "dracula"`, "auto", "derived", "gruvbox", "catppuccin", "tokyo-night", "nord", "solarized", "kanagawa"} {
+		if !strings.Contains(errs[0], w) {
+			t.Errorf("err = %q, want contains %q", errs[0], w)
+		}
+	}
+	if rt.appearance.palette != "nord" {
+		t.Errorf("palette = %q after a bad value, want nord", rt.appearance.palette)
+	}
+}
+
+func TestPaletteSettingReappliesLive(t *testing.T) {
+	defer setTestTheme()
+	m := paletteModel()
+	m.applyPalette(userGruvbox())
+	if got := hexOf(ColorSurface); got != "#282828" {
+		t.Fatalf("surface %s before the change, want #282828", got)
+	}
+	before := themeGen
+	m = runSetOn(t, m, "appearance.palette", "derived")
+	if m.appearance.palette != choiceDerived {
+		t.Fatalf("palette = %q, want derived", m.appearance.palette)
+	}
+	if got := hexOf(ColorSurface); got == "#282828" {
+		t.Error("surface is still #282828 after the change to derived")
+	}
+	if themeGen <= before {
+		t.Errorf("themeGen = %d, want above %d", themeGen, before)
+	}
+}
+
+// A setting other than the palette does not apply the palette again.
+func TestOtherSettingKeepsTheme(t *testing.T) {
+	defer setTestTheme()
+	m := paletteModel()
+	m.applyPalette(userGruvbox())
+	before := themeGen
+	m = runSetOn(t, m, "appearance.status_style", "dot")
+	m = runSetOn(t, m, "appearance.palette", "auto")
+	if themeGen != before {
+		t.Errorf("themeGen = %d, want %d", themeGen, before)
 	}
 }

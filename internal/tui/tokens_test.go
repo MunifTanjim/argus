@@ -51,7 +51,7 @@ func TestMixColor(t *testing.T) {
 func TestDarkenToMark(t *testing.T) {
 	c := lipgloss.Color("#fabd2f")
 	canvas, surface := lipgloss.Color("#f9f5d7"), lipgloss.Color("#fbf1c7")
-	d := darkenToMark(c, canvas, surface, 3)
+	d := toMark(false, c, canvas, surface, 3)
 	if r := contrastRatio(d, canvas); r < 3 {
 		t.Errorf("on canvas: %.2f, want ≥ 3", r)
 	}
