@@ -8,6 +8,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/MunifTanjim/argus/internal/palette"
 )
 
 // xColor writes c as an X color spec, the way a terminal answers OSC 4.
@@ -246,5 +248,21 @@ func TestOscBody(t *testing.T) {
 		if got := oscBody(tc.in); got != tc.want {
 			t.Errorf("oscBody(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestLiveSwitchRematches(t *testing.T) {
+	defer setTestTheme()
+	m := liveModel(userGruvbox())
+	m, _ = upd(m, tea.FocusMsg{})
+	for _, msg := range paletteReplies(fixture("gruvbox-light")) {
+		m, _ = upd(m, msg)
+	}
+	light, ok := palette.Lookup("gruvbox", false)
+	if !ok {
+		t.Fatal("no gruvbox light palette")
+	}
+	if got, want := hexOf(ColorSurface), hexOf(light.Bg1); got != want {
+		t.Errorf("surface %s, want gruvbox light bg1 %s", got, want)
 	}
 }

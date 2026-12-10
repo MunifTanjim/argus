@@ -2,8 +2,12 @@ package tui
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	lua "github.com/yuin/gopher-lua"
+
+	"github.com/MunifTanjim/argus/internal/palette"
 )
 
 // statusStyle is how a session card shows its status.
@@ -18,10 +22,11 @@ const (
 // appearance holds the init.lua settings that argus.set changes.
 type appearance struct {
 	statusStyle statusStyle
+	palette     paletteChoice
 }
 
 func defaultAppearance() appearance {
-	return appearance{statusStyle: styleStripe}
+	return appearance{statusStyle: styleStripe, palette: choiceAuto}
 }
 
 // set validates one key and applies it. A bad key or value changes nothing.
@@ -37,6 +42,14 @@ func (a *appearance) set(key string, v lua.LValue) error {
 			}
 		}
 		return fmt.Errorf("argus.set: %s: invalid value %q (want stripe, dot or filled)", key, v.String())
+	case "appearance.palette":
+		if isStr {
+			if c, ok := parsePaletteChoice(string(s)); ok {
+				a.palette = c
+				return nil
+			}
+		}
+		return fmt.Errorf("argus.set: %s: invalid value %q (want %s)", key, v.String(), paletteChoiceNames())
 	case "appearance.radius":
 		// The app's corner radius. The TUI draws square corners and ignores
 		// the value, so one init.lua can set it for both clients.
@@ -52,7 +65,22 @@ func (rt *luaRuntime) set(L *lua.LState) int {
 		L.RaiseError("%s", err)
 	}
 	if rt.cur != nil {
+		changed := rt.cur.appearance.palette != rt.appearance.palette
 		rt.cur.appearance = rt.appearance
+		if changed {
+			rt.cur.applyPalette(rt.cur.palette)
+		}
 	}
 	return 0
+}
+
+// paletteChoiceNames lists the values appearance.palette takes.
+func paletteChoiceNames() string {
+	names := []string{string(choiceAuto), string(choiceDerived)}
+	for _, p := range palette.All() {
+		if !slices.Contains(names, p.ID) {
+			names = append(names, p.ID)
+		}
+	}
+	return strings.Join(names, ", ")
 }

@@ -68,12 +68,31 @@ To change the keys of the TUI, see [Keymaps](/guide/tui#keymaps).
 
 ## TUI theme
 
-The TUI has no theme setting. It uses the colors of your terminal theme. At
-startup it asks the terminal for its foreground, its background, and its 16
-ANSI colors, and builds its colors from them. Text is always your terminal's
-foreground color.
+The TUI uses the colors of your terminal theme. At startup it asks the
+terminal for its foreground, its background, and its 16 ANSI colors. Text is
+always your terminal's foreground color.
 
-The result depends on what the terminal answers:
+First the TUI looks for a built-in palette that matches the terminal's
+foreground and background. The built-in palettes are the app's: Gruvbox
+(`gruvbox`), Catppuccin (`catppuccin`), Tokyo Night (`tokyo-night`), Nord
+(`nord`), Solarized (`solarized`), and Kanagawa (`kanagawa`), each in a dark
+and a light variant. When one matches, the TUI uses the app's colors for it,
+except that text stays your terminal's foreground. Otherwise it builds its
+colors from the terminal's colors. A terminal with fewer than 256 colors never
+uses a built-in palette.
+
+To force a palette, set `appearance.palette` to its id, such as
+`tokyo-night`, in `init.lua`. The TUI picks the dark or light variant by the
+terminal background. If the terminal reports no foreground or background
+color, a forced palette is ignored and the plain fallback colors apply. To turn
+matching off, set it to `derived`. See [argus.set](#argusset).
+
+```lua
+argus.set("appearance.palette", "gruvbox")
+```
+
+When no built-in palette matches, the result depends on what the terminal
+answers:
 
 | Terminal answers | Result |
 |---|---|
@@ -271,9 +290,14 @@ error at load, and leaves the setting unchanged.
 |---|---|---|
 | `appearance.status_style` | `stripe`, `dot`, `filled` | `stripe` |
 | `appearance.radius` | any | — |
+| `appearance.palette` | `auto`, `derived`, `gruvbox`, `catppuccin`, `tokyo-night`, `nord`, `solarized`, `kanagawa` | `auto` |
 
 The TUI draws square corners and ignores `appearance.radius`. It accepts the
 key so that one `init.lua` can set the app's corner radius too.
+
+`appearance.palette` picks the TUI's colors. See [TUI theme](#tui-theme). It
+also accepts the app's names, such as `tokyoNight`. A change inside a bound
+function applies at once.
 
 ```lua
 argus.set("appearance.status_style", "dot")

@@ -131,7 +131,7 @@ type model struct {
 
 	keys       *keymap     // resolved keymaps; nil in models built without withKeymaps
 	lua        *luaRuntime // nil when there is no init.lua
-	appearance appearance  // init.lua settings for how cards look
+	appearance appearance  // init.lua settings for how cards look and which palette the theme uses
 	kittyKeys  bool        // the terminal reported the Kitty keyboard protocol
 	mouse      bool        // the mouse is captured on every screen
 	hits       *hitMap     // what the last frame drew that takes the mouse

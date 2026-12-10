@@ -99,28 +99,34 @@ func hslToRGB(h, s, l float64) color.Color {
 	return rgb((r+m)*255, (g+m)*255, (b+m)*255)
 }
 
-// darkenToMark lowers the HSL lightness of c until it reaches target on both
-// a and b. The hue and saturation stay.
-func darkenToMark(c, a, b color.Color, target float64) color.Color {
+// toMark moves the HSL lightness of c until it reaches target on both a and
+// b: up on a dark background, down on a light one. The hue and saturation
+// stay.
+func toMark(dark bool, c, a, b color.Color, target float64) color.Color {
 	h, s, l := rgbToHSL(c)
 	x := c
-	for (contrastRatio(x, a) < target || contrastRatio(x, b) < target) && l > 0 {
-		l = math.Max(0, l-0.005)
+	for contrastRatio(x, a) < target || contrastRatio(x, b) < target {
+		if dark {
+			if l >= 1 {
+				break
+			}
+			l = math.Min(1, l+0.005)
+		} else {
+			if l <= 0 {
+				break
+			}
+			l = math.Max(0, l-0.005)
+		}
 		x = hslToRGB(h, s, l)
 	}
 	return x
 }
 
-// lightenToMark raises the HSL lightness of c until it reaches target on
-// both a and b. The hue and saturation stay.
-func lightenToMark(c, a, b color.Color, target float64) color.Color {
-	h, s, l := rgbToHSL(c)
-	x := c
-	for (contrastRatio(x, a) < target || contrastRatio(x, b) < target) && l < 1 {
-		l = math.Min(1, l+0.005)
-		x = hslToRGB(h, s, l)
-	}
-	return x
+// inlineCodeFor is the string color, moved until it reads as text on the
+// raised surface code spans sit on.
+func inlineCodeFor(t themeTokens) color.Color {
+	target := math.Min(4.5, 0.9*contrastRatio(t.text, t.canvas))
+	return toMark(t.dark, t.syntax.str, t.surfaceRaised, t.surfaceRaised, target)
 }
 
 // moreReadableOn returns whichever of x and y reads better on fill.

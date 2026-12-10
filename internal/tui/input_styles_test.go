@@ -12,18 +12,19 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// A palette change restyles the inputs the model already holds.
+// A palette change restyles the inputs the model already holds. The curated
+// gruvbox pair shares its dim color, so the test uses catppuccin.
 func TestApplyPaletteRestylesInputs(t *testing.T) {
 	defer setTestTheme()
 	m := testModel()
 	m.profile = colorprofile.TrueColor
-	m.applyPalette(fixture("gruvbox"))
+	m.applyPalette(fixture("catppuccin-mocha"))
 	m.dock.reply = newIdleReplyArea()
 	m.dock.reason = newTextInput()
 	m, _ = m.openPalette()
 	oldDim := ColorTextDim
 
-	m.applyPalette(fixture("gruvbox-light"))
+	m.applyPalette(fixture("catppuccin-latte"))
 	if ColorTextDim == oldDim {
 		t.Fatal("the light theme has the dark theme's dim color")
 	}
