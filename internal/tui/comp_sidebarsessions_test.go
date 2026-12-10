@@ -78,7 +78,7 @@ func TestSidebarSessionsCursorFollowsSession(t *testing.T) {
 func TestSidebarSessionsView(t *testing.T) {
 	c := sidebarSessionsCtx()
 	out := sidebarSessionsComp{}.view(c, 34, 20)
-	for _, want := range []string{"Needs you", "alpha", "Working", "beta", "Idle", "gamma", "argus / repo", "argus / repo-feat"} {
+	for _, want := range []string{"Waiting", "alpha", "Working", "beta", "Idle", "gamma", "argus / repo", "argus / repo-feat"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("view lacks %q:\n%s", want, out)
 		}

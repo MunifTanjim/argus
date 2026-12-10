@@ -33,7 +33,7 @@ func TestPaletteCommandModeListsTheFocusedSection(t *testing.T) {
 		}
 	}
 	tree, pane := commandIDs(treeFocus()), commandIDs(paneFocus())
-	if slices.Contains(tree, "command:toggle active-only") || !slices.Contains(pane, "command:toggle active-only") {
+	if slices.Contains(tree, "command:filter status-blocked") || !slices.Contains(pane, "command:filter status-blocked") {
 		t.Error("the tree and the workspace pane must offer different commands")
 	}
 }

@@ -65,8 +65,9 @@ func (m model) helpGroups() []helpGroup {
 			pane(k.Back, "close / tree"),
 			pane(listKeys.Rename, "rename session"),
 			pane(listKeys.Kill, "kill session"),
-			pane(listKeys.ActiveOnly, "active / all sessions"),
 			row("home", listKeys.GroupBy, "home: group sessions by"),
+			{key: m.helpKeys("workspace", listKeys.StatusBlocked) + "/" + m.helpKeys("workspace", listKeys.StatusWaiting) + "/" +
+				m.helpKeys("workspace", listKeys.StatusWorking), desc: "filter by status; " + m.keyTextOn("workspace", listKeys.StatusClear) + " clears", name: listKeys.StatusBlocked.name},
 			pane(listKeys.Filter, "filter sessions"),
 			pane(k.SetupLog, "workspace setup log"),
 			{key: lrKey, desc: "focus left / right pane", name: paneKeys.Left.name},

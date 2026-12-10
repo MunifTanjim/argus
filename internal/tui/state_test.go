@@ -9,8 +9,8 @@ import (
 
 func TestGroupByStateRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "argus", "tui.json")
-	if g, err := loadGroupBy(path); err != nil || g != groupByHost {
-		t.Fatalf("missing file = %q, %v; want host, nil", g, err)
+	if g, err := loadGroupBy(path); err != nil || g != groupByStatus {
+		t.Fatalf("missing file = %q, %v; want status, nil", g, err)
 	}
 	if err := saveGroupBy(path, groupByProject); err != nil {
 		t.Fatal(err)
@@ -40,16 +40,16 @@ func TestGroupByStateFallbacks(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "tui.json")
 			os.WriteFile(path, []byte(body), 0o600)
 			g, err := loadGroupBy(path)
-			if g != groupByHost || err == nil {
-				t.Fatalf("got %q, %v; want host with an error", g, err)
+			if g != groupByStatus || err == nil {
+				t.Fatalf("got %q, %v; want status with an error", g, err)
 			}
 		})
 	}
 	t.Run("empty sessions", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "tui.json")
 		os.WriteFile(path, []byte(`{}`), 0o600)
-		if g, err := loadGroupBy(path); g != groupByHost || err != nil {
-			t.Fatalf("got %q, %v; want host, nil", g, err)
+		if g, err := loadGroupBy(path); g != groupByStatus || err != nil {
+			t.Fatalf("got %q, %v; want status, nil", g, err)
 		}
 	})
 }
@@ -133,4 +133,22 @@ func TestLeftTabStateFallbacks(t *testing.T) {
 			t.Fatalf("got %v, %v; want projects, nil", tab, err)
 		}
 	})
+}
+
+func TestLoadGroupByDefaultsToStatus(t *testing.T) {
+	dir := t.TempDir()
+	if g, err := loadGroupBy(filepath.Join(dir, "missing.json")); g != groupByStatus || err != nil {
+		t.Fatalf("missing file = %q, %v; want status, nil", g, err)
+	}
+	for body, want := range map[string]groupBy{
+		`{"other":1}`:                      groupByStatus,
+		`{"sessions":{"keep":true}}`:       groupByStatus,
+		`{"sessions":{"group_by":"host"}}`: groupByHost,
+	} {
+		path := filepath.Join(dir, "tui.json")
+		os.WriteFile(path, []byte(body), 0o600)
+		if g, err := loadGroupBy(path); g != want || err != nil {
+			t.Errorf("%s = %q, %v; want %q", body, g, err, want)
+		}
+	}
 }

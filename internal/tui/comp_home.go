@@ -120,8 +120,14 @@ func (h homeComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bo
 		} else {
 			c.focusTree()
 		}
-	case m.matches(msg, k.ActiveOnly):
-		c.toggleActiveOnly()
+	case m.matches(msg, k.StatusBlocked):
+		c.toggleStatusFilter(homeStatusScope, tileBlocked)
+	case m.matches(msg, k.StatusWaiting):
+		c.toggleStatusFilter(homeStatusScope, tileWaiting)
+	case m.matches(msg, k.StatusWorking):
+		c.toggleStatusFilter(homeStatusScope, tileWorking)
+	case m.matches(msg, k.StatusClear):
+		c.clearStatusFilter(homeStatusScope)
 	case m.matches(msg, k.GroupBy):
 		c.cycleGroupBy()
 	case m.matches(msg, k.Filter):
@@ -162,9 +168,13 @@ func (h homeComp) view(c *ctx, w, ht int) string {
 	if len(m.sessions) == 0 {
 		return h.welcome(c, title, chrome, w, ht)
 	}
+	// The tile row and the blank after it sit between the title and the list.
+	top := lipgloss.Height(title) + 1
+	head := title + "\n\n" + m.tileRow(c, centerGutter(cardW, w), top, cardW, m.tileCountsFor(homeStatusScope), m.statusFilterFor(homeStatusScope), homeStatusScope) + "\n\n"
+	chrome += 2
 	if len(m.order) == 0 {
-		hint := dimStyle.Render(m.emptyFilterHint(h.section(), "no active sessions", listKeys.Back))
-		return centerBlock(title+"\n\n"+hint, cardW, w)
+		hint := dimStyle.Render(m.emptyFilterHint(h.section(), homeStatusScope, listKeys.Back))
+		return centerBlock(head+hint, cardW, w)
 	}
 	sel := h.cursor
 	grouped := m.grouped()
@@ -187,14 +197,16 @@ func (h homeComp) view(c *ctx, w, ht int) string {
 		prev = sec
 		l.add(i, m.sessionCard(s, i == sel, cardW, showAgent, grouped && !sec.namesHost))
 	}
-	lines := l.window(c.below(lipgloss.Height(title)+1), sel, max(1, ht-chrome))
-	return centerBlock(title+"\n\n"+strings.Join(lines, "\n"), cardW, w)
+	lines := l.window(c.below(top+2), sel, max(1, ht-chrome))
+	return centerBlock(head+strings.Join(lines, "\n"), cardW, w)
 }
 
 func (h homeComp) click(c *ctx, t hitTarget, focused bool) (component, tea.Cmd) {
 	switch {
 	case t.kind == hitBrand:
 		c.m.cycleBrand()
+	case t.kind == hitStatusTile:
+		c.toggleStatusFilter(t.scope, tileStatus(t.index))
 	case t.kind == hitTab:
 		if c.m.homeTabAt(t.index) != tabSessions {
 			return h, switchHomeTab(c, c.m.homeTabAt(t.index))
@@ -274,10 +286,19 @@ func (h homeComp) footer(c *ctx) []binding {
 		return []binding{k.TabNext, k.New, k.Refresh, c.m.listBackKey()}
 	}
 	clear := clearFilterKey(k.Back, c.m.sessionFilter != "")
+	statusClear := helpAs(k.StatusClear, "clear status")
 	if len(c.m.order) == 0 {
-		return []binding{k.ActiveOnly, k.Filter, clear, k.TabNext, k.New, k.Refresh, c.m.quitKey(), projectsKeys.Help}
+		out := []binding{k.StatusBlocked}
+		if c.m.statusFilterOn(homeStatusScope) {
+			out = append(out, statusClear)
+		}
+		return append(out, k.Filter, clear, k.TabNext, k.New, k.Refresh, c.m.quitKey(), projectsKeys.Help)
 	}
-	return []binding{k.Jump, k.TabNext, k.New, k.Kill, k.ActiveOnly, k.Filter, clear, k.Refresh, c.m.quitKey(), projectsKeys.Help}
+	out := []binding{k.Jump, k.TabNext, k.New, k.Kill, k.StatusBlocked}
+	if c.m.statusFilterOn(homeStatusScope) {
+		out = append(out, statusClear)
+	}
+	return append(out, k.Filter, clear, k.Refresh, c.m.quitKey(), projectsKeys.Help)
 }
 
 func (h homeComp) footerPrompt(c *ctx) string {
@@ -305,5 +326,4 @@ func jump(c *ctx, s session.Session) tea.Cmd {
 	return jumpCmd(paneID)
 }
 
-// pageStep: basePageStep repeats this step for the panes above home; keep them in sync.
-func (h homeComp) pageStep(c *ctx) int { return sessionCardPageStep(c.m.paneRows() - 2) }
+func (h homeComp) pageStep(c *ctx) int { return sessionCardPageStep(c.m.homeListRows()) }

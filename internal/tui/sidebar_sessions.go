@@ -13,13 +13,14 @@ import (
 type sidebarSection int
 
 const (
-	sideNeedsYou sidebarSection = iota
+	sideBlocked sidebarSection = iota
+	sideWaiting
 	sideWorking
 	sideIdle
 	sideOffline
 )
 
-var sidebarSectionTitles = []string{"Needs you", "Working", "Idle", "Offline"}
+var sidebarSectionTitles = []string{"Blocked", "Waiting", "Working", "Idle", "Offline"}
 
 // sidebarSectionOf places a session; dead sessions are not listed.
 func sidebarSectionOf(s session.Session) (sidebarSection, bool) {
@@ -28,8 +29,10 @@ func sidebarSectionOf(s session.Session) (sidebarSection, bool) {
 		return 0, false
 	case s.Offline:
 		return sideOffline, true
+	case s.Blocked():
+		return sideBlocked, true
 	case s.Status == session.StatusAwaitingInput:
-		return sideNeedsYou, true
+		return sideWaiting, true
 	case s.Status == session.StatusWorking, s.Status == session.StatusStarting:
 		return sideWorking, true
 	}
@@ -42,7 +45,7 @@ type sidebarSessionGroup struct {
 }
 
 // sidebarSessionGroups lists the sessions by section, the most recently active
-// first in each (blocked ahead in Needs you); empty sections are left out.
+// first in each; empty sections are left out.
 func sidebarSessionGroups(sessions map[string]session.Session) []sidebarSessionGroup {
 	by := map[sidebarSection][]string{}
 	for id, s := range sessions {
@@ -58,11 +61,7 @@ func sidebarSessionGroups(sessions map[string]session.Session) []sidebarSessionG
 			continue
 		}
 		slices.SortFunc(ids, func(a, b string) int {
-			sa, sb := sessions[a], sessions[b]
-			if c := cmpBlocked(sa, sb); sec == sideNeedsYou && c != 0 {
-				return c
-			}
-			return byActivity(sa, sb)
+			return byActivity(sessions[a], sessions[b])
 		})
 		out = append(out, sidebarSessionGroup{sec, ids})
 	}

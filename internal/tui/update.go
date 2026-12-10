@@ -608,26 +608,14 @@ func (m *model) refilter(sel string) {
 	m.selectRootID(sel)
 }
 
-func activeStatus(s session.Session) bool {
-	switch s.Status {
-	case session.StatusDiscovered, session.StatusStarting, session.StatusWorking, session.StatusAwaitingInput:
-		return true
-	}
-	return false
-}
-
 func (m model) shows(s session.Session) bool {
-	return (!m.activeOnly || activeStatus(s)) && sessionMatches(s, m.sessionFilter)
+	return m.passesStatusFilter(homeStatusScope, s) && m.passesListFilters(s)
 }
 
-func (m *model) toggleActiveOnly() {
-	sel := m.rootSessionID()
-	m.activeOnly = !m.activeOnly
-	m.refilter(sel)
-	m.flash = "showing all sessions"
-	if m.activeOnly {
-		m.flash = "showing active sessions · " + m.showsAllHint(m.screen())
-	}
+// passesListFilters is shows without the status filter, whose scope differs
+// per list. Home and the workspace view apply it as their base filter.
+func (m model) passesListFilters(s session.Session) bool {
+	return sessionMatches(s, m.sessionFilter)
 }
 
 // cycleGroupBy steps the home list to its next grouping, keeps the selected
@@ -657,10 +645,6 @@ func (m *model) selectRootID(sel string) {
 			m.main = m.main.replaceAt(0, p)
 		}
 	}
-}
-
-func (m model) showsAllHint(section string) string {
-	return m.keyTextOn(section, listKeys.ActiveOnly) + " shows all"
 }
 
 func (m model) rootIDs() []string {

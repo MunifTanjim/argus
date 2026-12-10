@@ -70,9 +70,6 @@ func (f filterPrompt) view() string {
 // sessionFilterTitle is the title suffix that names the session filters on.
 func (m model) sessionFilterTitle() string {
 	var s string
-	if m.activeOnly {
-		s += "  active"
-	}
 	if m.sessionFilter != "" {
 		s += "  /" + m.sessionFilter
 	}
@@ -88,10 +85,11 @@ func (m model) refreshTitle() string {
 }
 
 // emptyFilterHint is the line a session list shows when its filters hide every
-// session; back is the list's key that clears the text filter.
-func (m model) emptyFilterHint(section, noActive string, back binding) string {
+// session; scope is its status filter scope and back the key that clears the
+// text filter.
+func (m model) emptyFilterHint(section, scope string, back binding) string {
 	if m.sessionFilter != "" {
 		return "no sessions match /" + m.sessionFilter + " · " + m.keyTextOn(section, back) + " clears"
 	}
-	return noActive + " · " + m.showsAllHint(section)
+	return "no sessions match the status filter · " + m.keyTextOn(section, listKeys.StatusClear) + " clears the status filter"
 }

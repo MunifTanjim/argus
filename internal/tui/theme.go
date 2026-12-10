@@ -150,6 +150,7 @@ func initTheme(t themeTokens) {
 	ColorSurface = t.surface
 	ColorSurfaceRaised = t.surfaceRaised
 	ColorLine = t.line
+	surfaceBg, raisedBg = bgPrefix(t.surface), bgPrefix(t.surfaceRaised)
 	ColorWaitingBorder = t.waitingBorder
 	ColorBlockedBorder = t.blockedBorder
 	ColorQuietTitle = t.quietTitle

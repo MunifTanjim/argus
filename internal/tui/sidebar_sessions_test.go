@@ -24,7 +24,7 @@ func TestSidebarSessionGroups(t *testing.T) {
 	}
 	got := sidebarSessionGroups(ss)
 	want := []sidebarSessionGroup{
-		{sideNeedsYou, []string{"wait"}},
+		{sideWaiting, []string{"wait"}},
 		{sideWorking, []string{"start", "work"}},
 		// 09:00+02:00 is 07:00Z, older than 08:00Z; no or bad activity sorts last, by id.
 		{sideIdle, []string{"idle-old", "idle-new", "bad-time", "disc"}},
@@ -55,7 +55,7 @@ func TestSidebarSessionGroupsHidesEmptySections(t *testing.T) {
 	}
 }
 
-func TestSidebarNeedsYouListsBlockedFirst(t *testing.T) {
+func TestSidebarBlockedSectionPrecedesWaiting(t *testing.T) {
 	ss := map[string]session.Session{
 		"wait":  {ID: "wait", Status: session.StatusAwaitingInput, Summary: act("2026-10-11T09:00:00Z"), Interaction: &session.Interaction{Kind: session.InteractionIdle}},
 		"block": {ID: "block", Status: session.StatusAwaitingInput, Summary: act("2026-10-11T08:00:00Z"), Interaction: &session.Interaction{Kind: session.InteractionQuestion}},
@@ -63,7 +63,43 @@ func TestSidebarNeedsYouListsBlockedFirst(t *testing.T) {
 		"work1": {ID: "work1", Status: session.StatusWorking, Summary: act("2026-10-11T08:00:00Z")},
 	}
 	got := sidebarSessionGroups(ss)
-	if len(got) != 2 || !slices.Equal(got[0].ids, []string{"block", "wait"}) || !slices.Equal(got[1].ids, []string{"work2", "work1"}) {
+	if len(got) != 3 || !slices.Equal(got[0].ids, []string{"block"}) || !slices.Equal(got[1].ids, []string{"wait"}) || !slices.Equal(got[2].ids, []string{"work2", "work1"}) {
 		t.Fatalf("groups = %+v", got)
+	}
+}
+
+func TestSidebarSplitsNeedsYou(t *testing.T) {
+	blocked := &session.Interaction{Kind: session.InteractionPermission}
+	ss := map[string]session.Session{
+		"wait":  {ID: "wait", Status: session.StatusAwaitingInput},
+		"block": {ID: "block", Status: session.StatusAwaitingInput, Interaction: blocked},
+		"work":  {ID: "work", Status: session.StatusWorking},
+		"idle":  {ID: "idle", Status: session.StatusIdle},
+		"off":   {ID: "off", Status: session.StatusIdle, Offline: true},
+	}
+	want := []sidebarSessionGroup{
+		{sideBlocked, []string{"block"}},
+		{sideWaiting, []string{"wait"}},
+		{sideWorking, []string{"work"}},
+		{sideIdle, []string{"idle"}},
+		{sideOffline, []string{"off"}},
+	}
+	check := func(got []sidebarSessionGroup) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("groups = %+v, want %+v", got, want)
+		}
+		for i := range want {
+			if got[i].section != want[i].section || !slices.Equal(got[i].ids, want[i].ids) {
+				t.Errorf("group %d = %+v, want %+v", i, got[i], want[i])
+			}
+		}
+	}
+	check(sidebarSessionGroups(ss))
+	delete(ss, "block")
+	want = want[1:]
+	check(sidebarSessionGroups(ss))
+	if sidebarSectionTitles[sideBlocked] != "Blocked" || sidebarSectionTitles[sideWaiting] != "Waiting" {
+		t.Errorf("titles = %v", sidebarSectionTitles)
 	}
 }

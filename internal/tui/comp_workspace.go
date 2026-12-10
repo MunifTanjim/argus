@@ -26,7 +26,7 @@ func (p workspaceComp) close(*ctx) tea.Cmd                        { return nil }
 func (p workspaceComp) offers(*ctx) []binding                     { return sectionOffers[p.section()].keys }
 func (p workspaceComp) commands(*ctx) []binding                   { return sectionLists[p.section()].own }
 func (p workspaceComp) layer() layer                              { return baseLayer }
-func (p workspaceComp) pageStep(c *ctx) int                       { return sessionCardPageStep(c.m.paneRows()) } // basePageStep repeats this; keep in sync
+func (p workspaceComp) pageStep(c *ctx) int                       { return sessionCardPageStep(c.m.wsListRows(p.ws)) }
 func (p workspaceComp) workspace(*ctx) string                     { return p.ws }
 func (p workspaceComp) spins(c *ctx) bool                         { return c.m.anyWorking() }
 
@@ -117,8 +117,14 @@ func (p workspaceComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 		default:
 			c.home()
 		}
-	case m.matches(msg, listKeys.ActiveOnly):
-		c.toggleActiveOnly()
+	case m.matches(msg, listKeys.StatusBlocked):
+		c.toggleStatusFilter(p.ws, tileBlocked)
+	case m.matches(msg, listKeys.StatusWaiting):
+		c.toggleStatusFilter(p.ws, tileWaiting)
+	case m.matches(msg, listKeys.StatusWorking):
+		c.toggleStatusFilter(p.ws, tileWorking)
+	case m.matches(msg, listKeys.StatusClear):
+		c.clearStatusFilter(p.ws)
 	case m.matches(msg, listKeys.Kill):
 		if p.cursor < len(ss) {
 			s := ss[p.cursor]
@@ -142,6 +148,8 @@ func (p workspaceComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 func (p workspaceComp) click(c *ctx, t hitTarget, focused bool) (component, tea.Cmd) {
 	ss := c.m.wsSessions(p.ws)
 	switch {
+	case t.kind == hitStatusTile:
+		c.toggleStatusFilter(t.scope, tileStatus(t.index))
 	case t.kind == hitTab:
 		if wsTab(t.index) != wsTabSessions {
 			return p, openWsTab(c, p.ws, wsTab(t.index))
@@ -208,8 +216,15 @@ func (p workspaceComp) column(c *ctx, x, w, h int) string {
 	if _, ok := c.m.wsRow(p.ws); !ok {
 		return dimStyle.Render("workspace not found")
 	}
-	head := truncateLine(c.m.wsTabsHeader(c, p.ws, wsTabSessions, x)+c.m.sessionFilterTitle()+c.m.refreshTitle(), w)
-	return head + "\n\n" + p.sessions(c.below(2), w, max(1, h-2))
+	m := c.m
+	head := truncateLine(m.wsTabsHeader(c, p.ws, wsTabSessions, x)+m.sessionFilterTitle()+m.refreshTitle(), w) + "\n\n"
+	top := 2
+	// The tile row and the blank after it sit between the tab row and the list.
+	if m.wsHasSessions(p.ws) {
+		head += m.tileRow(c, x, top, min(w, maxCardWidth), m.tileCountsFor(p.ws), m.statusFilterFor(p.ws), p.ws) + "\n\n"
+		top += 2
+	}
+	return head + p.sessions(c.below(top), w, max(1, h-top))
 }
 
 func (p workspaceComp) sessions(c *ctx, w, avail int) string {
@@ -218,8 +233,13 @@ func (p workspaceComp) sessions(c *ctx, w, avail int) string {
 	avail = max(1, avail-lipgloss.Height(block))
 	ss := m.wsSessions(p.ws)
 	if len(ss) == 0 {
-		if m.activeOnly || m.sessionFilter != "" {
-			return block + dimStyle.Render(m.emptyFilterHint(p.section(), "no active sessions in this workspace", projectsKeys.Back))
+		// The status filter hints only while its tile row shows; "" is no scope.
+		scope := ""
+		if m.wsHasSessions(p.ws) {
+			scope = p.ws
+		}
+		if m.sessionFilter != "" || m.statusFilterOn(scope) {
+			return block + dimStyle.Render(m.emptyFilterHint(p.section(), scope, projectsKeys.Back))
 		}
 		return block + dimStyle.Render("no sessions in this workspace")
 	}
@@ -246,8 +266,14 @@ func (p workspaceComp) footerPrompt(c *ctx) string {
 
 func (p workspaceComp) footer(c *ctx) []binding {
 	k := projectsKeys
-	out := []binding{listKeys.Jump, k.Spawn, listKeys.Kill, listKeys.ActiveOnly, listKeys.Filter,
-		clearFilterKey(k.Back, c.m.sessionFilter != "")}
+	out := []binding{listKeys.Jump, k.Spawn, listKeys.Kill}
+	if c.m.wsHasSessions(p.ws) {
+		out = append(out, listKeys.StatusBlocked)
+		if c.m.statusFilterOn(p.ws) {
+			out = append(out, helpAs(listKeys.StatusClear, "clear status"))
+		}
+	}
+	out = append(out, listKeys.Filter, clearFilterKey(k.Back, c.m.sessionFilter != ""))
 	return append(out, listKeys.TabNext, k.Help)
 }
 

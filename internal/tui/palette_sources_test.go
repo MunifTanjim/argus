@@ -186,7 +186,7 @@ func TestSessionsSource(t *testing.T) {
 func TestSessionsSourceIgnoresTheListFilters(t *testing.T) {
 	m := homeTestModel()
 	m.sessionFilter = "zzz"
-	m.activeOnly = true
+	m.statusFilters = map[string][3]bool{homeStatusScope: {tileBlocked: true}}
 	m.order = nil
 	if got := len(sessionsSource{}.items(m)); got != len(m.sessions) {
 		t.Errorf("items = %d, want every session (%d)", got, len(m.sessions))

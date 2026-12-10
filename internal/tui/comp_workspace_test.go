@@ -341,9 +341,9 @@ func TestTopBarAlignsTheOpenWorkspace(t *testing.T) {
 
 func TestWorkspaceTabLineCarriesTheFilter(t *testing.T) {
 	m, _ := workspaceTerminalsPane(t, capable("n1"))
-	m = typeKeys(m, "za")
-	if v := viewText(m); !strings.Contains(v, "Sessions   History   Terminals  active") {
-		t.Fatalf("active-only should mark the tab line:\n%s", v)
+	m.sessionFilter = "alpha"
+	if v := viewText(m); !strings.Contains(v, "Sessions   History   Terminals  /alpha") {
+		t.Fatalf("the session filter should mark the tab line:\n%s", v)
 	}
 }
 
