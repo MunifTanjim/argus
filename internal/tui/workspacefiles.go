@@ -158,7 +158,7 @@ func changeMarker(change string) string {
 }
 
 func (m model) highlightDiff(s string) string {
-	hl := newCodeHighlighter(m.hasDark, "diff")
+	hl := newCodeHighlighter("diff")
 	if out, ok := hl.highlight(s); ok {
 		return out
 	}
@@ -166,7 +166,7 @@ func (m model) highlightDiff(s string) string {
 }
 
 func (m model) highlightFile(name, s string) string {
-	if out, ok := newCodeHighlighterForFile(m.hasDark, name).highlight(s); ok {
+	if out, ok := newCodeHighlighterForFile(name).highlight(s); ok {
 		return out
 	}
 	return s

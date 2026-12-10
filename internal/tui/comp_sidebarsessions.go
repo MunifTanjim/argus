@@ -309,7 +309,7 @@ func (m model) sidebarSessionRow(s session.Session, sel, focused, open, showAgen
 	}
 	textW := max(1, w-2)
 	marker := treeMarker(sel, focused)
-	top := marker + lipgloss.NewStyle().Foreground(gcolor).Render(glyph) + " " + titleStyle.Render(xansi.Truncate(sessionLabel(s), textW, "…"))
+	top := marker + fgStyle(gcolor).Render(glyph) + " " + titleStyle.Render(xansi.Truncate(sessionLabel(s), textW, "…"))
 	bottom := marker + "  " + StyleDim.Render(xansi.Truncate(m.sidebarSessionPlace(s, showAgent), textW, "…"))
 	return top + "\n" + bottom
 }

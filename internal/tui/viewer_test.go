@@ -23,7 +23,7 @@ func newTestViewerModel(t *testing.T) (model, *fileClient) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newViewerModel(fc, false), fc
+	return newViewerModel(fc), fc
 }
 
 func TestViewerModelStartsInTranscript(t *testing.T) {

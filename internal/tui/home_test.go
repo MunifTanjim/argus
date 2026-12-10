@@ -204,7 +204,7 @@ func TestNarrowTerminalHomeQuits(t *testing.T) {
 }
 
 func TestNewModelStartsOnHome(t *testing.T) {
-	m := newModel(&recordingClient{}, true, nil)
+	m := newModel(&recordingClient{}, nil)
 	m.width, m.height = 120, 30
 	if viewOf(m) != viewHome || m.focused != mainPane || m.left.tree.cursorRowID() != homeRowID {
 		t.Fatalf("start: view=%v focus=%v row=%q, want the Home pane", viewOf(m), m.focused, m.left.tree.cursorRowID())
@@ -224,7 +224,7 @@ func TestNewModelStartsOnHome(t *testing.T) {
 
 func TestInitFetchesProjects(t *testing.T) {
 	rc := &recordingClient{}
-	m := newModel(rc, true, nil)
+	m := newModel(rc, nil)
 	execCmd(m.Init())
 	for _, c := range rc.calls {
 		if c == api.MethodProjectList {

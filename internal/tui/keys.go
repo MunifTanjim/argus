@@ -511,10 +511,7 @@ func showsDesc(b binding) bool {
 
 func (m model) hints(w int, bindings ...binding) string {
 	h := help.New()
-	h.Styles = help.DefaultStyles(m.hasDark)
-	h.Styles.ShortKey = StyleSecondary
-	h.Styles.ShortDesc = StyleDim
-	h.Styles.ShortSeparator = StyleDim
+	h.Styles = helpStyles()
 	h.ShortSeparator = " · "
 	h.SetWidth(w)
 	kb := make([]key.Binding, len(bindings))

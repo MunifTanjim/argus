@@ -95,6 +95,7 @@ const footerRows = 2
 func (m model) View() tea.View {
 	v := tea.NewView(m.frame())
 	v.AltScreen = true
+	v.ReportFocus = true // gaining focus re-queries the palette
 	// The live screen takes the wheel for its program even with the mouse off.
 	if _, live := m.liveScreen(); live || m.mouse {
 		v.MouseMode = tea.MouseModeCellMotion

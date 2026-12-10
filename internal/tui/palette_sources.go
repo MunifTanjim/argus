@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	lipgloss "charm.land/lipgloss/v2"
-
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
@@ -120,7 +118,7 @@ func (sessionsSource) items(m model) []paletteItem {
 		it := paletteItem{
 			id:      "session:" + id,
 			kind:    paletteSession,
-			marker:  lipgloss.NewStyle().Foreground(color).Render(glyph),
+			marker:  fgStyle(color).Render(glyph),
 			label:   sessionLabel(s),
 			detail:  sessionDetail(s, many),
 			waiting: s.Status == session.StatusAwaitingInput && !s.Offline,

@@ -1,143 +1,362 @@
 package tui
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
 	lipgloss "charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
-// luminance is the WCAG relative luminance of c.
-func luminance(c color.Color) float64 {
-	r, g, b, _ := c.RGBA()
-	lin := func(v uint32) float64 {
-		s := float64(v>>8) / 255
-		if s <= 0.03928 {
-			return s / 12.92
+// themeColors is every exported Color variable, by name.
+func themeColors() map[string]*color.Color {
+	return map[string]*color.Color{
+		"ColorTextPrimary": &ColorTextPrimary, "ColorTextSecondary": &ColorTextSecondary,
+		"ColorTextDim": &ColorTextDim, "ColorTextMuted": &ColorTextMuted,
+		"ColorAccent": &ColorAccent, "ColorOnAccent": &ColorOnAccent, "ColorError": &ColorError, "ColorInfo": &ColorInfo,
+		"ColorFocus": &ColorFocus, "ColorBlocked": &ColorBlocked, "ColorWaiting": &ColorWaiting,
+		"ColorBorder": &ColorBorder, "ColorUserBg": &ColorUserBg,
+		"ColorSurface": &ColorSurface, "ColorSurfaceRaised": &ColorSurfaceRaised, "ColorLine": &ColorLine,
+		"ColorWaitingBorder": &ColorWaitingBorder, "ColorBlockedBorder": &ColorBlockedBorder,
+		"ColorQuietTitle": &ColorQuietTitle, "ColorCardText": &ColorCardText,
+		"ColorAssistant": &ColorAssistant, "ColorTokenHigh": &ColorTokenHigh,
+		"ColorGroupThinking": &ColorGroupThinking, "ColorGroupTool": &ColorGroupTool,
+		"ColorOngoing":   &ColorOngoing,
+		"ColorContextOk": &ColorContextOk, "ColorContextWarn": &ColorContextWarn, "ColorContextCrit": &ColorContextCrit,
+		"ColorPillBypass": &ColorPillBypass, "ColorPillAcceptEdits": &ColorPillAcceptEdits, "ColorPillPlan": &ColorPillPlan,
+		"ColorSearchHighlightFg": &ColorSearchHighlightFg, "ColorSearchHighlightBg": &ColorSearchHighlightBg,
+		"ColorDiffAdd": &ColorDiffAdd, "ColorDiffDel": &ColorDiffDel,
+		"ColorGitBranch": &ColorGitBranch,
+		"ColorToolRead":  &ColorToolRead, "ColorToolEdit": &ColorToolEdit, "ColorToolWrite": &ColorToolWrite,
+		"ColorToolBash": &ColorToolBash, "ColorToolGrep": &ColorToolGrep, "ColorToolGlob": &ColorToolGlob,
+		"ColorToolTask": &ColorToolTask, "ColorToolSkill": &ColorToolSkill, "ColorToolWeb": &ColorToolWeb,
+		"ColorToolOther": &ColorToolOther,
+		"ColorTeamBlue":  &ColorTeamBlue, "ColorTeamGreen": &ColorTeamGreen, "ColorTeamRed": &ColorTeamRed,
+		"ColorTeamYellow": &ColorTeamYellow, "ColorTeamPurple": &ColorTeamPurple, "ColorTeamCyan": &ColorTeamCyan,
+		"ColorTeamOrange": &ColorTeamOrange, "ColorTeamPink": &ColorTeamPink,
+		"ColorAgentClaude": &ColorAgentClaude, "ColorAgentCodex": &ColorAgentCodex,
+		"ColorAgentAntigravity": &ColorAgentAntigravity, "ColorAgentOpenCode": &ColorAgentOpenCode,
+		"ColorAgentPi": &ColorAgentPi,
+	}
+}
+
+// middlePalette is a fixture with one ANSI reply missing, which gives the
+// middle theme.
+func middlePalette(name string) termPalette {
+	p := fixture(name)
+	p.ansi[3] = nil
+	return p
+}
+
+func TestNoIndexedColors(t *testing.T) {
+	defer setTestTheme()
+	themes := map[string]themeTokens{
+		"fallback": deriveTokens(termPalette{}, colorprofile.TrueColor),
+	}
+	for _, name := range fixtureNames() {
+		themes[name] = deriveTokens(fixture(name), colorprofile.TrueColor)
+		themes[name+" middle"] = deriveTokens(middlePalette(name), colorprofile.TrueColor)
+	}
+	for theme, tk := range themes {
+		initTheme(tk)
+		for name, c := range themeColors() {
+			if *c == nil {
+				t.Errorf("%s: %s is nil", theme, name)
+			}
+			if _, ok := (*c).(ansi.IndexedColor); ok {
+				t.Errorf("%s: %s is %#v, an ansi.IndexedColor", theme, name, *c)
+			}
 		}
-		return math.Pow((s+0.055)/1.055, 2.4)
 	}
-	return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
 }
 
-// contrast is the WCAG contrast ratio of a and b.
-func contrast(a, b color.Color) float64 {
-	la, lb := luminance(a), luminance(b)
-	return (math.Max(la, lb) + 0.05) / (math.Min(la, lb) + 0.05)
-}
-
-// lightness is the CIE L* of c, 0 (black) to 100 (white).
-func lightness(c color.Color) float64 {
-	y := luminance(c)
-	if y > 0.008856 {
-		return 116*math.Cbrt(y) - 16
+// TestThemeColorsListsEveryColor keeps themeColors in step with the exported
+// Color variables theme.go declares.
+func TestThemeColorsListsEveryColor(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "theme.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return 903.3 * y
+	var declared []string
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range g.Specs {
+			for _, n := range spec.(*ast.ValueSpec).Names {
+				if n.IsExported() && strings.HasPrefix(n.Name, "Color") {
+					declared = append(declared, n.Name)
+				}
+			}
+		}
+	}
+	listed := themeColors()
+	for _, n := range declared {
+		if _, ok := listed[n]; !ok {
+			t.Errorf("themeColors lacks %s", n)
+		}
+	}
+	for n := range listed {
+		if !slices.Contains(declared, n) {
+			t.Errorf("themeColors lists %s, which theme.go does not declare", n)
+		}
+	}
 }
 
-// TestCardContrast holds the session card colors to their contrast targets in
-// light and dark mode. The terminal background is unknown, so the test
-// assumes white in light mode, and black or color 234 in dark mode. Primary
-// card text is the terminal's foreground, assumed black or color 252.
-//
-// The status marks use ANSI colors in light mode, which the terminal palette
-// defines, so the test checks them in dark mode only.
+// TestCardContrast holds the session card colors to their contrast targets
+// on every fixture palette, in the full and the middle theme. With C the
+// foreground-on-background contrast of the palette, a fixed target T becomes
+// min(T, 0.9*C), and a ΔL* target is scaled by min(1, 0.9*C/4.5). Primary
+// text on either surface keeps 0.7*C. The middle theme takes its hues from
+// the terminal, so only the colors it derives are checked.
 func TestCardContrast(t *testing.T) {
-	defer initTheme(true)
+	defer setTestTheme()
 	type pair struct {
 		name   string
 		fg, bg color.Color
 		min    float64
 	}
-	for _, dark := range []bool{false, true} {
-		initTheme(dark)
-		mode := map[bool]string{false: "light", true: "dark"}[dark]
-		bgs := []color.Color{lipgloss.Color("#ffffff")}
-		termFg := lipgloss.Color("#000000") // primary card text is the terminal's foreground
-		if dark {
-			bgs = []color.Color{lipgloss.Color("#000000"), lipgloss.Color("234")}
-			termFg = lipgloss.Color("252")
-		}
+	for _, name := range fixtureNames() {
+		for _, p := range []termPalette{fixture(name), middlePalette(name)} {
+			tk := deriveTokens(p, colorprofile.TrueColor)
+			initTheme(tk)
+			theme := name + " " + tk.mode.String()
+			c := contrastRatio(p.fg, p.bg)
+			limit := func(target float64) float64 { return math.Min(target, 0.9*c) }
+			scale := math.Min(1, 0.9*c/4.5)
+			canvas := p.bg
 
-		// The card must stand off the terminal, and the selected card must
-		// stand off the others.
-		for _, bg := range bgs {
-			for name, s := range map[string]color.Color{"surface": ColorSurface, "raised surface": ColorSurfaceRaised} {
-				if d := math.Abs(lightness(s) - lightness(bg)); d < 4 {
-					t.Errorf("%s: %s vs terminal background %v: ΔL* %.1f, want ≥ 4", mode, name, bg, d)
+			// The card must stand off the terminal, and the selected card
+			// must stand off the others.
+			for n, s := range map[string]color.Color{"surface": ColorSurface, "raised surface": ColorSurfaceRaised, "line": ColorLine} {
+				if d := math.Abs(lstar(s) - lstar(canvas)); d < 4*scale {
+					t.Errorf("%s: %s vs terminal background: ΔL* %.1f, want ≥ %.1f", theme, n, d, 4*scale)
 				}
 			}
-		}
-		if d := math.Abs(lightness(ColorSurfaceRaised) - lightness(ColorSurface)); d < 6 {
-			t.Errorf("%s: raised surface vs surface: ΔL* %.1f, want ≥ 6", mode, d)
-		}
+			if d := math.Abs(lstar(ColorSurfaceRaised) - lstar(ColorSurface)); d < 6*scale {
+				t.Errorf("%s: raised surface vs surface: ΔL* %.1f, want ≥ %.1f", theme, d, 6*scale)
+			}
 
-		// Text: primary is body text; dim is the meta line, the time and the
-		// idle mark. On the raised surface, dim text gets a lower target: the
-		// cursor bar marks the selection, so the surface stays near the base.
-		pairs := []pair{
-			{"primary text on surface", termFg, ColorSurface, 4.5},
-			{"primary text on raised surface", termFg, ColorSurfaceRaised, 4.5},
-			{"dim text on surface", ColorTextDim, ColorSurface, 3},
-			{"dim text on raised surface", ColorTextDim, ColorSurfaceRaised, 2.4},
-			{"quiet title on surface", ColorQuietTitle, ColorSurface, 4.5},
-			{"quiet title on raised surface", ColorQuietTitle, ColorSurfaceRaised, 4},
-		}
-		// The waiting and blocked borders carry the status in the filled style.
-		for _, bg := range bgs {
-			pairs = append(pairs,
-				pair{"waiting border", ColorWaitingBorder, bg, 3},
-				pair{"blocked border", ColorBlockedBorder, bg, 3},
-			)
-		}
-		if dark {
-			for _, bg := range bgs {
-				for name, c := range map[string]color.Color{
-					"working": ColorOngoing, "waiting": ColorAccent, "blocked": ColorBlocked,
+			// Text: primary is body text; dim is the meta line, the time and
+			// the idle mark. On the raised surface, dim text gets a lower
+			// target: the cursor bar marks the selection, so the surface stays
+			// near the base. A quiet title cannot read better than the text.
+			pairs := []pair{
+				{"primary text on surface", ColorCardText, ColorSurface, math.Min(limit(4.5), 0.7*c)},
+				{"primary text on raised surface", ColorCardText, ColorSurfaceRaised, math.Min(limit(4.5), 0.7*c)},
+				{"dim text on surface", ColorTextDim, ColorSurface, limit(3)},
+				{"dim text on raised surface", ColorTextDim, ColorSurfaceRaised, limit(2.4)},
+				{"quiet title on surface", ColorQuietTitle, ColorSurface, math.Min(limit(4.5), contrastRatio(ColorCardText, ColorSurface))},
+				{"quiet title on raised surface", ColorQuietTitle, ColorSurfaceRaised, math.Min(limit(4), contrastRatio(ColorCardText, ColorSurfaceRaised))},
+			}
+			if tk.mode == themeFull {
+				// The waiting and blocked borders carry the status in the
+				// filled style.
+				pairs = append(pairs,
+					pair{"waiting border", ColorWaitingBorder, canvas, limit(3)},
+					pair{"blocked border", ColorBlockedBorder, canvas, limit(3)},
+				)
+				for n, s := range map[string]color.Color{
+					"working": ColorOngoing, "waiting": ColorWaiting, "blocked": ColorBlocked,
 					"idle": ColorTextDim, "cursor bar": ColorFocus,
 				} {
-					pairs = append(pairs, pair{name + " stripe", c, bg, 3})
+					pairs = append(pairs, pair{n + " stripe", s, canvas, limit(3)})
+				}
+				for n, s := range map[string]color.Color{"working": ColorOngoing, "waiting": ColorWaiting, "blocked": ColorBlocked} {
+					pairs = append(pairs,
+						pair{n + " mark on surface", s, ColorSurface, limit(3)},
+						pair{n + " mark on raised surface", s, ColorSurfaceRaised, limit(3)},
+					)
 				}
 			}
-			for name, c := range map[string]color.Color{"working": ColorOngoing, "waiting": ColorAccent, "blocked": ColorBlocked} {
-				pairs = append(pairs,
-					pair{name + " mark on surface", c, ColorSurface, 3},
-					pair{name + " mark on raised surface", c, ColorSurfaceRaised, 3},
-				)
-			}
-		}
-		for _, p := range pairs {
-			if r := contrast(p.fg, p.bg); r < p.min {
-				t.Errorf("%s: %s (%v on %v): %.2f, want ≥ %.1f", mode, p.name, p.fg, p.bg, r, p.min)
+			for _, pr := range pairs {
+				if r := contrastRatio(pr.fg, pr.bg); r < pr.min {
+					t.Errorf("%s: %s (%v on %v): %.2f, want ≥ %.2f", theme, pr.name, pr.fg, pr.bg, r, pr.min)
+				}
 			}
 		}
 	}
 }
 
-// inTerminalFg reports whether text appears in s with no foreground color set
-// for it: right after a reset or a background-only sequence, or at the start.
-func inTerminalFg(s, text string) bool {
+func TestPrimaryTextIsTerminalForeground(t *testing.T) {
+	defer setTestTheme()
+	p := fixture("gruvbox-light")
+	initTheme(deriveTokens(p, colorprofile.TrueColor))
+	for name, c := range map[string]color.Color{"ColorTextPrimary": ColorTextPrimary, "ColorCardText": ColorCardText} {
+		if c != p.fg {
+			t.Errorf("%s = %v, want the terminal foreground %v", name, c, p.fg)
+		}
+		if c == ansi.BasicColor(0) {
+			t.Errorf("%s is ANSI color 0, which some light themes set to their background", name)
+		}
+	}
+}
+
+func TestAccentIsAquaWaitingIsBlue(t *testing.T) {
+	defer setTestTheme()
+	initTheme(deriveTokens(fixture("gruvbox"), colorprofile.TrueColor))
+	if currentTokens.mode != themeFull {
+		t.Fatalf("mode %v, want themeFull", currentTokens.mode)
+	}
+	if ColorAccent != currentTokens.accent || ColorFocus != currentTokens.accent {
+		t.Errorf("ColorAccent %v, ColorFocus %v, want the accent %v", ColorAccent, ColorFocus, currentTokens.accent)
+	}
+	if ColorOnAccent != currentTokens.onAccent {
+		t.Errorf("ColorOnAccent %v, want the onAccent token %v", ColorOnAccent, currentTokens.onAccent)
+	}
+	if ColorWaiting != currentTokens.waiting {
+		t.Errorf("ColorWaiting %v, want the waiting token %v", ColorWaiting, currentTokens.waiting)
+	}
+	if got := statusColor(session.StatusAwaitingInput); got != ColorWaiting {
+		t.Errorf("statusColor(awaiting input) = %v, want ColorWaiting %v", got, ColorWaiting)
+	}
+}
+
+func TestMiddleModeFromFgBgOnly(t *testing.T) {
+	defer setTestTheme()
+	p := fixture("gruvbox")
+	p.ansi = [16]color.Color{}
+	initTheme(deriveTokens(p, colorprofile.TrueColor))
+	if currentTokens.mode != themeMiddle {
+		t.Fatalf("mode %v, want themeMiddle", currentTokens.mode)
+	}
+	if ColorSurface == (lipgloss.NoColor{}) {
+		t.Error("ColorSurface is lipgloss.NoColor{}, want a surface derived from the foreground and background")
+	}
+}
+
+// faintAt reports whether text appears in s with the faint attribute set by
+// the last escape sequence before it. Color parameters (38;2;r;g;b,
+// 38;5;n) are skipped, so their numbers are not taken for faint.
+func faintAt(s, text string) bool {
 	i := strings.Index(s, text)
 	if i < 0 {
 		return false
 	}
 	j := strings.LastIndex(s[:i], "\x1b[")
 	if j < 0 {
-		return true
+		return false
 	}
-	seq := s[j+2 : i]
-	return !strings.HasPrefix(seq, "3") && !strings.HasPrefix(seq, "9") && !strings.Contains(seq, ";3") && !strings.Contains(seq, ";9")
+	end := strings.IndexByte(s[j:], 'm')
+	if end < 0 {
+		return false
+	}
+	ps := strings.Split(s[j+2:j+end], ";")
+	for k := 0; k < len(ps); k++ {
+		switch ps[k] {
+		case "38", "48", "58":
+			if k+1 < len(ps) && ps[k+1] == "2" {
+				k += 4
+			} else {
+				k += 2
+			}
+		case "2":
+			return true
+		}
+	}
+	return false
 }
 
-// Primary card text must not use ANSI color 0 in light mode: some light
+// The fallback theme has no dim color, so dim and muted text are faint.
+// initTheme alone sets that; initStyles keeps it.
+func TestFallbackDimIsFaint(t *testing.T) {
+	defer setTestTheme()
+	initTheme(deriveTokens(termPalette{}, colorprofile.TrueColor))
+	if currentTokens.mode != themeFallback {
+		t.Fatalf("mode %v, want themeFallback", currentTokens.mode)
+	}
+	if !StyleDim.GetFaint() || !StyleMuted.GetFaint() {
+		t.Errorf("after initTheme: StyleDim faint %v, StyleMuted faint %v, want both faint", StyleDim.GetFaint(), StyleMuted.GetFaint())
+	}
+	initStyles()
+	if !StyleDim.GetFaint() || !dimStyle.GetFaint() {
+		t.Errorf("after initStyles: StyleDim faint %v, dimStyle faint %v, want both faint", StyleDim.GetFaint(), dimStyle.GetFaint())
+	}
+	if ColorTextDim != (lipgloss.NoColor{}) {
+		t.Errorf("ColorTextDim = %#v, want lipgloss.NoColor{}", ColorTextDim)
+	}
+	if s := wrapDim("dim", 10); !faintAt(s, "dim") {
+		t.Errorf("wrapDim is not faint: %q", s)
+	}
+	clock := clockTime("2026-01-02T03:04:05Z")
+	if band, _ := userBand(transcript.Entry{Text: "hi", Timestamp: "2026-01-02T03:04:05Z"}, false, 60); !faintAt(band, clock) {
+		t.Errorf("the prompt band clock is not faint: %q", band)
+	}
+}
+
+func TestFullDimIsNotFaint(t *testing.T) {
+	if StyleDim.GetFaint() || StyleMuted.GetFaint() || dimStyle.GetFaint() {
+		t.Error("dim styles are faint in the full theme, want the dim color")
+	}
+}
+
+// The fallback and the middle theme do not know the RGB of the terminal's
+// yellow, so the search highlight is reverse video. The full theme paints it.
+func TestSearchHighlightIsReverseWithoutRGB(t *testing.T) {
+	defer setTestTheme()
+	for theme, p := range map[string]termPalette{"fallback": {}, "middle": middlePalette("gruvbox")} {
+		initTheme(deriveTokens(p, colorprofile.TrueColor))
+		st := StyleSearchHighlight
+		if !st.GetReverse() {
+			t.Errorf("%s: the search highlight is not reverse video", theme)
+		}
+		if _, ok := st.GetForeground().(lipgloss.NoColor); !ok {
+			t.Errorf("%s: the search highlight foreground is %#v, want none", theme, st.GetForeground())
+		}
+		if _, ok := st.GetBackground().(lipgloss.NoColor); !ok {
+			t.Errorf("%s: the search highlight background is %#v, want none", theme, st.GetBackground())
+		}
+	}
+	initTheme(deriveTokens(fixture("gruvbox"), colorprofile.TrueColor))
+	if StyleSearchHighlight.GetReverse() {
+		t.Error("full: the search highlight is reverse video")
+	}
+	if _, ok := StyleSearchHighlight.GetBackground().(lipgloss.NoColor); ok {
+		t.Error("full: the search highlight has no background")
+	}
+}
+
+// inCardText reports whether text appears in s in the card text color: the
+// last escape sequence before it sets that foreground, or, when the card text
+// is the terminal's own foreground with no color code, sets no foreground.
+func inCardText(s, text string) bool {
+	i := strings.Index(s, text)
+	if i < 0 {
+		return false
+	}
+	j := strings.LastIndex(s[:i], "\x1b[")
+	if _, none := ColorCardText.(lipgloss.NoColor); none {
+		if j < 0 {
+			return true
+		}
+		seq := s[j+2 : i]
+		return !strings.HasPrefix(seq, "3") && !strings.HasPrefix(seq, "9") && !strings.Contains(seq, ";3") && !strings.Contains(seq, ";9")
+	}
+	if j < 0 {
+		return false
+	}
+	// The foreground parameters, as Lip Gloss writes them: "38;2;r;g;b".
+	sgr := strings.TrimSuffix(lipgloss.NewStyle().Foreground(ColorCardText).Render("x"), "x\x1b[m")
+	want := strings.TrimSuffix(strings.TrimPrefix(sgr, "\x1b["), "m")
+	return strings.Contains(s[j+2:i], want)
+}
+
+// Primary card text must not use ANSI color 0 on a light theme: some light
 // themes set color 0 to their background, which hides the text.
 func TestCardTextUsesTerminalForeground(t *testing.T) {
-	defer initTheme(true)
-	initTheme(false)
+	defer setTestTheme()
+	initTheme(deriveTokens(fixture("gruvbox-light"), colorprofile.TrueColor))
 	for _, st := range []statusStyle{styleStripe, styleDot, styleFilled} {
 		m := cardModel(st)
 		s := bodySession()

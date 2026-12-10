@@ -507,7 +507,7 @@ func wsIcon(r projectsRow) string {
 	if r.isMain || r.plain {
 		return Icon.Folder.Render()
 	}
-	return Icon.Branch.WithColor(ColorTextDim)
+	return markIcon(Icon.Branch.Glyph, ColorTextDim).Render()
 }
 
 func withBadge(line, badge string, w int) string {
@@ -636,6 +636,8 @@ func fileViewRows(lines []string, scroll, avail, w int, wrap bool) string {
 
 func (m model) brandMark() string { return m.brandIcon() + " " + headerStyle.Render("Argus") + "    " }
 
-func (m model) brandIcon() string { return StyledIcon{brandGlyphs[m.brand], ColorInfo}.Render() }
+func (m model) brandIcon() string {
+	return StyledIcon{Glyph: brandGlyphs[m.brand], Color: ColorInfo}.Render()
+}
 
 func (m *model) cycleBrand() { m.brand = (m.brand + 1) % len(brandGlyphs) }

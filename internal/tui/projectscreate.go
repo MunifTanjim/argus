@@ -48,10 +48,8 @@ type createPicker struct {
 }
 
 func newCreatePicker(projectID, project, defaultTarget string, seq int) createPicker {
-	name := textinput.New()
-	name.Prompt = ""
-	filter := textinput.New()
-	filter.Prompt = ""
+	name := newTextInput()
+	filter := newTextInput()
 	return createPicker{
 		projectID: projectID, project: project, defaultTarget: defaultTarget,
 		name: name, filter: filter, branches: newBranchPicker(), seq: seq,

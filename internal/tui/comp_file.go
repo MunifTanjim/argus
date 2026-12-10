@@ -17,7 +17,8 @@ type fileComp struct {
 	ws, path          string
 	orig              string   // diff only: the rename source
 	wrap              bool     // wrap long lines instead of cutting them
-	lines             []string // highlighted once on load; rendering only windows them
+	src               string   // the loaded text, tabs expanded, to highlight again on a theme change
+	lines             []string // src highlighted once on load; rendering only windows them
 	diff              bool
 	log               bool   // the workspace's setup log
 	against           string // diff only: the Changes mode it was opened in
@@ -137,15 +138,18 @@ func (f fileComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 	switch msg := msg.(type) {
 	case wsDiffMsg:
 		if f.diff && msg.ws == f.ws && msg.path == f.path && msg.against == f.against && msg.rev == f.rev {
-			f.lines, f.notShown, f.err, f.loading = viewLines(c.m.highlightDiff(fileText(msg.diff))), msg.notShown, msg.err, false
+			f.src, f.notShown, f.err, f.loading = fileText(msg.diff), msg.notShown, msg.err, false
+			f.lines = f.highlight(c.m)
 		}
 	case readFileMsg:
 		if !f.diff && msg.ws == f.ws && msg.path == f.path {
-			f.lines, f.notShown, f.err, f.loading = viewLines(c.m.highlightFile(msg.path, fileText(msg.content))), msg.notShown, msg.err, false
+			f.src, f.notShown, f.err, f.loading = fileText(msg.content), msg.notShown, msg.err, false
+			f.lines = f.highlight(c.m)
 		}
 	case setupLogMsg:
 		if f.log && f.ws == msg.ws {
-			f.lines, f.err, f.loading = viewLines(fileText(msg.output)), msg.err, false
+			f.src, f.err, f.loading = fileText(msg.output), msg.err, false
+			f.lines = f.highlight(c.m)
 			if f.live {
 				f.tick++
 				return f, setupLogTick(f.ws, f.tick)
@@ -164,6 +168,17 @@ func (f fileComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 		}
 	}
 	return f, nil
+}
+
+// highlight splits src into lines, colored for a file or a diff.
+func (f fileComp) highlight(m *model) []string {
+	switch {
+	case f.log:
+		return viewLines(f.src)
+	case f.diff:
+		return viewLines(m.highlightDiff(f.src))
+	}
+	return viewLines(m.highlightFile(f.path, f.src))
 }
 
 const setupLogEvery = time.Second

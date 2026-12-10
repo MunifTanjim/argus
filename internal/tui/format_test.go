@@ -50,7 +50,7 @@ func lastLine(s string) string {
 }
 
 func TestSessionColor(t *testing.T) {
-	initTheme(true)
+	setTestTheme()
 	awaiting := func(ix *session.Interaction) session.Session {
 		return session.Session{Status: session.StatusAwaitingInput, Interaction: ix}
 	}
@@ -59,11 +59,11 @@ func TestSessionColor(t *testing.T) {
 			t.Errorf("%s: color = %v, want ColorBlocked", k, got)
 		}
 	}
-	if got := sessionColor(awaiting(&session.Interaction{Kind: session.InteractionIdle})); got != ColorAccent {
-		t.Errorf("idle: color = %v, want ColorAccent", got)
+	if got := sessionColor(awaiting(&session.Interaction{Kind: session.InteractionIdle})); got != ColorWaiting {
+		t.Errorf("idle: color = %v, want ColorWaiting", got)
 	}
-	if got := sessionColor(awaiting(nil)); got != ColorAccent {
-		t.Errorf("nil interaction: color = %v, want ColorAccent", got)
+	if got := sessionColor(awaiting(nil)); got != ColorWaiting {
+		t.Errorf("nil interaction: color = %v, want ColorWaiting", got)
 	}
 	if got := sessionColor(session.Session{Status: session.StatusWorking}); got != ColorOngoing {
 		t.Errorf("working: color = %v, want ColorOngoing", got)

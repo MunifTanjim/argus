@@ -125,13 +125,13 @@ func (m model) cardRows(f cardFrame, body []string, cardW int) []string {
 		// card's whole height.
 		// The cursor bar takes col0's left half on the text rows. The corner
 		// cells already hold two colors, so the bar stops short of them.
-		col0 = edge(f.mark).Render("▐")
+		col0 = fgStyle(f.mark).Render("▐")
 		if cursor != nil {
-			col0 = edge(f.mark).Background(cursor).Render("▐")
+			col0 = fgStyle(f.mark).Background(cursor).Render("▐")
 		}
 		if cardW > 0 {
-			topRow = edge(f.mark).Render("▗") + edge(surface).Render(strings.Repeat("▄", cardW-1))
-			botRow = edge(f.mark).Render("▝") + edge(surface).Render(strings.Repeat("▀", cardW-1))
+			topRow = fgStyle(f.mark).Render("▗") + edge(surface).Render(strings.Repeat("▄", cardW-1))
+			botRow = fgStyle(f.mark).Render("▝") + edge(surface).Render(strings.Repeat("▀", cardW-1))
 		}
 	}
 	pad := fill.Render(" ")

@@ -113,7 +113,7 @@ func TestHistoryClickOpensProject(t *testing.T) {
 func TestLogsWheelScrolls(t *testing.T) {
 	b := logbuf.New(1000)
 	fillLogs(b, 100)
-	m := withMouse(newModel(logsStubClient{}, false, b))
+	m := withMouse(newModel(logsStubClient{}, b))
 	m.left.hidden = true
 	m.width, m.height = 80, 30
 	m = withView(m, viewLogs)

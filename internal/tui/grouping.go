@@ -5,8 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	lipgloss "charm.land/lipgloss/v2"
-
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
 )
@@ -73,7 +71,7 @@ func (a sectionInfo) same(b sectionInfo) bool { return a.rank == b.rank && a.key
 // otherSection holds the sessions a dimension cannot place; its header takes
 // the dimension's icon, dimmed.
 func otherSection(icon StyledIcon) sectionInfo {
-	icon.Color = ColorTextDim
+	icon = markIcon(icon.Glyph, ColorTextDim)
 	return sectionInfo{title: "other", rank: rankOther, icon: icon}
 }
 
@@ -88,7 +86,7 @@ func hostName(label string) string {
 
 func (m model) sessionSection(s session.Session) sectionInfo {
 	if s.Status == session.StatusAwaitingInput {
-		icon := StyledIcon{statusGlyph(s.Status), sessionColor(s)}
+		icon := markIcon(statusGlyph(s.Status), sessionColor(s))
 		return sectionInfo{title: "Needs you", rank: rankNeedsYou, icon: icon, needsYou: true}
 	}
 	switch m.groupBy {
@@ -118,17 +116,18 @@ func (m model) sessionSection(s session.Session) sectionInfo {
 		// for a worktree.
 		icon := Icon.Folder
 		if !w.IsMain && p.Kind != "plain" {
-			icon = StyledIcon{Icon.Branch.Glyph, ColorTextDim}
+			icon = markIcon(Icon.Branch.Glyph, ColorTextDim)
 		}
 		return sectionInfo{key: key, title: title, rank: rankGroup, icon: icon, namesHost: true}
 	case groupByAgent:
-		name, accent := agentLabel(s.Agent)
+		name, st := agentLabel(s.Agent)
 		if name == "" {
 			return otherSection(StyledIcon{Glyph: glyphRobotSolid})
 		}
-		return sectionInfo{key: name, title: name, rank: rankGroup, icon: StyledIcon{glyphRobotSolid, accent}}
+		icon := StyledIcon{Glyph: glyphRobotSolid, Color: st.GetForeground(), Faint: st.GetFaint()}
+		return sectionInfo{key: name, title: name, rank: rankGroup, icon: icon}
 	case groupByStatus:
-		icon := StyledIcon{statusGlyph(s.Status), statusColor(s.Status)}
+		icon := markIcon(statusGlyph(s.Status), statusColor(s.Status))
 		return sectionInfo{key: string(s.Status), title: statusWord(s), rank: rankGroup + statusIndex(s.Status), icon: icon}
 	default:
 		return sectionInfo{key: s.NodeLabel, title: hostName(s.NodeLabel), rank: rankGroup, icon: Icon.Node, namesHost: true}
@@ -155,7 +154,7 @@ func (m model) sectionHeader(sec sectionInfo) string {
 	title := strings.ToUpper(sec.title)
 	switch {
 	case sec.needsYou:
-		return sec.icon.Render() + " " + lipgloss.NewStyle().Bold(true).Foreground(sec.icon.Color).Render(title)
+		return sec.icon.Render() + " " + sec.icon.style().Bold(true).Render(title)
 	case m.byHost() && !m.grouped():
 		return ""
 	}

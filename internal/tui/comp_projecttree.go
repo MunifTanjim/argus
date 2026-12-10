@@ -735,8 +735,7 @@ func (t projectTreeComp) enter(c *ctx) projectTreeComp {
 }
 
 func newProjectsInput() textinput.Model {
-	ti := textinput.New()
-	ti.Prompt = ""
+	ti := newTextInput()
 	ti.SetWidth(40)
 	return ti
 }

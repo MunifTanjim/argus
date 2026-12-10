@@ -2,7 +2,6 @@ package tui
 
 import (
 	"encoding/json"
-	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -141,11 +140,6 @@ func TestSessionCardPicksBlockedBody(t *testing.T) {
 	if out := ansi.Strip(m.sessionCard(s, false, 60, false, false)); strings.Contains(out, "Permission") {
 		t.Errorf("awaiting card without an interaction shows the blocked body:\n%s", out)
 	}
-}
-
-func fgParams(c color.Color) string {
-	s := lipgloss.NewStyle().Foreground(c).Render("x")
-	return strings.TrimSuffix(strings.TrimPrefix(s[:strings.Index(s, "x")], "\x1b["), "m")
 }
 
 func blockedPerm() session.Session {

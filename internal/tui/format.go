@@ -135,7 +135,7 @@ func statusColor(s session.Status) color.Color {
 	case session.StatusWorking:
 		return ColorOngoing
 	case session.StatusAwaitingInput:
-		return ColorAccent
+		return ColorWaiting
 	case session.StatusStarting:
 		return ColorTextMuted
 	case session.StatusIdle:

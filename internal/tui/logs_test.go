@@ -28,14 +28,14 @@ func fillLogs(b *logbuf.Buffer, n int) {
 }
 
 func TestLogsTabHiddenWithoutBuffer(t *testing.T) {
-	m := newModel(logsStubClient{}, false, nil)
+	m := newModel(logsStubClient{}, nil)
 	if strings.Contains(m.homeTabs(tabSessions), "Logs") {
 		t.Error("Logs tab should be hidden when no buffer is present")
 	}
 }
 
 func TestLogsTabShownWithBuffer(t *testing.T) {
-	m := newModel(logsStubClient{}, false, logbuf.New(10))
+	m := newModel(logsStubClient{}, logbuf.New(10))
 	if !strings.Contains(m.homeTabs(tabSessions), "Logs") {
 		t.Error("Logs tab should be shown when a buffer is present")
 	}
@@ -44,7 +44,7 @@ func TestLogsTabShownWithBuffer(t *testing.T) {
 func TestLogsFollowShowsNewest(t *testing.T) {
 	b := logbuf.New(1000)
 	fillLogs(b, 100)
-	m := newModel(logsStubClient{}, false, b)
+	m := newModel(logsStubClient{}, b)
 	m.left.hidden = true       // full-width logs; no tree column
 	m.width, m.height = 80, 30 // avail = 26
 	m = withView(m, viewLogs)
@@ -60,7 +60,7 @@ func TestLogsFollowShowsNewest(t *testing.T) {
 func TestLogsScrollUpPausesFollowAndPins(t *testing.T) {
 	b := logbuf.New(1000)
 	fillLogs(b, 100)
-	m := newModel(logsStubClient{}, false, b)
+	m := newModel(logsStubClient{}, b)
 	m.left.hidden = true       // full-width logs; no tree column
 	m.width, m.height = 80, 30 // framed: avail = 24, bottom offset = 76
 	m = withView(m, viewLogs)
@@ -85,7 +85,7 @@ func TestLogsScrollUpPausesFollowAndPins(t *testing.T) {
 func TestLogsAreFullBleedWithSidebarHidden(t *testing.T) {
 	b := logbuf.New(100)
 	fmt.Fprintln(b, strings.Repeat("x", 300))
-	m := newModel(logsStubClient{}, false, b)
+	m := newModel(logsStubClient{}, b)
 	m.width, m.height = 80, 20
 	m = withView(m, viewLogs)
 	m.left.hidden = true
@@ -104,7 +104,7 @@ func TestLogsAreFullBleedWithSidebarHidden(t *testing.T) {
 func TestFullBleedLogsKeepTabsInMargin(t *testing.T) {
 	b := logbuf.New(100)
 	fmt.Fprintln(b, strings.Repeat("x", 300))
-	m := newModel(logsStubClient{}, false, b)
+	m := newModel(logsStubClient{}, b)
 	m.width, m.height = 80, 20
 	m = withView(m, viewLogs)
 	m.left.hidden = true

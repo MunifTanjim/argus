@@ -103,7 +103,7 @@ func pumpAgents(t *testing.T, m model, cmd tea.Cmd) model {
 
 func openSpawn(t *testing.T, c *spawnPickClient) model {
 	t.Helper()
-	m := newModel(c, false, nil)
+	m := newModel(c, nil)
 	cmd := m.newSessionCmd()
 	if cmd == nil {
 		t.Fatal("newSessionCmd returned no command")
@@ -919,7 +919,7 @@ func TestSpawnModelFilter(t *testing.T) {
 func TestSpawnPresetGoesThroughModelStep(t *testing.T) {
 	c := modelSpawnClient()
 	c.agents = c.agents[:1]
-	m := newModel(c, false, nil)
+	m := newModel(c, nil)
 	m.width, m.height = 80, 24
 	cmd := m.beginPresetSpawn("only", "/p/1", "do it")
 	m = runSpawnReplies(m, cmd)
@@ -935,7 +935,7 @@ func TestSpawnPresetGoesThroughModelStep(t *testing.T) {
 func TestSpawnPresetModelFilterClosedOnSkip(t *testing.T) {
 	c := modelSpawnClient()
 	c.agents = c.agents[:1]
-	m := newModel(c, false, nil)
+	m := newModel(c, nil)
 	m.width, m.height = 80, 24
 	cmd := m.beginPresetSpawn("only", "/p/1", "")
 	for _, msg := range execCmd(cmd) {

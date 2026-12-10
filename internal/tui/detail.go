@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -694,7 +695,7 @@ func scrollHint(above, below, width int) string {
 		parts = append(parts, fmt.Sprintf("▼ %d", below))
 	}
 	txt := strings.Join(parts, "   ")
-	return lipgloss.NewStyle().Foreground(ColorTextMuted).Width(max(width, 1)).
+	return StyleMuted.Width(max(width, 1)).
 		Align(lipgloss.Right).Render(txt)
 }
 
@@ -807,6 +808,21 @@ func (m tview) wheelDetail(d int) {
 	}
 }
 
+// redrawBodies renders the body frames again, after a theme change.
+func (m tview) redrawBodies() {
+	if len(m.transcript.detailStack) == 0 {
+		return
+	}
+	stack := slices.Clone(m.transcript.detailStack)
+	for i := range stack {
+		if f := &stack[i]; f.items == nil && f.body != "" {
+			redrawn := m.bodyFrame(f.entry)
+			f.body, f.bodySpans = redrawn.body, redrawn.bodySpans
+		}
+	}
+	m.transcript.detailStack = stack
+}
+
 func (m tview) bodyFrame(e transcript.Entry) detailFrame {
 	var body string
 	var spans []cardSpan
@@ -903,7 +919,7 @@ func (m tview) filledTool(it transcript.Entry) (transcript.Entry, bool) {
 }
 
 func wrapDim(text string, width int) string {
-	return lipgloss.NewStyle().Foreground(ColorTextDim).Width(max(width, 10)).Render(text)
+	return StyleDim.Width(max(width, 10)).Render(text)
 }
 
 // followFrame replaces a streamed frame's entries with the main stream's rule: a
