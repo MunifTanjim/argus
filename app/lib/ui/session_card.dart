@@ -124,10 +124,8 @@ class SessionCard extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
             // No agent badge: the meta line leads with the agent.
-            trailing: [
-              ...cardTime(s, t),
-              if (showNode) ...cardNode(s, t),
-            ],
+            time: cardTime(s, t),
+            trailing: [if (showNode) ...cardNodeInline(s, t)],
           ),
           if (task != null) ...[
             const SizedBox(height: 3),
@@ -169,6 +167,17 @@ List<Widget> cardTime(Session s, ArgusTokens t) {
 List<Widget> cardNode(Session s, ArgusTokens t) => [
   const SizedBox(width: 8),
   Flexible(child: NodeName(s.nodeLabel ?? s.nodeId ?? 'local')),
+];
+
+/// The node as plain text after a `·`, for the quiet card's header where it
+/// follows the label.
+List<Widget> cardNodeInline(Session s, ArgusTokens t) => [
+  const SizedBox(width: 6),
+  Text('·', style: mono.copyWith(color: t.textDim, fontSize: 11)),
+  const SizedBox(width: 6),
+  Flexible(
+    child: NodeName(s.nodeLabel ?? s.nodeId ?? 'local', icon: false),
+  ),
 ];
 
 /// The frame of a session or blocked card in every status style: a [color]
@@ -319,10 +328,16 @@ class SessionHeader extends StatelessWidget {
     required this.mark,
     required this.style,
     this.trailing = const [],
+    this.time = const [],
   });
 
   final Session session;
   final Widget mark;
+
+  /// The card's time (see [cardTime]). With a separate session name it sits
+  /// by the mark and the label moves to the right; otherwise it leads the
+  /// trailing group.
+  final List<Widget> time;
 
   /// The style of the main title; the label above it is mono, 11, dim.
   final TextStyle style;
@@ -338,20 +353,39 @@ class SessionHeader extends StatelessWidget {
         children: [
           SizedBox(width: kLeadWidth, child: mark),
           const SizedBox(width: kLeadGap),
-          Expanded(
-            child: Text(
-              session.displayTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: name == null
-                  ? style
-                  : mono.copyWith(color: context.tokens.textDim, fontSize: 11),
+          // Time on the left, label and node on the right.
+          if (name != null) ...[
+            ...time.skip(1),
+            Expanded(
+              child: Text(
+                session.displayTitle,
+                maxLines: 1,
+                textAlign: TextAlign.right,
+                overflow: TextOverflow.ellipsis,
+                style: mono.copyWith(
+                  color: context.tokens.textDim,
+                  fontSize: 11,
+                ),
+              ),
             ),
-          ),
-          if (trailing.isNotEmpty)
+          ] else
+            Expanded(
+              child: Text(
+                session.displayTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+          if (name == null
+              ? (time.isNotEmpty || trailing.isNotEmpty)
+              : trailing.isNotEmpty)
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
-              child: Row(mainAxisSize: MainAxisSize.min, children: trailing),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [if (name == null) ...time, ...trailing],
+              ),
             ),
         ],
       ),
