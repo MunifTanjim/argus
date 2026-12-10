@@ -17,20 +17,23 @@ type argusKindStyle struct {
 	markdown bool
 }
 
-// argusKinds follows the argus-ui Claude Code plugin: messages draw their body
-// as markdown, notices keep their lines (tool input) as written.
-var argusKinds = map[string]argusKindStyle{
-	"text":              {"message", ColorContextOk, true},
-	"task":              {"task", ColorInfo, true},
-	"reply":             {"reply", ColorContextOk, true},
-	"interaction":       {"prompt", ColorContextWarn, false},
-	"turn_ended":        {"turn ended", ColorTextDim, false},
-	"interaction_ended": {"prompt ended", ColorTextDim, false},
-}
-
+// argusKindOf follows the argus-ui Claude Code plugin: messages draw their
+// body as markdown, notices keep their lines (tool input) as written. It reads
+// the colors on each call, so they follow the current theme.
 func argusKindOf(kind string) argusKindStyle {
-	if s, ok := argusKinds[kind]; ok {
-		return s
+	switch kind {
+	case "text":
+		return argusKindStyle{"message", ColorContextOk, true}
+	case "task":
+		return argusKindStyle{"task", ColorInfo, true}
+	case "reply":
+		return argusKindStyle{"reply", ColorContextOk, true}
+	case "interaction":
+		return argusKindStyle{"prompt", ColorContextWarn, false}
+	case "turn_ended":
+		return argusKindStyle{"turn ended", ColorTextDim, false}
+	case "interaction_ended":
+		return argusKindStyle{"prompt ended", ColorTextDim, false}
 	}
 	return argusKindStyle{kind, ColorTextDim, false}
 }
@@ -87,8 +90,8 @@ func argusHeadingText(msg transcript.ArgusMessage) string {
 func argusHeading(msg transcript.ArgusMessage, clock string, w int) string {
 	ks := argusKindOf(msg.Kind)
 	name, session := argusWho(msg)
-	dim := lipgloss.NewStyle().Foreground(ColorTextDim)
-	head := lipgloss.NewStyle().Bold(true).Foreground(ks.color).Render(ks.label) + " " +
+	dim := StyleDim
+	head := fgStyle(ks.color).Bold(true).Render(ks.label) + " " +
 		lipgloss.NewStyle().Foreground(ColorTextPrimary).Render(name)
 	tail := " " + dim.Render(msg.ID)
 	room := w - lipgloss.Width(head) - lipgloss.Width(tail)
@@ -109,7 +112,7 @@ func argusHeading(msg transcript.ArgusMessage, clock string, w int) string {
 // each message, its body folded with the others' past maxCollapsedLines.
 func (m tview) argusBand(e transcript.Entry, expanded bool, iw int) (string, []cardSpan) {
 	inner := argusInnerWidth(iw)
-	dim := lipgloss.NewStyle().Foreground(ColorTextDim)
+	dim := StyleDim
 	var blocks []string
 	var spans []cardSpan
 	if len(e.ArgusMessages) > 1 {

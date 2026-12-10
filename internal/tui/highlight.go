@@ -3,12 +3,10 @@ package tui
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/formatters"
 	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/colorprofile"
 )
 
@@ -20,34 +18,24 @@ type codeHighlighter struct {
 	style     *chroma.Style
 }
 
-func newCodeHighlighter(hasDark bool, language string) *codeHighlighter {
-	styleName := "gruvbox-light"
-	if hasDark {
-		styleName = "gruvbox"
-	}
-	profile := colorprofile.Detect(os.Stderr, os.Environ())
+func newCodeHighlighter(language string) *codeHighlighter {
 	return &codeHighlighter{
 		lexer:     chroma.Coalesce(lexers.Get(language)),
-		formatter: formatters.Get(chromaFormatter(profile)),
-		style:     styles.Get(styleName),
+		formatter: formatters.Get(highlightFormatter()),
+		style:     codeStyle,
 	}
 }
 
 // The lexer falls back to plaintext, never nil, so Tokenise cannot panic.
-func newCodeHighlighterForFile(hasDark bool, filename string) *codeHighlighter {
+func newCodeHighlighterForFile(filename string) *codeHighlighter {
 	lexer := lexers.Match(filename)
 	if lexer == nil {
 		lexer = lexers.Fallback
 	}
-	styleName := "gruvbox-light"
-	if hasDark {
-		styleName = "gruvbox"
-	}
-	profile := colorprofile.Detect(os.Stderr, os.Environ())
 	return &codeHighlighter{
 		lexer:     chroma.Coalesce(lexer),
-		formatter: formatters.Get(chromaFormatter(profile)),
-		style:     styles.Get(styleName),
+		formatter: formatters.Get(highlightFormatter()),
+		style:     codeStyle,
 	}
 }
 
@@ -77,6 +65,20 @@ func (h *codeHighlighter) highlightJSON(s string) (string, bool) {
 		return "", false
 	}
 	return h.highlight(buf.String())
+}
+
+// termProfile is the terminal's color profile, for the code highlighter.
+// applyPalette sets it before anything is drawn.
+var termProfile colorprofile.Profile
+
+// highlightFormatter is the Chroma formatter for the theme: outside the full
+// theme the syntax colors are ANSI colors, so the 16-color formatter emits
+// their codes and the terminal's palette applies.
+func highlightFormatter() string {
+	if currentTokens.mode != themeFull {
+		return "terminal16"
+	}
+	return chromaFormatter(termProfile)
 }
 
 // chromaFormatter maps a detected color profile to a Chroma terminal formatter.

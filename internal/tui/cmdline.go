@@ -196,8 +196,7 @@ func (p cmdLinePopup) update(c *ctx, msg tea.Msg) (popup, tea.Cmd) {
 }
 
 func (m model) openCmdLine() (tea.Model, tea.Cmd) {
-	in := textinput.New()
-	in.Prompt = ""
+	in := newTextInput()
 	set := m.commandSet()
 	m.flash = ""
 	p := cmdLinePopup{input: in, screen: m.screen(), set: set, matches: matchCommands(set, ""), sel: -1, histPos: -1}

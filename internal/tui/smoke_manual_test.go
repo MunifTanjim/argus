@@ -23,11 +23,8 @@ func TestSmokeRealTranscript(t *testing.T) {
 	t.Logf("built %d entries", len(view.Entries))
 
 	m := bareTv()
-	initTheme(true)
-	initIcons()
-	initStyles()
-	m.c.m.hasDark = true
-	m.c.m.render.jsonHL = newCodeHighlighter(true, "json")
+	setTestTheme()
+	m.c.m.render.jsonHL = newCodeHighlighter("json")
 	m.transcript.entries = view.Entries
 
 	lines, first := m.layoutEntries()

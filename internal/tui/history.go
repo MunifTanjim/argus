@@ -272,8 +272,8 @@ func (m model) historySessionCard(s session.HistorySession, sel bool, cardW int,
 	if filled {
 		titleStyle = titleStyle.Bold(true)
 		if showAgent {
-			if label, accent := agentLabel(s.Agent); label != "" {
-				trailing = append(trailing, lipgloss.NewStyle().Foreground(accent).Render(label))
+			if label, st := agentLabel(s.Agent); label != "" {
+				trailing = append(trailing, st.Render(label))
 			}
 		}
 	}

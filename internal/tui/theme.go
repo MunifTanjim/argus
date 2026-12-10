@@ -7,11 +7,8 @@ import (
 )
 
 // -- Colors ---------------------------------------------------------------
-// Colors resolve once at init via initTheme(hasDarkBg), before alt-screen.
-// Gotcha: ANSI 7/15 (white) are invisible on light backgrounds -- never use
-// them for Light values.
-//
-// Ported from kylesnowschwartz/tail-claude theme.go.
+// Colors come from the theme tokens (tokens.go), which derive them from the
+// terminal's palette, via initTheme.
 
 var (
 	// Text hierarchy
@@ -21,17 +18,19 @@ var (
 	ColorTextMuted     color.Color
 
 	// Accents
-	ColorAccent  color.Color
-	ColorError   color.Color
-	ColorInfo    color.Color
-	ColorFocus   color.Color // bright cyan: the focus/selection highlight
-	ColorBlocked color.Color // yellow: a session blocked on a permission, question or plan
+	ColorAccent   color.Color
+	ColorOnAccent color.Color // text on an accent background
+	ColorError    color.Color
+	ColorInfo     color.Color
+	ColorFocus    color.Color // aqua: the focus/selection highlight
+	ColorBlocked  color.Color // yellow: a session blocked on a permission, question or plan
+	ColorWaiting  color.Color // blue: a session waiting for input
 
 	// Surfaces
 	ColorBorder color.Color
 	ColorUserBg color.Color // user-prompt band background
 
-	// Session card surfaces (temporary values until the theme work)
+	// Session card surfaces
 	ColorSurface       color.Color
 	ColorSurfaceRaised color.Color
 	ColorLine          color.Color
@@ -41,14 +40,14 @@ var (
 	ColorCardText      color.Color // primary text on a card: the terminal's own foreground
 
 	// Assistant accent (brand/selection markers, footers)
-	ColorAssistant color.Color
+	ColorAssistant color.Color // red
 
 	// Token highlight
 	ColorTokenHigh color.Color
 
 	// Group summary icons (thinking / tool counts on a collapsed group)
 	ColorGroupThinking color.Color
-	ColorGroupTool     color.Color
+	ColorGroupTool     color.Color // teal
 
 	// Ongoing indicator
 	ColorOngoing color.Color
@@ -72,9 +71,10 @@ var (
 	ColorDiffDel color.Color
 
 	// Git
-	ColorGitBranch color.Color
+	ColorGitBranch color.Color // green
 
-	// Tool category colors (per-category icons in the item rows).
+	// Tool category colors (per-category icons in the item rows). Task is
+	// indigo, Skill purple, Web teal, and Other the dim text.
 	ColorToolRead  color.Color
 	ColorToolEdit  color.Color
 	ColorToolWrite color.Color
@@ -120,104 +120,97 @@ var (
 	StyleSearchHighlight lipgloss.Style
 )
 
-// initTheme resolves all colors for the detected background and rebuilds styles.
-// Called once in Run() before Bubble Tea starts.
-func initTheme(hasDarkBg bool) {
-	ld := lipgloss.LightDark(hasDarkBg)
+// currentTokens are the tokens the theme was last set from.
+var currentTokens themeTokens
 
-	// Text hierarchy
-	ColorTextPrimary = ld(lipgloss.Color("0"), lipgloss.Color("252"))
-	ColorTextSecondary = ld(lipgloss.Color("8"), lipgloss.Color("245"))
-	ColorTextDim = ld(lipgloss.Color("242"), lipgloss.Color("243"))
-	ColorTextMuted = ld(lipgloss.Color("245"), lipgloss.Color("240"))
+// initTheme sets every color from the theme tokens and rebuilds the styles.
+// Called in Run() before Bubble Tea starts.
+func initTheme(t themeTokens) {
+	currentTokens = t
+	codeStyle = chromaStyle(t)
+
+	// Text hierarchy. Primary text is the terminal's own foreground.
+	ColorTextPrimary = t.text
+	ColorTextSecondary = t.textSecondary
+	ColorTextDim = t.textDim
+	ColorTextMuted = t.textMuted
 
 	// Accents
-	ColorAccent = ld(lipgloss.Color("4"), lipgloss.Color("75"))
-	ColorError = ld(lipgloss.Color("1"), lipgloss.Color("196"))
-	ColorInfo = ld(lipgloss.Color("4"), lipgloss.Color("69"))
-	ColorFocus = ld(lipgloss.Color("6"), lipgloss.Color("51")) // cyan / bright cyan
-	ColorBlocked = ld(lipgloss.Color("3"), lipgloss.Color("214"))
+	ColorAccent = t.accent
+	ColorOnAccent = t.onAccent
+	ColorError = t.errorColor
+	ColorInfo = t.link
+	ColorFocus = t.accent
+	ColorBlocked = t.blocked
+	ColorWaiting = t.waiting
 
 	// Surfaces
-	ColorBorder = ld(lipgloss.Color("250"), lipgloss.Color("60"))
-	ColorUserBg = ld(lipgloss.Color("254"), lipgloss.Color("236"))
-	ColorSurface = ld(lipgloss.Color("254"), lipgloss.Color("235"))
-	// The cursor bar marks the selected card, so the raised surface stays
-	// close enough to the surface that dim text stays readable on it. The
-	// 256-color palette has no subtle tints, so waiting and blocked cards use
-	// the plain surface and only their border carries the status.
-	// TestCardContrast holds these values to their contrast targets.
-	ColorSurfaceRaised = ld(lipgloss.Color("252"), lipgloss.Color("237"))
-	ColorLine = ColorBorder
-	ColorWaitingBorder = lipgloss.Color("32")
-	ColorBlockedBorder = lipgloss.Color("136")
-	ColorQuietTitle = ld(lipgloss.Color("240"), lipgloss.Color("247"))
-	// Not ANSI 0 in light mode: some light themes set color 0 to their
-	// background, which hides the text. The terminal's foreground always
-	// reads on its own theme.
-	ColorCardText = lipgloss.NoColor{}
+	ColorBorder = t.line
+	ColorUserBg = t.surface
+	ColorSurface = t.surface
+	ColorSurfaceRaised = t.surfaceRaised
+	ColorLine = t.line
+	ColorWaitingBorder = t.waitingBorder
+	ColorBlockedBorder = t.blockedBorder
+	ColorQuietTitle = t.quietTitle
+	ColorCardText = t.text
 
-	// Assistant accent (brand/selection markers, footers)
-	ColorAssistant = ld(lipgloss.Color("1"), lipgloss.Color("204"))
+	ColorAssistant = t.red
+	ColorTokenHigh = t.warning
 
-	// Token highlight
-	ColorTokenHigh = ld(lipgloss.Color("3"), lipgloss.Color("208"))
+	ColorGroupThinking = t.thinking
+	ColorGroupTool = t.teal
 
-	// Group summary icons
-	ColorGroupThinking = ld(lipgloss.Color("136"), lipgloss.Color("179")) // muted gold
-	ColorGroupTool = ld(lipgloss.Color("66"), lipgloss.Color("109"))      // muted teal
+	ColorOngoing = t.working
 
-	// Ongoing indicator
-	ColorOngoing = ld(lipgloss.Color("2"), lipgloss.Color("76"))
+	ColorContextOk = t.success
+	ColorContextWarn = t.warning
+	ColorContextCrit = t.errorColor
 
-	// Context usage thresholds
-	ColorContextOk = ld(lipgloss.Color("2"), lipgloss.Color("114"))
-	ColorContextWarn = ld(lipgloss.Color("3"), lipgloss.Color("208"))
-	ColorContextCrit = ld(lipgloss.Color("1"), lipgloss.Color("196"))
+	ColorPillBypass = t.red
+	ColorPillAcceptEdits = t.purple
+	ColorPillPlan = t.green
 
-	// Permission mode pill backgrounds
-	ColorPillBypass = ld(lipgloss.Color("1"), lipgloss.Color("196"))
-	ColorPillAcceptEdits = ld(lipgloss.Color("5"), lipgloss.Color("135"))
-	ColorPillPlan = ld(lipgloss.Color("2"), lipgloss.Color("114"))
+	// Search highlight: the text on the yellow is whichever of the canvas
+	// and the text reads better. The middle theme and the fallback do not
+	// know the yellow's RGB, so they use reverse video (see the styles below).
+	ColorSearchHighlightBg = t.yellow
+	ColorSearchHighlightFg = moreReadableOn(t.yellow, t.canvas, t.text)
+	if t.mode != themeFull {
+		ColorSearchHighlightBg = lipgloss.NoColor{}
+		ColorSearchHighlightFg = lipgloss.NoColor{}
+	}
 
-	// Search highlight (yellow/black -- stands out on both dark and light)
-	ColorSearchHighlightFg = ld(lipgloss.Color("0"), lipgloss.Color("0"))
-	ColorSearchHighlightBg = ld(lipgloss.Color("11"), lipgloss.Color("3"))
+	ColorDiffAdd = t.diffAdd
+	ColorDiffDel = t.diffRemove
 
-	// Diff
-	ColorDiffAdd = ld(lipgloss.Color("2"), lipgloss.Color("114"))
-	ColorDiffDel = ld(lipgloss.Color("1"), lipgloss.Color("204"))
+	ColorGitBranch = t.green
 
-	// Git
-	ColorGitBranch = ld(lipgloss.Color("2"), lipgloss.Color("114"))
+	ColorToolRead = t.toolRead
+	ColorToolEdit = t.toolEdit
+	ColorToolWrite = t.toolWrite
+	ColorToolBash = t.toolShell
+	ColorToolGrep = t.toolSearch
+	ColorToolGlob = t.toolSearch
+	ColorToolTask = t.indigo
+	ColorToolSkill = t.purple
+	ColorToolWeb = t.teal
+	ColorToolOther = t.textDim
 
-	// Tool category colors (adaptive light/dark).
-	ColorToolRead = ld(lipgloss.Color("6"), lipgloss.Color("80"))   // cyan
-	ColorToolEdit = ld(lipgloss.Color("2"), lipgloss.Color("114"))  // green
-	ColorToolWrite = ld(lipgloss.Color("5"), lipgloss.Color("177")) // purple
-	ColorToolBash = ld(lipgloss.Color("3"), lipgloss.Color("208"))  // gold/orange
-	ColorToolGrep = ld(lipgloss.Color("3"), lipgloss.Color("215"))  // amber
-	ColorToolGlob = ld(lipgloss.Color("3"), lipgloss.Color("215"))  // amber
-	ColorToolTask = ld(lipgloss.Color("12"), lipgloss.Color("39"))  // bright blue (distinct from the accent focus color)
-	ColorToolSkill = ld(lipgloss.Color("5"), lipgloss.Color("141")) // violet
-	ColorToolWeb = ld(lipgloss.Color("6"), lipgloss.Color("80"))    // cyan
-	ColorToolOther = ColorTextDim
+	ColorTeamBlue = t.blue
+	ColorTeamGreen = t.green
+	ColorTeamRed = t.red
+	ColorTeamYellow = t.yellow
+	ColorTeamPurple = t.purple
+	ColorTeamCyan = t.teal
+	ColorTeamOrange = t.orange
+	ColorTeamPink = t.pink
 
-	// Team member colors
-	ColorTeamBlue = ld(lipgloss.Color("4"), lipgloss.Color("75"))
-	ColorTeamGreen = ld(lipgloss.Color("2"), lipgloss.Color("114"))
-	ColorTeamRed = ld(lipgloss.Color("1"), lipgloss.Color("204"))
-	ColorTeamYellow = ld(lipgloss.Color("3"), lipgloss.Color("220"))
-	ColorTeamPurple = ld(lipgloss.Color("5"), lipgloss.Color("177"))
-	ColorTeamCyan = ld(lipgloss.Color("6"), lipgloss.Color("80"))
-	ColorTeamOrange = ld(lipgloss.Color("3"), lipgloss.Color("208"))
-	ColorTeamPink = ld(lipgloss.Color("5"), lipgloss.Color("211"))
-
-	ColorAgentClaude = ld(lipgloss.Color("3"), lipgloss.Color("208"))     // orange
-	ColorAgentCodex = ld(lipgloss.Color("2"), lipgloss.Color("114"))      // green
-	ColorAgentAntigravity = ld(lipgloss.Color("4"), lipgloss.Color("75")) // blue
-	ColorAgentOpenCode = ld(lipgloss.Color("0"), lipgloss.Color("223"))   // monochrome: black on light, cream on dark
-	ColorAgentPi = ld(lipgloss.Color("5"), lipgloss.Color("176"))         // purple
+	ColorAgentClaude = t.orange
+	ColorAgentCodex = t.green
+	ColorAgentAntigravity = t.blue
+	ColorAgentOpenCode = t.text // monochrome
+	ColorAgentPi = t.purple
 
 	StylePrimaryBold = lipgloss.NewStyle().Bold(true).Foreground(ColorTextPrimary)
 	StyleSecondary = lipgloss.NewStyle().Foreground(ColorTextSecondary)
@@ -229,4 +222,43 @@ func initTheme(hasDarkBg bool) {
 	StyleErrorBold = lipgloss.NewStyle().Bold(true).Foreground(ColorError)
 	StyleSearchHighlight = lipgloss.NewStyle().Bold(true).
 		Foreground(ColorSearchHighlightFg).Background(ColorSearchHighlightBg)
+	if t.mode != themeFull {
+		StyleSearchHighlight = lipgloss.NewStyle().Bold(true).Reverse(true)
+	}
+	if t.mode == themeFallback {
+		// No dim colors: dim and muted text are faint.
+		StyleDim = StyleDim.Faint(true)
+		StyleMuted = StyleMuted.Faint(true)
+	}
+}
+
+// fallbackDim reports whether c is a color with no value in the fallback
+// theme, drawn faint there. The fallback has no dim colors: ColorTextDim,
+// ColorTextMuted, ColorQuietTitle and ColorBorder (offline marks) are no
+// color, so text in them is faint instead. Only marks, labels, icons and
+// quiet titles are asked, never primary text, so every such color with no
+// value in the fallback is drawn faint.
+func fallbackDim(c color.Color) bool {
+	_, none := c.(lipgloss.NoColor)
+	return none && currentTokens.mode == themeFallback
+}
+
+// fgStyle is the style of a mark, label or quiet title in c: the color, and
+// faint when fallbackDim(c).
+func fgStyle(c color.Color) lipgloss.Style {
+	st := lipgloss.NewStyle().Foreground(c)
+	if fallbackDim(c) {
+		st = st.Faint(true)
+	}
+	return st
+}
+
+// cardStyles are a card body's style for text in a color and its dim style.
+// An offline node's card draws all text muted, as the app's 50% opacity does.
+func cardStyles(offline bool) (fg func(color.Color) lipgloss.Style, dim lipgloss.Style) {
+	if offline {
+		muted := fgStyle(ColorTextMuted)
+		return func(color.Color) lipgloss.Style { return muted }, StyleMuted
+	}
+	return func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }, StyleDim
 }

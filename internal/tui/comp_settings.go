@@ -821,7 +821,7 @@ func toneColor(t Tone) color.Color {
 
 func statusRow(label string, t Tone, text string, w int) string {
 	const dotCols = 2
-	dot := StyledIcon{"●", toneColor(t)}.Render() + " "
+	dot := markIcon("●", toneColor(t)).Render() + " "
 	head := dot + lipgloss.NewStyle().Bold(true).Render(label) + strings.Repeat(" ", max(1, statusLabelCols-xansi.StringWidth(label)))
 	style := dimStyle
 	if t == ToneBad {

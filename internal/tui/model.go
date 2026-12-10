@@ -7,6 +7,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/bundle"
@@ -87,7 +88,6 @@ type model struct {
 	height        int
 	reconnecting  bool // connection dropped; the client is retrying
 	refreshes     int  // sessions.refresh calls in flight; the session lists show a hint
-	hasDark       bool // terminal background; drives glamour/highlight styling
 	viewer        bool // offline viewer mode: opens directly in transcript view
 	brand         int  // the title icon, an index into brandGlyphs
 
@@ -109,6 +109,9 @@ type model struct {
 	syncSince       map[string]time.Time        // subID -> when its catch-up was requested
 	listScroll      map[string]int              // list key -> first line shown (see itemLines.scroll)
 	render          renderCache
+	palette         termPalette          // the terminal palette the theme was last set from
+	profile         colorprofile.Profile // the terminal's color profile
+	themeQuery      themeQuery           // the live re-query of the palette
 
 	termKeyCh chan termKey // ordered keystroke queue drained by sendTermKeyLoop
 
@@ -166,12 +169,12 @@ type renderCache struct {
 	jsHL        *codeHighlighter              // JavaScript highlighter for opencode execute
 }
 
-func newRenderCache(hasDark bool) renderCache {
+func newRenderCache() renderCache {
 	return renderCache{
 		mdRenderers: make(map[int]*glamour.TermRenderer),
 		mdCache:     make(map[string]string),
-		jsonHL:      newCodeHighlighter(hasDark, "json"),
-		jsHL:        newCodeHighlighter(hasDark, "javascript"),
+		jsonHL:      newCodeHighlighter("json"),
+		jsHL:        newCodeHighlighter("javascript"),
 	}
 }
 
@@ -187,13 +190,12 @@ type historyState struct {
 	openAgent  string // owning agent of the open transcript, for read routing
 }
 
-func newModel(client Client, hasDark bool, logs *logbuf.Buffer) model {
+func newModel(client Client, logs *logbuf.Buffer) model {
 	return model{
 		appearance:      defaultAppearance(),
 		main:            backStack{homeComp{}},
 		hits:            &hitMap{},
 		client:          client,
-		hasDark:         hasDark,
 		logs:            logs,
 		termKeyCh:       make(chan termKey, termKeyBuf),
 		sessions:        make(map[string]session.Session),
@@ -204,7 +206,7 @@ func newModel(client Client, hasDark bool, logs *logbuf.Buffer) model {
 		syncSince:       make(map[string]time.Time),
 		listScroll:      make(map[string]int),
 		completions:     make(map[string]map[byte][]api.PromptCompletion),
-		render:          newRenderCache(hasDark),
+		render:          newRenderCache(), // applyPalette replaces it at startup
 		dock:            newDock(),
 		left:            leftSidebarState{tree: newProjectTree()},
 	}

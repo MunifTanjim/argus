@@ -63,9 +63,7 @@ type spawnState struct {
 }
 
 func newSpawnPromptArea() textarea.Model {
-	ta := textarea.New()
-	ta.Prompt = ""
-	ta.ShowLineNumbers = false
+	ta := newTextArea()
 	// enter submits (router), so newlines come from shift+enter or the ctrl+j fallback.
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("shift+enter", "ctrl+j"))
 	return withWordMotion(ta)

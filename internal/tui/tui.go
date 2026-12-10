@@ -13,7 +13,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	lipgloss "charm.land/lipgloss/v2"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/bundle"
@@ -47,15 +46,11 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 	} else {
 		log.SetOutput(io.Discard)
 	}
-	// Detect background ONCE: the OSC 11 query can fail once alt-screen is active.
-	hasDark := lipgloss.HasDarkBackground(os.Stdin, os.Stderr)
-	initTheme(hasDark)
-	initIcons()
-	initStyles()
 
 	swap := newSwapClient(client)
 	defer swap.Close()
-	m := newModel(swap, hasDark, logs).withKeymaps(cfg, luaPath)
+	m := newModel(swap, logs).withKeymaps(cfg, luaPath)
+	m.startTheme()
 	m.gatewayURL = gatewayURL
 	m.settings = settings
 	m.disk = newTranscriptDisk()
@@ -102,6 +97,7 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 		}()
 	}
 	final, err := p.Run()
+	resetLightDark()
 	if fm, ok := final.(model); ok {
 		fm.flushDisk()
 	}
@@ -110,8 +106,8 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 
 // newViewerModel builds a model seeded to display the single exported session
 // from an offline file-backed client, opened directly in the transcript view.
-func newViewerModel(client *fileClient, hasDark bool) model {
-	m := newModel(client, hasDark, nil)
+func newViewerModel(client *fileClient) model {
+	m := newModel(client, nil)
 	m.viewer = true
 	t := newTranscript()
 	t.history = historyState{
@@ -271,11 +267,8 @@ func extractBundle(bundlePath, dest string) (bundle.Manifest, error) {
 // opening directly in the transcript view.
 func RunViewer(client *fileClient, bundlePath string, redact bool, cfg config.TUIConfig, luaPath string) error {
 	log.SetOutput(io.Discard) // keep any stray standard-logger output off the alt-screen
-	hasDark := lipgloss.HasDarkBackground(os.Stdin, os.Stderr)
-	initTheme(hasDark)
-	initIcons()
-	initStyles()
-	m := newViewerModel(client, hasDark).withKeymaps(cfg, luaPath)
+	m := newViewerModel(client).withKeymaps(cfg, luaPath)
+	m.startTheme()
 	m.mouse = cfg.Mouse == config.MouseOn
 	m.verboseTranscript = cfg.VerboseTranscript
 	m.groupSummary = cfg.GroupSummary
@@ -286,6 +279,7 @@ func RunViewer(client *fileClient, bundlePath string, redact bool, cfg config.TU
 	p := tea.NewProgram(m, tea.WithFilter(f.filter))
 	f.send = p.Send
 	_, err := p.Run()
+	resetLightDark()
 	cerr := client.Close()
 	if err != nil {
 		return err

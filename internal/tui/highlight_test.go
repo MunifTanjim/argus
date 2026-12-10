@@ -6,7 +6,7 @@ import (
 )
 
 func TestJSONHighlightValid(t *testing.T) {
-	h := newCodeHighlighter(true, "json")
+	h := newCodeHighlighter("json")
 	out, ok := h.highlightJSON(`{"command":"ls -la","count":3}`)
 	if !ok {
 		t.Fatal("expected valid JSON to highlight")
@@ -24,7 +24,7 @@ func TestJSONHighlightValid(t *testing.T) {
 }
 
 func TestJSONHighlightInvalid(t *testing.T) {
-	h := newCodeHighlighter(false, "json")
+	h := newCodeHighlighter("json")
 	if _, ok := h.highlightJSON("not json at all"); ok {
 		t.Error("expected ok=false for non-JSON input")
 	}
@@ -34,7 +34,7 @@ func TestJSONHighlightInvalid(t *testing.T) {
 }
 
 func TestJavaScriptHighlight(t *testing.T) {
-	h := newCodeHighlighter(true, "javascript")
+	h := newCodeHighlighter("javascript")
 	out, ok := h.highlight("const x = 2 + 2;")
 	if !ok {
 		t.Fatal("expected javascript to highlight")

@@ -62,8 +62,8 @@ func TestSessionBodyUnnamed(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("lines = %q, want 3", plainLines(lines))
 	}
-	if !inTerminalFg(lines[0], "argus") {
-		t.Errorf("line 1 should show the repo in the terminal's foreground: %q", lines[0])
+	if !inCardText(lines[0], "argus") {
+		t.Errorf("line 1 should show the repo in the card text color: %q", lines[0])
 	}
 }
 
@@ -171,8 +171,8 @@ func TestSessionBodyQuietTitleStyle(t *testing.T) {
 	}
 	s.Status = session.StatusWorking
 	lines = m.sessionBody(s, 46, false, false)
-	if !inTerminalFg(lines[0], "argus") {
-		t.Errorf("working title should be in the terminal's foreground: %q", lines[0])
+	if !inCardText(lines[0], "argus") {
+		t.Errorf("working title should be in the card text color: %q", lines[0])
 	}
 }
 

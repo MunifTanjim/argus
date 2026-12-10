@@ -59,8 +59,7 @@ func (palettePopup) keySection() string { return "" }
 func (palettePopup) spins(*ctx) bool    { return false }
 
 func (m model) openPalette() (model, tea.Cmd) {
-	in := textinput.New()
-	in.Prompt = ""
+	in := newTextInput()
 	p := palettePopup{input: in, modes: paletteModes(), snaps: map[int]paletteSnapshot{}}
 	p.mode, _ = modeFor(p.modes, "")
 	p.input.Placeholder = p.modes[p.mode].placeholder

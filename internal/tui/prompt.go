@@ -28,15 +28,8 @@ import (
 // otherLabel is the synthetic "type your own" option (matches Claude's UI).
 const otherLabel = "✎ type your own…"
 
-func newTextInput() textinput.Model {
-	ti := textinput.New()
-	ti.Prompt = ""
-	return ti
-}
-
 func newQuestionAnswerInput() textinput.Model {
-	ti := textinput.New()
-	ti.Prompt = ""
+	ti := newTextInput()
 	ti.Focus()
 	return ti
 }
@@ -48,13 +41,7 @@ const (
 )
 
 func newIdleReplyArea() textarea.Model {
-	ta := textarea.New()
-	ta.ShowLineNumbers = false
-	ta.Prompt = ""
-	// No current-line highlight: the whole box reads as one input.
-	st := ta.Styles()
-	st.Focused.CursorLine = st.Focused.Text
-	ta.SetStyles(st)
+	ta := newTextArea()
 	// Grow with content and self-clamp the scroll offset. A fixed height scrolls
 	// the first line out of view when a newline is added before a re-size.
 	ta.DynamicHeight = true
@@ -743,7 +730,7 @@ func respondElsewhereLines(s session.Session) []string {
 // multi-question prompt, falling back to a compact "Question i/N" when too wide.
 func (d dockComp) promptTabs(c *ctx, width int) string {
 	ix := c.m.interaction()
-	active := lipgloss.NewStyle().Bold(true).Foreground(ColorTextPrimary).Background(ColorAccent).Padding(0, 1)
+	active := lipgloss.NewStyle().Bold(true).Foreground(ColorOnAccent).Background(ColorAccent).Padding(0, 1)
 	idle := lipgloss.NewStyle().Foreground(ColorTextSecondary).Background(ColorBorder).Padding(0, 1)
 
 	var tabs []string

@@ -20,8 +20,7 @@ type dirInput struct {
 }
 
 func newDirInput() dirInput {
-	ti := textinput.New()
-	ti.Prompt = ""
+	ti := newTextInput()
 	ti.ShowSuggestions = true
 	return dirInput{Model: ti}
 }

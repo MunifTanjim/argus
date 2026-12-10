@@ -21,8 +21,7 @@ type branchPicker struct {
 }
 
 func newBranchPicker() branchPicker {
-	f := textinput.New()
-	f.Prompt = ""
+	f := newTextInput()
 	f.Focus()
 	return branchPicker{filter: f}
 }

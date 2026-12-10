@@ -142,8 +142,7 @@ func (m tview) redactListBody() string {
 }
 
 func newRedactInput() textinput.Model {
-	ti := textinput.New()
-	ti.Prompt = ""
+	ti := newTextInput()
 	ti.EchoMode = textinput.EchoPassword
 	ti.SetWidth(48)
 	return ti

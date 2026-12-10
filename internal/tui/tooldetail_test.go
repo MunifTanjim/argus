@@ -9,17 +9,18 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
 // TestMain resolves theme colors and icons once so rendering helpers under test
-// produce real glyphs/colors (initTheme/initIcons set package globals). Frames
+// produce real glyphs/colors (setTestTheme sets package globals). Frames
 // show local times, so the zone is pinned for goldens recorded on any machine.
 func TestMain(m *testing.M) {
 	time.Local = time.UTC
-	initTheme(true)
-	initIcons()
+	termProfile = colorprofile.TrueColor
+	setTestTheme()
 	strictScreens = true
 	syncDueTick = func() tea.Cmd { return func() tea.Msg { return syncDueMsg{} } }
 	code := m.Run()
@@ -32,6 +33,14 @@ func TestMain(m *testing.M) {
 		code = 1
 	}
 	os.Exit(code)
+}
+
+// setTestTheme sets the theme from xterm's default dark palette, and the
+// icons and styles from it.
+func setTestTheme() {
+	initTheme(deriveTokens(fixture("xterm-dark"), colorprofile.TrueColor))
+	initIcons()
+	initStyles()
 }
 
 // fullRun reports whether every test ran, so that a command no test matched is

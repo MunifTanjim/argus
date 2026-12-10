@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/registry"
@@ -22,9 +23,9 @@ import (
 
 func (m model) Init() tea.Cmd {
 	if t, ok := m.baseComp().(transcriptComp); ok && m.viewer {
-		return tea.Batch(m.fetchHistTranscript(t.history.addr()), m.kittyCheckCmd())
+		return tea.Batch(m.fetchHistTranscript(t.history.addr()), m.kittyCheckCmd(), tea.Raw(ansi.SetModeLightDark))
 	}
-	return tea.Batch(m.refreshCmd(), m.fetchProjects(), m.loadTerminalsCmd(), m.kittyCheckCmd())
+	return tea.Batch(m.refreshCmd(), m.fetchProjects(), m.loadTerminalsCmd(), m.kittyCheckCmd(), tea.Raw(ansi.SetModeLightDark))
 }
 
 // refreshCmd asks the node to rescan; results stream back as registry events.
@@ -81,6 +82,9 @@ func (m model) syncSidebar() (model, tea.Cmd) {
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if next, cmd, ok := m.themeReply(msg); ok {
+		return next, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height

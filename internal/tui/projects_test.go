@@ -1518,7 +1518,7 @@ func TestPTogglesPin(t *testing.T) {
 }
 
 func TestWorkspaceBadgeBlockedWins(t *testing.T) {
-	initTheme(true)
+	setTestTheme()
 	m := projectsTestModel()
 	m.sessions["n1:s1"] = session.Session{ID: "n1:s1", WorkspaceID: "n1:w1", Status: session.StatusAwaitingInput, Interaction: &session.Interaction{Kind: session.InteractionIdle}}
 	m.sessions["n1:s2"] = session.Session{ID: "n1:s2", WorkspaceID: "n1:w1", Status: session.StatusAwaitingInput, Interaction: &session.Interaction{Kind: session.InteractionPermission}}
@@ -1533,7 +1533,7 @@ func TestWorkspaceBadgeBlockedWins(t *testing.T) {
 	delete(m.sessions, "n1:s2")
 	act = m.workspaceActivity()
 	n = strconv.Itoa(act["n1:w1"].live)
-	if got, want := m.activityBadge(act, []string{"n1:w1"}), lipgloss.NewStyle().Foreground(ColorAccent).Render("◆ "+n); got != want {
-		t.Errorf("badge = %q, want accent-colored %q", got, want)
+	if got, want := m.activityBadge(act, []string{"n1:w1"}), lipgloss.NewStyle().Foreground(ColorWaiting).Render("◆ "+n); got != want {
+		t.Errorf("badge = %q, want waiting-colored %q", got, want)
 	}
 }

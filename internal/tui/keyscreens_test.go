@@ -163,7 +163,7 @@ func TestHistorySessionsMoreAndBack(t *testing.T) {
 func TestLogsKeys(t *testing.T) {
 	b := logbuf.New(1000)
 	fillLogs(b, 100)
-	m := newModel(logsStubClient{}, false, b)
+	m := newModel(logsStubClient{}, b)
 	m.width, m.height = 120, 30
 	m = withView(m, viewLogs)
 	for _, k := range []tea.KeyPressMsg{keyMsg("k"), keyMsg("j"), ctrlKey('u'), ctrlKey('d'), keyMsg("g"), keyMsg("g")} {

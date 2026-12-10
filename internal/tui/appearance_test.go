@@ -100,10 +100,10 @@ func TestLuaSetBadValueInActionKeepsValue(t *testing.T) {
 }
 
 func TestNewModelStartsWithDefaultAppearance(t *testing.T) {
-	if got := newModel(nil, true, nil).appearance; got != defaultAppearance() {
+	if got := newModel(nil, nil).appearance; got != defaultAppearance() {
 		t.Errorf("newModel appearance = %+v, want default", got)
 	}
-	if got := newViewerModel(&fileClient{}, true).appearance; got != defaultAppearance() {
+	if got := newViewerModel(&fileClient{}).appearance; got != defaultAppearance() {
 		t.Errorf("newViewerModel appearance = %+v, want default", got)
 	}
 }

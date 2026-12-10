@@ -93,7 +93,7 @@ func cardHeaderLine(w int, mark string, markColor color.Color, title string, tit
 	if trail != "" {
 		room -= lipgloss.Width(trail) + 1
 	}
-	left := lipgloss.NewStyle().Foreground(markColor).Render(mark) + " " + titleStyle.Render(cutText(title, room))
+	left := fgStyle(markColor).Render(mark) + " " + titleStyle.Render(cutText(title, room))
 	if trail == "" {
 		return left
 	}
@@ -114,14 +114,7 @@ func cardTime(s session.Session) string {
 // card's inner width.
 func (m model) sessionBody(s session.Session, w int, showAgent, showNode bool) []string {
 	filled := m.appearance.statusStyle == styleFilled
-	// An offline node renders all text muted, as the app's 50% opacity does.
-	fg := func(c color.Color) lipgloss.Style {
-		if s.Offline {
-			c = ColorTextMuted
-		}
-		return lipgloss.NewStyle().Foreground(c)
-	}
-	dim := fg(ColorTextDim)
+	fg, dim := cardStyles(s.Offline)
 
 	mark, markColor := statusGlyph(s.Status), sessionColor(s)
 	if s.Status == session.StatusWorking {
@@ -136,17 +129,21 @@ func (m model) sessionBody(s session.Session, w int, showAgent, showNode bool) [
 	if filled {
 		titleStyle = fg(ColorCardText).Bold(true)
 		if showAgent {
-			if label, accent := agentLabel(s.Agent); label != "" {
-				trailing = append(trailing, fg(accent).Render(label))
+			if label, st := agentLabel(s.Agent); label != "" {
+				if s.Offline {
+					st = fgStyle(ColorTextMuted)
+				}
+				trailing = append(trailing, st.Render(label))
 			}
 		}
 	} else {
-		c := ColorCardText
+		titleStyle = fg(ColorCardText)
 		switch s.Status {
 		case session.StatusIdle, session.StatusDead, session.StatusDiscovered:
-			c = ColorQuietTitle
+			if !s.Offline {
+				titleStyle = fgStyle(ColorQuietTitle) // faint in the fallback
+			}
 		}
-		titleStyle = fg(c)
 		if t := cardTime(s); t != "" {
 			trailing = append(trailing, dim.Render(t))
 		}

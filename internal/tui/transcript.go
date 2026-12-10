@@ -9,8 +9,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
-	"charm.land/glamour/v2/ansi"
-	"charm.land/glamour/v2/styles"
 	lipgloss "charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	xansi "github.com/charmbracelet/x/ansi"
@@ -68,8 +66,10 @@ func (m model) renderMD(text string, width int) string {
 	}
 	r := m.render.mdRenderers[width]
 	if r == nil {
+		registerCodeStyle()
 		nr, err := glamour.NewTermRenderer(
-			glamour.WithStyles(glamourStyleConfig(m.hasDark)),
+			glamour.WithStyles(glamourStyleConfig(currentTokens)),
+			glamour.WithChromaFormatter(highlightFormatter()),
 			glamour.WithWordWrap(width),
 		)
 		if err != nil {
@@ -85,24 +85,6 @@ func (m model) renderMD(text string, width int) string {
 	out = drawTableRules(strings.Trim(out, "\n"), width)
 	m.render.mdCache[key] = out
 	return out
-}
-
-// glamourStyleConfig returns the markdown style for the detected background.
-// Nils Document.Color so body text inherits the terminal foreground (the bundled
-// dark style hardcodes a gray invisible on light terminals); zeroes the margin
-// so entries aren't over-indented.
-func glamourStyleConfig(hasDark bool) ansi.StyleConfig {
-	cfg := styles.LightStyleConfig
-	if hasDark {
-		cfg = styles.DarkStyleConfig
-	}
-	cfg.Document.Color = nil
-	zero := uint(0)
-	cfg.Document.Margin = &zero
-	// The bundled styles pad code spans with U+00A0, which a copied selection
-	// carries into the clipboard; a shell then reads "\u00a0go" as the command.
-	cfg.Code.Prefix, cfg.Code.Suffix = " ", " "
-	return cfg
 }
 
 func (m tview) entryExpandable(e transcript.Entry) bool {
@@ -470,7 +452,7 @@ func userBand(e transcript.Entry, expanded bool, iw int) (string, []cardSpan) {
 	textW := max(iw-4, 10)
 	head := bg.Foreground(Icon.User.Color).Render(Icon.User.Glyph) +
 		bg.Bold(true).Foreground(ColorTextPrimary).Render(" You")
-	clock := bg.Foreground(ColorTextDim).Render(clockTime(e.Timestamp))
+	clock := StyleDim.Background(ColorUserBg).Render(clockTime(e.Timestamp))
 	gap := max(1, textW-lipgloss.Width(head)-lipgloss.Width(clock))
 	lines := []string{head + bg.Render(strings.Repeat(" ", gap)) + clock}
 
@@ -478,7 +460,7 @@ func userBand(e transcript.Entry, expanded bool, iw int) (string, []cardSpan) {
 	spans := append(chromeSpans(2), textSpan(body, e.Text)) // the top padding and the header
 	if !expanded {
 		if t, hidden := truncateLines(body, maxCollapsedLines); hidden > 0 {
-			body = t + "\n" + bg.Foreground(ColorTextDim).Render(hiddenText(hidden))
+			body = t + "\n" + StyleDim.Background(ColorUserBg).Render(hiddenText(hidden))
 			spans = append(clipSpans(spans, 2+maxCollapsedLines), chromeSpans(1)...)
 		}
 	}
@@ -647,8 +629,10 @@ func itemRow(agent string, it transcript.Entry) string {
 // rowKey holds the inputs besides the entry itself that a rendered block
 // depends on. Entry content changes drop the cached block instead (setEntries,
 // applyEntryDelta). A control row's content is its group and summary style.
+// theme is the themeGen the block was drawn with.
 type rowKey struct {
 	width                       int
+	theme                       int
 	selected, focused, expanded bool
 	group                       *transcript.Group
 	style                       config.GroupSummaryStyle
@@ -671,7 +655,7 @@ func (m tview) layoutEntries() (lines []string, first []int) {
 		}
 		first[i] = len(lines)
 		selected := i == m.transcript.cursor
-		key := rowKey{width: bodyW, selected: selected, focused: focused}
+		key := rowKey{width: bodyW, theme: themeGen, selected: selected, focused: focused}
 		if dr.isControl() {
 			key.group, key.style = dr.group.group, m.c.m.groupSummary
 		} else {

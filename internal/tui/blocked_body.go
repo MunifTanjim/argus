@@ -3,7 +3,6 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
-	"image/color"
 	"strings"
 	"unicode/utf8"
 
@@ -136,12 +135,7 @@ func blockedIcon(k session.InteractionKind) string {
 // question, options and preview. w is the card's inner width.
 func (m model) blockedBody(s session.Session, w int, showNode bool) []string {
 	ix := s.Interaction
-	fg := func(c color.Color) lipgloss.Style {
-		if s.Offline {
-			c = ColorTextMuted
-		}
-		return lipgloss.NewStyle().Foreground(c)
-	}
+	fg, dim := cardStyles(s.Offline)
 	blocked := fg(ColorBlocked)
 
 	mark, markColor := statusGlyph(s.Status), ColorBlocked
@@ -150,10 +144,10 @@ func (m model) blockedBody(s session.Session, w int, showNode bool) []string {
 	}
 	var trailing []string
 	if t := cardTime(s); t != "" {
-		trailing = append(trailing, fg(ColorTextDim).Render(t))
+		trailing = append(trailing, dim.Render(t))
 	}
 	if showNode {
-		trailing = append(trailing, fg(ColorTextDim).Render(Icon.Node.Glyph+" "+hostName(s.NodeLabel)))
+		trailing = append(trailing, dim.Render(Icon.Node.Glyph+" "+hostName(s.NodeLabel)))
 	}
 	lines := m.cardHeader(s, w, mark, markColor, fg(ColorCardText).Bold(true), trailing)
 

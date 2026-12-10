@@ -38,7 +38,7 @@ func logsModel(w int, treeHidden bool) model {
 	for i := range 5 {
 		fmt.Fprintf(b, "time=12:00:0%d level=INFO msg=\"line %d\"\n", i, i)
 	}
-	m := newModel(logsStubClient{}, false, b)
+	m := newModel(logsStubClient{}, b)
 	m.width, m.height = w, 30
 	m.left.hidden = treeHidden
 	return withView(m, viewLogs)
@@ -523,7 +523,7 @@ func TestSidebarTogglesDoNothingOverAFullFrame(t *testing.T) {
 }
 
 func TestDockPromptHasBlockedTopRule(t *testing.T) {
-	initTheme(true)
+	setTestTheme()
 	blockedRule := lipgloss.NewStyle().Foreground(ColorBlocked).Render(strings.Repeat("─", dockRuleEdge))
 	m := waitingSession()
 	view := m.dock.view(&ctx{m: &m}, m.width, m.dockRows())

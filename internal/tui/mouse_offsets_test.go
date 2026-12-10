@@ -28,7 +28,7 @@ func TestBareSplashTabClick(t *testing.T) {
 }
 
 func TestLogsTabClickSwitchesToSessions(t *testing.T) {
-	m := withMouse(newModel(logsStubClient{}, false, logbuf.New(100)))
+	m := withMouse(newModel(logsStubClient{}, logbuf.New(100)))
 	m.left.hidden = true
 	m.width, m.height = 80, 30
 	m = withView(m, viewLogs)

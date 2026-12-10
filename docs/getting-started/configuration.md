@@ -66,6 +66,29 @@ For the project and workspace settings, see
 
 To change the keys of the TUI, see [Keymaps](/guide/tui#keymaps).
 
+## TUI theme
+
+The TUI has no theme setting. It uses the colors of your terminal theme. At
+startup it asks the terminal for its foreground, its background, and its 16
+ANSI colors, and builds its colors from them. Text is always your terminal's
+foreground color.
+
+The result depends on what the terminal answers:
+
+| Terminal answers | Result |
+|---|---|
+| Foreground, background, and all 16 ANSI colors | All colors come from your theme. |
+| Foreground and background only | Text and surfaces come from your theme. Other colors use the terminal's ANSI colors. |
+| No answer, fewer than 256 colors, or a foreground too close to the background | Only the terminal's ANSI colors. Dim text is faint, and cards have no background. |
+
+When you change the terminal theme while the TUI runs, the TUI changes its
+colors too. It asks the terminal again when the terminal reports a light or
+dark change (mode 2031) and when the TUI window gets focus again.
+
+Inside tmux, the TUI uses the colors that tmux reports. tmux 3.9 passes the
+outer terminal's colors through. An older tmux can report its own default
+colors in place of your terminal's colors.
+
 ## Lua
 
 To configure argus with Lua, add an `init.lua` file next to the config file in
