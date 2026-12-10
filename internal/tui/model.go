@@ -74,7 +74,7 @@ type model struct {
 	sessions      map[string]session.Session
 	killCounts    map[string]killCountMsg // session id -> the count its kill prompt waits for
 	order         []string                // session IDs, sorted for stable display
-	activeOnly    bool                    // the session lists show only active and awaiting-input sessions
+	statusFilters map[string][3]bool      // each scope (home, a workspace ID) shows only its selected status tiles; none selected shows all
 	sessionFilter string                  // the session lists show only the sessions that match it
 	groupBy       groupBy                 // the home sessions list's grouping dimension ("" is host)
 	statePath     string                  // tui.json; empty: UI state is not saved (tests, viewer)

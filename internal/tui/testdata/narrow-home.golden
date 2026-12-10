@@ -2,6 +2,8 @@
 
   Sessions   History   Terminals
 
+  ▐ 0  BLOCKED              ▐ 0  WAITING              ▐ 0  WORKING             
+
   ▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
   ▐ · repo                                                                     
   ▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
@@ -24,7 +26,5 @@
 
 
 
-
-
-O jump · gT/gt tabs · s spawn · dd kill · za active · / filter · gr refresh · Q
+O jump · gT/gt tabs · s spawn · dd kill · 1 status · / filter · gr refresh · Q
                                 quit · g? help

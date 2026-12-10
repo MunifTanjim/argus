@@ -293,7 +293,7 @@ func (m model) wsSessions(ws string) []session.Session {
 	}
 	var out []session.Session
 	for _, s := range m.sessions {
-		if s.WorkspaceID == ws && m.shows(s) {
+		if s.WorkspaceID == ws && m.passesStatusFilter(ws, s) && m.passesListFilters(s) {
 			out = append(out, s)
 		}
 	}

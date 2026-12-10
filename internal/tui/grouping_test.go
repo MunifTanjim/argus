@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -96,11 +97,11 @@ func TestSectionsByDimension(t *testing.T) {
 		{"agent", groupByAgent, []session.Session{
 			gs("a:1", "alpha", "", "codex", idle), gs("a:2", "alpha", "", "claude", idle), gs("a:3", "alpha", "", "", idle),
 		}, []string{"Claude", "Codex", "other"}, nil},
-		{"status in lifecycle order after needs you", groupByStatus, []session.Session{
+		{"status in lifecycle order after waiting", groupByStatus, []session.Session{
 			gs("a:1", "alpha", "", "", session.StatusDead), gs("a:2", "alpha", "", "", idle),
 			gs("a:3", "alpha", "", "", session.StatusWorking), gs("a:4", "alpha", "", "", session.StatusStarting),
 			gs("a:5", "alpha", "", "", wait),
-		}, []string{"Needs you", "starting", "working", "idle", "dead"}, nil},
+		}, []string{"Waiting", "starting", "working", "idle", "dead"}, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -354,5 +355,58 @@ func TestWorkspaceCursorFollowsSessionAcrossActivityResort(t *testing.T) {
 	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventUpdated, active(m.sessions["a:b"], 9))))
 	if id := m.rootSessionID(); id != "a:b" {
 		t.Fatalf("after a:b became the newest, selected = %q, want a:b", id)
+	}
+}
+
+func TestStatusGroupingSplitsNeedsYou(t *testing.T) {
+	m := groupedModel(groupByStatus,
+		gs("idle", "", "", "", session.StatusIdle),
+		gs("work", "", "", "", session.StatusWorking),
+		gs("wait", "", "", "", session.StatusAwaitingInput),
+		blockedOn(gs("block", "", "", "", session.StatusIdle)),
+	)
+	if got, want := m.order, []string{"block", "wait", "work", "idle"}; !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+	b, w := m.sessionSection(m.sessions["block"]), m.sessionSection(m.sessions["wait"])
+	if b.title != "Blocked" || w.title != "Waiting" {
+		t.Errorf("titles = %q, %q; want Blocked, Waiting", b.title, w.title)
+	}
+	if !b.needsYou || !w.needsYou {
+		t.Errorf("needsYou = %v, %v; want true, true", b.needsYou, w.needsYou)
+	}
+	if b.same(w) {
+		t.Error("Blocked and Waiting must be distinct sections")
+	}
+}
+
+func TestOtherGroupingKeepsNeedsYou(t *testing.T) {
+	for _, g := range []groupBy{groupByHost, groupByProject} {
+		m := groupedModel(g,
+			gs("wait", "", "a:w1", "", session.StatusAwaitingInput),
+			blockedOn(gs("block", "", "a:w1", "", session.StatusIdle)),
+		)
+		for _, id := range []string{"wait", "block"} {
+			if got := m.sessionSection(m.sessions[id]).title; got != "Needs you" {
+				t.Errorf("%s/%s title = %q, want Needs you", g, id, got)
+			}
+		}
+	}
+}
+
+func TestStatusSectionHeaders(t *testing.T) {
+	m := groupedModel(groupByStatus,
+		gs("wait", "", "", "", session.StatusAwaitingInput),
+		blockedOn(gs("block", "", "", "", session.StatusIdle)),
+	)
+	for id, c := range map[string]color.Color{"block": ColorBlocked, "wait": ColorWaiting} {
+		sec := m.sessionSection(m.sessions[id])
+		if sec.icon.Color != c {
+			t.Errorf("%s icon color = %v, want %v", id, sec.icon.Color, c)
+		}
+		h := m.sectionHeader(sec)
+		if want := sec.icon.style().Bold(true).Render(strings.ToUpper(sec.title)); !strings.Contains(h, want) {
+			t.Errorf("%s header %q lacks the colored title %q", id, h, want)
+		}
 	}
 }

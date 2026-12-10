@@ -345,12 +345,21 @@ func TestCardListPageStepMatchesTheBase(t *testing.T) {
 	framedStep := map[int]int{23: 1, 24: 1, 25: 1, 26: 2, 30: 2, 31: 2, 34: 2, 35: 2}
 	sessionTree := map[int]int{23: 1, 27: 1, 28: 2, 29: 2, 30: 2, 39: 2, 40: 3, 41: 3}
 	sessionFramed := map[int]int{23: 1, 27: 1, 28: 1, 29: 1, 30: 2, 39: 2, 40: 2, 41: 2}
+	// The tile row and its blank line take two more rows on Home and in a
+	// workspace with sessions, and so in the panes that page with them.
+	tiles := func(steps map[int]int) map[int]int {
+		out := map[int]int{}
+		for h, n := range steps {
+			out[h+2] = n
+		}
+		return out
+	}
 	cases := []struct {
 		name  string
 		build func() model
 		want  map[int]int
 	}{
-		{"home", homeTestModel, sessionFramed},
+		{"home", homeTestModel, tiles(sessionFramed)},
 		{"home splash", func() model {
 			m := homeTestModel()
 			m.sessions, m.order = map[string]session.Session{}, nil
@@ -361,11 +370,11 @@ func TestCardListPageStepMatchesTheBase(t *testing.T) {
 		{"tree focused over History", func() model {
 			return withFocus(withHistoryProjects(homeTestModel(), historyProjects()...), leftSidebar)
 		}, framedStep},
-		{"tree over Home", func() model { return onTree(homeTestModel()) }, framedStep},
-		{"workspace pane", func() model { return pressKeys(typeKeys(onTree(homeTestModel()), "jjj"), keyMsg("enter")) }, sessionTree},
-		{"files tab on the tree screen", filesFocused, treeScreen},
-		{"changes tab on the tree screen", func() model { return changesFocused() }, treeScreen},
-		{"file over a workspace", func() model { return withFocus(openedFile(wideWorkspace()), mainPane) }, treeScreen},
+		{"tree over Home", func() model { return onTree(homeTestModel()) }, tiles(framedStep)},
+		{"workspace pane", func() model { return pressKeys(typeKeys(onTree(homeTestModel()), "jjj"), keyMsg("enter")) }, tiles(sessionTree)},
+		{"files tab on the tree screen", filesFocused, tiles(treeScreen)},
+		{"changes tab on the tree screen", func() model { return changesFocused() }, tiles(treeScreen)},
+		{"file over a workspace", func() model { return withFocus(openedFile(wideWorkspace()), mainPane) }, tiles(treeScreen)},
 		{"files tab over a session", func() model { return withFocus(wide(waitingSession()), rightSidebar) }, framedStep},
 		{"file over a session", func() model { return withFocus(openedFile(wide(waitingSession())), mainPane) }, framedStep},
 		{"spawn over the tree screen", func() model {

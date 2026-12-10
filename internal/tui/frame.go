@@ -391,9 +391,9 @@ func cardPageStep(rows int) int { return max(1, max(1, rows)/5/2) }
 func (m model) basePageStep(c *ctx) int {
 	switch b := m.baseComp().(type) {
 	case homeComp:
-		return m.listPageStep()
+		return cardPageStep(m.homeListRows())
 	case workspaceComp:
-		return cardPageStep(m.paneRows())
+		return cardPageStep(m.wsListRows(b.ws))
 	case historyComp:
 		return m.listPageStep()
 	default:
@@ -406,6 +406,35 @@ func (m model) basePageStep(c *ctx) int {
 func sessionCardPageStep(rows int) int { return max(1, max(1, rows)/6/2) }
 
 func (m model) paneRows() int { return m.layout().h - footerRows }
+
+// homeListRows is the height of home's card list: the pane less the title,
+// and the tile row when there are sessions, each with a blank line after it.
+func (m model) homeListRows() int {
+	if len(m.sessions) == 0 {
+		return m.paneRows() - 2
+	}
+	return m.paneRows() - 4
+}
+
+// wsHasSessions reports whether workspace ws has a session, before any filter.
+func (m model) wsHasSessions(ws string) bool {
+	for _, s := range m.sessions {
+		if s.WorkspaceID == ws {
+			return true
+		}
+	}
+	return false
+}
+
+// wsListRows is the page-step height of the workspace view's card list: the
+// pane less the tile row and the blank after it, when the workspace has
+// sessions.
+func (m model) wsListRows(ws string) int {
+	if m.wsHasSessions(ws) {
+		return m.paneRows() - 2
+	}
+	return m.paneRows()
+}
 
 // listPageStep is the page step of a card list below a title and a blank line.
 func (m model) listPageStep() int { return cardPageStep(m.paneRows() - 2) }

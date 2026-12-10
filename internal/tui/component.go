@@ -182,7 +182,8 @@ const (
 	actOpenPopup
 	actClosePopup
 	actRunCommand
-	actToggleActiveOnly
+	actToggleStatus
+	actClearStatus
 	actCycleGroupBy
 	actSetSessionFilter
 	actGoToRow
@@ -275,9 +276,15 @@ func openSessionWorkspace(c *ctx) {
 	c.actions = append(c.actions, action{kind: actOpenWorkspace, id: ws})
 }
 
-// toggleActiveOnly switches the session lists between all sessions and the
-// active and awaiting-input ones.
-func (c *ctx) toggleActiveOnly() { c.actions = append(c.actions, action{kind: actToggleActiveOnly}) }
+// toggleStatusFilter toggles one status tile of scope's filter.
+func (c *ctx) toggleStatusFilter(scope string, t tileStatus) {
+	c.actions = append(c.actions, action{kind: actToggleStatus, id: scope, step: int(t)})
+}
+
+// clearStatusFilter shows every status in scope again.
+func (c *ctx) clearStatusFilter(scope string) {
+	c.actions = append(c.actions, action{kind: actClearStatus, id: scope})
+}
 
 // cycleGroupBy steps the home sessions list to its next grouping.
 func (c *ctx) cycleGroupBy() { c.actions = append(c.actions, action{kind: actCycleGroupBy}) }
@@ -468,8 +475,10 @@ func (m *model) apply(c *ctx) tea.Cmd {
 			res, cmd := m.runSequence([]keyPress{pressOf(cmdMsg(a.id))}, nil, nil)
 			*m = res.(model)
 			cmds = append(cmds, cmd)
-		case actToggleActiveOnly:
-			m.toggleActiveOnly()
+		case actToggleStatus:
+			m.toggleStatusFilter(a.id, tileStatus(a.step))
+		case actClearStatus:
+			m.clearStatusFilter(a.id)
 		case actCycleGroupBy:
 			m.cycleGroupBy()
 		case actSetSessionFilter:

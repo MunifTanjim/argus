@@ -27,10 +27,11 @@ func (m model) cardInnerWidth(cardW int) int {
 }
 
 // bgPrefix returns the escape sequence that sets c as the background.
-func bgPrefix(c color.Color) string {
-	s := lipgloss.NewStyle().Background(c).Render("x")
-	return s[:strings.Index(s, "x")]
-}
+func bgPrefix(c color.Color) string { return sgrPrefix(lipgloss.NewStyle().Background(c)) }
+
+// surfaceBg and raisedBg are bgPrefix of ColorSurface and ColorSurfaceRaised,
+// set by initTheme.
+var surfaceBg, raisedBg string
 
 // sgrReset matches an SGR sequence that starts with a reset: \x1b[m, \x1b[0m
 // or \x1b[0;31m.
@@ -54,11 +55,10 @@ func (m model) statusCard(f cardFrame, body []string, cardW int) string {
 }
 
 func (m model) cardRows(f cardFrame, body []string, cardW int) []string {
-	surface := ColorSurface
+	surface, bg := ColorSurface, surfaceBg
 	if f.selected {
-		surface = ColorSurfaceRaised
+		surface, bg = ColorSurfaceRaised, raisedBg
 	}
-	bg := bgPrefix(surface)
 	inner := m.cardInnerWidth(cardW)
 	edge := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
 	fill := lipgloss.NewStyle().Background(surface)

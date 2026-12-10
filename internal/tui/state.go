@@ -41,15 +41,15 @@ func readState(path string) (tuiState, error) {
 }
 
 // loadGroupBy reads the saved home list grouping. It always returns a usable
-// dimension (host by default); the error says why the file was not used.
+// dimension (status by default); the error says why the file was not used.
 func loadGroupBy(path string) (groupBy, error) {
 	st, err := readState(path)
 	if err != nil || st.Sessions.GroupBy == "" {
-		return groupByHost, err
+		return groupByStatus, err
 	}
 	g, ok := parseGroupBy(st.Sessions.GroupBy)
 	if !ok {
-		return groupByHost, fmt.Errorf("%s: unknown sessions.group_by %q", path, st.Sessions.GroupBy)
+		return groupByStatus, fmt.Errorf("%s: unknown sessions.group_by %q", path, st.Sessions.GroupBy)
 	}
 	return g, nil
 }

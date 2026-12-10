@@ -224,15 +224,16 @@ func TestHomeHintShowsItsKeyWhileTheTreeHasFocus(t *testing.T) {
 	if m.focused != leftSidebar {
 		t.Fatalf("the test needs the tree focused: %v", m.focused)
 	}
-	m.activeOnly = true
 	for id, s := range m.sessions {
 		s.Status = session.StatusIdle
 		m.sessions[id] = s
 	}
+	m.statusFilters = map[string][3]bool{homeStatusScope: {tileBlocked: true}}
 	m.refilter(m.rootSessionID())
+	m.width = 160
 	out := ansi.Strip(m.View().Content)
-	if !strings.Contains(out, "za shows all") {
-		t.Errorf("the Home hint should name za while the tree has focus:\n%s", out)
+	if !strings.Contains(out, "0 clears the status filter") {
+		t.Errorf("the Home hint should name 0 while the tree has focus:\n%s", out)
 	}
 }
 
@@ -275,6 +276,7 @@ func TestDescAddsAFooterEntryWhereItWorks(t *testing.T) {
 		"global": {"<C-g>": {Action: ":open palette<CR>", Desc: "go to"}, "<C-n>": {Action: "j", Desc: "down"}},
 	}
 	m := descKeymap(homeFocused(), raw)
+	m.width = 140
 	out := ansi.Strip(m.View().Content)
 	for _, want := range []string{"^g go to", "^n down"} {
 		if !strings.Contains(out, want) {

@@ -17,7 +17,10 @@ See [Single Machine](/guide/single-machine) for the node it connects to,
 ## Views
 
 - **Sessions**: the session list, with live status. You can group it by host,
-  project, workspace, agent, or status.
+  project, workspace, agent, or status; status is the default. The BLOCKED,
+  WAITING and WORKING counts at the top filter the list with `1`, `2` and `3`,
+  and `0` clears the filter. A workspace's session list has its own counts
+  and filter.
 - **Left sidebar**: your projects and workspaces, or every live session with
   the ones that need you first. Open a session from either. You can limit the
   sessions to the workspace of the session you have open.
@@ -265,6 +268,10 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `cursor word-next` |  | visual | `w` |  |
 | `cursor word-prev` |  | visual | `b` |  |
 | `cycle group-by` |  | home |  | `zg` |
+| `filter status-blocked` |  | home, workspace |  | `1` |
+| `filter status-clear` |  | home, workspace |  | `0` |
+| `filter status-waiting` |  | home, workspace |  | `2` |
+| `filter status-working` |  | home, workspace |  | `3` |
 | `filter-directories` |  | spawn | `/` |  |
 | `filter-projects` |  | history, node, project, project-tree | `/` |  |
 | `filter-sessions` |  | history, home, sidebar-sessions, workspace | `/` |  |
@@ -334,7 +341,6 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `terminal kill` |  | terminals |  | `dd` |
 | `terminal rename` |  | terminals |  | `r` |
 | `terminal spawn` |  | terminals |  | `a` |
-| `toggle active-only` |  | home, workspace |  | `za` |
 | `toggle diff-vs-target` |  | changes |  | `t` |
 | `toggle hidden` |  | project-tree |  | `H` |
 | `toggle left-sidebar` |  | changes, file, file-tree, history, home, logs, node, project, project-tree, sidebar-sessions, terminals, transcript, visual, workspace |  | `<Leader>o` |

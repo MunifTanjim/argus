@@ -127,8 +127,9 @@ var sectionLists = map[string]sectionList{
 	"workspace": {
 		own: bindingsOf(slices.Concat(treeKeys, leftSidebarKeys, []any{projectsKeys.Up, projectsKeys.Down,
 			projectsKeys.Top, projectsKeys.Bottom, projectsKeys.HalfUp, projectsKeys.HalfDown, projectsKeys.PageUp, projectsKeys.PageDown, projectsKeys.Enter,
-			projectsKeys.Back, projectsKeys.Refresh, listKeys.Jump, listKeys.Rename, listKeys.Kill, listKeys.ActiveOnly,
-			listKeys.Filter, listKeys.TabPrev, listKeys.TabNext})...),
+			projectsKeys.Back, projectsKeys.Refresh, listKeys.Jump, listKeys.Rename, listKeys.Kill,
+			listKeys.Filter, listKeys.TabPrev, listKeys.TabNext,
+			listKeys.StatusBlocked, listKeys.StatusWaiting, listKeys.StatusWorking, listKeys.StatusClear})...),
 		focus: focusFor("workspace"),
 	},
 	"project": {own: append(slices.Clone(summaryKeys), listKeys.TabPrev, listKeys.TabNext), focus: focusFor("project")},
@@ -153,7 +154,8 @@ var sectionLists = map[string]sectionList{
 	"home": {
 		own: bindingsOf(listKeys.Up, listKeys.Down, listKeys.Top, listKeys.Bottom, listKeys.HalfUp, listKeys.HalfDown, listKeys.PageUp, listKeys.PageDown,
 			listKeys.Open, listKeys.Jump, listKeys.TabPrev, listKeys.TabNext, listKeys.New, listKeys.Rename, listKeys.Kill,
-			listKeys.Refresh, listKeys.Back, listKeys.ActiveOnly, listKeys.GroupBy, listKeys.Filter),
+			listKeys.Refresh, listKeys.Back, listKeys.GroupBy, listKeys.Filter,
+			listKeys.StatusBlocked, listKeys.StatusWaiting, listKeys.StatusWorking, listKeys.StatusClear),
 		focus: focusFor("home"),
 	},
 	"history": {

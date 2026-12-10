@@ -85,6 +85,14 @@ func hostName(label string) string {
 }
 
 func (m model) sessionSection(s session.Session) sectionInfo {
+	if s.Status == session.StatusAwaitingInput && m.groupBy == groupByStatus {
+		key, title := "1", "Waiting"
+		if s.Blocked() {
+			key, title = "0", "Blocked"
+		}
+		icon := markIcon(statusGlyph(s.Status), awaitingColor(s.Blocked()))
+		return sectionInfo{key: key, title: title, rank: rankNeedsYou, icon: icon, needsYou: true}
+	}
 	if s.Status == session.StatusAwaitingInput {
 		icon := markIcon(statusGlyph(s.Status), sessionColor(s))
 		return sectionInfo{title: "Needs you", rank: rankNeedsYou, icon: icon, needsYou: true}

@@ -97,7 +97,8 @@ func (m model) matches(msg tea.KeyPressMsg, bs ...binding) bool {
 var listKeys = struct {
 	Up, Down, Top, Bottom, HalfUp, HalfDown, PageUp, PageDown            binding
 	Open, Jump, TabPrev, TabNext, New, Kill, Rename, Refresh, Back, Quit binding
-	ActiveOnly, WorkspaceOnly, Filter, GroupBy                           binding
+	WorkspaceOnly, Filter, GroupBy                                       binding
+	StatusBlocked, StatusWaiting, StatusWorking, StatusClear             binding
 }{
 	Up:       nb("prev", "<Up> k", "move"),
 	Down:     nb("next", "<Down> j", ""),
@@ -118,10 +119,14 @@ var listKeys = struct {
 	Back:     nb("back", "<Esc>", "tree"),
 	Quit:     nm("quit", "Q", "quit"),
 
-	ActiveOnly:    nm("toggle active-only", "za", "active"),
 	WorkspaceOnly: nm("toggle workspace-only", "zw", "workspace"),
 	Filter:        nb("filter-sessions", "/", "filter"),
 	GroupBy:       nm("cycle group-by", "zg", "group"),
+
+	StatusBlocked: nm("filter status-blocked", "1", "status"),
+	StatusWaiting: nm("filter status-waiting", "2", ""),
+	StatusWorking: nm("filter status-working", "3", ""),
+	StatusClear:   nm("filter status-clear", "0", ""),
 }
 
 var spawnKeys = struct {

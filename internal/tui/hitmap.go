@@ -56,11 +56,15 @@ const (
 	hitBrand
 	// hitRunning is a running count; index is its runningKind.
 	hitRunning
+	// hitStatusTile is a status tile; index is its tileStatus and scope its
+	// filter scope.
+	hitStatusTile
 )
 
 type hitTarget struct {
 	kind  hitKind
 	index int
+	scope string // a status tile's filter scope
 }
 
 // rowSpan is the lines [top, bottom) of item index.
