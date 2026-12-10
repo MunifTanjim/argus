@@ -76,33 +76,33 @@ String? composerStatus(Session s, DateTime now) {
   }
 }
 
-/// The model chip's parts: model, effort, usage, cost, each left out when
-/// unknown.
-List<(String, Color)> modelParts(Summary? s, ArgusTokens t) {
-  if (s == null) return const [];
-  final parts = <(String, Color)>[
-    if ((s.modelName ?? '').isNotEmpty)
-      (s.modelName!, modelColor(s.modelColor, t)),
-    if ((s.effort ?? '').isNotEmpty) (s.effort!, t.textDim),
-  ];
-  if (s.hasContext) {
-    final pct = fmtPct(s.contextPct);
-    parts.add((
-      s.tokens > 0 ? '${fmtTokens(s.tokens)} ($pct)' : pct,
-      contextColor(s.contextPct, t),
-    ));
-  } else if (s.tokens > 0) {
-    parts.add((fmtTokens(s.tokens), t.textDim));
-  }
-  if (s.hasCost) {
-    parts.add(('\$${s.costUsd.toStringAsFixed(2)}', t.textDim));
-  }
-  return parts;
-}
+/// The pills of the model chip; each opens a picker.
+enum ChipKind { model, effort }
 
-/// The first [n] of [parts].
-TextSpan modelLine(List<(String, Color)> parts, int n, ArgusTokens t) =>
-    metaSpan(parts.take(n), t);
+/// The levels `/effort` takes in Claude Code.
+const claudeEffortOptions = <PromptCompletion>[
+  PromptCompletion(name: 'auto', description: ''),
+  PromptCompletion(name: 'low', description: ''),
+  PromptCompletion(name: 'medium', description: ''),
+  PromptCompletion(name: 'high', description: ''),
+  PromptCompletion(name: 'xhigh', description: 'extra high'),
+  PromptCompletion(name: 'max', description: 'this session only'),
+];
+
+/// The model chip's parts: model and effort, each left out when unknown.
+List<(String, Color, ChipKind)> modelParts(Summary? s, ArgusTokens t) => [
+  if ((s?.modelName ?? '').isNotEmpty)
+    (s!.modelName!, modelColor(s.modelColor, t), ChipKind.model),
+  if ((s?.effort ?? '').isNotEmpty) (s!.effort!, t.textDim, ChipKind.effort),
+];
+
+/// The `/model` name of the model a summary calls "Opus 5.5": its family, with
+/// the window variant when the label carries one ("Opus 5.5 [1m]").
+String _modelAlias(String label) {
+  final l = label.toLowerCase();
+  final family = l.split(' ').first;
+  return l.contains('[1m]') ? '$family[1m]' : family;
+}
 
 /// The space around the composer's box, and around the resume bar that takes
 /// its place in a history transcript.
@@ -114,6 +114,7 @@ const _slot = 48.0;
 const _toolbarEdge = 6.0;
 const _chipPad = 8.0;
 const _chipPadV = 2.0;
+const _pillGap = 4.0;
 const _maxQueued = 3;
 
 final _whitespace = RegExp(r'\s+');
@@ -169,6 +170,12 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   int _completeSeq = 0;
   bool _collapsed = false;
 
+  /// The picker over the transcript, opened from the model or effort pill.
+  ChipKind? _picker;
+
+  /// The models the node lists for this session's agent; null until asked.
+  List<PromptCompletion>? _models;
+
   /// The panel's height cap set by dragging the status line; null until then.
   double? _panelHeight;
 
@@ -215,7 +222,15 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
       _collapsed = false;
       _panelHeight = null;
     }
+    // A pending prompt, or a session that can no longer take a command, takes
+    // the picker away for good.
+    if (old.session.id != _sid ||
+        widget.session.interactionPending ||
+        !_canCommand) {
+      _picker = null;
+    }
     if (old.session.id != _sid) {
+      _models = null;
       _completeSeq++;
       _menu = null;
       _text.text = ref.read(promptDraftsProvider.notifier).get(_sid);
@@ -253,18 +268,23 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   Future<void> _send() async {
     if (!_canSend) return;
     final t = _text.text.trim();
+    if (await _deliver(t) && _text.text.trim() == t) {
+      _text.clear();
+      ref.read(promptDraftsProvider.notifier).clear(_sid);
+    }
+  }
+
+  /// Sends [text] to the session; true once it was taken.
+  Future<bool> _deliver(String text) async {
     _completions.remove(_sid);
     _completeSeq++;
     _menu = null;
-    await _vm.sendInput.execute((sessionId: _sid, text: t));
-    if (!mounted) return;
+    await _vm.sendInput.execute((sessionId: _sid, text: text));
+    if (!mounted) return false;
     switch (_vm.sendInput.result) {
       case Ok():
         widget.onSent?.call();
-        if (_text.text.trim() == t) {
-          _text.clear();
-          ref.read(promptDraftsProvider.notifier).clear(_sid);
-        }
+        return true;
       case Error(:final error):
         ScaffoldMessenger.of(
           context,
@@ -272,11 +292,75 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
       case null:
         break;
     }
+    return false;
+  }
+
+  // Claude Code takes "/model <name>", "/effort <level>", and "/usage".
+  bool get _canCommand =>
+      widget.session.agent == 'claude' &&
+      widget.session.canPrompt &&
+      !_vm.running;
+
+  /// Sends the choice made in a picker; the draft in the box is left alone.
+  Future<void> _runCommand(String command) async {
+    _closePicker();
+    await _deliver(command);
+  }
+
+  /// Puts [command] in an empty box for the person to finish and send. An
+  /// unsent draft is left alone.
+  void _startCommand(String command) {
+    if (_text.text.isEmpty) {
+      _text.value = TextEditingValue(
+        text: command,
+        selection: TextSelection.collapsed(offset: command.length),
+      );
+      _onChanged(_text.text);
+    }
+    _focus.requestFocus();
+  }
+
+  void _closePicker() {
+    if (_picker != null) setState(() => _picker = null);
+  }
+
+  void _togglePicker(ChipKind kind) {
+    if (_picker == kind) return _closePicker();
+    // The picker takes the completion menu's place.
+    setState(() {
+      _menu = null;
+      _picker = kind;
+    });
+    if (kind == ChipKind.model && _models == null) _loadModels();
+  }
+
+  Future<void> _loadModels() async {
+    final sid = _sid;
+    final r = await ref
+        .read(sessionRepositoryProvider)
+        .listModels(widget.session.nodeId, widget.session.agent);
+    if (!mounted || sid != _sid) return;
+    final models = switch (r) {
+      Ok(:final value) => [
+        for (final m in value)
+          PromptCompletion(name: m.id, description: m.name),
+      ],
+      Error() => const <PromptCompletion>[],
+    };
+    if (models.isEmpty) {
+      // A node that lists none: leave the name for the person to type.
+      if (_picker == ChipKind.model) {
+        _closePicker();
+        _startCommand('/model ');
+      }
+      return;
+    }
+    setState(() => _models = models);
   }
 
   void _onChanged(String v) {
     ref.read(promptDraftsProvider.notifier).set(_sid, v);
-    setState(() {});
+    setState(() => _picker = null);
   }
 
   String? get _before {
@@ -357,6 +441,12 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   }
 
   KeyEventResult _menuKey(FocusNode _, KeyEvent e) {
+    if (_picker != null &&
+        e is KeyDownEvent &&
+        e.logicalKey == LogicalKeyboardKey.escape) {
+      _closePicker();
+      return KeyEventResult.handled;
+    }
     final items = _matches;
     if (items.isEmpty || e is KeyUpEvent) return KeyEventResult.ignored;
     final m = _menu!;
@@ -424,8 +514,12 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     final alert = showPanel && _collapsed;
     final blocked = showPanel && !_collapsed;
     final label = composerStatus(s, DateTime.now());
+    // A pending prompt's panel needs the room, so the usage waits. With usage
+    // to show, the status sits at the right of that strip instead of in a
+    // strip of its own.
+    final usage = showPanel ? null : _usageStrip(s, status: label);
     Widget? strip;
-    if (label != null) {
+    if (label != null && usage == null) {
       strip = _strip(
         label,
         bg: alert
@@ -530,7 +624,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [?strip, body],
+                children: [?usage, ?strip, body],
               ),
             ),
           ),
@@ -538,6 +632,59 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
       ),
     );
   }
+
+  /// The context, tokens, and cost at the top of the box, in the status
+  /// strip's style, with the [status] ("Working… 4s") at the right. A tap
+  /// starts `/usage`. Null while none is known.
+  Widget? _usageStrip(Session s, {String? status}) {
+    final sum = s.summary;
+    if (sum == null) return null;
+    final t = context.tokens;
+    final parts = [
+      ...usageParts(sum, t),
+      if (sum.hasCost) (fmtCost(sum.costUsd), t.textDim),
+    ];
+    if (parts.isEmpty) return null;
+    final style = _stripStyle(t.textDim);
+    final bar = Container(
+      key: const Key('usage-strip'),
+      height: _stripHeight,
+      padding: const EdgeInsets.symmetric(horizontal: _stripInset),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text.rich(
+              TextSpan(style: style, children: [metaSpan(parts, t)]),
+              key: const Key('usage-line'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (status != null) ...[
+            const SizedBox(width: _stripInset),
+            Text(
+              status,
+              key: const Key('composer-status'),
+              maxLines: 1,
+              softWrap: false,
+              style: style,
+            ),
+          ],
+        ],
+      ),
+    );
+    return Material(
+      color: t.surfaceRaised,
+      child: _canCommand
+          ? InkWell(onTap: () => _startCommand('/usage'), child: bar)
+          : bar,
+    );
+  }
+
+  static const _stripHeight = 28.0;
+  static const _stripInset = 12.0;
+
+  static TextStyle _stripStyle(Color color) => _chipStyle.copyWith(color: color);
 
   /// The top of the box: what the session is doing, or the pending prompt.
   Widget _strip(
@@ -547,9 +694,12 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     Widget? trailing,
   }) => Container(
     key: const Key('composer-status'),
-    height: trailing == null ? 28 : 36,
+    height: trailing == null ? _stripHeight : 36,
     color: bg,
-    padding: EdgeInsets.only(left: 12, right: trailing == null ? 12 : 0),
+    padding: EdgeInsets.only(
+      left: _stripInset,
+      right: trailing == null ? _stripInset : 0,
+    ),
     child: Row(
       children: [
         Expanded(
@@ -560,7 +710,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
             overflow: TextOverflow.ellipsis,
             // A pending prompt reads left to right; plain status sits right.
             textAlign: trailing == null ? TextAlign.right : TextAlign.left,
-            style: mono.copyWith(color: color, fontSize: 11),
+            style: _stripStyle(color),
           ),
         ),
         ?trailing,
@@ -595,6 +745,8 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     maxLines: 6,
     textCapitalization: TextCapitalization.sentences,
     onChanged: _onChanged,
+    // Back to typing: a picker over the transcript closes.
+    onTap: _closePicker,
     decoration: const InputDecoration(
       hintText: 'Reply',
       border: InputBorder.none,
@@ -641,12 +793,12 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
 
   // The model chip's last fit: typing and the elapsed tick rebuild the
   // composer, and the chip need not be measured again.
-  ({List<(String, Color)> parts, double width, TextScaler scaler, int n})?
+  ({List<(String, Color, ChipKind)> parts, double width, TextScaler scaler, int n})?
       _chipFit;
 
   /// How many of [parts] fit in [maxWidth].
-  int _chipFitCount(
-      BuildContext context, List<(String, Color)> parts, double maxWidth) {
+  int _chipFitCount(BuildContext context,
+      List<(String, Color, ChipKind)> parts, double maxWidth) {
     final scaler = MediaQuery.textScalerOf(context);
     final fit = _chipFit;
     if (fit != null &&
@@ -655,47 +807,78 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
         listEquals(fit.parts, parts)) {
       return fit.n;
     }
-    final t = context.tokens;
-    var n = parts.length;
-    while (n > 0 &&
-        measureText(context, modelLine(parts, n, t), _chipStyle).width +
+    // Each part is a pill of its own: its text, padding, border, and a gap.
+    double need(int k) =>
+        parts
+            .take(k)
+            .map((p) =>
+                measureText(context, TextSpan(text: p.$1), _chipStyle).width +
                 2 * _chipPad +
-                2 >
-            maxWidth) {
+                2)
+            .fold(0.0, (a, b) => a + b) +
+        math.max(0, k - 1) * _pillGap;
+    var n = parts.length;
+    while (n > 0 && need(n) > maxWidth) {
       n--;
     }
     _chipFit = (parts: parts, width: maxWidth, scaler: scaler, n: n);
     return n;
   }
 
-  /// Model, effort, usage, and cost; as the TUI's bottom rule does, it drops
-  /// cost, usage, effort, then the model, to fit without truncating.
+  /// The model and effort, each in a pill of its own that opens a picker; as
+  /// the TUI's bottom rule does, it drops effort, then the model, to fit
+  /// without truncating.
   Widget _modelChip(Session s) {
     final t = context.tokens;
     final parts = modelParts(s.summary, t);
     // Measured and drawn with the same style, so a part drops only when it
     // does not fit.
     final style = _chipStyle;
+    final radius = BorderRadius.circular(t.radius);
+    Widget pill(int i) {
+      final (text, color, kind) = parts[i];
+      final box = Container(
+        key: Key('${kind.name}-pill'),
+        padding: const EdgeInsets.symmetric(
+          horizontal: _chipPad,
+          vertical: _chipPadV,
+        ),
+        decoration: BoxDecoration(
+          border: Border.all(color: t.line),
+          borderRadius: radius,
+        ),
+        child: Text(
+          text,
+          maxLines: 1,
+          softWrap: false,
+          style: style.copyWith(color: color),
+        ),
+      );
+      if (!_canCommand) return box;
+      return Tooltip(
+        message: kind == ChipKind.model ? 'Choose a model' : 'Choose an effort',
+        triggerMode: TooltipTriggerMode.longPress,
+        child: InkWell(
+          borderRadius: radius,
+          onTap: () => _togglePicker(kind),
+          child: box,
+        ),
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, c) {
         final n = _chipFitCount(context, parts, c.maxWidth);
         if (n == 0) return const SizedBox.shrink();
-        return Container(
+        return Row(
           key: const Key('model-chip'),
-          padding: const EdgeInsets.symmetric(
-            horizontal: _chipPad,
-            vertical: _chipPadV,
-          ),
-          decoration: BoxDecoration(
-            border: Border.all(color: t.line),
-            borderRadius: BorderRadius.circular(t.radius),
-          ),
-          child: Text.rich(
-            modelLine(parts, n, t),
-            maxLines: 1,
-            softWrap: false,
-            style: style,
-          ),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < n; i++) ...[
+              if (i > 0) const SizedBox(width: _pillGap),
+              pill(i),
+            ],
+          ],
         );
       },
     );
@@ -723,8 +906,59 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
 
   // Over the transcript, above the composer box, so nothing resizes.
   Widget _menuOverlay(BuildContext context, OverlayChildLayoutInfo info) {
+    if (_picker case final kind?) return _pickerOverlay(info, kind);
     final items = _matches;
     if (items.isEmpty) return const SizedBox.shrink();
+    return _aboveBox(
+      info,
+      (room) => PromptMenu(
+        items: items,
+        selected: _menu!.selected,
+        maxHeight: room,
+        onSelect: _select,
+      ),
+    );
+  }
+
+  /// The model or effort picker: the `/` menu's own list, the current choice
+  /// highlighted. A tap outside it closes it.
+  Widget _pickerOverlay(OverlayChildLayoutInfo info, ChipKind kind) {
+    final sum = widget.session.summary;
+    final (options, current, command) = switch (kind) {
+      ChipKind.model => (
+        _models ?? const <PromptCompletion>[],
+        _modelAlias(sum?.modelName ?? ''),
+        '/model ',
+      ),
+      ChipKind.effort => (
+        claudeEffortOptions,
+        (sum?.effort ?? '').toLowerCase(),
+        '/effort ',
+      ),
+    };
+    // Still waiting for the node's list.
+    if (options.isEmpty) return const SizedBox.shrink();
+    return _aboveBox(
+      info,
+      onTapOutside: _closePicker,
+      (room) => PromptMenu(
+        key: ValueKey(kind),
+        items: matchCompletions(options, ''),
+        selected: options.indexWhere((o) => o.name == current),
+        maxHeight: room,
+        onSelect: (o) => _runCommand('$command${o.name}'),
+      ),
+    );
+  }
+
+  /// [menu], given the room it has, just above the composer box. With
+  /// [onTapOutside], a tap on the transcript calls it; the box stays live, so a
+  /// tap on the other pill opens that picker in one go.
+  Widget _aboveBox(
+    OverlayChildLayoutInfo info,
+    Widget Function(double room) menu, {
+    VoidCallback? onTapOutside,
+  }) {
     final top = MatrixUtils.transformPoint(
       info.childPaintTransform,
       Offset.zero,
@@ -733,19 +967,24 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     if (room <= 0) return const SizedBox.shrink();
     return Stack(
       children: [
+        if (onTapOutside != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: top.dy,
+            child: GestureDetector(
+              key: const Key('picker-barrier'),
+              behavior: HitTestBehavior.opaque,
+              onTap: onTapOutside,
+            ),
+          ),
         Positioned(
           left: top.dx,
           bottom: info.overlaySize.height - top.dy + 4,
           width: info.childSize.width,
           // Part of the field's tap region, so a click on a row keeps its focus.
-          child: TextFieldTapRegion(
-            child: PromptMenu(
-              items: items,
-              selected: _menu!.selected,
-              maxHeight: room,
-              onSelect: _select,
-            ),
-          ),
+          child: TextFieldTapRegion(child: menu(room)),
         ),
       ],
     );
