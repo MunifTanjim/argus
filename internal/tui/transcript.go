@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,7 @@ import (
 const (
 	maxContentWidth   = 160 // cap the file view's width on very wide terminals
 	maxCollapsedLines = 12  // lines shown for a collapsed text preview
+	maxUserLines      = 10  // wrapped lines a prompt shows before it folds
 )
 
 // containerWidth is the content column's width: the whole body.
@@ -38,21 +40,25 @@ func containerWidthOf(w int) int {
 	return w
 }
 
-// contentPadX is the right-edge padding for session content (transcript entries and
-// the dock body). The left edge carries the cursor-marker column instead, so
-// content reads flush-left with a marker + 1-cell gap (detailGutter).
+// contentPadX is the right-edge padding of the dock body. The transcript has
+// none: its rows end at the pane's last cell, one blank cell from the divider
+// or the frame edge, as its text starts one cell after the divider.
 const contentPadX = 1
 
-// transcriptWidth is the content column width: the container minus the right padding.
-// centerBlock renders it against the full container, so on normal terminals the
-// left gutter is 0 (marker at the edge) and the right gutter is contentPadX.
+// transcriptWidth is the content column width: the container, less the one
+// blank cell a bare frame keeps off the terminal's edge.
 func (m model) transcriptWidth() int {
-	pad := contentPadX
+	pad := 0
 	if m.layout().bare {
-		pad++ // no frame keeps the right edge a cell off the terminal
+		pad = 1
 	}
 	return max(20, m.containerWidth()-pad)
 }
+
+// selectedFill is the cells a selected block of a width-wide entry fills: the
+// raised fill takes the blank cell at the right of the rows, as the cursor bar
+// takes the one at their left.
+func selectedFill(width int) int { return width + 1 }
 
 // renderMD renders markdown at a wrap width. Caches both the per-width renderer
 // and the output (keyed by width+content) so the refresh re-renders only changes.
@@ -87,6 +93,29 @@ func (m model) renderMD(text string, width int) string {
 	return out
 }
 
+// rowHasMarker reports whether row r of es ends its head line in a › or ⌄
+// (⌃ on a group's foot): every control row, and the entries entryHasMarker
+// names. The renderers, the fold hit zones and the copy all ask this.
+func (m tview) rowHasMarker(es []transcript.Entry, r displayRow) bool {
+	return r.isControl() || m.entryHasMarker(es[r.entry])
+}
+
+// entryHasMarker reports whether e's row takes a marker: a row that expands or
+// drills. A workflow agent only drills; a teammate message folds with a
+// hidden-lines hint instead, as a prompt does.
+func (m tview) entryHasMarker(e transcript.Entry) bool {
+	switch e.Kind {
+	case transcript.EntryUser, transcript.EntryText, transcript.EntryTurnEnd, transcript.EntryCompact:
+		return false
+	case transcript.EntryThinking, transcript.EntrySystem, transcript.EntryShell:
+		return m.entryExpandable(e)
+	}
+	if isTeammate(e) {
+		return false
+	}
+	return drillable(e) || m.entryExpandable(e)
+}
+
 func (m tview) entryExpandable(e transcript.Entry) bool {
 	switch e.Kind {
 	case transcript.EntryThinking:
@@ -99,12 +128,12 @@ func (m tview) entryExpandable(e transcript.Entry) bool {
 			body := m.c.m.renderMD(e.Text, teammateWrapWidth(m.c.m.transcriptWidth()))
 			return !s.Idle && strings.TrimSpace(e.Text) != "" && strings.Count(body, "\n")+1 > maxCollapsedLines
 		}
-		return true
+		return !isWorkflowAgent(e) // a workflow agent only drills
 	case transcript.EntryUser:
 		if len(e.ArgusMessages) > 0 {
 			return m.argusBodyLines(e, max(m.c.m.transcriptWidth()-detailGutter, 10)) > maxCollapsedLines
 		}
-		return userLineCount(e.Text, m.c.m.transcriptWidth()) > maxCollapsedLines
+		return userLineCount(e.Text, m.c.m.transcriptWidth()) > maxUserLines
 	case transcript.EntrySystem:
 		return e.Detail != ""
 	case transcript.EntryShell:
@@ -197,8 +226,8 @@ func (m tview) revealGroup(key string) {
 		return
 	}
 	lines, first := m.layoutEntries()
-	start, _ := itemSpan(head, first, len(lines))
-	_, end := itemSpan(foot, first, len(lines))
+	start, _ := itemSpan(head, first, lines)
+	_, end := itemSpan(foot, first, lines)
 	m.transcript.scroll = windowScroll(len(lines), start, end, m.viewportHeight(), m.transcript.scroll)
 }
 
@@ -299,72 +328,96 @@ func hiddenHint(n int) string { return StyleDim.Render(hiddenText(n)) }
 
 // -- Entry rendering ----------------------------------------------------------
 
-// gutterBar is the cursor column every entry block starts with: an accent bar
-// on the selected entry (dim when the transcript is not focused), else blank.
-func gutterBar(selected, focused bool) string {
+// gutterBlock draws an entry block's cursor column. An unselected block gets
+// one blank cell; a selected one is raised (see selectedBlock).
+func gutterBlock(block string, selected, focused bool, w int) string {
 	if !selected {
-		return strings.Repeat(" ", detailGutter)
+		return indentBlock(block, strings.Repeat(" ", detailGutter))
 	}
-	c := ColorBorder
-	if focused {
-		c = ColorAccent
+	return selectedBlock(block, focused, w)
+}
+
+// selectedBlock draws every line of block as the sidebar's selected row: the
+// bar, then the line on the raised fill out to w cells.
+func selectedBlock(block string, focused bool, w int) string {
+	lines := strings.Split(block, "\n")
+	for i, l := range lines {
+		lines[i] = selectedRow(l, focused, w)
 	}
-	return lipgloss.NewStyle().Foreground(c).Render(GlyphAccentBarFocused) + " "
+	return strings.Join(lines, "\n")
 }
 
 // renderRow renders a display row of the main stream (no centering).
 func (m tview) renderRow(r displayRow, selected bool) string {
 	if r.isControl() {
-		return controlBlock(r, m.c.m.groupSummary, selected, m.c.m.mainFocused(), m.c.m.transcriptWidth())
+		w := m.c.m.transcriptWidth()
+		return controlBlock(r, m.c.m.groupSummary, selected, m.c.m.mainFocused(), w, selectedFill(w))
 	}
 	return m.renderEntry(r.entry, selected)
 }
 
 // renderEntry renders entry i of the main stream (no centering).
 func (m tview) renderEntry(i int, selected bool) string {
-	e := m.transcript.entries[i]
-	return m.entryBlock(e, m.entryExpanded(e), selected, m.c.m.mainFocused(), false, m.c.m.transcriptWidth())
+	return m.entryBlockIn(m.transcript.entries, i, m.entryExpanded(m.transcript.entries[i]), selected, m.c.m.mainFocused(), false, m.c.m.transcriptWidth())
 }
 
-// entryBlock renders one entry, gutter included, at width. full shows a tool's
-// whole body (the focused detail frame) instead of the first lines.
-func (m tview) entryBlock(e transcript.Entry, expanded, selected, focused, full bool, width int) string {
-	block, _ := m.entryLayout(e, expanded, selected, focused, full, width)
+// entryBlockIn renders entry i of es, the list being drawn (the main stream or
+// a trace frame's items), gutter included, at width. full shows a tool's whole
+// body (the focused detail frame) instead of the first lines.
+func (m tview) entryBlockIn(es []transcript.Entry, i int, expanded, selected, focused, full bool, width int) string {
+	block, _ := m.entryLayoutIn(es, i, expanded, selected, focused, full, width)
 	return block
 }
 
-// entryLayout is entryBlock plus what each run of its lines copies in a line
-// selection (see cardSpan).
-func (m tview) entryLayout(e transcript.Entry, expanded, selected, focused, full bool, width int) (string, []cardSpan) {
+// entryLayoutIn is entryBlockIn plus what each run of its lines copies in a
+// line selection (see cardSpan).
+func (m tview) entryLayoutIn(es []transcript.Entry, i int, expanded, selected, focused, full bool, width int) (string, []cardSpan) {
+	e := es[i]
 	iw := max(width-detailGutter, 10)
 	var body string
 	var spans []cardSpan
 	if e.Kind == transcript.EntryUser && len(e.ArgusMessages) > 0 {
 		body, spans = m.argusBand(e, expanded, iw)
 	} else if e.Kind == transcript.EntryUser {
-		body, spans = userBand(e, expanded, iw)
+		bg := ColorUserBg
+		if selected {
+			bg = ColorSurfaceRaised // the raised fill replaces the band's surface
+		}
+		body, spans = userBandOn(e, expanded, iw, bg)
+		if !selected {
+			// Unselected, the band starts at the text column: the gutter
+			// cell stays blank, as the cell past its right end does.
+			return indentBlock(body, strings.Repeat(" ", detailGutter)), spans
+		}
 	} else {
-		body, spans = m.entryContent(e, expanded, full, iw)
+		body, spans = m.entryContent(es, i, expanded, full, iw)
 	}
-	return indentBlock(body, gutterBar(selected, focused)), spans
+	return gutterBlock(body, selected, focused, selectedFill(width)), spans
 }
 
-func (m tview) entryContent(e transcript.Entry, expanded, full bool, iw int) (string, []cardSpan) {
+func (m tview) entryContent(es []transcript.Entry, i int, expanded, full bool, iw int) (string, []cardSpan) {
+	e := es[i]
 	switch e.Kind {
 	case transcript.EntryText:
-		block := hang(Icon.Output.Render(), m.c.m.renderMD(e.Text, max(iw-2, 10)))
+		block := m.c.m.renderMD(e.Text, max(iw, 10))
 		return block, []cardSpan{textSpan(block, e.Text)}
 	case transcript.EntryThinking:
-		head := Icon.Thinking.Render() + " " + StyleDim.Render("Thinking…")
-		if !expanded || strings.TrimSpace(e.Text) == "" {
+		head := Icon.Thinking.Render() + " " + StyleDim.Render("Thinking")
+		if strings.TrimSpace(e.Text) == "" {
+			return head, chromeSpans(1)
+		}
+		if m.entryHasMarker(e) {
+			head = withMarker(head, rowMarker(expanded), iw)
+		}
+		if !expanded {
 			return head, chromeSpans(1)
 		}
 		body := indentBlock(wrapDim(e.Text, iw-2), "  ")
 		return head + "\n" + body, append(chromeSpans(1), textSpan(body, e.Text))
 	case transcript.EntryTurnEnd:
-		return turnEndLine(e, iw), nil
+		return turnEndLine(e, turnEndShowsModel(es, i), iw), nil
 	case transcript.EntrySystem:
-		return systemRow(e, expanded, iw)
+		return systemRow(e, expanded, m.entryHasMarker(e), iw)
 	case transcript.EntryShell:
 		return m.shellRow(e, expanded, iw)
 	case transcript.EntryCompact:
@@ -380,11 +433,14 @@ func (m tview) entryContent(e transcript.Entry, expanded, full bool, iw int) (st
 // callRow renders a tool, skill, or subagent op.
 func (m tview) callRow(e transcript.Entry, expanded, full bool, iw int) (string, []cardSpan) {
 	row := itemRow(m.agent(), e)
-	if drillable(e) {
-		row += "  " + StyleDim.Render("↵")
+	// A workflow agent never expands in place; it only drills.
+	expands := !isWorkflowAgent(e)
+	if m.entryHasMarker(e) {
+		row = withMarker(row, rowMarker(expanded && expands), iw)
+	} else {
+		row = truncateLine(row, iw)
 	}
-	row = truncateLine(row, iw)
-	if !expanded || isWorkflowAgent(e) {
+	if !expanded || !expands {
 		return row, chromeSpans(1)
 	}
 	var body string
@@ -424,97 +480,121 @@ func (m tview) callRow(e transcript.Entry, expanded, full bool, iw int) (string,
 	return row + "\n" + indentBlock(body, "  "), append(chromeSpans(1), spans...)
 }
 
-// hang prefixes a block's first line with icon and indents the rest under it.
-func hang(icon, block string) string {
-	pad := strings.Repeat(" ", lipgloss.Width(icon)+1)
-	lines := strings.Split(block, "\n")
-	for i := range lines {
-		if i == 0 {
-			lines[i] = icon + " " + lines[i]
-		} else {
-			lines[i] = pad + lines[i]
-		}
+// rowMarker is the dim marker at the right end of a row that expands or
+// drills: › folded, ⌄ expanded.
+func rowMarker(expanded bool) string {
+	if expanded {
+		return StyleDim.Render("⌄")
 	}
-	return strings.Join(lines, "\n")
+	return StyleDim.Render("›")
 }
 
-// userTextWidth is the wrap width of a user prompt inside its band.
-func userTextWidth(width int) int { return max(width-detailGutter-4, 10) }
+// withMarker puts marker in the last of w cells after head. head is cut first
+// so the marker always shows.
+func withMarker(head, marker string, w int) string {
+	mw := lipgloss.Width(marker)
+	room := max(w-mw-1, 0) // one space before the marker
+	if lipgloss.Width(head) > room {
+		head = xansi.Truncate(head, room, Icon.Ellipsis.Glyph)
+	}
+	return head + strings.Repeat(" ", max(w-mw-lipgloss.Width(head), 0)) + marker
+}
+
+// userBandPadX is the cells between the text column and a prompt's text: the
+// band pads its content as the app's user message does.
+const userBandPadX = 1
+
+// userTextWidth is the wrap width of a user prompt inside its band: the
+// gutter and the band's pad cell on each side come off.
+func userTextWidth(width int) int { return max(width-detailGutter-2*userBandPadX, 10) }
 
 func userLineCount(text string, width int) int {
 	return strings.Count(xansi.Wrap(strings.TrimRight(strings.ReplaceAll(text, "\r", ""), "\n"), userTextWidth(width), ""), "\n") + 1
 }
 
-// userBand renders a prompt as a full-width shaded band. Every piece carries
-// the background so inner style resets don't punch holes in the band.
-func userBand(e transcript.Entry, expanded bool, iw int) (string, []cardSpan) {
-	bg := lipgloss.NewStyle().Background(ColorUserBg)
-	textW := max(iw-4, 10)
-	head := bg.Foreground(Icon.User.Color).Render(Icon.User.Glyph) +
+// userBandOn renders a prompt as a full-width band on the surface c, without
+// its leading pad cell (the entry's gutter cell): the head (icon, You, the
+// clock at the right), then the body, both from the text column; one pad cell
+// ends each line. Every piece carries the background so inner style resets
+// don't punch holes in the band.
+func userBandOn(e transcript.Entry, expanded bool, iw int, c color.Color) (string, []cardSpan) {
+	bg := lipgloss.NewStyle().Background(c)
+	lead := bg.Render(strings.Repeat(" ", userBandPadX))
+	right := userBandPadX
+	textW := max(iw-right-userBandPadX, 10)
+	blank := bg.Render(strings.Repeat(" ", textW+right+userBandPadX))
+	head := bg.Foreground(ColorAccent).Render(Icon.User.Glyph) +
 		bg.Bold(true).Foreground(ColorTextPrimary).Render(" You")
-	clock := StyleDim.Background(ColorUserBg).Render(clockTime(e.Timestamp))
+	clock := StyleDim.Background(c).Render(clockTime(e.Timestamp))
 	gap := max(1, textW-lipgloss.Width(head)-lipgloss.Width(clock))
-	lines := []string{head + bg.Render(strings.Repeat(" ", gap)) + clock}
+	headLine := lead + head + bg.Render(strings.Repeat(" ", gap)) + clock + bg.Render(strings.Repeat(" ", right))
 
 	body := xansi.Wrap(strings.TrimRight(strings.ReplaceAll(e.Text, "\r", ""), "\n"), textW, "")
-	spans := append(chromeSpans(2), textSpan(body, e.Text)) // the top padding and the header
+	spans := append(chromeSpans(2), textSpan(body, e.Text)) // the top pad row and the head
 	if !expanded {
-		if t, hidden := truncateLines(body, maxCollapsedLines); hidden > 0 {
-			body = t + "\n" + StyleDim.Background(ColorUserBg).Render(hiddenText(hidden))
-			spans = append(clipSpans(spans, 2+maxCollapsedLines), chromeSpans(1)...)
+		if t, hidden := truncateLines(body, maxUserLines); hidden > 0 {
+			body = t + "\n" + StyleDim.Background(c).Render(hiddenText(hidden))
+			spans = append(clipSpans(spans, 2+maxUserLines), chromeSpans(1)...)
 		}
 	}
+	spans = append(spans, chromeSpans(1)...) // the bottom pad row
 	text := bg.Foreground(ColorTextPrimary)
+	lines := []string{blank, headLine}
 	for _, l := range strings.Split(body, "\n") {
 		if !strings.Contains(l, "\x1b[") {
 			l = text.Render(l)
 		}
-		lines = append(lines, l)
-	}
-	for i, l := range lines {
 		pad := max(0, textW-lipgloss.Width(l))
-		lines[i] = bg.Render("  ") + l + bg.Render(strings.Repeat(" ", pad+2))
+		lines = append(lines, lead+l+bg.Render(strings.Repeat(" ", pad+right)))
 	}
-	blank := bg.Render(strings.Repeat(" ", textW+4)) // top and bottom padding
-	return blank + "\n" + strings.Join(lines, "\n") + "\n" + blank, append(spans, chromeSpans(1)...)
+	lines = append(lines, blank)
+	return strings.Join(lines, "\n"), spans
 }
 
-// turnEndLine renders a finished turn's footer as a dim rule carrying its stats.
-func turnEndLine(e transcript.Entry, width int) string {
+// turnEndShowsModel reports whether turn end i of es names its model: when
+// the model differs from the last model an earlier turn end of es named.
+func turnEndShowsModel(es []transcript.Entry, i int) bool {
+	for j := i - 1; j >= 0; j-- {
+		if es[j].Kind == transcript.EntryTurnEnd && es[j].ModelName != "" {
+			return es[j].ModelName != es[i].ModelName
+		}
+	}
+	return true
+}
+
+// turnEndLine renders a finished turn's footer, all dim: a short rule, how the
+// turn went, a rule that fills, the clock, a short rule.
+func turnEndLine(e transcript.Entry, showModel bool, width int) string {
 	var parts []string
 	if e.Interrupted {
-		parts = append(parts, lipgloss.NewStyle().Foreground(ColorError).Render("interrupted"))
+		parts = append(parts, "interrupted")
 	}
-	if e.ModelName != "" {
-		parts = append(parts, lipgloss.NewStyle().Foreground(modelColorOf(e.ModelColor)).Render(e.ModelName))
-	}
-	if e.Thinking > 0 {
-		parts = append(parts, Icon.Thinking.Render()+" "+StyleSecondary.Render(strconv.Itoa(e.Thinking)))
-	}
-	if e.ToolCount > 0 {
-		parts = append(parts, Icon.Tool.Ok.Render()+" "+StyleSecondary.Render(strconv.Itoa(e.ToolCount)))
-	}
-	if e.Usage.Output > 0 {
-		parts = append(parts, Icon.Token.Render()+" "+StyleSecondary.Render(formatTokens(e.Usage.Output)))
-	}
-	if ctx := formatContext(e); ctx != "" {
-		parts = append(parts, ctx)
+	if showModel && e.ModelName != "" {
+		parts = append(parts, e.ModelName)
 	}
 	if e.DurationMs > 0 {
-		parts = append(parts, Icon.Clock.Render()+" "+StyleSecondary.Render(formatDuration(e.DurationMs)))
+		parts = append(parts, formatDuration(e.DurationMs))
 	}
+	if e.HasContext {
+		parts = append(parts, contextLabel(e.ContextPct))
+	}
+	rule := func(n int) string { return strings.Repeat(GlyphHRule, max(0, n)) }
+	left := rule(2)
+	if len(parts) > 0 {
+		left += " " + strings.Join(parts, " · ") + " "
+	}
+	right := ""
 	if ts := clockTime(e.Timestamp); ts != "" {
-		parts = append(parts, StyleDim.Render(ts))
+		right = " " + ts + " " + rule(2)
 	}
-	rule := func(n int) string { return StyleMuted.Render(strings.Repeat(GlyphHRule, max(0, n))) }
-	if len(parts) == 0 {
-		return rule(width)
+	fill := width - lipgloss.Width(left) - lipgloss.Width(right)
+	if fill < 2 && right != "" {
+		right, fill = "", width-lipgloss.Width(left) // too narrow: the clock goes first
 	}
-	label := strings.Join(parts, StyleDim.Render(" · "))
-	return rule(2) + " " + label + " " + rule(width-lipgloss.Width(label)-4)
+	return StyleDim.Render(truncateLine(left+rule(fill)+right, width))
 }
 
-func systemRow(e transcript.Entry, expanded bool, iw int) (string, []cardSpan) {
+func systemRow(e transcript.Entry, expanded, marked bool, iw int) (string, []cardSpan) {
 	icon, label := Icon.System, StyleSecondary.Render("System")
 	if e.IsError {
 		icon, label = Icon.SystemErr, lipgloss.NewStyle().Foreground(ColorError).Render("System")
@@ -522,6 +602,9 @@ func systemRow(e transcript.Entry, expanded bool, iw int) (string, []cardSpan) {
 	head := icon.Render() + " " + label + "  " + StyleDim.Render(clockTime(e.Timestamp))
 	if e.Label != "" { // preview after the timestamp (e.g. "Recap")
 		head += "  " + StyleDim.Render(e.Label)
+	}
+	if marked {
+		head = withMarker(head, rowMarker(expanded), iw)
 	}
 	spans := chromeSpans(1)
 	if expanded && e.Detail != "" {
@@ -538,6 +621,9 @@ func (m tview) shellRow(e transcript.Entry, expanded bool, iw int) (string, []ca
 		label = lipgloss.NewStyle().Bold(true).Foreground(ColorError).Render("Shell")
 	}
 	out := Icon.Shell.Render() + " " + label + "  " + StyleDim.Render(clockTime(e.Timestamp))
+	if m.entryHasMarker(e) {
+		out = withMarker(out, rowMarker(expanded), iw)
+	}
 	cmd, hidden := e.Text, 0
 	if !expanded {
 		cmd, hidden = truncateLines(cmd, maxCollapsedLines)
@@ -596,16 +682,38 @@ func renderCompact(e transcript.Entry, width int) string {
 	return StyleMuted.Render(strings.Repeat(GlyphHRule, leftPad) + " " + text + " " + strings.Repeat(GlyphHRule, rightPad))
 }
 
+// rowLabel is a tool row's label: bold in the accent color, or the error
+// color on a failed call.
+func rowLabel(label string, failed bool) string {
+	c := ColorAccent
+	if failed {
+		c = ColorError
+	}
+	return lipgloss.NewStyle().Bold(true).Foreground(c).Render(label)
+}
+
+// callIcon is a tool's category icon, in the error color on a failed call.
+func callIcon(agent, tool string, failed bool) string {
+	icon := toolIcon(agent, tool, false)
+	if failed {
+		return icon.WithColor(ColorError)
+	}
+	return icon.Render()
+}
+
+// itemRow is a tool, skill or subagent row: icon, label, two spaces, a dim
+// preview. callRow cuts it to the width.
 func itemRow(agent string, it transcript.Entry) string {
 	if it.IsWorkflow() {
 		return workflowRow(it.Workflow.Name, it.Workflow.Status)
 	}
+	failed := it.ResultIsError
 	if isWorkflowScript(it) {
-		return toolIcon(agent, it.ToolName, it.ResultIsError).Render() + " " + StylePrimaryBold.Render("Script")
+		return callIcon(agent, it.ToolName, failed) + " " + rowLabel("Script", failed)
 	}
 	if isWorkflowAgent(it) {
 		s, _ := soleSubagent(it)
-		return Icon.Subagent.Render() + " " + StylePrimaryBold.Render(cmp.Or(s.Name, s.ID)) + "  " + StyleSecondary.Render(s.Status)
+		return Icon.Subagent.Render() + " " + rowLabel(cmp.Or(s.Name, s.ID), false) + "  " + StyleDim.Render(s.Status)
 	}
 	if it.Kind == transcript.EntrySubagent {
 		var name string
@@ -615,13 +723,14 @@ func itemRow(agent string, it transcript.Entry) string {
 			s, _ := soleSubagent(it)
 			name = spawnAgentLabel(s.Type, s.Name)
 		}
-		return Icon.Subagent.Render() + " " + StylePrimaryBold.Render(name)
+		return Icon.Subagent.Render() + " " + rowLabel(name, false)
 	}
-	row := toolIcon(agent, it.ToolName, it.ResultIsError).Render() + " " + StylePrimaryBold.Render(fmt.Sprintf("%-12s", toolDisplayName(agent, it.ToolName)))
-	if it.InputPreview == "" {
+	row := callIcon(agent, it.ToolName, failed) + " " + rowLabel(toolDisplayName(agent, it.ToolName), failed)
+	preview, _, _ := strings.Cut(strings.TrimSpace(it.InputPreview), "\n")
+	if preview == "" {
 		return row
 	}
-	return row + " " + StyleSecondary.Render(truncate(it.InputPreview, 60))
+	return row + "  " + StyleDim.Render(preview)
 }
 
 // -- Layout, view, scrolling --------------------------------------------------
@@ -643,14 +752,55 @@ type rowEntry struct {
 	lines []string
 }
 
-// layoutEntries separates rows with a blank line, as in the agent TUIs.
+// gapBefore reports whether row r of es takes a blank line above it: a user
+// band, assistant text, a turn end, and the system, shell, compact, Argus
+// and teammate rows.
+func gapBefore(es []transcript.Entry, r displayRow) bool {
+	if r.isControl() {
+		return false
+	}
+	switch e := es[r.entry]; e.Kind {
+	case transcript.EntryUser, transcript.EntryText, transcript.EntryTurnEnd,
+		transcript.EntrySystem, transcript.EntryShell, transcript.EntryCompact:
+		return true
+	default:
+		return isTeammate(e)
+	}
+}
+
+// gapAfter reports whether row r of es, drawn n lines tall, takes a blank
+// line below it: a user band, assistant text, the system, shell, compact, Argus and
+// teammate rows, and an expanded tool or thinking body. Collapsed tool,
+// thinking and group rows stack.
+func gapAfter(es []transcript.Entry, r displayRow, n int) bool {
+	if r.isControl() {
+		return false
+	}
+	switch e := es[r.entry]; e.Kind {
+	case transcript.EntryTurnEnd:
+		return false
+	case transcript.EntryUser, transcript.EntryText, transcript.EntrySystem, transcript.EntryShell, transcript.EntryCompact:
+		return true
+	default:
+		return isTeammate(e) || n > 1
+	}
+}
+
+func isTeammate(e transcript.Entry) bool {
+	s, ok := soleSubagent(e)
+	return e.Kind == transcript.EntrySubagent && ok && s.IsTeammate
+}
+
+// layoutEntries stacks the rows, one blank line between those that take one
+// (see gapBefore and gapAfter).
 func (m tview) layoutEntries() (lines []string, first []int) {
 	bodyW, containerW := m.c.m.bodyWidth(), m.c.m.containerWidth()
 	focused := m.c.m.mainFocused()
 	rows := m.displayRows()
 	first = make([]int, len(rows))
+	gap := false // the row above takes a blank line below it
 	for i, dr := range rows {
-		if i > 0 {
+		if i > 0 && (gap || gapBefore(m.transcript.entries, dr)) {
 			lines = append(lines, "")
 		}
 		first[i] = len(lines)
@@ -669,6 +819,7 @@ func (m tview) layoutEntries() (lines []string, first []int) {
 			m.transcript.rows[id] = r
 		}
 		lines = append(lines, r.lines...)
+		gap = gapAfter(m.transcript.entries, dr, len(r.lines))
 	}
 	return lines, first
 }
@@ -689,7 +840,7 @@ func (m tview) ensureEntryVisible() {
 	if m.transcript.cursor < 0 || m.transcript.cursor >= len(first) {
 		return
 	}
-	start, end := itemSpan(m.transcript.cursor, first, len(lines))
+	start, end := itemSpan(m.transcript.cursor, first, lines)
 	m.transcript.scroll = windowScroll(len(lines), start, end, m.viewportHeight(), m.transcript.scroll)
 }
 
@@ -699,7 +850,7 @@ func (m tview) cursorVisible() bool {
 	if m.transcript.cursor < 0 || m.transcript.cursor >= len(first) {
 		return false
 	}
-	start, end := itemSpan(m.transcript.cursor, first, len(lines))
+	start, end := itemSpan(m.transcript.cursor, first, lines)
 	return start < m.transcript.scroll+m.viewportHeight() && end > m.transcript.scroll
 }
 
@@ -713,7 +864,7 @@ func (m tview) keepCursorVisible() {
 	}
 	top, bottom := m.transcript.scroll, m.transcript.scroll+m.viewportHeight()
 	for *c < len(first)-1 {
-		if _, end := itemSpan(*c, first, len(lines)); end > top {
+		if _, end := itemSpan(*c, first, lines); end > top {
 			break
 		}
 		*c++
@@ -815,48 +966,60 @@ func (m tview) transcriptBody() string {
 		scroll = maxScroll
 	}
 	end := min(len(lines), scroll+h)
-	hitStarts(m.c, len(first), func(i int) (int, int) { return itemSpan(i, first, len(lines)) }, scroll, end)
+	hitStarts(m.c, len(first), func(i int) (int, int) { return itemSpan(i, first, lines) }, scroll, end)
 	m.c.hitText(0, 0, scroll, end)
 	m.hitFoldMarkers(lines, m.displayRows(), first, scroll, end)
 	b.WriteString(strings.Join(m.paintVisual(lines[scroll:end]), "\n"))
 	return b.String()
 }
 
-// hitFoldMarkers covers the leading icon of each visible expandable entry (the
-// entry's fold marker) and the arrow of each control row. It sits past the
-// cursor gutter (and the user band's inner pad) on the row's first line.
+// hitFoldMarkers records the stream's fold zones (see hitFoldZones).
 func (m tview) hitFoldMarkers(lines []string, rows []displayRow, first []int, scroll, end int) {
 	if !m.c.recording() {
 		return
 	}
+	m.hitFoldZones(m.c, m.transcript.entries, lines, rows, first, scroll, end)
+}
+
+// hitFoldZones records the fold zones of es's rows (see hitFolds), and the
+// "<icon> You" label of a user band. A teammate message, which folds without
+// a marker, folds on its leading icon.
+func (m tview) hitFoldZones(c *ctx, es []transcript.Entry, lines []string, rows []displayRow, first []int, scroll, end int) {
+	m.hitFolds(c, es, rows, first, scroll, end)
 	x0 := m.c.m.transcriptTextX()
 	for i, top := range first {
-		if top < scroll || top >= end {
+		if top < scroll || top >= end || m.rowHasMarker(es, rows[i]) {
 			continue
 		}
-		if rows[i].isControl() {
-			m.c.hitZone(uv.Rect(x0, top-scroll, 1, 1), hitTarget{kind: hitFold, index: i})
-			continue
-		}
-		e := m.transcript.entries[rows[i].entry]
+		e := es[rows[i].entry]
 		if !m.entryExpandable(e) {
 			continue
 		}
-		x, y := x0, top
+		w, x, y := 1, x0, top
 		if e.Kind == transcript.EntryUser {
-			x += 2 // userBand's inner pad
-			y++    // userBand's top padding line
-			if y >= end {
-				continue
-			}
-		}
-		w := 1
-		if e.Kind == transcript.EntryUser {
-			w = lipgloss.Width(Icon.User.Glyph) + len(" You") // the whole "<icon> You" label
-		} else if cell := []rune(xansi.Cut(xansi.Strip(lines[y]), x, x+2)); len(cell) > 0 {
+			// The whole "<icon> You" label, on the line under the band's pad row.
+			w, x, y = lipgloss.Width(Icon.User.Glyph)+len(" You"), x0+userBandPadX, top+1
+		} else if cell := []rune(xansi.Cut(xansi.Strip(lines[top]), x0, x0+2)); len(cell) > 0 {
 			w = max(1, xansi.StringWidth(string(cell[0])))
 		}
-		m.c.hitZone(uv.Rect(x, y-scroll, w, 1), hitTarget{kind: hitFold, index: i})
+		c.hitZone(uv.Rect(x, y-scroll, w, 1), hitTarget{kind: hitFold, index: i})
+	}
+}
+
+// hitFolds records, on the first line of each visible row of es, what
+// toggles it: the whole of a group control row, and the marker cell (the
+// text area's last cell) of a row with a marker.
+func (m tview) hitFolds(c *ctx, es []transcript.Entry, rows []displayRow, first []int, scroll, end int) {
+	x0 := m.c.m.transcriptTextX()
+	iw := max(m.c.m.transcriptWidth()-detailGutter, 10)
+	for i, top := range first {
+		switch {
+		case top < scroll || top >= end:
+		case rows[i].isControl():
+			c.hitZone(uv.Rect(x0, top-scroll, iw, 1), hitTarget{kind: hitFold, index: i})
+		case m.rowHasMarker(es, rows[i]):
+			c.hitZone(uv.Rect(x0+iw-1, top-scroll, 1, 1), hitTarget{kind: hitFold, index: i})
+		}
 	}
 }
 

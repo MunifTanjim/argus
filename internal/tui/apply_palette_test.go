@@ -29,10 +29,12 @@ func sgrParams(st lipgloss.Style) string {
 func paletteModel() model {
 	m := withView(testModel(), viewSession)
 	m.profile = colorprofile.TrueColor
-	return withEntries(m, []transcript.Entry{
+	m = withEntries(m, []transcript.Entry{
 		{ID: "u", Kind: transcript.EntryUser, Text: "show me"},
 		{ID: "x", Kind: transcript.EntryText, Text: "Some `inline` code:\n\n```go\nfunc main() {}\n```\n"},
 	})
+	// The cursor off the prompt: a selected band is raised, not on the surface.
+	return withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 })
 }
 
 func paletteFrame(m *model) string {

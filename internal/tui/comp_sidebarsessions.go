@@ -329,7 +329,7 @@ func (m model) sidebarSessionRow(s session.Session, sel, focused, showAgent bool
 	}
 	bottom := "  " + StyleDim.Render(xansi.Truncate(m.sidebarSessionPlace(s, showAgent), max(1, w-2), "…"))
 	if sel {
-		return selectedRow(top, focused, w+screenMargin) + "\n" + selectedRow(bottom, focused, w+screenMargin)
+		return selectedRow(top, focused, leftRowWidth(w)) + "\n" + selectedRow(bottom, focused, leftRowWidth(w))
 	}
 	margin := strings.Repeat(" ", screenMargin)
 	return margin + top + "\n" + margin + bottom

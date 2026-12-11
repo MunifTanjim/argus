@@ -397,7 +397,7 @@ func TestFallbackDimIsFaint(t *testing.T) {
 		t.Errorf("wrapDim is not faint: %q", s)
 	}
 	clock := clockTime("2026-01-02T03:04:05Z")
-	if band, _ := userBand(transcript.Entry{Text: "hi", Timestamp: "2026-01-02T03:04:05Z"}, false, 60); !faintAt(band, clock) {
+	if band, _ := userBandOn(transcript.Entry{Text: "hi", Timestamp: "2026-01-02T03:04:05Z"}, false, 60, ColorUserBg); !faintAt(band, clock) {
 		t.Errorf("the prompt band clock is not faint: %q", band)
 	}
 }

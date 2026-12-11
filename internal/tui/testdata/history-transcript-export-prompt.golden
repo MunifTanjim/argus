@@ -1,19 +1,19 @@
  󰚩 Argus                                                                                                             
 
- Projects  Sessions                 │  history · proj  first session
+ Projects  Sessions                 │ history · proj  first session
                                     │
-▌󰋜 Home                          3  │▌                                                                                
- HOME                             ⌄ │▌    You                                                              14:31:00  
- ⌄ argus                            │▌   fix the bug                                                                  
-   󰉋 repo                  main  2  │▌                                                                                
+▌󰋜 Home                          3  │▌                                                                                  
+ HOME                             ⌄ │▌  You                                                                  14:31:00  
+ ⌄ argus                            │▌ fix the bug                                                                      
+   󰉋 repo                  main  2  │▌                                                                                  
     repo-feat          feature  1  │
-                                    │    Thought
+                                    │ Thought                                                                         ›
                                     │
-                                    │  󰆂 I'll check the handler.
+                                    │ I'll check the handler.
                                     │
-                                    │    Ran go test ./...
+                                    │ Ran go test ./...                                                               ›
                                     │
-                                    │  ── Opus 4.8 ·  12.3k ·  1m 2s ───────────────────────────────────────────────
+                                    │ ── Opus 4.8 · 1m 2s ─────────────────────────────────────────────────────────────
                                     │
                                     │
                                     │

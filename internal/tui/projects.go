@@ -664,6 +664,11 @@ func collapseGlyph(collapsed bool) string {
 // another pane. Styled spans in text (pills) keep their own background. The
 // fallback theme has no surfaces, so the fill is reverse video there and an
 // idle pill shows in normal video.
+// leftRowWidth is the fill width of a selected left sidebar row whose text is
+// w cells wide: the margin, the text, and the divider's blank cell, so the
+// fill reaches the bar as the right sidebar's does.
+func leftRowWidth(w int) int { return screenMargin + w + 1 }
+
 func selectedRow(text string, focused bool, w int) string {
 	barStyle := StyleDim
 	if focused {
@@ -675,7 +680,7 @@ func selectedRow(text string, focused bool, w int) string {
 		// color; the raised fill there joins the bar to the row.
 		barStyle = barStyle.Background(ColorSurfaceRaised)
 	}
-	bar := barStyle.Render("▌")
+	bar := barStyle.Render(GlyphAccentBarFocused)
 	inner := max(w-1, 0)
 	body := truncateLine(text, inner)
 	body += strings.Repeat(" ", max(inner-lipgloss.Width(body), 0))

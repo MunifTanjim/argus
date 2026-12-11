@@ -120,8 +120,8 @@ func TestSidebarSessionsRowsTruncateByWidth(t *testing.T) {
 		t.Fatalf("view is not valid UTF-8:\n%q", out)
 	}
 	for _, ln := range strings.Split(ansi.Strip(out), "\n") {
-		if got := lipgloss.Width(ln); got > screenMargin+w {
-			t.Errorf("line %q is %d wide, want at most %d", ln, got, screenMargin+w)
+		if got := lipgloss.Width(ln); got > leftRowWidth(w) {
+			t.Errorf("line %q is %d wide, want at most %d", ln, got, leftRowWidth(w))
 		}
 	}
 }

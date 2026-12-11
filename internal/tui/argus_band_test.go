@@ -125,8 +125,8 @@ func TestUserBandWithoutArgusMessagesUnchanged(t *testing.T) {
 	m := bareTv()
 	m.c.m.width = 80
 	e := transcript.Entry{ID: "u1", Kind: transcript.EntryUser, Timestamp: argusTestTS, Text: "<argus-message id=\"m-1\" kind=\"text\">\nhi\n</argus-message>"}
-	got, _ := m.entryLayout(e, false, false, false, false, 80)
-	want, _ := userBand(e, false, 80-detailGutter)
+	got, _ := m.entryLayoutIn([]transcript.Entry{e}, 0, false, false, false, false, 80)
+	want, _ := userBandOn(e, false, 80-detailGutter, ColorUserBg)
 	if !strings.Contains(xansi.Strip(got), "You") || !strings.Contains(got, strings.Split(want, "\n")[1]) {
 		t.Errorf("entry without ArgusMessages must draw the user band:\n%s", xansi.Strip(got))
 	}

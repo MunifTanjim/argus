@@ -69,14 +69,14 @@ func (m tview) actScrollDown(tea.KeyPressMsg) tea.Cmd {
 	}
 	lines, first := m.layoutEntries()
 	h := m.viewportHeight()
-	if _, end := itemSpan(m.transcript.cursor, first, len(lines)); end > m.transcript.scroll+h {
+	if _, end := itemSpan(m.transcript.cursor, first, lines); end > m.transcript.scroll+h {
 		m.transcript.scroll += 3
 		m.clampScrollNow()
 		return nil
 	}
 	if m.transcript.cursor < len(first)-1 {
 		m.transcript.cursor++
-		if start, end := itemSpan(m.transcript.cursor, first, len(lines)); start >= m.transcript.scroll+h {
+		if start, end := itemSpan(m.transcript.cursor, first, lines); start >= m.transcript.scroll+h {
 			m.transcript.scroll = min(end, start+3) - h
 			m.clampScrollNow()
 		}
@@ -91,14 +91,14 @@ func (m tview) actScrollUp(tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	lines, first := m.layoutEntries()
-	if start, _ := itemSpan(m.transcript.cursor, first, len(lines)); start < m.transcript.scroll {
+	if start, _ := itemSpan(m.transcript.cursor, first, lines); start < m.transcript.scroll {
 		m.transcript.scroll -= 3
 		m.clampScrollNow()
 		return nil
 	}
 	if m.transcript.cursor > 0 {
 		m.transcript.cursor--
-		if start, end := itemSpan(m.transcript.cursor, first, len(lines)); end <= m.transcript.scroll {
+		if start, end := itemSpan(m.transcript.cursor, first, lines); end <= m.transcript.scroll {
 			m.transcript.scroll = max(start, end-3)
 			m.clampScrollNow()
 		}
@@ -213,7 +213,8 @@ func (m tview) clickEntry(i int, focused bool) tea.Cmd {
 	return nil
 }
 
-// clickFold selects row i and toggles its expansion (a click on its fold marker).
+// clickFold selects row i and toggles its expansion (a click on its fold
+// marker). A row that only drills drills.
 func (m tview) clickFold(i int) tea.Cmd {
 	rows := m.displayRows()
 	if i < 0 || i >= len(rows) {
@@ -224,6 +225,9 @@ func (m tview) clickFold(i int) tea.Cmd {
 		return m.toggleGroupRow(rows[i])
 	}
 	e := rows[i].entry
+	if isWorkflowAgent(m.transcript.entries[e]) {
+		return m.actDrill(tea.KeyPressMsg{})
+	}
 	m.setExpanded(e, !m.entryExpanded(m.transcript.entries[e]))
 	m.ensureEntryVisible()
 	return m.fetchIfExpandedTool(e)

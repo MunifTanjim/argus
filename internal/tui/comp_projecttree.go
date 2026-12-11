@@ -394,7 +394,7 @@ func (t projectTreeComp) view(c *ctx, w, h int) string {
 	for i, r := range t.rows {
 		line := m.projRowLine(r, act, w)
 		if i == t.cursor {
-			line = selectedRow(line, focused, w+screenMargin)
+			line = selectedRow(line, focused, leftRowWidth(w))
 		} else {
 			line = margin + line
 		}

@@ -133,7 +133,7 @@ func (m tview) redactListBody() string {
 		if sel && focused {
 			row = cursorStyle.Render(lit)
 		}
-		b.WriteString(rowMarker(sel, focused) + row)
+		b.WriteString(listMarker(sel, focused) + row)
 		if i < len(m.redact.literals)-1 {
 			b.WriteString("\n")
 		}

@@ -866,7 +866,7 @@ func (s settingsComp) pairedLines(c *ctx) itemLines {
 	l.text("")
 	l.text(headerStyle.Render("Paired devices"))
 	for i, d := range s.paired {
-		l.add(i, rowMarker(i == s.pairedCursor, c.m.mainFocused())+pairedRow(d))
+		l.add(i, listMarker(i == s.pairedCursor, c.m.mainFocused())+pairedRow(d))
 	}
 	return l
 }
@@ -932,7 +932,7 @@ func (s settingsComp) deviceRow(c *ctx, i int, d LockDevice) string {
 	if !d.Authorized {
 		tags = append(tags, "not signed")
 	}
-	row := rowMarker(i == s.cursor, c.m.mainFocused()) + mark + " " + d.name()
+	row := listMarker(i == s.cursor, c.m.mainFocused()) + mark + " " + d.name()
 	if len(tags) > 0 {
 		row += dimStyle.Render("  " + strings.Join(tags, " · "))
 	}

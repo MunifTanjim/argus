@@ -10,7 +10,6 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
 func modelColorOf(hex string) color.Color {
@@ -63,18 +62,6 @@ func contextLabel(pct float64) string { return "ctx " + formatPct(pct) }
 
 // formatPct rounds half away from zero, as the app does.
 func formatPct(pct float64) string { return fmt.Sprintf("%d%%", int(math.Round(pct))) }
-
-func formatContext(e transcript.Entry) string {
-	if !e.HasContext {
-		return ""
-	}
-	st := lipgloss.NewStyle().Foreground(contextUsageColor(e.ContextPct))
-	if e.ContextDeltaTokens == 0 && e.ContextFirstPct == e.ContextPct {
-		return st.Render(contextLabel(e.ContextPct))
-	}
-	return st.Render(fmt.Sprintf("ctx %s → %s (+%s)",
-		formatPct(e.ContextFirstPct), formatPct(e.ContextPct), formatTokens(e.ContextDeltaTokens)))
-}
 
 // paneTag is the bracket label shown for a session: its tmux pane id when it has
 // one, else the frontend word (e.g. "vscode") so paneless sessions read clearly.
@@ -258,9 +245,10 @@ func cardBottom(ch cardChrome, bs lipgloss.Style, cardW int, label string, label
 	return bs.Render(ch.bl+strings.Repeat(ch.h, dashN)+" ") + labeled + bs.Render(trail)
 }
 
-// detailGutter is the width of the cursor gutter (bar + space) every entry block
-// starts with, used to align detail lines (breadcrumb, header) with entry text.
-const detailGutter = 2
+// detailGutter is the width of the cursor gutter (the bar's cell) every entry
+// block starts with, used to align detail lines (breadcrumb, header) with entry
+// text.
+const detailGutter = 1
 
 func teamColor(name string) color.Color {
 	switch name {

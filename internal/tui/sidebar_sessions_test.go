@@ -160,7 +160,8 @@ func TestSidebarSessionTime(t *testing.T) {
 		lines := sidebarViewLines(c, w)
 		name := c.m.sessions[cur].Name
 		top := lines[sidebarLineWith(t, lines, name)]
-		plain := ansi.Strip(top)
+		// A selected row's fill runs one cell past the text, to the divider.
+		plain := strings.TrimRight(ansi.Strip(top), " ")
 		if !strings.HasSuffix(plain, " 3m") || lipgloss.Width(plain) != screenMargin+w {
 			t.Errorf("%s line 1 = %q (%d wide), want 3m at column %d", name, plain, lipgloss.Width(plain), screenMargin+w)
 		}

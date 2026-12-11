@@ -33,15 +33,38 @@ type selection struct {
 
 // textSurface is a pane's rendered lines as the selection sees them: rows
 // start at first, identified by ids; the text area is cells [x0, x0+w) of
-// each line; lines [scroll, scroll+height) show.
+// each line, moved right by the line's inset; lines [scroll, scroll+height)
+// show.
 type textSurface struct {
 	lines  []string
 	first  []int
 	ids    []rowRef
 	x0, w  int
+	insets []int  // per line; nil or past the end is 0
+	marked []bool // per row: its head line ends in a marker (see rowHasMarker)
 	scroll int
 	height int
 	cache  map[int][]string
+}
+
+// withInsets moves each line's text area right by its inset.
+func (s textSurface) withInsets(insets []int) textSurface {
+	s.insets = insets
+	return s
+}
+
+// withMarkers notes which rows end their head line in a marker.
+func (s textSurface) withMarkers(marked []bool) textSurface {
+	s.marked = marked
+	return s
+}
+
+// lineX0 is the cell where line's text area starts.
+func (s textSurface) lineX0(line int) int {
+	if line >= 0 && line < len(s.insets) {
+		return s.x0 + s.insets[line]
+	}
+	return s.x0
 }
 
 func newSurface(lines []string, first []int, ids []rowRef, x0, w, scroll, height int) textSurface {
@@ -60,17 +83,21 @@ func (s textSurface) cells(line int) []string {
 		s.cache[line] = out
 		return out
 	}
-	return s.cacheCells(line, lineBuffer(s.lines[line], s.x0+s.w))
+	return s.cacheCells(line, lineBuffer(s.lines[line], s.lineX0(line)+s.w))
 }
 
 // cacheCells records the text-area cells of line from buf, the line drawn.
 func (s textSurface) cacheCells(line int, buf uv.ScreenBuffer) []string {
 	out := make([]string, s.w)
-	l := buf.Line(0)
-	for x := range s.w {
-		if c := l.At(s.x0 + x); c != nil {
+	l, x0 := buf.Line(0), s.lineX0(line)
+	w := s.w - (x0 - s.x0) // an inset line's area ends where the others' does
+	for x := range max(w, 0) {
+		if c := l.At(x0 + x); c != nil {
 			out[x] = c.Content
 		}
+	}
+	if x := w - 1; x >= 0 && s.isHead(line) && s.isMarked(line) {
+		out[x] = "" // a row's marker in the last cell of its head line (see withMarker) is not text
 	}
 	s.cache[line] = out
 	return out
@@ -114,6 +141,17 @@ func (s textSurface) rowOf(line int) int { return rowAtLine(s.first, line) }
 // first lines; 0 when none does.
 func rowAtLine(first []int, line int) int {
 	return max(0, sort.Search(len(first), func(i int) bool { return first[i] > line })-1)
+}
+
+// isMarked reports whether line's row was given a marker.
+func (s textSurface) isMarked(line int) bool {
+	i := s.rowOf(line)
+	return i < len(s.marked) && s.marked[i]
+}
+
+// isHead reports whether line is the first line of its row.
+func (s textSurface) isHead(line int) bool {
+	return len(s.first) > 0 && s.first[s.rowOf(line)] == line
 }
 
 func (s textSurface) rowEnd(i int) int {
@@ -355,7 +393,8 @@ func (s textSurface) paint(sel *selection, vis []string) []string {
 		if line < a.line || line > b.line {
 			continue
 		}
-		buf := lineBuffer(out[i], s.x0+s.w)
+		x0 := s.lineX0(line)
+		buf := lineBuffer(out[i], x0+s.w)
 		if _, ok := s.cache[line]; !ok {
 			s.cacheCells(line, buf)
 		}
@@ -365,13 +404,13 @@ func (s textSurface) paint(sel *selection, vis []string) []string {
 		}
 		l := buf.Line(0)
 		for x := c0; x < c1; x++ {
-			if c := l.At(s.x0 + x); c != nil {
+			if c := l.At(x0 + x); c != nil {
 				c.Style.Attrs |= uv.AttrReverse
 			}
 		}
 		rendered := buf.Render()
 		originalWidth := ansi.StringWidth(vis[i])
-		targetWidth := max(originalWidth, s.x0+c1)
+		targetWidth := max(originalWidth, x0+c1)
 		out[i] = ansi.Truncate(rendered, targetWidth, "")
 	}
 	return out

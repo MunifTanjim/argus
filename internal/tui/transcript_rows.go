@@ -215,21 +215,21 @@ func groupText(g groupInfo, style config.GroupSummaryStyle) string {
 	return Icon.Thinking.WithColor(ColorGroupThinking) + StyleDim.Render(" "+strconv.Itoa(g.group.Count))
 }
 
-func controlText(r displayRow, style config.GroupSummaryStyle) string {
-	var chev string
+// controlText is a control row at w cells: the summary with its marker at the
+// right end, or the foot's Collapse label with ⌃.
+func controlText(r displayRow, style config.GroupSummaryStyle, w int) string {
 	switch r.kind {
 	case groupSummary:
-		chev = Icon.Collapsed.Render()
+		return withMarker(groupText(r.group, style), rowMarker(false), w)
 	case groupFoot:
-		chev = Icon.Collapse.Render()
-	default:
-		chev = Icon.Expanded.Render()
+		return withMarker(StyleDim.Render("Collapse"), StyleDim.Render(collapseMarker), w)
 	}
-	// Two spaces: nerd-font chevrons often draw wider than the one cell they
-	// measure, which would swallow a single space.
-	return chev + "  " + groupText(r.group, style)
+	return withMarker(groupText(r.group, style), rowMarker(true), w)
 }
 
-func controlBlock(r displayRow, style config.GroupSummaryStyle, selected, focused bool, width int) string {
-	return gutterBar(selected, focused) + truncateLine(controlText(r, style), max(width-detailGutter, 10))
+// collapseMarker ends an expanded group's foot row.
+const collapseMarker = "⌃"
+
+func controlBlock(r displayRow, style config.GroupSummaryStyle, selected, focused bool, width, fillW int) string {
+	return gutterBlock(controlText(r, style, max(width-detailGutter, 10)), selected, focused, fillW)
 }
