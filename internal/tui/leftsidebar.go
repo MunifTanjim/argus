@@ -97,13 +97,13 @@ func (l leftSidebarState) resize(c *ctx, d int) leftSidebarState {
 
 func (l leftSidebarState) view(c *ctx, w, h int) string {
 	focused := c.m.focused == leftSidebar && len(c.m.popups) == 0
-	strip := tabStrip(leftTabNames, int(l.tab), focused)
+	strip := tabLine(leftTabNames, int(l.tab), focused)
 	if l.tab == leftProjects {
 		strip += l.tree.titleSuffix()
 	} else {
 		strip += l.sessions.titleSuffix(c)
 	}
-	c.hitTabs(screenMargin, 0, 2, leftTabNames...)
+	c.hitTabs(screenMargin, 0, tabGap, leftTabNames...)
 	head := strings.Repeat(" ", screenMargin) + truncateLine(strip, max(1, w)) + "\n\n"
 	return head + l.current().view(c.below(2), w, max(1, h-2))
 }

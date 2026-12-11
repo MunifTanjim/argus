@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -89,9 +90,9 @@ func TestHomeBadgeCountsAllLiveSessions(t *testing.T) {
 	m := homeTestModel()
 	m.sessions["n1:s9"] = session.Session{ID: "n1:s9", Status: session.StatusAwaitingInput} // no workspace
 	m.left.tree.rebuild()
-	line := ansi.Strip(m.projRowLine(m.left.tree.rows[0], false, true, m.workspaceActivity(), 40))
-	if !strings.HasSuffix(line, "◆ 4") {
-		t.Errorf("Home row = %q, want a ◆ 4 badge across every live session", line)
+	line := ansi.Strip(m.projRowLine(m.left.tree.rows[0], m.workspaceActivity(), 40))
+	if !strings.HasSuffix(line, " 1  3 ") {
+		t.Errorf("Home row = %q, want a waiting pill and three idle ones across every live session", line)
 	}
 }
 
@@ -682,7 +683,7 @@ func TestFramedScreenHasLeftMargin(t *testing.T) {
 		t.Helper()
 		out := m.View().Content
 		for i, ln := range strings.Split(ansi.Strip(out), "\n") {
-			if strings.TrimSpace(ln) != "" && !strings.HasPrefix(ln, "  ") && !strings.HasPrefix(ln, "▌ ") {
+			if strings.TrimSpace(ln) != "" && !strings.HasPrefix(ln, " ") && !strings.HasPrefix(ln, "▌") {
 				t.Errorf("%s: line %d has no left margin (blank or the cursor bar): %q", name, i, ln)
 				return
 			}
@@ -707,6 +708,89 @@ func TestFramedScreenHasLeftMargin(t *testing.T) {
 	check("session", s)
 }
 
+func TestFrameStartsAtColumnOne(t *testing.T) {
+	m := homeTestModel()
+	m = withView(m, viewTree)
+	m = withFocus(m, mainPane)
+	m.left.tree.rebuild()
+	m = selectRow(m, "n1:w1")
+	out := m.View().Content
+	for _, sub := range []string{brandGlyphs[m.brand], "Projects", "HOME", "⌄ argus"} {
+		if c := columnOf(out, sub); c != 1 {
+			t.Errorf("%q starts at column %d, want 1", sub, c)
+		}
+	}
+	if c := columnOf(out, "repo-feat"); c != 5 {
+		t.Errorf("a workspace row's name starts at column %d, want 5 (icon at 3)", c)
+	}
+}
+
+// dividerColumns is the columns of the "│" glyphs on a body row.
+func dividerColumns(ln string) []int {
+	var cols []int
+	col := 0
+	for _, r := range ln {
+		if r == '│' {
+			cols = append(cols, col)
+		}
+		col += lipgloss.Width(string(r))
+	}
+	return cols
+}
+
+// cellAt is the display cell at col, or a space past the line's end.
+func cellAt(ln string, col int) string {
+	c := 0
+	for _, r := range ln {
+		w := lipgloss.Width(string(r))
+		if c == col {
+			return string(r)
+		}
+		if c+w > col {
+			return " "
+		}
+		c += w
+	}
+	return " "
+}
+
+func TestDividersKeepOneBlankCellEachSide(t *testing.T) {
+	m := logsModel(160, false)
+	m.right.hidden = false
+	// A long project name with no badge reaches the sidebar's last cell.
+	m.left.tree.data = []api.ProjectNode{{ID: "n1:p1", Name: strings.Repeat("long", 20), Kind: "git", NodeID: "n1", NodeLabel: "home"}}
+	m.left.tree.rebuild()
+	// A log line that wraps reaches the pane's last cell.
+	fmt.Fprintln(m.logs, strings.Repeat("x", 200))
+	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+	divs := dividerColumns(lines[3])
+	if len(divs) != 2 {
+		t.Fatalf("want the tree and the files dividers on row 3, got %v: %q", divs, lines[3])
+	}
+	for _, d := range divs {
+		before, after := false, false
+		for i, ln := range lines[2 : len(lines)-2] {
+			if cellAt(ln, d) != "│" {
+				continue
+			}
+			if c := cellAt(ln, d-1); c != " " {
+				t.Errorf("row %d: cell before the divider at %d is %q, want blank: %q", i+2, d, c, ln)
+			}
+			if c := cellAt(ln, d+1); c != " " && c != "▌" {
+				t.Errorf("row %d: cell after the divider at %d is %q, want blank or the bar: %q", i+2, d, c, ln)
+			}
+			before = before || cellAt(ln, d-2) != " "
+			after = after || cellAt(ln, d+2) != " "
+		}
+		if !before {
+			t.Errorf("no content two cells before the divider at %d", d)
+		}
+		if !after {
+			t.Errorf("no content two cells after the divider at %d", d)
+		}
+	}
+}
+
 // columnOf is the display column where sub starts on the first line holding it.
 func columnOf(out, sub string) int {
 	for _, ln := range strings.Split(ansi.Strip(out), "\n") {
@@ -725,11 +809,14 @@ func TestTreeRowsAlignWithTitle(t *testing.T) {
 	m = selectRow(m, "n1") // cursor on the node row
 	out := m.View().Content
 	title := columnOf(out, "Projects")
-	if row := columnOf(out, "▾"); row != title {
-		t.Errorf("node row starts at column %d, the Projects title at %d", row, title)
+	if row := columnOf(out, "HOME"); row != title {
+		t.Errorf("node row starts at column %d, want the Projects title's column %d", row, title)
 	}
-	if bar := columnOf(out, "▌"); bar != title-screenMargin {
-		t.Errorf("cursor bar at column %d, want it in the margin at %d", bar, title-screenMargin)
+	if row := columnOf(out, "⌄ argus"); row != title {
+		t.Errorf("project row starts at column %d, want the Projects title's column %d", row, title)
+	}
+	if bar := columnOf(out, "▌"); bar != 0 {
+		t.Errorf("cursor bar at column %d, want it in the margin at 0", bar)
 	}
 }
 
@@ -738,7 +825,10 @@ func TestPanesCenterTheirContentColumn(t *testing.T) {
 	home.width = 220
 	paneX := screenMargin + home.projectsLeftW() + dividerWidth
 	paneW := home.bodyWidth()
-	wantCards := paneX + (paneW-maxCardWidth)/2
+	if paneW <= maxCardWidth+cardFillSlack {
+		t.Fatalf("pane is %d wide, want one wide enough to center the cards", paneW)
+	}
+	wantCards := paneX + (paneW-cardColumnWidth(paneW))/2
 	if c := cardColumn(home.View().Content); c != wantCards {
 		t.Errorf("Home cards at column %d, want centered at %d", c, wantCards)
 	}
@@ -757,6 +847,43 @@ func TestPanesCenterTheirContentColumn(t *testing.T) {
 	wantText := paneX + (paneW-min(paneW, maxContentWidth))/2
 	if c := columnOf(ws.View().Content, "+bb"); c != wantText {
 		t.Errorf("diff content at %d, want the wide column at %d", c, wantText)
+	}
+}
+
+func TestCardsFillAPaneWithLittleSpareRoom(t *testing.T) {
+	stripeAfterDivider := func(m model) (stripe, div int) {
+		for _, ln := range strings.Split(ansi.Strip(m.View().Content), "\n") {
+			if !strings.Contains(ln, "BLOCKED") {
+				continue
+			}
+			divs := dividerColumns(ln)
+			if len(divs) == 0 {
+				t.Fatalf("no divider on the tile row: %q", ln)
+			}
+			return columnOf(ln, "▐"), divs[0]
+		}
+		t.Fatal("no tile row")
+		return 0, 0
+	}
+	m := homeTestModel() // 120x30 with the tree
+	if w := m.bodyWidth(); w > maxCardWidth+cardFillSlack || w <= maxCardWidth {
+		t.Fatalf("pane is %d wide, want one with a little spare room", w)
+	}
+	if stripe, div := stripeAfterDivider(m); stripe != div+2 {
+		t.Errorf("tile stripe at column %d, want one blank cell after the divider at %d", stripe, div)
+	}
+	if c, want := cardColumn(m.View().Content), screenMargin+m.projectsLeftW()+dividerWidth; c != want {
+		t.Errorf("cards at column %d, want at the pane edge %d", c, want)
+	}
+
+	wide := homeTestModel()
+	wide.width = 200
+	paneX, paneW := screenMargin+wide.projectsLeftW()+dividerWidth, wide.bodyWidth()
+	if paneW <= maxCardWidth+cardFillSlack {
+		t.Fatalf("pane is %d wide, want one wider than %d", paneW, maxCardWidth+cardFillSlack)
+	}
+	if c, want := cardColumn(wide.View().Content), paneX+(paneW-maxCardWidth)/2; c != want {
+		t.Errorf("wide-pane cards at column %d, want centered at %d", c, want)
 	}
 }
 

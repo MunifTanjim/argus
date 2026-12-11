@@ -239,7 +239,7 @@ func (t terminalsComp) cardWidth(w int) int {
 	if t.onHome() {
 		return historyWidth(w)
 	}
-	return min(w, maxCardWidth)
+	return cardColumnWidth(w)
 }
 
 func (t terminalsComp) paneHeader(c *ctx, w int) (string, int) {

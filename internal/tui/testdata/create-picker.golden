@@ -1,29 +1,29 @@
-  󰚩 Argus                            ·  argus  /repo/.git                                                           
+ 󰚩 Argus                            · argus  /repo/.git                                                              
 
-  Projects  Sessions                 │  Workspaces   History
-                                     │
-  󰋜 Home                         ○ 3 │  󰉋 repo  main                                                               ○ 2
-  ▾  home                           │  ╭────────────────────────────────────────────────────────────────────────────╮
-▌   ▾ argus                          │  │ New workspace in argus target: main  (^t)                                  │
-      󰉋 repo  main               ○ 2 │  │                                                                            │
-       repo-feat  feature       ○ 1 │  │ New   Branches   PRs   Issues                                              │
-                                     │  │                                                                            │
-                                     │  │ branch:                                                                    │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │ enter create · tab next tab · ^t target · esc cancel                       │
-                                     │  ╰────────────────────────────────────────────────────────────────────────────╯
-                                     │
-                                     │
-                                     │
+ Projects  Sessions                 │ Workspaces  History
+                                    │
+ 󰋜 Home                          3  │ 󰉋 repo  main                                                                   2 
+ HOME                             ⌄ │ ╭────────────────────────────────────────────────────────────────────────────╮1 
+▌⌄ argus                            │  │ New workspace in argus target: main  (^t)                                  │
+   󰉋 repo                  main  2  │ e│                                                                            │
+    repo-feat          feature  1  │  │ New  Branches  PRs  Issues                                                 │
+                                    │  │                                                                            │
+                                    │  │ branch:                                                                    │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │ enter create · tab next tab · ^t target · esc cancel                       │
+                                    │  ╰────────────────────────────────────────────────────────────────────────────╯
+                                    │
+                                    │
+                                    │
 

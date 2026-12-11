@@ -211,18 +211,27 @@ func (m model) node(id string) (api.NodeInfo, bool) {
 func (m model) nodeTabs(active nodeTab) string { return m.tabLine(nodeTabLabels, int(active)) }
 
 func (m model) tabLine(labels []string, active int) string {
+	return tabLine(labels, active, m.focused == mainPane)
+}
+
+// tabGap is the number of blank cells between two tabs.
+const tabGap = 2
+
+// tabLine draws a tab row: the active tab in the pane head style, the others
+// dim. The main pane and the sidebars share it.
+func tabLine(labels []string, active int, focused bool) string {
 	parts := make([]string, len(labels))
 	for i, l := range labels {
 		st := StyleDim
 		if i == active {
-			st = m.paneHeadStyle()
+			st = headStyle(focused)
 		}
 		parts[i] = st.Render(l)
 	}
-	return strings.Join(parts, StyleDim.Render("   "))
+	return strings.Join(parts, StyleDim.Render(strings.Repeat(" ", tabGap)))
 }
 
-func (m model) hitNodeTabs(c *ctx, x int) { c.hitTabs(x, 0, 3, nodeTabLabels...) }
+func (m model) hitNodeTabs(c *ctx, x int) { c.hitTabs(x, 0, tabGap, nodeTabLabels...) }
 
 type wsTab int
 
@@ -246,7 +255,7 @@ func (m model) wsTabCount(ws string) int {
 // column, for their click zones.
 func (m model) wsTabsHeader(c *ctx, ws string, active wsTab, x int) string {
 	labels := wsTabLabels[:m.wsTabCount(ws)]
-	c.hitTabs(x, 0, 3, labels...)
+	c.hitTabs(x, 0, tabGap, labels...)
 	return m.tabLine(labels, int(active))
 }
 
@@ -295,7 +304,7 @@ var projTabLabels = []string{"Workspaces", "History"}
 // projTabsHeader is the project's tab line; x is the tabs' column, for their
 // click zones.
 func (m model) projTabsHeader(c *ctx, active projTab, x int) string {
-	c.hitTabs(x, 0, 3, projTabLabels...)
+	c.hitTabs(x, 0, tabGap, projTabLabels...)
 	return m.tabLine(projTabLabels, int(active))
 }
 

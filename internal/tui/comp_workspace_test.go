@@ -168,7 +168,7 @@ func wsTerminalsTab(t *testing.T, m model) terminalsComp {
 
 func TestWorkspaceTabsSwitch(t *testing.T) {
 	m, _ := workspaceTerminalsPane(t, capable("n1"))
-	if v := viewText(m); !strings.Contains(v, "Sessions   History   Terminals") {
+	if v := viewText(m); !strings.Contains(v, "Sessions  History  Terminals") {
 		t.Fatalf("the workspace pane lacks its tabs:\n%s", v)
 	}
 	m = typeKeys(m, "gT")
@@ -257,7 +257,7 @@ func TestWorkspaceTerminalsCursorSurvivesSessionUpdates(t *testing.T) {
 
 func TestWorkspaceWithoutTmuxHasNoTerminalsTab(t *testing.T) {
 	m, _ := workspaceTerminalsPane(t, []api.NodeInfo{{ID: "n1", Label: "home"}})
-	if v := viewText(m); strings.Contains(v, "Terminals") || !strings.Contains(v, "Sessions   History") {
+	if v := viewText(m); strings.Contains(v, "Terminals") || !strings.Contains(v, "Sessions  History") {
 		t.Fatalf("the pane of a node without tmux should show Sessions and History only:\n%s", v)
 	}
 	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "tabs") {
@@ -316,13 +316,13 @@ func paneStart(t *testing.T, m model) int {
 func TestTopBarAlignsTheOpenWorkspace(t *testing.T) {
 	m, _ := workspaceTerminalsPane(t, capable("n1"))
 	_, divider := findBlock(t, m, "│")
-	_, tabs := findBlock(t, m, "Sessions   History   Terminals")
+	_, tabs := findBlock(t, m, "Sessions  History  Terminals")
 	if dot, header := barHeader(m); dot != divider || header != tabs || !strings.Contains(topBar(m), "repo  main") {
 		t.Fatalf("Sessions tab: dot at %d, header at %d; want %d over the divider and %d over the tabs:\n%s",
 			dot, header, divider, tabs, topBar(m))
 	}
-	if v := viewText(m); strings.Count(v, "repo  main") != 2 {
-		t.Errorf("the pane should not repeat the header; only the top bar and the tree name it:\n%s", v)
+	if v := viewText(m); strings.Count(v, "repo  main") != 1 {
+		t.Errorf("the pane should not repeat the header; only the top bar names it:\n%s", v)
 	}
 	m = typeKeys(m, "gT")
 	if dot, header := barHeader(m); dot != divider || header != tabs {
@@ -342,7 +342,7 @@ func TestTopBarAlignsTheOpenWorkspace(t *testing.T) {
 func TestWorkspaceTabLineCarriesTheFilter(t *testing.T) {
 	m, _ := workspaceTerminalsPane(t, capable("n1"))
 	m.sessionFilter = "alpha"
-	if v := viewText(m); !strings.Contains(v, "Sessions   History   Terminals  /alpha") {
+	if v := viewText(m); !strings.Contains(v, "Sessions  History  Terminals  /alpha") {
 		t.Fatalf("the session filter should mark the tab line:\n%s", v)
 	}
 }
@@ -396,7 +396,7 @@ func TestTopBarHasNoPaneHeaderUnderTheSpawnFlow(t *testing.T) {
 func TestTopBarNamesTheNodePane(t *testing.T) {
 	m, _ := nodePane(t, capable("n1", "n2"))
 	_, divider := findBlock(t, m, "│")
-	tabs := paneCell(t, m, "Projects   Terminals")
+	tabs := paneCell(t, m, "Projects  Terminals")
 	if dot, header := barHeader(m); dot != divider || header != tabs || !strings.Contains(topBar(m), "home") {
 		t.Fatalf("Projects tab: dot at %d, header at %d; want %d and %d: %q", dot, header, divider, tabs, topBar(m))
 	}
@@ -404,7 +404,7 @@ func TestTopBarNamesTheNodePane(t *testing.T) {
 	if dot, header := barHeader(m); dot != divider || header != tabs || !strings.Contains(topBar(m), "home") {
 		t.Errorf("Terminals tab: dot at %d, header at %d; want %d and %d: %q", dot, header, divider, tabs, topBar(m))
 	}
-	if col := paneCell(t, m, "Projects   Terminals"); col != tabs {
+	if col := paneCell(t, m, "Projects  Terminals"); col != tabs {
 		t.Errorf("the tabs moved from %d to %d between the node tabs", tabs, col)
 	}
 }

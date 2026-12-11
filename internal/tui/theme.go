@@ -50,7 +50,8 @@ var (
 	ColorGroupTool     color.Color // teal
 
 	// Ongoing indicator
-	ColorOngoing color.Color
+	ColorOngoing      color.Color
+	ColorWorkingBadge color.Color
 
 	// Context usage thresholds
 	ColorContextOk   color.Color // green: <50%
@@ -163,6 +164,7 @@ func initTheme(t themeTokens) {
 	ColorGroupTool = t.teal
 
 	ColorOngoing = t.working
+	ColorWorkingBadge = t.workingBadge
 
 	ColorContextOk = t.success
 	ColorContextWarn = t.warning

@@ -172,8 +172,8 @@ func (t *fileTree) left(rows []treeRow) {
 	}
 }
 
-// Each row has a 2-cell gutter for the cursor bar so names line up under the
-// sidebar's tab strip.
+// Each row has a cell for the cursor bar so names line up under the sidebar's
+// tab strip.
 func (t fileTree) view(c *ctx, w, h int, focused bool) string {
 	rows := t.rows()
 	l := itemLines{key: "file-tree:" + t.ws}
@@ -197,26 +197,26 @@ func (t fileTree) view(c *ctx, w, h int, focused bool) string {
 		if sel && focused {
 			text = cursorStyle.Render(text)
 		}
-		l.add(i, sideMarker(sel, focused)+truncateLine(text, max(1, w-screenMargin)))
+		l.add(i, sideMarker(sel, focused)+truncateLine(text, max(1, w-markerCells)))
 	}
 	scroll := l.scroll(c, t.cursor, h)
 	for i, r := range rows {
 		if y := i - scroll; r.note == "" && r.entry.IsDir && y >= 0 && y < h {
-			c.hitZone(uv.Rect(screenMargin+2*r.depth, y, 2, 1), hitTarget{kind: hitFold, index: i})
+			c.hitZone(uv.Rect(markerCells+2*r.depth, y, 2, 1), hitTarget{kind: hitFold, index: i})
 		}
 	}
 	return strings.Join(l.window(c, t.cursor, h), "\n")
 }
 
-// sideMarker is the right sidebar's 2-cell cursor gutter.
+// sideMarker is the right sidebar's cursor cell, right before the row text.
 func sideMarker(sel, focused bool) string {
 	switch {
 	case sel && focused:
-		return lipgloss.NewStyle().Foreground(ColorFocus).Render("▌") + " "
+		return lipgloss.NewStyle().Foreground(ColorFocus).Render("▌")
 	case sel:
-		return StyleDim.Render("▌") + " "
+		return StyleDim.Render("▌")
 	}
-	return strings.Repeat(" ", screenMargin)
+	return strings.Repeat(" ", markerCells)
 }
 
 // rowMarker is a main pane list's 2-cell cursor gutter.

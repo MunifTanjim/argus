@@ -82,7 +82,7 @@ func TestLogsScrollUpPausesFollowAndPins(t *testing.T) {
 	}
 }
 
-func TestLogsAreFullBleedWithSidebarHidden(t *testing.T) {
+func TestLogsSpanTheFrameWithSidebarHidden(t *testing.T) {
 	b := logbuf.New(100)
 	fmt.Fprintln(b, strings.Repeat("x", 300))
 	m := newModel(logsStubClient{}, b)
@@ -92,13 +92,13 @@ func TestLogsAreFullBleedWithSidebarHidden(t *testing.T) {
 	if m.bodyWidth() != m.width {
 		t.Fatalf("logs bodyWidth = %d, want the full width %d", m.bodyWidth(), m.width)
 	}
-	full := strings.Repeat("x", m.width)
+	full := strings.Repeat(" ", screenMargin) + strings.Repeat("x", m.frameWidth())
 	for _, ln := range strings.Split(m.View().Content, "\n") {
-		if ln == full {
+		if strings.TrimRight(ln, " ") == full {
 			return
 		}
 	}
-	t.Errorf("no log line spans the full width from column 0:\n%s", m.View().Content)
+	t.Errorf("no log line spans the frame between its margins:\n%s", m.View().Content)
 }
 
 func TestFullBleedLogsKeepTabsInMargin(t *testing.T) {

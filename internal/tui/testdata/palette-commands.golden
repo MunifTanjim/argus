@@ -1,17 +1,17 @@
-  󰚩 Argus                            ·  repo  main                                                                  
+ 󰚩 Argus                            · repo  main                                                                     
 
-  Projects  Sessions                 │  Sessions   History   Terminals
-                                     │
-  󰋜 Home                         ○ 3 │  ▐ 0  BLOCKED               ▐ 0  WAITING              ▐ 0  WORKING             
-  ▾  home╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-    ▾ argu│ Commands                                                                                         │▄▄▄▄▄▄▄▄
-▌     󰉋 re│                                                                                                  │        
-       re│ >toggle                                                                                          │        
-          │                                                                                                  │▀▀▀▀▀▀▀▀
-          │ > toggle pin                   P shift+p                                                         │▄▄▄▄▄▄▄▄
-          │ > toggle mouse                                                                                   │        
-          │ > toggle hidden                H shift+h                                                         │        
-          │ > toggle show-gone             zx                                                                │▀▀▀▀▀▀▀▀
+ Projects  Sessions                 │ Sessions  History  Terminals
+                                    │
+ 󰋜 Home                          3  │ ▐ 0  BLOCKED                ▐ 0  WAITING               ▐ 0  WORKING              
+ HOME     ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+ ⌄ argus  │ Commands                                                                                         │▄▄▄▄▄▄▄▄▄
+▌  󰉋 repo │                                                                                                  │         
+    repo-│ >toggle                                                                                          │         
+          │                                                                                                  │▀▀▀▀▀▀▀▀▀
+          │ > toggle pin                   P shift+p                                                         │▄▄▄▄▄▄▄▄▄
+          │ > toggle mouse                                                                                   │         
+          │ > toggle hidden                H shift+h                                                         │         
+          │ > toggle show-gone             zx                                                                │▀▀▀▀▀▀▀▀▀
           │ > toggle show-hidden           z.                                                                │
           │ > toggle left-sidebar          ␣o                                                                │
           │ > toggle right-sidebar         ␣e                                                                │
@@ -24,6 +24,6 @@
           │                                                                                                  │
           │ ↑/↓ choose · enter run · esc close                                                               │
           ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-                                     │
-                                     │
+                                    │
+                                    │
 

@@ -1,30 +1,30 @@
-  󰚩 Argus                            ·  argus  /repo/.git                                                           
+ 󰚩 Argus                            · argus  /repo/.git                                                              
 
-  Projects  Sessions                 │  Workspaces   History
-                                     │
-  󰋜 Home                         ○ 3 │  󰉋 repo  main                                                               ○ 2
-  ▾  home                           │   repo-feat  feature                                                       ○ 1
-▌   ▾ argus                          │
-      󰉋 repo  main               ○ 2 │  esc tree: a new workspace · r rename
-       repo-feat  feature       ○ 1 │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
-                                     │
+ Projects  Sessions                 │ Workspaces  History
+                                    │
+ 󰋜 Home                          3  │ 󰉋 repo  main                                                                   2 
+ HOME                             ⌄ │  repo-feat  feature                                                           1 
+▌⌄ argus                            │
+   󰉋 repo                  main  2  │ esc tree: a new workspace · r rename
+    repo-feat          feature  1  │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
+                                    │
 
                       rename: argusx                                     enter rename · esc cancel

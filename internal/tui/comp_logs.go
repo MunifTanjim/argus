@@ -99,12 +99,15 @@ func (l logsComp) view(c *ctx, w, h int) string {
 	}
 	title := m.homeTabs(tabLogs)
 	// The tabs row lines up with the other home tabs (centered card column). A
-	// full-screen body spans the terminal, so its tabs row adds the margin back.
-	cardW := historyWidth(w)
-	gutter := strings.Repeat(" ", max(0, (w-cardW)/2))
+	// full-screen body spans the terminal, so it adds the frame margin back and
+	// centers in the width a framed pane would have.
+	margin := ""
 	if l.fullScreen(c) == fullWidth {
-		gutter = strings.Repeat(" ", screenMargin+max(0, (m.frameWidth()-cardW)/2))
+		margin = strings.Repeat(" ", screenMargin)
+		w = max(1, m.frameWidth()-m.rightCols())
 	}
+	cardW := historyWidth(w)
+	gutter := margin + strings.Repeat(" ", max(0, (w-cardW)/2))
 	m.hitHomeTabs(c, len(gutter))
 	var body string
 	if m.logs.Len() == 0 {
@@ -132,7 +135,7 @@ func (l logsComp) view(c *ctx, w, h int) string {
 		}
 		body = strings.Join(disp, "\n")
 	}
-	return gutter + title + "\n\n" + body
+	return gutter + title + "\n\n" + indentBlock(body, margin)
 }
 
 func (l logsComp) footer(c *ctx) []binding {

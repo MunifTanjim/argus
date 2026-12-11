@@ -295,8 +295,8 @@ func (ch changesComp) view(c *ctx, w, h int) string {
 	if ch.commit != nil {
 		return ch.commitFilesView(c, w, h, focused)
 	}
-	gutter := strings.Repeat(" ", screenMargin)
-	tw := max(1, w-screenMargin)
+	gutter := strings.Repeat(" ", markerCells)
+	tw := max(1, w-markerCells)
 	note := func(s string) string { return gutter + truncateLine(dimStyle.Render(s), tw) }
 	l := itemLines{key: "changes:" + ch.ws}
 	switch {
@@ -327,8 +327,8 @@ func (ch changesComp) view(c *ctx, w, h int) string {
 }
 
 func (ch changesComp) commitFilesView(c *ctx, w, h int, focused bool) string {
-	gutter := strings.Repeat(" ", screenMargin)
-	tw := max(1, w-screenMargin)
+	gutter := strings.Repeat(" ", markerCells)
+	tw := max(1, w-markerCells)
 	head := gutter + truncateLine(StyleSecondary.Render(ch.commit.Short)+" "+ch.commit.Subject, tw) + "\n"
 	switch {
 	case ch.commitErr != nil:

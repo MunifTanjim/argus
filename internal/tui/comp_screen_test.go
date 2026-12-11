@@ -383,7 +383,7 @@ func TestLiveScreenFillsThePaneFromTheStart(t *testing.T) {
 		}
 	}
 	l := m.layout()
-	_, rows := termDimsFor(l.w, l.h-m.dockRows(), l.right == 0)
+	_, rows := termDimsFor(l.w, l.h-m.dockRows())
 	if top < 0 || bottom-top-1 != rows {
 		t.Fatalf("box interior = %d rows (top %d, bottom %d), want %d:\n%s", bottom-top-1, top, bottom, rows, strings.Join(frame, "\n"))
 	}

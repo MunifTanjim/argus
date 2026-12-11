@@ -200,13 +200,13 @@ func (p workspaceComp) row(c *ctx) projectsRow {
 }
 
 func (p workspaceComp) view(c *ctx, w, h int) string {
-	cardW := min(w, maxCardWidth)
+	cardW := cardColumnWidth(w)
 	return centerBlock(p.column(c, centerGutter(cardW, w), cardW, max(1, h-footerRows)), cardW, w)
 }
 
 func (p workspaceComp) paneHeader(c *ctx, w int) (string, int) {
 	if r, ok := c.m.wsRow(p.ws); ok {
-		return c.m.wsHeader(r), centerGutter(min(w, maxCardWidth), w)
+		return c.m.wsHeader(r), centerGutter(cardColumnWidth(w), w)
 	}
 	return "", 0
 }
@@ -221,7 +221,7 @@ func (p workspaceComp) column(c *ctx, x, w, h int) string {
 	top := 2
 	// The tile row and the blank after it sit between the tab row and the list.
 	if m.wsHasSessions(p.ws) {
-		head += m.tileRow(c, x, top, min(w, maxCardWidth), m.tileCountsFor(p.ws), m.statusFilterFor(p.ws), p.ws) + "\n\n"
+		head += m.tileRow(c, x, top, cardColumnWidth(w), p.ws) + "\n\n"
 		top += 2
 	}
 	return head + p.sessions(c.below(top), w, max(1, h-top))
@@ -229,7 +229,7 @@ func (p workspaceComp) column(c *ctx, x, w, h int) string {
 
 func (p workspaceComp) sessions(c *ctx, w, avail int) string {
 	m := c.m
-	block := m.setupBlock(p.ws, min(w, maxCardWidth))
+	block := m.setupBlock(p.ws, cardColumnWidth(w))
 	avail = max(1, avail-lipgloss.Height(block))
 	ss := m.wsSessions(p.ws)
 	if len(ss) == 0 {
@@ -243,7 +243,7 @@ func (p workspaceComp) sessions(c *ctx, w, avail int) string {
 		}
 		return block + dimStyle.Render("no sessions in this workspace")
 	}
-	cardW := min(w, maxCardWidth)
+	cardW := cardColumnWidth(w)
 	cards := make([]string, len(ss))
 	for i, s := range ss {
 		cards[i] = m.sessionCard(s, i == p.cursor, cardW, true, s.Status == session.StatusAwaitingInput && m.grouped())

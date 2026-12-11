@@ -1,29 +1,29 @@
-  󰚩 Argus                            ·  repo  main                                                                  
+ 󰚩 Argus                            · repo  main                                                                     
 
-  Projects  Sessions                 │  Sessions   History   Terminals
-                                     │
-  󰋜 Home                         ○ 3 │  ▐ 0  BLOCKED               ▐ 0  WAITING              ▐ 0  WORKING             
-  ▾  home                           │  ╭────────────────────────────────────────────────────────────────────────────╮
-    ▾ argus                          │  │ Target for repo                                                            │
-▌     󰉋 repo  main               ○ 2 │  │                                                                            │
-       repo-feat  feature       ○ 1 │  │ filter:                                                                    │
-                                     │  │                                                                            │
-                                     │  │ ▌ main                                                                     │
-                                     │  │   feature                                                                  │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │                                                                            │
-                                     │  │ ↑/↓ move · enter select · esc cancel                                       │
-                                     │  ╰────────────────────────────────────────────────────────────────────────────╯
-                                     │
-                                     │
-                                     │
+ Projects  Sessions                 │ Sessions  History  Terminals
+                                    │
+ 󰋜 Home                          3  │ ▐ 0  BLOCKED                ▐ 0  WAITING               ▐ 0  WORKING              
+ HOME                             ⌄ │  ╭────────────────────────────────────────────────────────────────────────────╮
+ ⌄ argus                            │ ▗│ Target for repo                                                            │▄▄
+▌  󰉋 repo                  main  2  │ ▐│                                                                            │  
+    repo-feat          feature  1  │ ▝│ filter:                                                                    │▀▀
+                                    │ ▗│                                                                            │▄▄
+                                    │ ▐│ ▌ main                                                                     │  
+                                    │ ▝│   feature                                                                  │▀▀
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │ ↑/↓ move · enter select · esc cancel                                       │
+                                    │  ╰────────────────────────────────────────────────────────────────────────────╯
+                                    │
+                                    │
+                                    │
 

@@ -30,22 +30,22 @@ func TestTreeShowsSetupState(t *testing.T) {
 	m := projectsTestModel()
 	m.width, m.height = 120, 30
 	m = withSetup(m, 1, &api.ScriptRun{State: "running", Command: "pnpm install"})
-	row := rowLine(ansi.Strip(m.View().Content), "repo-feat")
+	row := rowLine(ansi.Strip(m.View().Content), "setting up…")
 	if !strings.Contains(row, "setting up…") {
 		t.Errorf("a running setup should show on the n1:w2 row: %q", row)
 	}
 	if !m.left.tree.spins(&ctx{m: &m}) {
 		t.Error("a running setup should keep the spinner going")
 	}
-	if !strings.Contains(row, "○ 1") {
+	if !strings.Contains(strings.SplitN(row, "│", 2)[0], " 1 ") {
 		t.Errorf("activity badge should stay on the n1:w2 row while setup is running: %q", row)
 	}
 	m = withSetup(m, 1, &api.ScriptRun{State: "failed", Command: "pnpm install", ExitCode: 1})
-	row = rowLine(ansi.Strip(m.View().Content), "repo-feat")
+	row = rowLine(ansi.Strip(m.View().Content), "setup failed")
 	if !strings.Contains(row, "setup failed") {
 		t.Errorf("a failed setup should show on the n1:w2 row: %q", row)
 	}
-	if !strings.Contains(row, "○ 1") {
+	if !strings.Contains(strings.SplitN(row, "│", 2)[0], " 1 ") {
 		t.Errorf("activity badge should stay on the n1:w2 row while setup has failed: %q", row)
 	}
 	m = withSetup(m, 1, &api.ScriptRun{State: "ok", Command: "pnpm install"})

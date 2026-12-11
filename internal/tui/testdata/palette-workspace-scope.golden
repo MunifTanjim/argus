@@ -1,17 +1,17 @@
-  󰚩 Argus                            ·  repo  main                                                                  
+ 󰚩 Argus                            · repo  main                                                                     
 
-  Projects  Sessions                 │  Sessions   History   Terminals
-                                     │
-  󰋜 Home                         ○ 3 │  ▐ 0  BLOCKED               ▐ 0  WAITING              ▐ 0  WORKING             
-  ▾  home╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-    ▾ argu│ Go to                                                                                            │▄▄▄▄▄▄▄▄
-▌     󰉋 re│                                                                                                  │        
-       re│  home ›  argus › 󰉋 repo main                                                                   │        
-          │ Search sessions, workspaces, projects · > for commands                                           │▀▀▀▀▀▀▀▀
-          │                                                                                                  │▄▄▄▄▄▄▄▄
-          │ · fix-login  repo                                                                                │        
-          │ · docs       repo                                                                                │        
-          │                                                                                                  │▀▀▀▀▀▀▀▀
+ Projects  Sessions                 │ Sessions  History  Terminals
+                                    │
+ 󰋜 Home                          3  │ ▐ 0  BLOCKED                ▐ 0  WAITING               ▐ 0  WORKING              
+ HOME     ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+ ⌄ argus  │ Go to                                                                                            │▄▄▄▄▄▄▄▄▄
+▌  󰉋 repo │                                                                                                  │         
+    repo-│  home ›  argus › 󰉋 repo main                                                                   │         
+          │ Search sessions, workspaces, projects · > for commands                                           │▀▀▀▀▀▀▀▀▀
+          │                                                                                                  │▄▄▄▄▄▄▄▄▄
+          │ · fix-login  repo                                                                                │         
+          │ · docs       repo                                                                                │         
+          │                                                                                                  │▀▀▀▀▀▀▀▀▀
           │                                                                                                  │
           │                                                                                                  │
           │                                                                                                  │
@@ -24,6 +24,6 @@
           │                                                                                                  │
           │ ↑/↓ choose · enter open · ⌫ widen · esc close                                                    │
           ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-                                     │
-                                     │
+                                    │
+                                    │
 

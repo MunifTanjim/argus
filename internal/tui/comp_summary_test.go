@@ -127,3 +127,34 @@ func TestSummaryHasNoWorkspaceKeys(t *testing.T) {
 		}
 	}
 }
+
+// The node summary in the main pane keeps plain project names; only the
+// sidebar's project rows are bold.
+func TestNodeSummaryProjectNamesPlain(t *testing.T) {
+	setTestTheme()
+	m := wideWorkspace()
+	node, _ := m.left.tree.row("n1")
+	out := rowSummary(&ctx{m: &m}, node, 60)
+	if !strings.Contains(out, "  argus") || strings.Contains(out, StylePrimaryBold.Render("argus")) {
+		t.Errorf("node summary project line = %q, want the plain name", out)
+	}
+}
+
+// The project summary keeps the branch right after the workspace name; only
+// the sidebar puts it at the right.
+func TestProjectSummaryBranchNextToName(t *testing.T) {
+	setTestTheme()
+	m := projectsTestModel()
+	proj, _ := m.left.tree.row("n1:p1")
+	out := ansi.Strip(rowSummary(&ctx{m: &m}, proj, 80))
+	for _, want := range []string{"repo  main ", "repo-feat  feature "} {
+		if !strings.Contains(out, want) {
+			t.Errorf("summary = %q, want %q", out, want)
+		}
+	}
+	for _, ln := range strings.Split(out, "\n") {
+		if strings.Contains(ln, "repo") && (ansi.StringWidth(ln) != 80 || !strings.HasSuffix(ln, " 2 ") && !strings.HasSuffix(ln, " 1 ")) {
+			t.Errorf("summary row = %q, want the pills at the right of 80 cells", ln)
+		}
+	}
+}

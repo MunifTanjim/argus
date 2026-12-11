@@ -1,21 +1,21 @@
-  󰚩 Argus                                                                                                           
+ 󰚩 Argus                                                                                                             
 
-  Projects  Sessions                 │  Sessions   History   Terminals
-                                     │
-▌ 󰋜 Home                         ○ 3 │  ▐ 0  BLOCKED               ▐ 0  WAITING              ▐ 0  WORKING             
-  ▾  home╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-    ▾ argu│ Go to                                                                                            │▄▄▄▄▄▄▄▄
-      󰉋 re│                                                                                                  │        
-       re│ Everywhere                                                                                       │        
-          │ Search sessions, workspaces, projects · > for commands                                           │▀▀▀▀▀▀▀▀
-          │                                                                                                  │▄▄▄▄▄▄▄▄
-          │ · fix-login          repo                                                                        │        
-          │ · add-tests          repo                                                                        │        
-          │ · docs               repo                                                                        │▀▀▀▀▀▀▀▀
-          │ 󰉋 repo main          argus                                                                       │▄▄▄▄▄▄▄▄
-          │  repo-feat feature  argus                                                                       │        
-          │  argus              home                                                                        │        
-          │  home               node                                                                        │▀▀▀▀▀▀▀▀
+ Projects  Sessions                 │ Sessions  History  Terminals
+                                    │
+▌󰋜 Home                          3  │ ▐ 0  BLOCKED                ▐ 0  WAITING               ▐ 0  WORKING              
+ HOME     ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+ ⌄ argus  │ Go to                                                                                            │▄▄▄▄▄▄▄▄▄
+   󰉋 repo │                                                                                                  │         
+    repo-│ Everywhere                                                                                       │         
+          │ Search sessions, workspaces, projects · > for commands                                           │▀▀▀▀▀▀▀▀▀
+          │                                                                                                  │▄▄▄▄▄▄▄▄▄
+          │ · fix-login          repo                                                                        │         
+          │ · add-tests          repo                                                                        │         
+          │ · docs               repo                                                                        │▀▀▀▀▀▀▀▀▀
+          │ 󰉋 repo main          argus                                                                       │▄▄▄▄▄▄▄▄▄
+          │  repo-feat feature  argus                                                                       │         
+          │  argus              home                                                                        │         
+          │  home               node                                                                        │▀▀▀▀▀▀▀▀▀
           │                                                                                                  │
           │                                                                                                  │
           │                                                                                                  │
@@ -24,6 +24,6 @@
           │                                                                                                  │
           │ ↑/↓ choose · enter open · esc close                                                              │
           ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-                                     │
-                                     │
+                                    │
+                                    │
 

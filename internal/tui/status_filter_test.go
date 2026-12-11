@@ -59,7 +59,7 @@ func TestTileCountsIgnoreFilters(t *testing.T) {
 	m.sessionFilter = "alpha"
 	m.statusFilters = map[string][3]bool{homeStatusScope: {tileWorking: true}}
 	m.refilter("")
-	if got := tileCounts(m.sessions); got != [3]int{1, 1, 1} {
+	if got := m.tileCountsFor(homeStatusScope); got != [3]int{1, 1, 1} {
 		t.Errorf("counts = %v, want [1 1 1]", got)
 	}
 }
@@ -280,7 +280,7 @@ func TestStatusFilterLiveStatusChange(t *testing.T) {
 	m.refilter("")
 	m = pressKeys(m, keyMsg("2"))
 	m.selectRootID("n1:s2")
-	if got := tileCounts(m.sessions); got != [3]int{1, 2, 1} {
+	if got := m.tileCountsFor(homeStatusScope); got != [3]int{1, 2, 1} {
 		t.Fatalf("counts = %v, want [1 2 1]", got)
 	}
 	s2 := m.sessions["n1:s2"]
@@ -293,7 +293,7 @@ func TestStatusFilterLiveStatusChange(t *testing.T) {
 	if got := m.rootSessionID(); got != "n1:s5" {
 		t.Errorf("cursor = %q, want it clamped onto n1:s5", got)
 	}
-	if got := tileCounts(m.sessions); got != [3]int{1, 1, 2} {
+	if got := m.tileCountsFor(homeStatusScope); got != [3]int{1, 1, 2} {
 		t.Errorf("counts = %v, want [1 1 2]", got)
 	}
 	if !m.statusFilterFor(homeStatusScope)[tileWaiting] {

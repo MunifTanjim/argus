@@ -37,8 +37,10 @@ func (m model) layout() frameLayout {
 		l.right = m.projectsFilesW()
 	}
 	switch {
+	case l.full && l.right > 0:
+		l.w = max(1, m.width-m.rightCols()-screenMargin)
 	case l.full:
-		l.w = max(1, m.width-m.rightCols())
+		l.w = m.width
 	case m.sidebarVisible():
 		l.left = m.projectsLeftW()
 		l.x = l.left + screenMargin + dividerWidth
@@ -49,8 +51,7 @@ func (m model) layout() frameLayout {
 	}
 	if !l.full && m.joinsDivider() {
 		// A joined pane starts in the divider's trailing space, or at the
-		// terminal edge, and keeps a cell off the terminal edge on its right, as
-		// the right divider's leading space does.
+		// terminal edge.
 		l.joined = true
 		x := l.x - 1
 		if l.left == 0 {
@@ -58,9 +59,6 @@ func (m model) layout() frameLayout {
 		}
 		l.w += l.x - x
 		l.x = x
-		if l.right == 0 {
-			l.w = max(1, l.w-1)
-		}
 	}
 	// The dock keeps a cell off what a joined pane draws against.
 	l.dockX, l.dockW = l.x, l.w
@@ -83,11 +81,18 @@ func (m model) topFull() fullLevel { return m.main.top().fullScreen(&ctx{m: &m})
 
 func (m model) framedHeight() int { return max(1, m.height-2) }
 
-// screenMargin is the left margin of the frame, so content never touches the
-// terminal edge and nothing shifts when the sidebar toggles.
-const screenMargin = 2
+// screenMargin is the blank cell at each side of the frame, so content never
+// touches the terminal edge and nothing shifts when the sidebar toggles. A
+// cursor bar may fill it.
+const screenMargin = 1
 
-func (m model) frameWidth() int { return max(1, m.width-screenMargin) }
+// markerCells is the blank cell before the text of a row in the right
+// sidebar, the divider's trailing space; the cursor bar fills it on the
+// selected row.
+const markerCells = 1
+
+// frameWidth is the width between the frame's margins.
+func (m model) frameWidth() int { return max(1, m.width-2*screenMargin) }
 
 // footerRows is the height a pinned footer takes: a blank row and the footer.
 const footerRows = 2
@@ -118,7 +123,7 @@ func (m model) screenCursor() *tea.Cursor {
 		return m.visualScreenCursor()
 	}
 	l := m.layout()
-	_, rows := termDimsFor(l.w, l.h-m.dockRows(), l.right == 0)
+	_, rows := termDimsFor(l.w, l.h-m.dockRows())
 	return s.cursor(m.mainRect().Min, rows)
 }
 

@@ -1,30 +1,30 @@
-  󰚩 Argus                            ·   repo  main                                                                                                         
+ 󰚩 Argus                            · repo  main                                                                                                             
 
-  Projects  Sessions                 │   Sessions   History   Terminals                                                   │  Files  Changes
-                                     │                                                                                    │
-  󰋜 Home                         ○ 3 │   ▐ 0  BLOCKED               ▐ 0  WAITING              ▐ 0  WORKING                │▌ loading…
-  ▾  home                           │                                                                                    │
-    ▾ argus                          │   ▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄   │
-▌     󰉋 repo  main               ○ 2 │   ▐ · repo                                                                         │
-       repo-feat  feature       ○ 1 │   ▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀   │
-                                     │   ▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄   │
-                                     │   ▐ · repo                                                                         │
-                                     │   ▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀   │
-                                     │                                                                                    │
-                                     │                                                                                    │
-                                     │                                                                                    │
-                                     │                                                                                    │
-                                     │                                                                                    │
-                                     │                                                                                    │
-                                     │                                                                                    │
- ╭──────────────────────────────────────╮                                                                                 │
- │ toggle pin                 P shift+p │                                                                                 │
- │ toggle mouse                         │                                                                                 │
- │ toggle hidden              H shift+h │                                                                                 │
- │ toggle show-gone           zx        │                                                                                 │
- │ toggle show-hidden         z.        │                                                                                 │
- │ toggle left-sidebar        ␣o        │                                                                                 │
- │ toggle right-sidebar       ␣e        │                                                                                 │
- │ toggle verbose-transcript            │                                                                                 │
- ╰──────────────────────────────────────╯
-  :toggle 
+ Projects  Sessions                 │ Sessions  History  Terminals                                                         │ Files  Changes
+                                    │                                                                                      │
+ 󰋜 Home                          3  │ ▐ 0  BLOCKED                 ▐ 0  WAITING                ▐ 0  WORKING                │▌loading…
+ HOME                             ⌄ │                                                                                      │
+ ⌄ argus                            │ ▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ │
+▌  󰉋 repo                  main  2  │ ▐ · repo                                                                             │
+    repo-feat          feature  1  │ ▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+                                    │ ▗▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄ │
+                                    │ ▐ · repo                                                                             │
+                                    │ ▝▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀ │
+                                    │                                                                                      │
+                                    │                                                                                      │
+                                    │                                                                                      │
+                                    │                                                                                      │
+                                    │                                                                                      │
+                                    │                                                                                      │
+                                    │                                                                                      │
+╭──────────────────────────────────────╮                                                                                   │
+│ toggle pin                 P shift+p │                                                                                   │
+│ toggle mouse                         │                                                                                   │
+│ toggle hidden              H shift+h │                                                                                   │
+│ toggle show-gone           zx        │                                                                                   │
+│ toggle show-hidden         z.        │                                                                                   │
+│ toggle left-sidebar        ␣o        │                                                                                   │
+│ toggle right-sidebar       ␣e        │                                                                                   │
+│ toggle verbose-transcript            │                                                                                   │
+╰──────────────────────────────────────╯
+ :toggle 

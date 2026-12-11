@@ -68,7 +68,13 @@ func (m model) drawHover(scr uv.Screen) {
 		return
 	}
 	box := it.render(m.width)
-	at.X += screenMargin
+	// The box starts at the row's text: past the frame margin in the tree,
+	// past the marker cell elsewhere.
+	if m.focused.region() == regTree {
+		at.X += screenMargin
+	} else {
+		at.X += markerCells
+	}
 	if h := lipgloss.Height(box); at.Y+1+h <= m.height {
 		at.Y++
 	} else {

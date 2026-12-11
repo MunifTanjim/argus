@@ -258,7 +258,7 @@ func TestDragTreeDividerClamps(t *testing.T) {
 func TestDragFilesDivider(t *testing.T) {
 	m := withMouse(wideWorkspace())
 	w := m.projectsFilesW()
-	x := m.width - w - 4
+	x := m.width - w - screenMargin - 2
 	if g := glyphAt(m, x); g != "│" {
 		t.Fatalf("glyph at %d = %q, want the divider", x, g)
 	}

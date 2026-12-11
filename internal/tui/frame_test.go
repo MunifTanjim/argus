@@ -229,8 +229,8 @@ func TestLogsWithTheTreeHiddenSpanTheFrame(t *testing.T) {
 	if !strings.Contains(lines[0], "Argus") || !strings.Contains(out, "Files  Changes") {
 		t.Errorf("logs should keep the frame's title and the right sidebar:\n%s", out)
 	}
-	if !strings.HasPrefix(lines[4], "time=12:00:00") {
-		t.Errorf("a log line should start at the terminal edge: %q", lines[4])
+	if !strings.HasPrefix(lines[4], strings.Repeat(" ", screenMargin)+"time=12:00:00") {
+		t.Errorf("a log line should start past the frame margin: %q", lines[4])
 	}
 }
 
@@ -258,12 +258,12 @@ func TestTermDimsMatchTheBase(t *testing.T) {
 		edit       func(m *model)
 		cols, rows int
 	}{
-		{"with the tree", func(*model) {}, 77, 24},
-		{"tree hidden", func(m *model) { m.left.hidden = true }, 114, 24},
+		{"with the tree", func(*model) {}, 79, 24},
+		{"tree hidden", func(m *model) { m.left.hidden = true }, 116, 24},
 		{"with both sidebars", func(m *model) {
 			m.width = 160
 			m.right.hidden = false
-		}, 80, 24},
+		}, 82, 24},
 	}
 	for _, tc := range cases {
 		m := liveScreenModelWith(tc.edit)
