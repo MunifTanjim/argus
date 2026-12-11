@@ -109,13 +109,10 @@ type iconSet struct {
 	Branch       StyledIcon
 	Chat         StyledIcon
 	Claude       StyledIcon
-	Clock        StyledIcon
 	Collapsed    StyledIcon
 	Dot          StyledIcon
 	DrillDown    StyledIcon
 	Ellipsis     StyledIcon
-	Expanded     StyledIcon
-	Collapse     StyledIcon // folds an expanded run back up (its bottom edge)
 	Folder       StyledIcon
 	Help         StyledIcon
 	Memory       StyledIcon
@@ -137,7 +134,6 @@ type iconSet struct {
 	SystemErr    StyledIcon
 	Teammate     StyledIcon
 	Thinking     StyledIcon
-	Token        StyledIcon
 	Unsigned     StyledIcon
 	User         StyledIcon
 	Workflow     StyledIcon
@@ -167,13 +163,10 @@ func initIcons() {
 		Branch:       StyledIcon{Glyph: "\uF418", Color: ColorGitBranch}, // nf-oct-git_branch
 		Chat:         markIcon("\uF086", ColorTextDim),                   // nf-fa-comments
 		Claude:       StyledIcon{Glyph: glyphRobotSolid, Color: ColorInfo},
-		Clock:        markIcon("\uF017", ColorTextDim),                       // nf-fa-clock
 		Collapsed:    markIcon("\uF054", ColorTextDim),                       // nf-fa-chevron_right
 		Dot:          markIcon("·", ColorTextMuted),                          // middle dot
 		DrillDown:    StyledIcon{Glyph: "\uF061", Color: ColorAccent},        // nf-fa-arrow_right
 		Ellipsis:     markIcon("…", ColorTextDim),                            // horizontal ellipsis
-		Expanded:     StyledIcon{Glyph: "\uF078", Color: ColorTextPrimary},   // nf-fa-chevron_down
-		Collapse:     StyledIcon{Glyph: "\uF077", Color: ColorTextPrimary},   // nf-fa-chevron_up
 		Folder:       markIcon("\U000F024B", ColorTextDim),                   // nf-md-folder
 		Output:       StyledIcon{Glyph: "\U000F0182", Color: ColorAccent},    // nf-md-comment_outline
 		Selected:     StyledIcon{Glyph: "│", Color: ColorAccent},             // box drawing vertical
@@ -195,7 +188,6 @@ func initIcons() {
 		SystemErr:    StyledIcon{Glyph: "\uF06A", Color: ColorError}, // nf-fa-circle_exclamation
 		Teammate:     StyledIcon{Glyph: glyphRobot, Color: ColorAccent},
 		Thinking:     markIcon("\uF0EB", ColorTextDim), // nf-fa-lightbulb
-		Token:        markIcon("\uEDE8", ColorTextDim), // nf-fa-coins
 		Unsigned:     StyledIcon{Glyph: "!", Color: ColorContextWarn},
 		User:         StyledIcon{Glyph: "\uF007", Color: ColorTextSecondary}, // nf-fa-user
 		Workflow:     StyledIcon{Glyph: "\U000F01FF", Color: ColorAccent},    // nf-md-sitemap

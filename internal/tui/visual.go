@@ -4,6 +4,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	xansi "github.com/charmbracelet/x/ansi"
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
@@ -115,9 +117,50 @@ func (m tview) actCopyCard(tea.KeyPressMsg) tea.Cmd {
 	return m.copyEntry(e, agentID)
 }
 
-// textInset is the cells between the cursor gutter and a card's text: the
-// icon and its space, or the prompt band's pad.
-const textInset = 2
+// iconInset is the cells between the text column and the text of a line led
+// by an icon (or indented under one): the icon and its space.
+const iconInset = 2
+
+// textInsets is each line's inset from the text column: assistant text, a
+// group control row start at the text column; a prompt sits
+// userBandPadX in; every
+// other line sits past an icon or under one (iconInset).
+func textInsets(es []transcript.Entry, rows []displayRow, first []int, n int) []int {
+	insets := make([]int, n)
+	for i, r := range rows {
+		end := n
+		if i+1 < len(first) {
+			end = first[i+1]
+		}
+		var e transcript.Entry
+		if !r.isControl() {
+			e = es[r.entry]
+		}
+		for l := first[i]; l < end; l++ {
+			insets[l] = iconInset
+			switch {
+			case r.isControl():
+				insets[l] = 0 // the summary starts at the text column
+			case e.Kind == transcript.EntryText:
+				insets[l] = 0
+			case e.Kind == transcript.EntryUser && len(e.ArgusMessages) == 0 && l == first[i]+1:
+				insets[l] = userBandPadX + iconInset // the head's You, past the icon
+			case e.Kind == transcript.EntryUser && len(e.ArgusMessages) == 0:
+				insets[l] = userBandPadX // the body and the pad rows
+			}
+		}
+	}
+	return insets
+}
+
+// rowMarkers is, per row, whether it was given a marker.
+func (m tview) rowMarkers(es []transcript.Entry, rows []displayRow) []bool {
+	out := make([]bool, len(rows))
+	for i, r := range rows {
+		out[i] = m.rowHasMarker(es, r)
+	}
+	return out
+}
 
 // visualTarget is the pane surface on screen and the state visual mode edits.
 type visualTarget struct {
@@ -141,10 +184,13 @@ var bodyRow = []rowRef{{id: "body"}}
 
 func (m tview) streamSurface() textSurface {
 	lines, first := m.layoutEntries()
-	ids := rowIDs(m.transcript.entries, m.displayRows())
+	rows := m.displayRows()
+	ids := rowIDs(m.transcript.entries, rows)
 	h := m.viewportHeight()
 	scroll := min(m.transcript.scroll, max(0, len(lines)-h)) // as transcriptBody draws it
-	return newSurface(lines, first, ids, m.c.m.transcriptTextX()+textInset, m.c.m.transcriptWidth()-detailGutter-textInset, scroll, h)
+	return newSurface(lines, first, ids, m.c.m.transcriptTextX(), m.c.m.transcriptWidth()-detailGutter, scroll, h).
+		withInsets(textInsets(m.transcript.entries, rows, first, len(lines))).
+		withMarkers(m.rowMarkers(m.transcript.entries, rows))
 }
 
 // detailSurface is the top frame's lines. A body frame is one row with no
@@ -161,8 +207,10 @@ func (m tview) detailSurface(f *detailFrame) textSurface {
 	if f.items == nil {
 		return newSurface(lines, []int{0}, bodyRow, detailGutter, cw-detailGutter, scroll, ch)
 	}
-	ids := rowIDs(f.items, m.frameRows(f))
-	return newSurface(lines, first, ids, detailGutter+textInset, cw-detailGutter-textInset, scroll, ch)
+	drs := m.frameRows(f)
+	return newSurface(lines, first, rowIDs(f.items, drs), detailGutter, cw-detailGutter, scroll, ch).
+		withInsets(textInsets(f.items, drs, first, len(lines))).
+		withMarkers(m.rowMarkers(f.items, drs))
 }
 
 // rowSource reads rows only when a copy asks for a source. spans is what the
@@ -196,7 +244,7 @@ func (m tview) visualTarget() (visualTarget, bool) {
 		}
 		if f.items != nil {
 			source = m.rowSource(f.items, func() []displayRow { return m.frameRows(f) }, func(i int) []cardSpan {
-				_, spans := m.entryLayout(f.items[i], f.isExpanded(i), false, true, f.focused, m.c.m.transcriptWidth())
+				_, spans := m.entryLayoutIn(f.items, i, f.isExpanded(i), false, true, f.focused, m.c.m.transcriptWidth())
 				return spans
 			})
 		}
@@ -211,8 +259,7 @@ func (m tview) visualTarget() (visualTarget, bool) {
 	}
 	return visualTarget{s: s, sel: &m.transcript.visual, scroll: &m.transcript.scroll,
 		cursor: &m.transcript.cursor, source: m.rowSource(m.transcript.entries, m.displayRows, func(i int) []cardSpan {
-			e := m.transcript.entries[i]
-			_, spans := m.entryLayout(e, m.entryExpanded(e), false, false, false, m.c.m.transcriptWidth())
+			_, spans := m.entryLayoutIn(m.transcript.entries, i, m.entryExpanded(m.transcript.entries[i]), false, false, false, m.c.m.transcriptWidth())
 			return spans
 		})}, true
 }
@@ -241,6 +288,20 @@ func (m tview) startVisual(linewise bool) tea.Cmd {
 	line := vt.s.scroll
 	if c := *vt.cursor; c >= 0 && c < len(vt.s.first) && vt.s.first[c] >= vt.s.scroll && vt.s.first[c] < vt.s.scroll+vt.s.height {
 		line = vt.s.first[c]
+	}
+	// Skip a card's blank pad rows (a prompt's band) to its first text.
+	end := len(vt.s.lines)
+	for _, f := range vt.s.first {
+		if f > line {
+			end = f
+			break
+		}
+	}
+	blank := func(l int) bool {
+		return strings.TrimSpace(xansi.Strip(xansi.Cut(vt.s.lines[l], vt.s.x0, vt.s.x0+vt.s.w))) == ""
+	}
+	for line+1 < end && blank(line) {
+		line++
 	}
 	a := absPos{line: line, col: vt.s.firstCol(line)}
 	p := vt.s.pos(a)
@@ -426,7 +487,7 @@ func (t transcriptComp) selectText(c *ctx, line, col int, extend bool) component
 	if !ok {
 		return t
 	}
-	a := absPos{line: line, col: col - vt.s.x0}
+	a := absPos{line: line, col: col - vt.s.lineX0(line)}
 	switch n := len(vt.s.lines); {
 	case line >= n:
 		a = absPos{line: n - 1, col: math.MaxInt}
@@ -474,7 +535,7 @@ func (m tview) visualCursor() (line, col int, ok bool) {
 		return 0, 0, false
 	}
 	a, ok := vt.s.abs(sel.cursor)
-	return a.line, vt.s.x0 + a.col, ok
+	return a.line, vt.s.lineX0(a.line) + a.col, ok
 }
 
 // paintVisual draws the selection on the visible lines vis.

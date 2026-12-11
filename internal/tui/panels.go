@@ -45,7 +45,14 @@ func composeH(width, height int, panels ...hpanel) string {
 
 	scr := uv.NewScreenBuffer(width, height)
 	for i, p := range panels {
-		uv.NewStyledString(p.content).Draw(scr, rects[2*i]) // panels at even indices
+		r := rects[2*i] // panels at even indices
+		if i+1 < len(panels) {
+			// A panel may draw into the divider's blank cell before the bar
+			// (a selected row's fill), as the panel after it draws into the
+			// one past the bar.
+			r.Max.X++
+		}
+		uv.NewStyledString(p.content).Draw(scr, r)
 	}
 	for i := 1; i < len(panels); i++ {
 		drawVDivider(scr, rects[2*i-1]) // dividers at odd indices
@@ -53,9 +60,12 @@ func composeH(width, height int, panels ...hpanel) string {
 	return scr.Render()
 }
 
+// drawVDivider draws the bar in the divider's second cell and blanks the cells
+// after it; the first cell is the panel before it's to draw.
 func drawVDivider(scr uv.ScreenBuffer, rect uv.Rectangle) {
 	bar := lipgloss.NewStyle().Foreground(ColorBorder).Render("│")
-	line := " " + bar + strings.Repeat(" ", rect.Dx()-2)
+	line := bar + strings.Repeat(" ", rect.Dx()-2)
 	content := strings.TrimRight(strings.Repeat(line+"\n", rect.Dy()), "\n")
+	rect.Min.X++
 	uv.NewStyledString(content).Draw(scr, rect)
 }

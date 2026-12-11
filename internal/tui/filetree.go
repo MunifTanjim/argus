@@ -219,8 +219,8 @@ func sideMarker(sel, focused bool) string {
 	return strings.Repeat(" ", markerCells)
 }
 
-// rowMarker is a main pane list's 2-cell cursor gutter.
-func rowMarker(sel, focused bool) string {
+// listMarker is a main pane list's 2-cell cursor gutter.
+func listMarker(sel, focused bool) string {
 	switch {
 	case sel && focused:
 		return cursorStyle.Render("▸ ")

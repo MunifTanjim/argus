@@ -1728,7 +1728,7 @@ func selectedTreeLine(t *testing.T, m model, label string) (string, int) {
 	t.Helper()
 	for _, l := range strings.Split(m.View().Content, "\n") {
 		if strings.Contains(ansi.Strip(l), "▌") && strings.Contains(ansi.Strip(l), label) {
-			return l, m.layout().left + screenMargin
+			return l, leftRowWidth(m.layout().left)
 		}
 	}
 	t.Fatalf("no selected row with %q:\n%s", label, ansi.Strip(m.View().Content))
@@ -1764,8 +1764,8 @@ func TestSelectedTreeRowFill(t *testing.T) {
 				break
 			}
 		}
-		if c := buf.CellAt(w, 0); c != nil && sameColor(c.Style.Bg, ColorSurfaceRaised) {
-			t.Errorf("focused=%v: the fill passes the sidebar width %d", focused, w)
+		if c := buf.CellAt(w, 0); c == nil || c.Content != "│" || sameColor(c.Style.Bg, ColorSurfaceRaised) {
+			t.Errorf("focused=%v: the fill should end at the divider bar, cell %d = %v", focused, w, c)
 		}
 		x := strings.Index(ansi.Strip(line), "argus")
 		x = lipgloss.Width(ansi.Strip(line)[:x])

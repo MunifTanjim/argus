@@ -426,8 +426,9 @@ func TestVisualCopyWholeUserPrompt(t *testing.T) {
 	m, cmd := typeKeysCmd(m, "y")
 	runAll(m, cmd)
 	// The band's header line is card text as displayed; the band's padding,
-	// the gutter, and the band's inner pad are not.
-	want := Icon.User.Glyph + " You\nplease list files"
+	// the gutter, and the head's icon (at the text column, like every card's
+	// icon) are not.
+	want := "You\nplease list files"
 	if len(*got) != 1 || (*got)[0] != want {
 		t.Fatalf("clipboard = %q, want %q", *got, want)
 	}
@@ -682,7 +683,7 @@ func TestDetailVisualBodyFrame(t *testing.T) {
 func textCell(t *testing.T, m model, i, col int) (x, y int) {
 	t.Helper()
 	x, y = itemCell(t, m, regMain, i)
-	return x - 1 + m.transcriptTextX() + textInset + col, y
+	return x - 1 + m.transcriptTextX() + col, y
 }
 
 func mouseText() model {
@@ -1040,7 +1041,7 @@ func lineCopy(t *testing.T, m model, from string, fn int, to string, tn int) str
 func TestVisualLineCopyPrompt(t *testing.T) {
 	text := "You should **fix** it.\nThank You"
 	m := visualModel(transcript.Entry{ID: "u1", Kind: transcript.EntryUser, Text: text})
-	head := Icon.User.Glyph + " You"
+	head := "You" // the head's icon sits before the text, as every card's icon
 	if got := lineCopy(t, m, "You", 0, "Thank", 0); got != head+"\n"+text {
 		t.Errorf("whole card: got %q, want %q", got, head+"\n"+text)
 	}
@@ -1156,5 +1157,86 @@ func TestDetailVisualTerminalCursor(t *testing.T) {
 	m = typeKeys(m, "vw")
 	if got := cursorChar(t, m); got != "a" {
 		t.Errorf("cursor on %q, want the a of alpha", got)
+	}
+}
+
+func TestVisualYankAfterGutter(t *testing.T) {
+	got := captureClipboard(t)
+	// The entry is selected, so its lines carry the bar and the raised fill.
+	m := visualModel(transcript.Entry{ID: "t1", Kind: transcript.EntryText, Text: "alpha one\n\nbeta two"})
+	m = typeKeys(m, "vjj$")
+	m, cmd := typeKeysCmd(m, "y")
+	runAll(m, cmd)
+	if len(*got) != 1 || (*got)[0] != "alpha one\n\nbeta two" {
+		t.Fatalf("clipboard = %q, want the source lines exactly", *got)
+	}
+}
+
+func TestVisualCopyRowHeadSkipsMarker(t *testing.T) {
+	got := captureClipboard(t)
+	m := expandedTool(transcript.Entry{ID: "x1", Kind: transcript.EntryTool, ToolName: "Bash", ToolInput: `{"command":"ls"}`, Result: "a"})
+	m = typeKeys(m, "v$")
+	m, cmd := typeKeysCmd(m, "y")
+	runAll(m, cmd)
+	// The head's icon is left of the text area and its ⌄ is not text.
+	if len(*got) != 1 || (*got)[0] != "Bash" {
+		t.Fatalf("clipboard = %q, want %q", *got, "Bash")
+	}
+}
+
+// charCopy is what a character selection copies from column c0 to c1 of the
+// text area on the first line holding text.
+func charCopy(t *testing.T, m model, text string, c0, c1 int) string {
+	t.Helper()
+	vt, ok := tvIn(m).visualTarget()
+	if !ok {
+		t.Fatal("no visual target")
+	}
+	for l := range vt.s.lines {
+		if strings.Contains(strings.Join(vt.s.cells(l), ""), text) {
+			return vt.s.selectedText(&selection{anchor: vt.s.pos(absPos{l, c0}), cursor: vt.s.pos(absPos{l, c1})}, vt.source)
+		}
+	}
+	t.Fatalf("no line with %q", text)
+	return ""
+}
+
+func TestVisualCopyBodyLineKeepsTrailingChevron(t *testing.T) {
+	m := visualModel()
+	// A thinking body wraps at the area's width less its indent; this line
+	// fills it and ends in " ›", which is text, not a row marker.
+	w := m.transcriptWidth() - detailGutter - iconInset
+	line := strings.Repeat("x", w-2) + " ›"
+	m = expandedTool(transcript.Entry{ID: "k1", Kind: transcript.EntryThinking, Text: line + " more"})
+	if got := charCopy(t, m, "xxx", 0, w-1); got != line {
+		t.Errorf("body line copy = %q, want %q", got, line)
+	}
+	// The head's marker in the same column is not text.
+	if got := charCopy(t, m, "Thinking", 0, w-1); got != "Thinking" {
+		t.Errorf("head copy = %q, want %q", got, "Thinking")
+	}
+}
+
+func TestVisualCopyMidPromptBody(t *testing.T) {
+	m := visualModel(transcript.Entry{ID: "u1", Kind: transcript.EntryUser, Text: "fix the bug"})
+	// The body starts the band pad in: "the" is area columns 4 to 6 of its text.
+	if got := charCopy(t, m, "fix the bug", 4, 6); got != "the" {
+		t.Errorf("clipboard = %q, want %q", got, "the")
+	}
+	// The keys reach it too: onto the body, w to "the", then e.
+	got := captureClipboard(t)
+	m = typeKeys(m, "vjwe")
+	m, cmd := typeKeysCmd(m, "y")
+	runAll(m, cmd)
+	if len(*got) != 1 || (*got)[0] != "You\nfix the" {
+		t.Errorf("keyboard copy = %q, want %q", *got, "You\nfix the")
+	}
+}
+
+func TestVisualCopyGroupSummary(t *testing.T) {
+	m := groupModel(false)
+	w := m.transcriptWidth() - detailGutter
+	if got := charCopy(t, m, "Thought, read 2 files", 0, w-1); got != "Thought, read 2 files" {
+		t.Errorf("summary copy = %q, want the summary exactly", got)
 	}
 }

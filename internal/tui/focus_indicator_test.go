@@ -30,14 +30,16 @@ func cursorBar(s string, c color.Color) bool {
 }
 
 func TestTranscriptCursorDimsWithoutFocus(t *testing.T) {
+	bar := func(st lipgloss.Style) string { return st.Background(ColorSurfaceRaised).Render(GlyphAccentBarFocused) }
+	bright, dim := bar(lipgloss.NewStyle().Foreground(ColorFocus)), bar(StyleDim)
 	m := sessionModel(nil)
-	if out := paneView(m); !painted(out, GlyphAccentBarFocused, ColorAccent) {
+	if out := paneView(m); !strings.Contains(out, bright) {
 		t.Fatal("the focused transcript's cursor should be bright")
 	}
 	for _, k := range []container{leftSidebar, rightSidebar, sessionDock} {
 		out := paneView(withFocus(m, k))
-		if painted(out, GlyphAccentBarFocused, ColorAccent) || !painted(out, GlyphAccentBarFocused, ColorBorder) {
-			t.Errorf("focus on %v: the transcript's cursor should be gray", k)
+		if strings.Contains(out, bright) || !strings.Contains(out, dim) {
+			t.Errorf("focus on %v: the transcript's cursor should be dim", k)
 		}
 	}
 }

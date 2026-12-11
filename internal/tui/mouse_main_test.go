@@ -141,6 +141,7 @@ func liveWithEntries(n int) model {
 func TestTranscriptClickSelectsThenDrills(t *testing.T) {
 	m := liveWithEntries(3)
 	x, y := itemCell(t, m, regMain, 2)
+	x += 2 // past the fold marker, which sits right after the one-cell gutter
 	m, _ = click(m, x, y)
 	if trOf(m).transcript.cursor != 2 {
 		t.Fatalf("cursor = %d, want 2", trOf(m).transcript.cursor)

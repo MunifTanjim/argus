@@ -12,6 +12,11 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
+// entryBlock renders e on its own, as entryBlockIn draws an entry of a list.
+func (m tview) entryBlock(e transcript.Entry, expanded, selected, focused, full bool, width int) string {
+	return m.entryBlockIn([]transcript.Entry{e}, 0, expanded, selected, focused, full, width)
+}
+
 func sampleEntries() []transcript.Entry {
 	return transcript.MarkGroups([]transcript.Entry{
 		{ID: "0", Kind: transcript.EntryUser, Text: "fix the bug", Timestamp: "2026-10-06T14:31:00Z"},
@@ -40,7 +45,7 @@ func TestFlatStreamRendersEachEntry(t *testing.T) {
 	m := withVerbose(liveWith(sampleEntries()))
 	m.height = 40
 	out := xansi.Strip(tvOf(&m).transcriptBody())
-	for _, want := range []string{"You", "fix the bug", "Thinking…", "I'll check the handler.", "go test ./...", "Opus 4.8", "1m"} {
+	for _, want := range []string{"You", "fix the bug", "Thinking", "I'll check the handler.", "go test ./...", "Opus 4.8", "1m"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -80,13 +85,17 @@ func TestTurnEndShowsTheSameStatsAsTheApp(t *testing.T) {
 		HasContext: true, ContextFirstPct: 40, ContextPct: 45, ContextDeltaTokens: 3100,
 		DurationMs: 62000, Timestamp: "2026-10-08T14:32:05Z"}
 	out := xansi.Strip(v.entryBlock(e, false, false, false, false, 120))
-	for _, want := range []string{"Opus 4.8", "2", "5", "12.3k", "ctx 40% → 45% (+3.1k)", "1m 2s", clockTime(e.Timestamp)} {
+	// As the app: the model, the duration and the context %; the run folds
+	// above already count thinking and tools, so no counts or tokens.
+	for _, want := range []string{"Opus 4.8", "ctx 45%", "1m 2s", clockTime(e.Timestamp)} {
 		if !strings.Contains(out, want) {
 			t.Errorf("footer %q lacks %q", out, want)
 		}
 	}
-	if strings.Contains(out, "93.2k") {
-		t.Errorf("footer %q shows input + cache, want output only", out)
+	for _, bad := range []string{"12.3k", "93.2k", "3.1k", "40%"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("footer %q shows %q", out, bad)
+		}
 	}
 }
 
@@ -194,31 +203,39 @@ func TestLiveSubagentRootBackReturnsToStream(t *testing.T) {
 	}
 }
 
-// Only a user band after the first entry gets a blank separator; an agent turn's
-// rows run consecutively, and spans tile the lines without gaps or overlap.
+// Rows take blank lines by kind (see TestTranscriptSpacing): the folded group
+// under the prompt sits after one, the text, the row after it, the turn end and
+// the next prompt each sit after one. Spans tile the lines without gaps or
+// overlap, the blank lines aside.
 func TestSeparatorBetweenEntries(t *testing.T) {
 	es := append(sampleEntries(), transcript.Entry{ID: "2", Kind: transcript.EntryUser, Text: "again"})
 	m := liveWith(es)
 	v := tvOf(&m)
 	lines, first := v.layoutEntries()
+	if len(first) != 6 {
+		t.Fatalf("rows = %d, want 6", len(first))
+	}
 	var blanks []int
 	for i, l := range lines {
 		if l == "" {
 			blanks = append(blanks, i)
 		}
 	}
+	gap := []bool{false, true, true, true, true, true}
 	var want []int
-	for i := 1; i < len(first); i++ {
-		want = append(want, first[i]-1)
+	for i := range first {
+		if gap[i] {
+			want = append(want, first[i]-1)
+		}
 	}
 	if !reflect.DeepEqual(blanks, want) {
-		t.Fatalf("blank lines at %v, want one before each later entry %v", blanks, want)
+		t.Fatalf("blank lines at %v, want %v", blanks, want)
 	}
 	prevEnd := 0
 	for i := range first {
-		start, end := itemSpan(i, first, len(lines))
+		start, end := itemSpan(i, first, lines)
 		w := prevEnd
-		if i > 0 {
+		if gap[i] {
 			w++ // the separator
 		}
 		if start != w || end <= start {
@@ -247,8 +264,8 @@ func foldZoneCells(m model) map[int][2]int {
 	return out
 }
 
-// An entry's leading icon is its fold marker: clicking it selects and toggles
-// the entry. Entries that can't expand get no marker zone. Rows (verbose): 0
+// A row's › or ⌄ (a control row's whole line) is its fold zone: clicking it
+// selects and toggles the row. Entries that can't expand get no zone. Rows (verbose): 0
 // user, 1 head, 2 thinking, 3 foot, 4 text, 5 head, 6 tool, 7 foot, 8 turn end.
 func TestFoldMarkerClickTogglesEntry(t *testing.T) {
 	m := withFocus(withMouse(withVerbose(liveWith(sampleEntries()))), mainPane)
@@ -354,24 +371,6 @@ func TestClickFoldFetchesToolBody(t *testing.T) {
 	_, cmd = onTr(m, func(v tview) tea.Cmd { return v.clickFold(5) })
 	if cmd != nil {
 		t.Error("collapsing fetched a body")
-	}
-}
-
-func TestUserBandHasVerticalPadding(t *testing.T) {
-	m := liveWith(sampleEntries())
-	v := tvOf(&m)
-	w := m.transcriptWidth()
-	lines := strings.Split(xansi.Strip(v.entryBlock(sampleEntries()[0], false, false, false, false, w)), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("band = %d lines, want 4 (pad, header, text, pad): %q", len(lines), lines)
-	}
-	for _, i := range []int{0, len(lines) - 1} {
-		if strings.TrimSpace(lines[i]) != "" || xansi.StringWidth(lines[i]) != w {
-			t.Errorf("padding line %d = %q, want %d blank cells", i, lines[i], w)
-		}
-	}
-	if !strings.Contains(lines[1], "You") || !strings.Contains(lines[2], "fix the bug") {
-		t.Errorf("band content = %q", lines)
 	}
 }
 

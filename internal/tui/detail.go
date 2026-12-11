@@ -118,14 +118,14 @@ func (m tview) toggleFrameGroup(f *detailFrame, r displayRow) tea.Cmd {
 	}
 	lines, first := m.frameLines(f, m.c.m.transcriptWidth())
 	total, h := len(lines), m.detailWindowHeight(f)
-	start, end := f.cursorSpan(first, total)
+	start, end := f.cursorSpan(first, lines)
 	f.scroll = windowScroll(total, start, end, h, f.scroll)
 	if !on {
 		return nil
 	}
 	if head, foot, ok := groupEdges(rows, r.group.key); ok {
-		start, _ := itemSpan(head, first, total)
-		_, end := itemSpan(foot, first, total)
+		start, _ := itemSpan(head, first, lines)
+		_, end := itemSpan(foot, first, lines)
 		f.scroll = windowScroll(total, start, end, h, f.scroll)
 		m.clampDetailScroll()
 	}
@@ -376,7 +376,7 @@ func (m tview) actDetailUp(tea.KeyPressMsg) tea.Cmd {
 // detailBody's content area so it agrees with ensureDetailVisible.
 func (m tview) cursorOverflow(f *detailFrame) (h, start, end int, ok bool) {
 	lines, first := m.frameLines(f, m.c.m.transcriptWidth())
-	start, end = f.cursorSpan(first, len(lines))
+	start, end = f.cursorSpan(first, lines)
 	h = max(1, m.viewportHeight()-3)
 	return h, start, end, end-start > h
 }
@@ -533,28 +533,31 @@ func (m tview) frameLines(f *detailFrame, width int) (lines []string, first []in
 
 // cursorSpan is the [start,end) line range of the cursor row (0,0 when there
 // is none).
-func (f *detailFrame) cursorSpan(first []int, total int) (int, int) {
+func (f *detailFrame) cursorSpan(first []int, lines []string) (int, int) {
 	if f.cursor < 0 || f.cursor >= len(first) {
 		return 0, 0
 	}
-	return itemSpan(f.cursor, first, total)
+	return itemSpan(f.cursor, first, lines)
 }
 
 func (m tview) frameLayout(f *detailFrame, width int) (lines []string, first []int) {
 	rows := m.frameRows(f)
 	first = make([]int, len(rows))
+	gap := false
 	for i, r := range rows {
-		if i > 0 {
+		if i > 0 && (gap || gapBefore(f.items, r)) {
 			lines = append(lines, "")
 		}
 		first[i] = len(lines)
 		var block string
 		if r.isControl() {
-			block = controlBlock(r, m.c.m.groupSummary, i == f.cursor, true, width)
+			block = controlBlock(r, m.c.m.groupSummary, i == f.cursor, true, width, selectedFill(width))
 		} else {
-			block = m.entryBlock(f.items[r.entry], f.isExpanded(r.entry), i == f.cursor, true, f.focused, width)
+			block = m.entryBlockIn(f.items, r.entry, f.isExpanded(r.entry), i == f.cursor, true, f.focused, width)
 		}
-		lines = append(lines, strings.Split(block, "\n")...)
+		blockLines := strings.Split(block, "\n")
+		lines = append(lines, blockLines...)
+		gap = gapAfter(f.items, r, len(blockLines))
 	}
 	return lines, first
 }
@@ -591,22 +594,23 @@ func (m tview) detailWindowHeight(f *detailFrame) int {
 	return h
 }
 
-func (m tview) frameItemStarts(f *detailFrame, width int) (first []int, total int) {
-	lines, first := m.frameLayout(f, width)
-	return first, len(lines)
-}
-
-func itemSpan(i int, first []int, total int) (int, int) {
+// itemSpan is the [start,end) line range of row i: up to the next row's first
+// line, less the blank line between them when there is one. A row's own
+// lines are never empty strings (they carry at least the gutter cell).
+func itemSpan(i int, first []int, lines []string) (int, int) {
 	start := first[i]
-	end := total
+	end := len(lines)
 	if i+1 < len(first) {
-		end = first[i+1] - 1
+		end = first[i+1]
+		if end > start && end-1 < len(lines) && lines[end-1] == "" {
+			end--
+		}
 	}
 	return start, end
 }
 
 func (m tview) itemAtLine(f *detailFrame, line int) int {
-	first, _ := m.frameItemStarts(f, m.c.m.transcriptWidth())
+	_, first := m.frameLayout(f, m.c.m.transcriptWidth())
 	return rowAtLine(first, line)
 }
 
@@ -614,16 +618,16 @@ func (m tview) detailCursorVisible(f *detailFrame) bool {
 	if f == nil || f.items == nil || f.cursor < 0 {
 		return false
 	}
-	first, total := m.frameItemStarts(f, m.c.m.transcriptWidth())
+	lines, first := m.frameLayout(f, m.c.m.transcriptWidth())
 	if f.cursor >= len(first) {
 		return false
 	}
-	start, end := itemSpan(f.cursor, first, total)
+	start, end := itemSpan(f.cursor, first, lines)
 	return start < f.scroll+m.detailWindowHeight(f) && end > f.scroll
 }
 
 func (m tview) firstVisibleItem(f *detailFrame) int {
-	first, _ := m.frameItemStarts(f, m.c.m.transcriptWidth())
+	_, first := m.frameLayout(f, m.c.m.transcriptWidth())
 	h := m.detailWindowHeight(f)
 	for i, s := range first {
 		if s >= f.scroll && s < f.scroll+h {
@@ -634,7 +638,7 @@ func (m tview) firstVisibleItem(f *detailFrame) int {
 }
 
 func (m tview) lastVisibleItem(f *detailFrame) int {
-	first, _ := m.frameItemStarts(f, m.c.m.transcriptWidth())
+	_, first := m.frameLayout(f, m.c.m.transcriptWidth())
 	h := m.detailWindowHeight(f)
 	last := -1
 	for i, s := range first {
@@ -654,7 +658,7 @@ func (m tview) ensureDetailVisible() {
 		return
 	}
 	lines, first := m.frameLines(f, m.c.m.transcriptWidth())
-	start, end := f.cursorSpan(first, len(lines))
+	start, end := f.cursorSpan(first, lines)
 	f.scroll = windowScroll(len(lines), start, end, m.detailWindowHeight(f), f.scroll)
 }
 
@@ -737,13 +741,13 @@ func (m tview) detailBody() string {
 	m.hitCrumbClose(cw - detailGutter)
 	ch, overflow := m.detailBodyHeight(rows, len(lines))
 	if !overflow {
-		m.hitItems(f, first, len(lines), rows, 0, len(lines))
+		m.hitItems(f, first, lines, rows, 0, len(lines))
 		m.hitDetailText(rows, 0, len(lines))
 		return m.c.m.center(prefix+strings.Join(m.paintVisual(lines), "\n"), m.c.m.containerWidth())
 	}
 	scroll := max(0, min(f.scroll, len(lines)-ch))
 	end := scroll + ch
-	m.hitItems(f, first, len(lines), rows, scroll, end)
+	m.hitItems(f, first, lines, rows, scroll, end)
 	m.hitDetailText(rows, scroll, end)
 	body := strings.Join(m.paintVisual(lines[scroll:end]), "\n")
 	hint := scrollHint(scroll, len(lines)-end, cw)
@@ -768,11 +772,40 @@ func (m tview) hitCrumbClose(w int) {
 	m.c.hitZone(uv.Rect(x, 0, 1, 1), hitTarget{kind: hitClose})
 }
 
-func (m tview) hitItems(f *detailFrame, first []int, total, rows, scroll, end int) {
+func (m tview) hitItems(f *detailFrame, first []int, lines []string, rows, scroll, end int) {
 	if f.items == nil || !m.c.recording() {
 		return
 	}
-	hitStarts(m.c.below(rows), len(first), func(i int) (int, int) { return itemSpan(i, first, total) }, scroll, end)
+	c := m.c.below(rows)
+	hitStarts(c, len(first), func(i int) (int, int) { return itemSpan(i, first, lines) }, scroll, end)
+	m.hitFoldZones(c, f.items, lines, m.frameRows(f), first, scroll, end)
+}
+
+// clickFrameFold selects row i of the top frame and toggles it (a click on
+// its marker, or anywhere on a control row). A row that only drills drills.
+func (m tview) clickFrameFold(i int) tea.Cmd {
+	f := m.topFrame()
+	if f == nil || f.items == nil {
+		return nil
+	}
+	rows := m.frameRows(f)
+	if i < 0 || i >= len(rows) {
+		return nil
+	}
+	f.cursor = i
+	if rows[i].isControl() {
+		return m.toggleFrameGroup(f, rows[i])
+	}
+	e := rows[i].entry
+	if isWorkflowAgent(f.items[e]) {
+		return m.actDetailDrill(tea.KeyPressMsg{})
+	}
+	f.toggle(e)
+	m.ensureDetailVisible()
+	if !f.isExpanded(e) {
+		return nil
+	}
+	return m.fetchToolBodyCmd(f.items[e], f.toolAgent())
 }
 
 func (m tview) clickItem(i int, focused bool) tea.Cmd {

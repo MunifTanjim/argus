@@ -27,7 +27,7 @@ func dimMarks(t *testing.T) map[string][2]string {
 		"history card mark":   {hist, "○"},
 		"unknown agent label": {strings.Split(label, "\n")[1], "future-agent"},
 		"idle section icon":   {idle.Render(), idle.Glyph},
-		"clock icon":          {Icon.Clock.Render(), Icon.Clock.Glyph},
+		"thinking icon":       {Icon.Thinking.Render(), Icon.Thinking.Glyph},
 		"muted dot icon":      {Icon.Dot.Render(), Icon.Dot.Glyph},
 		"misc tool icon":      {Icon.Tool.Misc.Render(), Icon.Tool.Misc.Glyph},
 		"other section icon":  {otherSection(Icon.Repo).icon.Render(), Icon.Repo.Glyph},
@@ -49,7 +49,7 @@ func TestFallbackDimMarksAreFaint(t *testing.T) {
 		}
 	}
 	// Icons in the primary and secondary text colors stay as they are.
-	for name, ic := range map[string]StyledIcon{"expanded": Icon.Expanded, "node": Icon.Node, "user": Icon.User} {
+	for name, ic := range map[string]StyledIcon{"node": Icon.Node, "user": Icon.User} {
 		if s := ic.Render(); faintAt(s, ic.Glyph) {
 			t.Errorf("%s icon is faint: %q", name, s)
 		}

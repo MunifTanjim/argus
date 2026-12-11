@@ -16,12 +16,14 @@ import (
 // the cached layout must match.
 func freshLines(m tview) []string {
 	var lines []string
+	gap := false
 	for i, r := range m.displayRows() {
-		if i > 0 {
+		if i > 0 && (gap || gapBefore(m.transcript.entries, r)) {
 			lines = append(lines, "")
 		}
-		block := centerBlock(m.renderRow(r, i == m.transcript.cursor), m.c.m.containerWidth(), m.c.m.bodyWidth())
-		lines = append(lines, strings.Split(block, "\n")...)
+		block := strings.Split(centerBlock(m.renderRow(r, i == m.transcript.cursor), m.c.m.containerWidth(), m.c.m.bodyWidth()), "\n")
+		lines = append(lines, block...)
+		gap = gapAfter(m.transcript.entries, r, len(block))
 	}
 	return lines
 }

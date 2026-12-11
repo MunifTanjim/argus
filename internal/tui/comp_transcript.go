@@ -150,6 +150,8 @@ func (t transcriptComp) click(c *ctx, h hitTarget, focused bool) (component, tea
 	switch {
 	case h.kind == hitClose:
 		cmd = v.detailBack()
+	case t.historyView == histDetail && h.kind == hitFold:
+		cmd = v.clickFrameFold(h.index)
 	case t.historyView == histDetail:
 		cmd = v.clickItem(h.index, focused)
 	case h.kind == hitFold:
