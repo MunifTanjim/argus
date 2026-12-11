@@ -16,7 +16,7 @@ import (
 // tileRowOf draws the tile row at the origin and returns it with its zones.
 func tileRowOf(m model, cardW int) (string, []hitZone) {
 	a := &hitArea{}
-	row := m.tileRow(&ctx{m: &m, area: a}, 0, 0, cardW, tileCounts(m.sessions), m.statusFilterFor(homeStatusScope), homeStatusScope)
+	row := m.tileRow(&ctx{m: &m, area: a}, 0, 0, cardW, homeStatusScope)
 	return row, a.zones
 }
 

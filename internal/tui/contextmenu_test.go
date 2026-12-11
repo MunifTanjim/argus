@@ -165,6 +165,7 @@ func TestMenuOnHistorySessionCard(t *testing.T) {
 func TestMenuOnTreeRows(t *testing.T) {
 	m := withMouse(homeTestModel())
 	x, y := itemCell(t, m, regTree, 2)
+	x += 2 // past the fold chevron, which starts the project row
 	mm, _ := rightClick(m, x, y)
 	wantMenu(t, mm, "session spawn", "workspace new", "project rename", "toggle pin", "toggle hidden", "project forget")
 
@@ -176,6 +177,7 @@ func TestMenuOnTreeRows(t *testing.T) {
 func TestMenuOnTreeNodeRow(t *testing.T) {
 	m := withMouse(withWakelockCap(homeTestModel(), true))
 	x, y := itemCell(t, m, regTree, 1)
+	x += 2 // past the fold chevron, onto the label
 	mm, _ := rightClick(m, x, y)
 	wantMenu(t, mm, "node wakelock")
 
@@ -299,7 +301,7 @@ func TestRightClickOnZoneKeepsFocus(t *testing.T) {
 		t.Errorf("focused = %v; a right-click on a tab must not move focus", mm.focused)
 	}
 	m = withMouse(homeTestModel())
-	y, x = findBlock(t, m, "▾")
+	y, x = findBlock(t, m, "⌄")
 	mm, _ := rightClick(m, x, y)
 	if mm.focused != mainPane || mm.left.tree.isFolded("n1:p1") || len(mm.popups) != 0 {
 		t.Errorf("focused=%v folded=%v; a right-click on a fold marker does nothing", mm.focused, mm.left.tree.isFolded("n1:p1"))
@@ -336,7 +338,7 @@ func TestMenuOnPinnedProject(t *testing.T) {
 	m.left.tree.data[0].Pinned = true
 	m.left.tree.rebuild()
 	x, y := itemCell(t, m, regTree, 2)
-	m, _ = rightClick(m, x, y)
+	m, _ = rightClick(m, x+2, y) // past the fold chevron
 	wantMenu(t, m, "session spawn", "workspace new", "project rename", "toggle pin", "toggle hidden", "project forget")
 }
 

@@ -263,7 +263,7 @@ func (s sidebarSessionsComp) view(c *ctx, w, h int) string {
 		return margin + StyleDim.Render("no live sessions")
 	}
 	focused := m.focused == leftSidebar && len(m.popups) == 0
-	cur, open, showAgent := s.index(ids), m.liveSessionID(), m.listedMultiAgent(ids)
+	cur, showAgent := s.index(ids), m.listedMultiAgent(ids)
 	l := itemLines{key: "sidebar-sessions"}
 	i := 0
 	for gi, g := range groups {
@@ -272,7 +272,7 @@ func (s sidebarSessionsComp) view(c *ctx, w, h int) string {
 		}
 		l.text(margin + StyleDim.Render(sidebarSectionTitles[g.section]))
 		for _, id := range g.ids {
-			l.add(i, m.sidebarSessionRow(m.sessions[id], i == cur, focused, id == open, showAgent, w))
+			l.add(i, m.sidebarSessionRow(m.sessions[id], i == cur, focused, showAgent, w))
 			i++
 		}
 	}
@@ -295,23 +295,44 @@ func (m model) listedMultiAgent(ids []string) bool {
 	return false
 }
 
-func (m model) sidebarSessionRow(s session.Session, sel, focused, open, showAgent bool, w int) string {
+// sidebarSessionRow draws a session in two lines, each at most w cells wide
+// after the screen margin: status, title and last activity time, then where
+// it runs.
+func (m model) sidebarSessionRow(s session.Session, sel, focused, showAgent bool, w int) string {
 	glyph, gcolor := statusGlyph(s.Status), sessionColor(s)
 	if s.Status == session.StatusWorking {
 		glyph, gcolor = SpinnerFrames[m.spin%len(SpinnerFrames)], ColorOngoing
 	}
 	titleStyle := lipgloss.NewStyle()
-	switch {
-	case s.Offline:
+	if s.Offline {
 		glyph, gcolor, titleStyle = "○", ColorBorder, StyleDim
-	case open:
-		titleStyle = StylePrimaryBold
 	}
-	textW := max(1, w-2)
-	marker := treeMarker(sel, focused)
-	top := marker + fgStyle(gcolor).Render(glyph) + " " + titleStyle.Render(xansi.Truncate(sessionLabel(s), textW, "…"))
-	bottom := marker + "  " + StyleDim.Render(xansi.Truncate(m.sidebarSessionPlace(s, showAgent), textW, "…"))
-	return top + "\n" + bottom
+	if sel {
+		titleStyle = titleStyle.Bold(true)
+	}
+	var when string
+	if s.Summary != nil {
+		when = relTime(s.Summary.LastActivity)
+	}
+	titleW := w - 2
+	if when != "" && titleW-lipgloss.Width(when)-1 < 1 {
+		when = ""
+	}
+	if when != "" {
+		titleW -= lipgloss.Width(when) + 1
+	}
+	titleW = max(1, titleW)
+	title := xansi.Truncate(sessionLabel(s), titleW, "…")
+	top := fgStyle(gcolor).Render(glyph) + " " + titleStyle.Render(title)
+	if when != "" {
+		top += strings.Repeat(" ", max(1, titleW-lipgloss.Width(title)+1)) + StyleDim.Render(when)
+	}
+	bottom := "  " + StyleDim.Render(xansi.Truncate(m.sidebarSessionPlace(s, showAgent), max(1, w-2), "…"))
+	if sel {
+		return selectedRow(top, focused, w+screenMargin) + "\n" + selectedRow(bottom, focused, w+screenMargin)
+	}
+	margin := strings.Repeat(" ", screenMargin)
+	return margin + top + "\n" + margin + bottom
 }
 
 // sidebarSessionPlace is where a session runs: its project and workspace (its

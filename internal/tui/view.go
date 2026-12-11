@@ -43,6 +43,20 @@ func initStyles() {
 
 const maxCardWidth = 78
 
+// cardFillSlack is the most spare room a pane leaves beside a card column
+// before the column stops filling the pane and centers at maxCardWidth.
+const cardFillSlack = 16
+
+// cardColumnWidth is the width of a pane's card column: the whole pane while
+// the spare room is small, so the cards start right after the pane edge, and
+// maxCardWidth, centered, in a wider pane.
+func cardColumnWidth(w int) int {
+	if w <= maxCardWidth+cardFillSlack {
+		return w
+	}
+	return maxCardWidth
+}
+
 // statusGlyph is the list marker for a status. Working sessions use an animated
 // spinner from the card renderer instead of this static dot.
 func statusGlyph(s session.Status) string {
@@ -112,7 +126,7 @@ func (m model) homeTabs(active homeTab) string {
 	return m.tabLine(m.homeTabLabels(), slices.Index(m.homeTabList(), active))
 }
 
-func (m model) hitHomeTabs(c *ctx, x int) { c.hitTabs(x, 0, 3, m.homeTabLabels()...) }
+func (m model) hitHomeTabs(c *ctx, x int) { c.hitTabs(x, 0, tabGap, m.homeTabLabels()...) }
 
 func (m model) quarantined() bool {
 	return m.client != nil && m.client.Quarantined()

@@ -102,7 +102,7 @@ func TestWorkspaceHistoryOpensItsOnlyFolder(t *testing.T) {
 		t.Errorf("tree row = %q, want n1:w1", got)
 	}
 	out := ansi.Strip(mainView(m))
-	for _, want := range []string{"Sessions   History   Terminals", "workspace · argus › repo  /repo"} {
+	for _, want := range []string{"Sessions  History  Terminals", "workspace · argus › repo  /repo"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("view lacks %q:\n%s", want, out)
 		}
@@ -193,7 +193,7 @@ func TestProjectHistoryListsItsWorkspaceFolders(t *testing.T) {
 		t.Fatalf("project History: inProject=%v folders=%v, want the 2 workspace folders", h.inProject, folderCwds(h.projects))
 	}
 	out := ansi.Strip(mainView(m))
-	for _, want := range []string{"Workspaces   History", "project · argus  /repo/.git"} {
+	for _, want := range []string{"Workspaces  History", "project · argus  /repo/.git"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("view lacks %q:\n%s", want, out)
 		}
@@ -215,7 +215,7 @@ func TestProjectHistoryDrillAndBack(t *testing.T) {
 	if h := m.baseComp().(historyComp); !h.inProject || h.project.Cwd != "/repo" {
 		t.Fatalf("<CR>: want /repo's sessions, got inProject=%v %q", h.inProject, h.project.Cwd)
 	}
-	if out := ansi.Strip(mainView(m)); !strings.Contains(out, "Workspaces   History") || !strings.Contains(out, "project · argus › repo  /repo") {
+	if out := ansi.Strip(mainView(m)); !strings.Contains(out, "Workspaces  History") || !strings.Contains(out, "project · argus › repo  /repo") {
 		t.Errorf("a folder's sessions lack the project tabs or the folder's name:\n%s", out)
 	}
 	if b, ok := typeKeys(m, "gT").baseComp().(summaryComp); !ok || b.id != "n1:p1" {
@@ -241,7 +241,7 @@ func TestProjectHistoryEmpty(t *testing.T) {
 func TestProjectHistoryTabs(t *testing.T) {
 	m := homeTestModel()
 	m.openRow("n1:p1")
-	if out := ansi.Strip(mainView(m)); !strings.Contains(out, "Workspaces   History") {
+	if out := ansi.Strip(mainView(m)); !strings.Contains(out, "Workspaces  History") {
 		t.Errorf("project summary lacks its tabs:\n%s", out)
 	}
 	if b, ok := clickTab(t, m, 1).baseComp().(historyComp); !ok || b.projectID != "n1:p1" {

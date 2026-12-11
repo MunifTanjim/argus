@@ -88,6 +88,7 @@ func TestCuratedGruvboxDark(t *testing.T) {
 		{"accent", tk.accent, "#8ec07c"},
 		{"waiting", tk.waiting, "#83a598"},
 		{"working", tk.working, "#b8bb26"},
+		{"workingBadge", tk.workingBadge, "#689d6a"},
 		{"blocked", tk.blocked, "#fabd2f"},
 		{"errorColor", tk.errorColor, "#fb4934"},
 		{"link", tk.link, "#83a598"},
@@ -265,6 +266,7 @@ func curatedPairs(p palette.Palette) []contrastPair {
 		{"blocked", tk.blocked, curatedUIMark},
 		{"waiting", tk.waiting, curatedUIMark},
 		{"working", tk.working, curatedUIMark},
+		{"workingBadge", tk.workingBadge, curatedUIMark},
 		{"error", tk.errorColor, curatedUIMark},
 	}
 	backgrounds := []struct {

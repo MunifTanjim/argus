@@ -758,7 +758,7 @@ func (s settingsComp) view(c *ctx, _, _ int) string {
 	default:
 		list(s.lockLines(c), s.scroll)
 	}
-	c.hitTabs(screenMargin, 0, 3, settingsSubLabels...)
+	c.hitTabs(screenMargin, 0, tabGap, settingsSubLabels...)
 	gutter := strings.Repeat(" ", screenMargin)
 	lines := append([]string{c.m.tabLine(settingsSubLabels, int(s.sub)), ""}, body[top:min(len(body), top+avail)]...)
 	for i, ln := range lines {
@@ -911,7 +911,7 @@ func (s settingsComp) errLines(c *ctx, text func(string)) {
 
 func lockWidth(c *ctx) int {
 	w, _ := c.m.mainSize()
-	return max(1, w-screenMargin)
+	return max(1, w-2*screenMargin)
 }
 
 func (s settingsComp) deviceRow(c *ctx, i int, d LockDevice) string {

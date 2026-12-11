@@ -151,7 +151,7 @@ func (s screenComp) close(c *ctx) tea.Cmd {
 
 func (s screenComp) view(c *ctx, w, h int) string {
 	m := c.m
-	cols, visible := termDimsFor(w, h, !m.filesVisible())
+	cols, visible := termDimsFor(w, h)
 	var body string
 	switch {
 	case s.err != nil:

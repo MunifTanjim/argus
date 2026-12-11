@@ -29,7 +29,8 @@ func tileColor(t tileStatus) color.Color {
 
 // tileRow is a row of status tiles, cardW cells wide: three equal chips with
 // a hit zone each that toggles scope's filter. The row is drawn at (x, y).
-func (m model) tileRow(c *ctx, x, y, cardW int, counts [3]int, active [3]bool, scope string) string {
+func (m model) tileRow(c *ctx, x, y, cardW int, scope string) string {
+	counts, active := m.tileCountsFor(scope), m.statusFilterFor(scope)
 	chipW := max(cardW-2, 3) / 3
 	rem := max(cardW-2-3*chipW, 0)
 	var sb strings.Builder

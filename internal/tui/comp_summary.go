@@ -91,7 +91,7 @@ func (s summaryComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd,
 }
 
 func (s summaryComp) view(c *ctx, w, _ int) string {
-	cardW := min(w, maxCardWidth)
+	cardW := cardColumnWidth(w)
 	body := dimStyle.Render("no projects")
 	if r, ok := s.row(c); ok {
 		body = rowSummary(c, r, cardW)
@@ -108,7 +108,7 @@ func (s summaryComp) view(c *ctx, w, _ int) string {
 
 func (s summaryComp) paneHeader(c *ctx, w int) (string, int) {
 	if r, ok := s.row(c); ok {
-		return c.m.rowHeader(r), centerGutter(min(w, maxCardWidth), w)
+		return c.m.rowHeader(r), centerGutter(cardColumnWidth(w), w)
 	}
 	return "", 0
 }
@@ -169,7 +169,7 @@ func rowSummary(c *ctx, r projectsRow, w int) string {
 			kind: rowWorkspace, id: ws.ID, label: filepath.Base(ws.Dir), branch: ws.Branch, plain: pr.Kind == "plain",
 			target: ws.TargetBranch, ws: []string{ws.ID}, isGone: ws.IsGone, isMain: ws.IsMain,
 		}
-		b.WriteString(m.projRowLine(row, false, false, act, w) + "\n")
+		b.WriteString(m.summaryRowLine(row, act, w) + "\n")
 	}
 	hint := m.keyTextOn("project", projectsKeys.Back) + " tree: " + m.keyTextOn("project-tree", projectsKeys.New) + " new workspace · " + m.keyTextOn("project-tree", projectsKeys.Rename) + " rename"
 	b.WriteString("\n" + dimStyle.Render(truncateLine(hint, w)))

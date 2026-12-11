@@ -158,7 +158,7 @@ func (h homeComp) view(c *ctx, w, ht int) string {
 			dimStyle.Render("  pin this device: argus lock pin")
 		chrome++
 	}
-	cardW := max(30, min(containerWidthOf(w), maxCardWidth))
+	cardW := max(30, cardColumnWidth(containerWidthOf(w)))
 	tabX := centerGutter(cardW, w)
 	if bare {
 		c.hitZone(uv.Rect(tabX, 0, 1, 1), hitTarget{kind: hitBrand})
@@ -170,7 +170,7 @@ func (h homeComp) view(c *ctx, w, ht int) string {
 	}
 	// The tile row and the blank after it sit between the title and the list.
 	top := lipgloss.Height(title) + 1
-	head := title + "\n\n" + m.tileRow(c, centerGutter(cardW, w), top, cardW, m.tileCountsFor(homeStatusScope), m.statusFilterFor(homeStatusScope), homeStatusScope) + "\n\n"
+	head := title + "\n\n" + m.tileRow(c, centerGutter(cardW, w), top, cardW, homeStatusScope) + "\n\n"
 	chrome += 2
 	if len(m.order) == 0 {
 		hint := dimStyle.Render(m.emptyFilterHint(h.section(), homeStatusScope, listKeys.Back))
@@ -276,7 +276,7 @@ func (h homeComp) welcome(c *ctx, title string, chrome, w, ht int) string {
 	avail := max(1, ht-chrome)
 	top := max(0, (avail-lipgloss.Height(welcome))/2)
 	block := strings.Repeat("\n", top) + centerBlock(welcome, lipgloss.Width(welcome), w)
-	cardW := max(30, min(containerWidthOf(w), maxCardWidth))
+	cardW := max(30, cardColumnWidth(containerWidthOf(w)))
 	return centerBlock(title, cardW, w) + "\n\n" + block
 }
 

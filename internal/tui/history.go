@@ -197,7 +197,7 @@ func (m tview) historyTranscriptHeader() string {
 // --- row rendering ------------------------------------------------------------
 
 func historyWidth(w int) int {
-	return max(30, min(containerWidthOf(w), 78))
+	return max(30, cardColumnWidth(containerWidthOf(w)))
 }
 
 // historyCardChrome returns a history card's border color and glyphs, matching

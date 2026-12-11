@@ -165,17 +165,13 @@ type termOpenedMsg struct {
 
 func (m model) termDims() (cols, rows int) {
 	l := m.layout()
-	return termDimsFor(l.w, l.h, l.right == 0)
+	return termDimsFor(l.w, l.h)
 }
 
 // termDimsFor sizes the screen box's interior for a w×h pane: the border takes
-// 2 columns and 2 rows, and the footer 2 rows. At the terminal edge, the box
-// keeps the frame's left margin on its right too; next to the right sidebar,
-// the divider spaces it.
-func termDimsFor(w, h int, atEdge bool) (cols, rows int) {
-	if atEdge {
-		w -= screenMargin
-	}
+// 2 columns and 2 rows, and the footer 2 rows. The frame's right margin, or the
+// right divider, spaces the box from what follows.
+func termDimsFor(w, h int) (cols, rows int) {
 	return max(10, w-2), max(1, h-2-footerRows)
 }
 

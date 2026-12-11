@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"image/color"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -244,13 +245,13 @@ const minPaneWidth = 30
 func (m model) leftMaxW() int {
 	w := m.frameWidth() - dividerWidth - minPaneWidth
 	if m.filesVisible() {
-		w -= m.rawFilesW() + screenMargin + dividerWidth
+		w -= m.rawFilesW() + dividerWidth
 	}
 	return w
 }
 
 func (m model) filesMaxW() int {
-	w := m.frameWidth() - screenMargin - dividerWidth - minPaneWidth
+	w := m.frameWidth() - dividerWidth - minPaneWidth
 	if m.sidebarVisible() {
 		w -= m.rawLeftW() + dividerWidth
 	}
@@ -346,10 +347,10 @@ func (m model) wsRow(ws string) (projectsRow, bool) {
 	return projectsRow{}, false
 }
 
-type wsActivity struct{ live, working, waiting, blocked int }
+type wsActivity struct{ live, working, waiting, blocked, idle int }
 
 func (a *wsActivity) add(b wsActivity) {
-	a.live, a.working, a.waiting, a.blocked = a.live+b.live, a.working+b.working, a.waiting+b.waiting, a.blocked+b.blocked
+	a.live, a.working, a.waiting, a.blocked, a.idle = a.live+b.live, a.working+b.working, a.waiting+b.waiting, a.blocked+b.blocked, a.idle+b.idle
 }
 
 // count tallies one live session.
@@ -362,6 +363,8 @@ func (a *wsActivity) count(s session.Session) {
 		a.blocked++
 	case s.Status == session.StatusAwaitingInput:
 		a.waiting++
+	default:
+		a.idle++
 	}
 }
 
@@ -398,17 +401,61 @@ func (m model) homeBadge() string {
 	return m.badgeFor(a)
 }
 
+// badgeFor is one pill per state with sessions: blocked, waiting, working,
+// idle.
 func (m model) badgeFor(a wsActivity) string {
-	n := strconv.Itoa(a.live)
-	switch {
-	case a.live == 0:
+	if a.live == 0 {
 		return ""
-	case a.blocked > 0 || a.waiting > 0:
-		return awaitingBadge(a.blocked > 0, n)
-	case a.working > 0:
-		return lipgloss.NewStyle().Foreground(ColorOngoing).Render(SpinnerFrames[m.spin%len(SpinnerFrames)] + " " + n)
 	}
-	return StyleDim.Render(statusGlyph(session.StatusIdle) + " " + n)
+	var pills []string
+	for _, p := range []struct {
+		n int
+		c color.Color
+	}{{a.blocked, ColorBlocked}, {a.waiting, ColorWaiting}, {a.working, ColorWorkingBadge}, {a.idle, ColorTextDim}} {
+		if p.n > 0 {
+			pills = append(pills, pill(p.n, p.c))
+		}
+	}
+	return strings.Join(pills, "")
+}
+
+// fitBadge drops whole pills from the idle end of badge until it is at most
+// w cells wide, so a row keeps a name cell and the gap and never shows a cut
+// pill. A pill is " N " and pills touch.
+func fitBadge(badge string, w int) string {
+	if lipgloss.Width(badge) <= w {
+		return badge
+	}
+	end := 0
+	for _, n := range strings.Fields(xansi.Strip(badge)) {
+		next := end + len(n) + 2
+		if next > w {
+			break
+		}
+		end = next
+	}
+	if end == 0 {
+		return ""
+	}
+	return xansi.Truncate(badge, end, "")
+}
+
+// pill is a count on the state's color. Without an RGB canvas (the middle and
+// fallback themes) it is reverse video in the state's ANSI color, faint and
+// with no color for idle.
+func pill(n int, c color.Color) string {
+	return pillStyleFor(c).Render(" " + strconv.Itoa(n) + " ")
+}
+
+func pillStyleFor(c color.Color) lipgloss.Style {
+	st := lipgloss.NewStyle().Bold(true)
+	switch {
+	case currentTokens.mode == themeFull:
+		return st.Foreground(currentTokens.canvas).Background(c)
+	case c == ColorTextDim:
+		return st.Reverse(true).Faint(true)
+	}
+	return st.Foreground(c).Reverse(true)
 }
 
 // Any key but a scroll key closes the help screen.
@@ -424,25 +471,6 @@ func (m model) helpScreen() string {
 	return pinFooter(m.frameTitle()+"\n\n"+composeH(m.width, rows, flexPanel(help)), m.plainFooter(keys...), m.width, m.height)
 }
 
-func paneTitle(text string, focused bool) string {
-	if focused {
-		return StyleAccentBold.Render(text)
-	}
-	return StyleDim.Render(text)
-}
-
-// treeMarker fills the screen margin so row text lines up with the Projects
-// title.
-func treeMarker(sel, focused bool) string {
-	switch {
-	case !sel:
-		return strings.Repeat(" ", screenMargin)
-	case focused:
-		return lipgloss.NewStyle().Foreground(ColorFocus).Render("▌") + " "
-	}
-	return StyleDim.Render("▌") + " "
-}
-
 // The bar dims without focus instead of hiding, so the selection stays visible
 // after focus moves to another pane.
 func cursorLine(text string, sel, focused bool) string {
@@ -455,16 +483,48 @@ func cursorLine(text string, sel, focused bool) string {
 	return StyleDim.Render("▌") + " " + text
 }
 
-func (m model) projRowLine(r projectsRow, sel, focused bool, act map[string]wsActivity, w int) string {
-	indent := strings.Repeat("  ", r.depth)
-	var text string
+// indent is the row's drawn level. The node row is a section header, so its
+// projects sit at its indent and their workspaces one level in; depth stays
+// the tree level that moving left and removal walk.
+func (r projectsRow) indent() int { return max(r.depth-1, 0) }
+
+func (m model) projRowLine(r projectsRow, act map[string]wsActivity, w int) string {
+	text, branch, marks, badge := m.rowParts(r, act)
+	switch r.kind {
+	case rowWorkspace:
+		return workspaceRowLine(text, branch, marks, badge, w)
+	case rowNode:
+		indent := strings.Repeat("  ", r.indent())
+		return foldHeader(indent, r.label, m.left.tree.isFolded(r.id), -1, badge, w)
+	}
+	return withBadge(text, badge, w)
+}
+
+// summaryRowLine is a workspace row on the project summary screen: the dim
+// branch right after the name, then the marks, and the badge at the right.
+func (m model) summaryRowLine(r projectsRow, act map[string]wsActivity, w int) string {
+	text, branch, marks, badge := m.rowParts(r, act)
+	if branch != "" {
+		text += dimStyle.Render("  " + branch)
+	}
+	return withBadge(text+marks, badge, w)
+}
+
+// rowParts is a tree row's name text, its branch and marks (workspace rows
+// only) and its activity badge.
+func (m model) rowParts(r projectsRow, act map[string]wsActivity) (text, branch, marks, badge string) {
+	indent := strings.Repeat("  ", r.indent())
 	switch r.kind {
 	case rowHome:
-		text = Icon.Home.Render() + " " + StyleSecondaryBold.Render("Home")
+		text = Icon.Home.Render() + " Home"
 	case rowNode:
-		text = indent + collapseMark(m.left.tree.isFolded(r.id), true) + Icon.Node.Render() + " " + StyleSecondaryBold.Render(r.label)
+		text = indent + StyleDim.Render(strings.ToUpper(r.label))
 	case rowProject:
-		text = indent + collapseMark(m.left.tree.isFolded(r.id), r.hasKids) + projectLabel(r.label, r.hidden, r.pinned)
+		name := StylePrimaryBold.Render(r.label)
+		if r.hidden {
+			name = r.label
+		}
+		text = indent + collapseMark(m.left.tree.isFolded(r.id), r.hasKids) + projectLabel(name, r.hidden, r.pinned)
 		if r.gitErr {
 			text += StyleErrorBold.Render(" (git error)")
 		}
@@ -472,35 +532,67 @@ func (m model) projRowLine(r projectsRow, sel, focused bool, act map[string]wsAc
 		text = indent + wsIcon(r) + " " + r.label
 		switch r.setup {
 		case "running":
-			text += dimStyle.Render("  " + spinnerFrame(m) + " setting up…")
+			marks += dimStyle.Render("  " + spinnerFrame(m) + " setting up…")
 		case "failed":
-			text += StyleErrorBold.Render("  setup failed")
+			marks += StyleErrorBold.Render("  setup failed")
 		}
 		switch {
 		case r.isGone, r.plain:
 		case r.branch != "":
-			text += dimStyle.Render("  " + r.branch)
+			branch = r.branch
 		default:
-			text += dimStyle.Render("  (detached)")
+			branch = "(detached)"
 		}
 		if m.left.tree.removing[r.id] {
-			text += dimStyle.Render("  removing…")
+			marks += dimStyle.Render("  removing…")
 		}
 	}
 	if r.isGone {
 		text += dimStyle.Render(" (gone)")
 	}
-	var badge string
 	switch {
 	case r.kind == rowHome:
 		badge = m.homeBadge()
 	case r.kind == rowWorkspace || m.left.tree.isFolded(r.id):
 		badge = m.activityBadge(act, r.ws)
 	}
-	if sel && focused {
-		text = cursorStyle.Render(text)
+	return text, branch, marks, badge
+}
+
+// workspaceRowLine is the name at the left, then the dim branch, then the
+// marks (setup and removing state) and the badge at the right. The marks and
+// the badge are never cut. In the room they leave, as in the app's drawer, the
+// name gets at most max(60% of the room, room - gap - branch width) and the
+// branch the rest, cut with an ellipsis.
+func workspaceRowLine(name, branch, marks, badge string, w int) string {
+	const gap = 2
+	w = max(w, 1)
+	badge = fitBadge(badge, w-2)
+	badgeTail := ""
+	if badge != "" {
+		badgeTail = " " + badge
 	}
-	return withBadge(text, badge, w)
+	// As a last resort the marks give way, not the pills, so the name keeps
+	// a cell.
+	if over := lipgloss.Width(marks) + lipgloss.Width(badgeTail) - (w - 1); over > 0 {
+		marks = xansi.Truncate(marks, max(0, lipgloss.Width(marks)-over), "")
+	}
+	tail := marks + badgeTail
+	room := max(1, w-lipgloss.Width(tail))
+	if branch == "" {
+		left := xansi.Truncate(name, room, "")
+		return left + strings.Repeat(" ", max(0, room-lipgloss.Width(left))) + tail
+	}
+	nameMax := max(room*6/10, room-gap-lipgloss.Width(branch))
+	left := xansi.Truncate(name, nameMax, "")
+	avail := room - lipgloss.Width(left) - gap
+	if avail < 2 {
+		left = xansi.Truncate(name, room, "")
+		return left + strings.Repeat(" ", max(0, room-lipgloss.Width(left))) + tail
+	}
+	show := xansi.Truncate(branch, avail, "…")
+	pad := room - lipgloss.Width(left) - lipgloss.Width(show)
+	return left + strings.Repeat(" ", pad) + dimStyle.Render(show) + tail
 }
 
 func wsIcon(r projectsRow) string {
@@ -511,6 +603,7 @@ func wsIcon(r projectsRow) string {
 }
 
 func withBadge(line, badge string, w int) string {
+	badge = fitBadge(badge, w-2)
 	if badge == "" {
 		return truncateLine(line, w)
 	}
@@ -533,10 +626,68 @@ func collapseMark(collapsed, hasKids bool) string {
 	if !hasKids {
 		return "  "
 	}
-	if collapsed {
-		return "▸ "
+	return StyleDim.Render(collapseGlyph(collapsed)) + " "
+}
+
+// foldHeader is the app's FoldHeader, w cells wide: lead, the label uppercased
+// and dim, then at the right the badge, the count (none when negative) and
+// the fold chevron. The label gives way first; the chevron never does.
+func foldHeader(lead, label string, folded bool, count int, badge string, w int) string {
+	w = max(w, 1)
+	tail := StyleDim.Render(collapseGlyph(folded))
+	if count >= 0 {
+		tail = StyleDim.Render(strconv.Itoa(count)) + " " + tail
 	}
-	return "▾ "
+	if b := fitBadge(badge, w-lipgloss.Width(tail)-2); b != "" {
+		tail = b + " " + tail
+	}
+	room := max(w-lipgloss.Width(tail)-1, 0)
+	left := cutText(lead+StyleDim.Render(strings.ToUpper(label)), room)
+	pad := max(w-lipgloss.Width(left)-lipgloss.Width(tail), 0)
+	if left != "" {
+		pad = max(pad, 1)
+	}
+	return truncateLine(left+strings.Repeat(" ", pad)+tail, w)
+}
+
+// collapseGlyph is the app's fold chevron: › folded, ⌄ open.
+func collapseGlyph(collapsed bool) string {
+	if collapsed {
+		return "›"
+	}
+	return "⌄"
+}
+
+// selectedRow is the sidebar's selected row: the cursor bar, then text on the
+// raised surface padded to exactly w cells. The bar dims without focus
+// instead of hiding, so the selection stays visible after focus moves to
+// another pane. Styled spans in text (pills) keep their own background. The
+// fallback theme has no surfaces, so the fill is reverse video there and an
+// idle pill shows in normal video.
+func selectedRow(text string, focused bool, w int) string {
+	barStyle := StyleDim
+	if focused {
+		barStyle = lipgloss.NewStyle().Foreground(ColorFocus)
+	}
+	fallback := fallbackDim(ColorSurfaceRaised)
+	if !fallback {
+		// The half block leaves the right half of its cell in the background
+		// color; the raised fill there joins the bar to the row.
+		barStyle = barStyle.Background(ColorSurfaceRaised)
+	}
+	bar := barStyle.Render("▌")
+	inner := max(w-1, 0)
+	body := truncateLine(text, inner)
+	body += strings.Repeat(" ", max(inner-lipgloss.Width(body), 0))
+	bg := raisedBg
+	if fallback {
+		bg = sgrPrefix(lipgloss.NewStyle().Reverse(true))
+		// The idle pill is reverse video too, so on the reversed fill it
+		// turns reverse off to keep its edge.
+		idle := sgrPrefix(pillStyleFor(ColorTextDim))
+		body = strings.ReplaceAll(body, idle, idle+"\x1b[27m")
+	}
+	return xansi.Truncate(bar+onSurface(body, bg), w, "")
 }
 
 func plural(n int, noun string) string {
@@ -556,11 +707,12 @@ func (m model) bodyWidthFor(leftW int) int {
 	return max(1, m.frameWidth()-leftW-dividerWidth-m.rightCols())
 }
 
+// rightCols is the right sidebar and its divider, inside the frame margins.
 func (m model) rightCols() int {
 	if !m.filesVisible() {
 		return 0
 	}
-	return m.projectsFilesW() + screenMargin + dividerWidth
+	return m.projectsFilesW() + dividerWidth
 }
 
 const (

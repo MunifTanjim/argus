@@ -90,8 +90,11 @@ func (m model) openDiff(f api.ChangedFile, rev string) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m model) paneHeadStyle() lipgloss.Style {
-	if m.focused == mainPane {
+func (m model) paneHeadStyle() lipgloss.Style { return headStyle(m.focused == mainPane) }
+
+// headStyle is a pane's title style: accent while the pane has focus.
+func headStyle(focused bool) lipgloss.Style {
+	if focused {
 		return StyleAccentBold
 	}
 	return StylePrimaryBold

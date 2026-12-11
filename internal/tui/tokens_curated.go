@@ -57,6 +57,7 @@ func curatedTokens(p palette.Palette, canvas, fg color.Color) themeTokens {
 	t.blockedSurface = or(o.BlockedSurface, mixColor(p.Bg0, p.Yellow, mixTint))
 	t.blockedBorder = or(o.BlockedBorder, statusBorder(canvas, p.Yellow, t.blocked, markTarget))
 	t.working = mark(p.Green)
+	t.workingBadge = or(o.WorkingBadge, t.working)
 	t.errorColor = mark(p.Red)
 	t.pink = mixColor(p.Purple, p.Red, 0.5)
 	// teal and indigo take fullTokens' mark rule: lightened on a dark palette

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -102,13 +103,37 @@ func TestTreeFoldClickOnNestedProject(t *testing.T) {
 	}
 	_, y := itemCell(t, m, regTree, row)
 	line := frameLines(m)[y]
-	i := strings.Index(line, "▾")
+	i := strings.Index(line, "⌄")
 	if i < 0 {
 		t.Fatalf("no fold marker on the project row: %q", line)
+	}
+	if col := ansi.StringWidth(line[:i]); col != screenMargin {
+		t.Errorf("project fold marker at column %d, want the node header's column %d", col, screenMargin)
 	}
 	m, _ = click(m, ansi.StringWidth(line[:i]), y)
 	if !m.left.tree.isFolded("n1:p1") {
 		t.Error("a click on the project's marker must fold it")
+	}
+}
+
+// A node row is the app's FoldHeader: its chevron is at the right edge, and a
+// click there folds the node.
+func TestTreeFoldClickOnNodeChevron(t *testing.T) {
+	m := withMouse(homeTestModel())
+	m.left.tree.rebuild()
+	row := slices.IndexFunc(m.left.tree.rows, func(r projectsRow) bool { return r.kind == rowNode })
+	if row < 0 {
+		t.Fatal("the node row is missing")
+	}
+	_, y := itemCell(t, m, regTree, row)
+	line := frameLines(m)[y]
+	label, i := strings.Index(line, "HOME"), strings.Index(line, "⌄")
+	if label < 0 || i < label {
+		t.Fatalf("the node row should end with its chevron: %q", line)
+	}
+	m, _ = click(m, ansi.StringWidth(line[:i]), y)
+	if !m.left.tree.isFolded(m.left.tree.rows[row].id) {
+		t.Error("a click on the node's chevron must fold it")
 	}
 }
 

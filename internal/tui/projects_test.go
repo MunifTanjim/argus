@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/MunifTanjim/argus/internal/registry"
-	"strconv"
+	"image/color"
+	"regexp"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
@@ -511,16 +514,16 @@ func TestWorkspaceRowBadge(t *testing.T) {
 	if a := act["n1:w1"]; a.live != 2 || a.waiting != 1 {
 		t.Fatalf("w1 activity = %+v, want 2 live (dead excluded), 1 waiting", a)
 	}
-	line := ansi.Strip(m.projRowLine(m.left.tree.rows[3], false, true, act, 40))
-	if !strings.HasSuffix(line, "◆ 2") {
-		t.Errorf("waiting workspace row = %q, want a ◆ 2 badge", line)
+	line := ansi.Strip(m.projRowLine(m.left.tree.rows[3], act, 40))
+	if !strings.HasSuffix(line, " 1  1 ") {
+		t.Errorf("waiting workspace row = %q, want a waiting pill and an idle pill", line)
 	}
-	if line := m.projRowLine(m.left.tree.rows[2], false, true, act, 40); strings.Contains(line, "◆") {
+	if line := m.projRowLine(m.left.tree.rows[2], act, 40); strings.Contains(line, "48;") {
 		t.Errorf("unfolded project row should not repeat the badge: %q", line)
 	}
 	m.left.tree.setFolded("n1:p1", true)
-	if line := ansi.Strip(m.projRowLine(m.left.tree.rows[2], false, true, act, 40)); !strings.HasSuffix(line, "◆ 3") {
-		t.Errorf("folded project row = %q, want the summed ◆ 3 badge", line)
+	if line := ansi.Strip(m.projRowLine(m.left.tree.rows[2], act, 40)); !strings.HasSuffix(line, " 1  2 ") {
+		t.Errorf("folded project row = %q, want the summed pills", line)
 	}
 }
 
@@ -706,7 +709,7 @@ func TestHiddenAndPinnedProjectsAreMarked(t *testing.T) {
 	if !r.hidden || !r.pinned {
 		t.Fatalf("project row flags = hidden:%v pinned:%v, want both", r.hidden, r.pinned)
 	}
-	line := m.projRowLine(r, false, true, nil, 60)
+	line := m.projRowLine(r, nil, 60)
 	for _, want := range []string{Icon.Hidden.Glyph, Icon.Pin.Glyph} {
 		if !strings.Contains(line, want) {
 			t.Errorf("project row %q missing marker %q", line, want)
@@ -767,7 +770,7 @@ func TestGoneRowsNeedTheirOwnToggle(t *testing.T) {
 
 func TestGoneWorkspaceLabel(t *testing.T) {
 	m := projectsTestModel()
-	line := ansi.Strip(m.projRowLine(projectsRow{kind: rowWorkspace, label: "repo-feat", isGone: true}, false, true, nil, 60))
+	line := ansi.Strip(m.projRowLine(projectsRow{kind: rowWorkspace, label: "repo-feat", isGone: true}, nil, 60))
 	if strings.Contains(line, "detached") || !strings.Contains(line, "(gone)") {
 		t.Errorf("gone row = %q, want only the (gone) mark", line)
 	}
@@ -779,7 +782,7 @@ func TestPlainWorkspaceLabel(t *testing.T) {
 		ID: "n1:p", NodeID: "n1", Name: "notes", Kind: "plain",
 		Workspaces: []api.WorkspaceNode{{ID: "n1:w", Dir: "/home/u/notes", IsMain: true}},
 	}}})
-	line := ansi.Strip(m.projRowLine(rows[1], false, true, nil, 60))
+	line := ansi.Strip(m.projRowLine(rows[1], nil, 60))
 	if strings.Contains(line, "detached") {
 		t.Errorf("plain workspace row = %q, want no detached mark", line)
 	}
@@ -867,7 +870,7 @@ func TestSessionFromProjectsRendersInPane(t *testing.T) {
 	m = withFocus(m, mainPane)
 	mm, _ := m.enterSession("n1:s1")
 	// The transcript takes the divider's trailing space and keeps a cell off the right edge.
-	if got, want := mm.bodyWidth(), mm.frameWidth()-mm.projectsLeftW()-dividerWidth; got != want {
+	if got, want := mm.bodyWidth(), mm.frameWidth()-mm.projectsLeftW()-dividerWidth+1; got != want {
 		t.Errorf("bodyWidth = %d, want the pane width %d", got, want)
 	}
 	if got := mm.bodyHeight(); got != 28 {
@@ -889,7 +892,7 @@ func TestSessionFromHomeEmbeds(t *testing.T) {
 	m.width, m.height = 120, 30
 	m = withView(m, viewHome)
 	mm, _ := m.enterSession("n1:s1")
-	if mm.bodyWidth() != mm.frameWidth()-mm.projectsLeftW()-dividerWidth || mm.bodyHeight() != 28 {
+	if mm.bodyWidth() != mm.frameWidth()-mm.projectsLeftW()-dividerWidth+1 || mm.bodyHeight() != 28 {
 		t.Errorf("Home session body = %dx%d, want the pane", mm.bodyWidth(), mm.bodyHeight())
 	}
 }
@@ -899,12 +902,12 @@ func TestScreenFromPaneSessionUsesPaneSize(t *testing.T) {
 	m.width, m.height = 120, 30
 	m = withViews(m, viewTree, viewSession, viewScreen)
 	cols, _ := m.termDims()
-	if want := m.bodyWidth() - 2 - screenMargin; cols != want || m.bodyWidth() == 120 {
+	if want := m.bodyWidth() - 2; cols != want || m.bodyWidth() == 120 {
 		t.Errorf("screen cols = %d, want pane-based %d", cols, want)
 	}
 	m.left.hidden = true
-	if cols, _ := m.termDims(); cols != m.frameWidth()-2-screenMargin {
-		t.Errorf("screen with the sidebar hidden: cols = %d, want full-width %d", cols, m.frameWidth()-2-screenMargin)
+	if cols, _ := m.termDims(); cols != m.frameWidth()-2 {
+		t.Errorf("screen with the sidebar hidden: cols = %d, want full-width %d", cols, m.frameWidth()-2)
 	}
 }
 
@@ -1517,7 +1520,7 @@ func TestPTogglesPin(t *testing.T) {
 	}
 }
 
-func TestWorkspaceBadgeBlockedWins(t *testing.T) {
+func TestWorkspaceBadgeBlockedAndWaitingPills(t *testing.T) {
 	setTestTheme()
 	m := projectsTestModel()
 	m.sessions["n1:s1"] = session.Session{ID: "n1:s1", WorkspaceID: "n1:w1", Status: session.StatusAwaitingInput, Interaction: &session.Interaction{Kind: session.InteractionIdle}}
@@ -1526,14 +1529,350 @@ func TestWorkspaceBadgeBlockedWins(t *testing.T) {
 	if a := act["n1:w1"]; a.blocked != 1 || a.waiting != 1 {
 		t.Fatalf("w1 activity = %+v, want 1 blocked, 1 waiting", a)
 	}
-	n := strconv.Itoa(act["n1:w1"].live)
-	if got, want := m.activityBadge(act, []string{"n1:w1"}), lipgloss.NewStyle().Foreground(ColorBlocked).Render("◆ "+n); got != want {
-		t.Errorf("badge = %q, want blocked-colored %q", got, want)
+	want := pillStyle(ColorBlocked).Render(" 1 ") + pillStyle(ColorWaiting).Render(" 1 ") + pillStyle(ColorTextDim).Render(" 1 ")
+	if got := m.activityBadge(act, []string{"n1:w1"}); got != want {
+		t.Errorf("badge = %q, want blocked, waiting, idle pills %q", got, want)
 	}
 	delete(m.sessions, "n1:s2")
+	m.sessions["n1:s1"] = session.Session{ID: "n1:s1", WorkspaceID: "n1:w1", Status: session.StatusAwaitingInput, Interaction: &session.Interaction{Kind: session.InteractionIdle}}
+	delete(m.sessions, "n1:s3")
 	act = m.workspaceActivity()
-	n = strconv.Itoa(act["n1:w1"].live)
-	if got, want := m.activityBadge(act, []string{"n1:w1"}), lipgloss.NewStyle().Foreground(ColorWaiting).Render("◆ "+n); got != want {
-		t.Errorf("badge = %q, want waiting-colored %q", got, want)
+	if got, want := m.activityBadge(act, []string{"n1:w1"}), pillStyle(ColorWaiting).Render(" 1 "); got != want {
+		t.Errorf("waiting-only badge = %q, want %q", got, want)
+	}
+}
+
+func pillStyle(c color.Color) lipgloss.Style {
+	return lipgloss.NewStyle().Bold(true).Foreground(currentTokens.canvas).Background(c)
+}
+
+func TestBadgePills(t *testing.T) {
+	setTestTheme()
+	m := projectsTestModel()
+	a := wsActivity{live: 5, blocked: 1, waiting: 2, working: 1}
+	a.idle = a.live - a.blocked - a.waiting - a.working
+	want := strings.Join([]string{
+		pillStyle(ColorBlocked).Render(" 1 "),
+		pillStyle(ColorWaiting).Render(" 2 "),
+		pillStyle(ColorWorkingBadge).Render(" 1 "),
+		pillStyle(ColorTextDim).Render(" 1 "),
+	}, "")
+	if got := m.badgeFor(a); got != want {
+		t.Errorf("badge = %q, want %q", got, want)
+	}
+	if got := ansi.Strip(m.badgeFor(a)); got != " 1  2  1  1 " {
+		t.Errorf("plain badge = %q", got)
+	}
+	if got := ansi.Strip(m.badgeFor(wsActivity{live: 2, idle: 2})); got != " 2 " {
+		t.Errorf("idle-only badge = %q, want one idle pill", got)
+	}
+	if got := m.badgeFor(wsActivity{}); got != "" {
+		t.Errorf("no live sessions gave %q, want empty", got)
+	}
+}
+
+var reverseSGR = regexp.MustCompile(`\x1b\[(?:[0-9]+;)*7(?:;[0-9]+)*m`)
+
+func TestBadgePillsFallback(t *testing.T) {
+	initTheme(deriveTokens(termPalette{}, colorprofile.TrueColor))
+	defer setTestTheme()
+	m := projectsTestModel()
+	got := m.badgeFor(wsActivity{live: 4, blocked: 1, waiting: 1, working: 1, idle: 1})
+	if strings.Contains(got, "48;2;") || strings.Contains(got, "48;5;") {
+		t.Errorf("fallback pills have an RGB background: %q", got)
+	}
+	if n := len(reverseSGR.FindAllString(got, -1)); n < 4 {
+		t.Errorf("fallback pills are not all reverse video: %q", got)
+	}
+	if ansi.Strip(got) != " 1  1  1  1 " {
+		t.Errorf("plain badge = %q", ansi.Strip(got))
+	}
+}
+
+func TestWorkspaceRowBranchRight(t *testing.T) {
+	setTestTheme()
+	badge := pillStyle(ColorBlocked).Render(" 2 ")
+	line := ansi.Strip(workspaceRowLine("api", "feature/x", "", badge, 34))
+	if lipgloss.Width(line) != 34 || !strings.HasSuffix(line, "feature/x  2 ") {
+		t.Errorf("row = %q, want the branch right before the badge at width 34", line)
+	}
+	if !strings.HasPrefix(line, "api") {
+		t.Errorf("row = %q, want the name at the left", line)
+	}
+	for w := 14; w <= 40; w++ {
+		for _, name := range []string{"averyveryverylongworkspacename", "ws"} {
+			row := workspaceRowLine(name, "feature/a-long-branch", "", badge, w)
+			if got := lipgloss.Width(row); got > w {
+				t.Errorf("w=%d name=%s: row width %d passes the width: %q", w, name, got, ansi.Strip(row))
+			}
+			if !strings.HasSuffix(ansi.Strip(row), " 2 ") {
+				t.Errorf("w=%d: badge cut: %q", w, ansi.Strip(row))
+			}
+		}
+	}
+	// The app's rule: the name gets at most max(60% of the room, room - gap -
+	// branch), the branch the rest with an ellipsis.
+	w := 34
+	room := w - lipgloss.Width(badge) - 1
+	name := "averyveryverylongworkspacename"
+	row := ansi.Strip(workspaceRowLine(name, "feature/a-long-branch", "", badge, w))
+	nameMax := room * 6 / 10
+	if !strings.HasPrefix(row, name[:nameMax]) || strings.HasPrefix(row, name[:nameMax+1]) {
+		t.Errorf("row = %q, want the name cut to %d columns", row, nameMax)
+	}
+	if !strings.Contains(row, "…") || !strings.Contains(row, "feat") {
+		t.Errorf("row = %q, want part of the branch with an ellipsis", row)
+	}
+	if lipgloss.Width(row) != w {
+		t.Errorf("row width = %d, want %d: %q", lipgloss.Width(row), w, row)
+	}
+	// A short branch leaves the name more than 60%.
+	row = ansi.Strip(workspaceRowLine(name, "main", "", badge, w))
+	if !strings.HasPrefix(row, name[:room-2-4]) || !strings.Contains(row, "main") {
+		t.Errorf("row = %q, want the name to take the room the short branch leaves", row)
+	}
+}
+
+func TestBadgePillsMiddle(t *testing.T) {
+	initTheme(deriveTokens(termPalette{fg: lipgloss.Color("#d0d0d0"), bg: lipgloss.Color("#101010")}, colorprofile.TrueColor))
+	defer setTestTheme()
+	if currentTokens.mode != themeMiddle {
+		t.Fatalf("mode = %v, want middle", currentTokens.mode)
+	}
+	m := projectsTestModel()
+	got := m.badgeFor(wsActivity{live: 4, blocked: 1, waiting: 1, working: 1, idle: 1})
+	if strings.Contains(got, "48;2;") || strings.Contains(got, "38;2;") {
+		t.Errorf("middle pills have an RGB color: %q", got)
+	}
+	if n := len(reverseSGR.FindAllString(got, -1)); n < 4 {
+		t.Errorf("middle pills are not all reverse video: %q", got)
+	}
+	if !strings.Contains(got, ";2m 1 ") {
+		t.Errorf("idle pill is not faint: %q", got)
+	}
+}
+
+func TestWorkspaceRowMarksStayWhole(t *testing.T) {
+	setTestTheme()
+	badge := pillStyle(ColorBlocked).Render(" 2 ")
+	marks := "  ⠋ setting up…"
+	for w := 34; w <= 40; w++ {
+		row := ansi.Strip(workspaceRowLine("      repo-feat", "feature/a-long-branch", marks, badge, w))
+		if lipgloss.Width(row) != w || !strings.HasSuffix(row, marks+"  2 ") {
+			t.Errorf("w=%d: row = %q, want the marks whole before the badge", w, row)
+		}
+	}
+}
+
+func TestWorkspaceRowCrowdedTailFits(t *testing.T) {
+	setTestTheme()
+	m := projectsTestModel()
+	badge := m.badgeFor(wsActivity{live: 4, blocked: 1, waiting: 1, working: 1, idle: 1})
+	marks := "  ⠋ setting up…  removing…"
+	row := workspaceRowLine("      repo-feat", "feature", marks, badge, 34)
+	if got := lipgloss.Width(row); got != 34 {
+		t.Errorf("row width = %d, want 34: %q", got, ansi.Strip(row))
+	}
+	if !strings.HasSuffix(ansi.Strip(row), " 1  1  1  1 ") {
+		t.Errorf("row = %q, want the pills whole", ansi.Strip(row))
+	}
+}
+
+func TestNodeRowHeader(t *testing.T) {
+	setTestTheme()
+	m := projectsTestModel()
+	node := m.left.tree.rows[1]
+	line := m.projRowLine(node, nil, 40)
+	if !strings.HasPrefix(line, StyleDim.Render("HOME")) || !strings.HasSuffix(line, StyleDim.Render("⌄")) || lipgloss.Width(line) != 40 {
+		t.Errorf("open node row = %q, want the label at the left and ⌄ at the right edge of 40 cells", line)
+	}
+	if strings.Contains(line, Icon.Node.Glyph) {
+		t.Errorf("node row has the node icon: %q", ansi.Strip(line))
+	}
+	m.left.tree.collapsed["n1"] = true
+	m.left.tree.rebuild()
+	line = m.projRowLine(m.left.tree.rows[1], nil, 40)
+	if !strings.HasPrefix(line, StyleDim.Render("HOME")) || !strings.HasSuffix(line, StyleDim.Render("›")) {
+		t.Errorf("folded node row = %q, want the label at the left and › at the right edge", line)
+	}
+}
+
+func TestProjectRowChevron(t *testing.T) {
+	setTestTheme()
+	m := projectsTestModel()
+	line := m.projRowLine(m.left.tree.rows[2], nil, 40)
+	// The node row is a section header: projects sit at its indent, their
+	// workspaces one level in.
+	if want := StyleDim.Render("⌄") + " " + StylePrimaryBold.Render("argus"); !strings.HasPrefix(line, want) {
+		t.Errorf("project row = %q, want it to start with %q", line, want)
+	}
+	if ws := ansi.Strip(m.projRowLine(m.left.tree.rows[3], nil, 40)); !strings.HasPrefix(ws, "  "+Icon.Folder.Glyph+" repo") {
+		t.Errorf("workspace row = %q, want it one level under its project", ws)
+	}
+	home := m.projRowLine(m.left.tree.rows[0], nil, 40)
+	if !strings.Contains(home, " Home") || strings.Contains(home, StyleSecondaryBold.Render("Home")) {
+		t.Errorf("home label is not normal weight: %q", home)
+	}
+}
+
+// rowCells draws a rendered line into a cell buffer w wide.
+func rowCells(line string, w int) *uv.ScreenBuffer {
+	buf := uv.NewScreenBuffer(w, 1)
+	uv.NewStyledString(line).Draw(buf, uv.Rect(0, 0, w, 1))
+	return &buf
+}
+
+// selectedTreeLine is the frame line of the tree's cursor row and the left
+// panel's width.
+func selectedTreeLine(t *testing.T, m model, label string) (string, int) {
+	t.Helper()
+	for _, l := range strings.Split(m.View().Content, "\n") {
+		if strings.Contains(ansi.Strip(l), "▌") && strings.Contains(ansi.Strip(l), label) {
+			return l, m.layout().left + screenMargin
+		}
+	}
+	t.Fatalf("no selected row with %q:\n%s", label, ansi.Strip(m.View().Content))
+	return "", 0
+}
+
+func TestSelectedTreeRowFill(t *testing.T) {
+	setTestTheme()
+	m := projectsTestModel()
+	m.width, m.height = 120, 30
+	m = selectRow(m, "n1:p1")
+	for _, focused := range []bool{true, false} {
+		m.focused = leftSidebar
+		if !focused {
+			m.focused = mainPane
+		}
+		line, w := selectedTreeLine(t, m, "argus")
+		buf := rowCells(line, m.width)
+		bar := buf.CellAt(0, 0)
+		if bar.Content != "▌" {
+			t.Fatalf("focused=%v: col 0 = %q, want the bar", focused, bar.Content)
+		}
+		wantBar := ColorFocus
+		if !focused {
+			wantBar = ColorTextDim
+		}
+		if !sameColor(bar.Style.Fg, wantBar) {
+			t.Errorf("focused=%v: bar color = %v, want %v", focused, bar.Style.Fg, wantBar)
+		}
+		for x := 0; x < w; x++ {
+			if c := buf.CellAt(x, 0); !sameColor(c.Style.Bg, ColorSurfaceRaised) {
+				t.Errorf("focused=%v: cell %d (%q) bg = %v, want the raised surface across %d cells", focused, x, c.Content, c.Style.Bg, w)
+				break
+			}
+		}
+		if c := buf.CellAt(w, 0); c != nil && sameColor(c.Style.Bg, ColorSurfaceRaised) {
+			t.Errorf("focused=%v: the fill passes the sidebar width %d", focused, w)
+		}
+		x := strings.Index(ansi.Strip(line), "argus")
+		x = lipgloss.Width(ansi.Strip(line)[:x])
+		if c := buf.CellAt(x, 0); sameColor(c.Style.Fg, ColorOngoing) {
+			t.Errorf("focused=%v: selected text has the cursor style color", focused)
+		}
+	}
+}
+
+func TestSelectedRowFallback(t *testing.T) {
+	initTheme(deriveTokens(termPalette{}, colorprofile.TrueColor))
+	initStyles()
+	defer setTestTheme()
+	row := selectedRow("argus", true, 20)
+	if lipgloss.Width(row) != 20 {
+		t.Errorf("row width = %d, want 20: %q", lipgloss.Width(row), row)
+	}
+	if !reverseSGR.MatchString(row) {
+		t.Errorf("fallback selected row is not reverse video: %q", row)
+	}
+	if strings.Contains(row, "48;") {
+		t.Errorf("fallback selected row has a background color: %q", row)
+	}
+}
+
+func TestSelectedRowKeepsPillBackground(t *testing.T) {
+	setTestTheme()
+	p := pill(2, ColorBlocked)
+	row := selectedRow("ws "+p, true, 20)
+	buf := rowCells(row, 20)
+	if c := buf.CellAt(5, 0); !sameColor(c.Style.Bg, ColorBlocked) {
+		t.Errorf("pill cell bg = %v, want the blocked color", c.Style.Bg)
+	}
+	if c := buf.CellAt(19, 0); !sameColor(c.Style.Bg, ColorSurfaceRaised) {
+		t.Errorf("cell after the pill bg = %v, want the raised surface", c.Style.Bg)
+	}
+}
+
+func TestSidebarPillsStayWholeAtNarrowWidth(t *testing.T) {
+	setTestTheme()
+	m := projectsTestModel()
+	badge := m.badgeFor(wsActivity{live: 180, blocked: 12, waiting: 34, working: 56, idle: 78})
+	wide := m.badgeFor(wsActivity{live: 1800, blocked: 120, waiting: 340, working: 560, idle: 780})
+	const w = 20
+	rows := map[string]string{
+		"home":      withBadge(Icon.Home.Render()+" Home", wide, w),
+		"workspace": workspaceRowLine("repo-feat", "main", "", wide, w),
+	}
+	for kind, row := range rows {
+		plain := ansi.Strip(row)
+		if got := lipgloss.Width(row); got > w {
+			t.Errorf("%s row width %d passes %d: %q", kind, got, w, plain)
+		}
+		if !strings.HasSuffix(plain, " 120  340  560 ") || strings.Contains(plain, "780") {
+			t.Errorf("%s row = %q, want whole blocked, waiting, working pills and the idle pill dropped", kind, plain)
+		}
+	}
+	if got := ansi.Strip(withBadge("x", badge, 6)); got != "x  12 " {
+		t.Errorf("w=6 row = %q, want only the blocked pill", got)
+	}
+	if got := ansi.Strip(withBadge("x", badge, 5)); got != "x" {
+		t.Errorf("w=5 row = %q, want no pill when none fits whole", got)
+	}
+}
+
+// In the fallback theme the selected row is reverse video, so an idle pill
+// (faint reverse) turns reverse off to keep its edge.
+func TestSelectedRowFallbackIdlePillShows(t *testing.T) {
+	initTheme(deriveTokens(termPalette{}, colorprofile.TrueColor))
+	initStyles()
+	defer func() { setTestTheme(); initStyles() }()
+	m := projectsTestModel()
+	const w = 30
+	line := m.projRowLine(m.left.tree.rows[0], m.workspaceActivity(), w-screenMargin)
+	if !strings.HasSuffix(ansi.Strip(line), " 3 ") {
+		t.Fatalf("home row = %q, want an idle pill of 3", ansi.Strip(line))
+	}
+	row := selectedRow(line, true, w)
+	buf := rowCells(row, w)
+	pillAt := strings.LastIndex(ansi.Strip(row), " 3 ")
+	pillAt = ansi.StringWidth(ansi.Strip(row)[:pillAt])
+	for x := 1; x < w; x++ {
+		rev := buf.CellAt(x, 0).Style.Attrs&uv.AttrReverse != 0
+		inPill := x >= pillAt && x < pillAt+3
+		if inPill && rev {
+			t.Errorf("idle pill cell %d is reverse video inside the reversed row: %q", x, row)
+		}
+		if !inPill && !rev {
+			t.Errorf("row cell %d is not reverse video: %q", x, row)
+		}
+	}
+}
+
+func TestFoldHeaderKeepsTheChevronAtTheRight(t *testing.T) {
+	setTestTheme()
+	badge := pill(2, ColorBlocked)
+	got := foldHeader("", "mini", true, -1, badge, 20)
+	if want := badge + " " + StyleDim.Render("›"); !strings.HasSuffix(got, want) || lipgloss.Width(got) != 20 {
+		t.Errorf("folded header = %q, want the badge, a space and › at the right of 20 cells", got)
+	}
+	if got := foldHeader("", "today", false, 3, "", 20); !strings.HasSuffix(ansi.Strip(got), " 3 ⌄") {
+		t.Errorf("open header = %q, want the count before ⌄", ansi.Strip(got))
+	}
+	for w := 1; w <= 8; w++ {
+		got := foldHeader("", "a long node name", true, -1, badge, w)
+		if lipgloss.Width(got) != w || !strings.HasSuffix(ansi.Strip(got), "›") {
+			t.Errorf("w=%d: header = %q (width %d), want the chevron kept", w, ansi.Strip(got), lipgloss.Width(got))
+		}
 	}
 }

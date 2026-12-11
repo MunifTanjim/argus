@@ -392,7 +392,13 @@ func (t projectTreeComp) view(c *ctx, w, h int) string {
 	act := m.workspaceActivity()
 	l := itemLines{key: "project-tree"}
 	for i, r := range t.rows {
-		l.add(i, treeMarker(i == t.cursor, focused)+m.projRowLine(r, i == t.cursor, focused, act, w))
+		line := m.projRowLine(r, act, w)
+		if i == t.cursor {
+			line = selectedRow(line, focused, w+screenMargin)
+		} else {
+			line = margin + line
+		}
+		l.add(i, line)
 	}
 	switch {
 	case t.err != nil:
@@ -410,7 +416,12 @@ func (t projectTreeComp) view(c *ctx, w, h int) string {
 		scroll := l.scroll(c, t.cursor, avail)
 		for i, r := range t.rows {
 			if y := i - scroll; r.hasKids && y >= 0 && y < avail {
-				rc.hitZone(uv.Rect(screenMargin+2*r.depth, y, 2, 1), hitTarget{kind: hitFold, index: i})
+				// A node row's chevron is at its right edge, as in the app.
+				x := screenMargin + 2*r.indent()
+				if r.kind == rowNode {
+					x = screenMargin + w - 2
+				}
+				rc.hitZone(uv.Rect(x, y, 2, 1), hitTarget{kind: hitFold, index: i})
 			}
 		}
 	}

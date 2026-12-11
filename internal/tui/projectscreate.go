@@ -385,16 +385,8 @@ func (p createPicker) body(c *ctx, w, h int) string {
 	if pr, ok := m.findProject(p.projectID); ok && pr.Scripts != nil && pr.Scripts.Setup != "" {
 		top = truncateLine(dimStyle.Render("setup: "+commandLine(pr.Scripts.Setup)), w) + "\n\n"
 	}
-	c.hitTabs(0, strings.Count(top, "\n"), 3, createTabNames...)
-	var tabs []string
-	for i, n := range createTabNames {
-		if createTab(i) == p.tab {
-			tabs = append(tabs, StyleAccentBold.Render(n))
-		} else {
-			tabs = append(tabs, StyleDim.Render(n))
-		}
-	}
-	top += strings.Join(tabs, StyleDim.Render("   ")) + "\n\n"
+	c.hitTabs(0, strings.Count(top, "\n"), tabGap, createTabNames...)
+	top += tabLine(createTabNames, int(p.tab), true) + "\n\n"
 	bc := c.below(strings.Count(top, "\n"))
 	bodyH := max(1, h-strings.Count(top, "\n"))
 	switch {

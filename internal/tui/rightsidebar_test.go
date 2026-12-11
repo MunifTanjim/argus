@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/MunifTanjim/argus/internal/api"
 )
@@ -227,5 +228,32 @@ func TestToggleLeftSidebarFromTheRightSidebarKeepsTheWidthRule(t *testing.T) {
 		if got.left.hidden || !strings.Contains(got.flash, "needs 80 columns") {
 			t.Errorf("view %v: ␣o from the right sidebar at 70 columns: hidden=%v flash=%q", view, got.left.hidden, got.flash)
 		}
+	}
+}
+
+func TestSidebarTabsMatchTheMainPane(t *testing.T) {
+	setTestTheme()
+	c := sidebarCtx()
+	r := rightSidebarState{ws: "n1:w1", tab: sideChanges, fileTree: fileTreeComp{loadedTree()}}
+	for _, tc := range []struct {
+		focus  container
+		active lipgloss.Style
+	}{{rightSidebar, StyleAccentBold}, {mainPane, StylePrimaryBold}} {
+		c.m.focused = tc.focus
+		head := strings.Split(r.view(c, 40, 10), "\n")[0]
+		if !strings.Contains(head, tc.active.Render(sideTabNames[sideChanges])) || !strings.Contains(head, StyleDim.Render(sideTabNames[sideFiles])) {
+			t.Errorf("focus=%v: right sidebar tabs = %q, want the main pane's tab style", tc.focus, head)
+		}
+		if want := tabLine(sideTabNames, int(sideChanges), tc.focus == rightSidebar); !strings.Contains(head, want) {
+			t.Errorf("focus=%v: right sidebar tabs = %q, want %q", tc.focus, head, want)
+		}
+		if w := lipgloss.Width(head); w > 40 {
+			t.Errorf("focus=%v: right sidebar tab row width = %d, passes 40", tc.focus, w)
+		}
+	}
+	m := c.m
+	m.focused = mainPane
+	if got, want := m.tabLine(wsTabLabels, 1), tabLine(wsTabLabels, 1, true); got != want {
+		t.Errorf("main pane tabs = %q, want %q", got, want)
 	}
 }

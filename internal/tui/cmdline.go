@@ -324,9 +324,10 @@ func (p cmdLinePopup) draw(c *ctx, scr uv.Screen, area uv.Rectangle) {
 	if len(p.matches) == 0 {
 		return
 	}
-	// The box's border and padding put the matches under the typed text.
+	// The box's border and padding put the matches under the typed text; its
+	// right side keeps the frame's margin.
 	x := screenMargin - 1
-	box := p.listBox(c, w-2*x)
+	box := p.listBox(c, w-screenMargin-x)
 	bw, bh := lipgloss.Size(box)
 	above := uv.Rect(area.Min.X+x, area.Min.Y, bw, area.Dy()-1)
 	uv.NewStyledString(box).Draw(scr, bottomLeftRect(above, bw, bh))

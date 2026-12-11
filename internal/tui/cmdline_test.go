@@ -462,7 +462,7 @@ func TestCommandLineFollowsAResize(t *testing.T) {
 	m, _ = upd(m, tea.WindowSizeMsg{Width: 90, Height: m.height})
 	m = typeKeys(m, "abc")
 	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
-	if last := lines[len(lines)-1]; !strings.HasPrefix(last, "  :abc") {
+	if last := lines[len(lines)-1]; !strings.HasPrefix(last, strings.Repeat(" ", screenMargin)+":abc") {
 		t.Errorf("the command line row moved after a resize: %q", last)
 	}
 }
@@ -572,6 +572,26 @@ func TestCommandLineScrollsInANarrowTerminal(t *testing.T) {
 	lines := frameLines(m)
 	if last := lines[len(lines)-1]; !strings.Contains(last, "xyz") {
 		t.Errorf("the end of the typed text is cut off: %q", last)
+	}
+}
+
+func TestCommandLineListKeepsTheRightEdge(t *testing.T) {
+	m, _ := upd(wideWorkspace(), tea.WindowSizeMsg{Width: 30, Height: 20})
+	m = typeKeys(m, ":t")
+	if len(cmdLine(m).matches) == 0 {
+		t.Fatal("no matches for :t")
+	}
+	widest := 0
+	for _, ln := range frameLines(m) {
+		if strings.ContainsAny(ln, "╭╰") {
+			widest = max(widest, lipgloss.Width(strings.TrimRight(ln, " ")))
+		}
+	}
+	if widest == 0 {
+		t.Fatal("the match list is not drawn")
+	}
+	if widest > m.width-screenMargin {
+		t.Errorf("the match list ends at column %d, want at most %d", widest-1, m.width-screenMargin-1)
 	}
 }
 

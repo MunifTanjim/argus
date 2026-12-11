@@ -47,7 +47,8 @@ type themeTokens struct {
 	inlineCode                                     color.Color // markdown code spans, on surfaceRaised
 	waiting, waitingSurface, waitingBorder         color.Color
 	blocked, blockedSurface, blockedBorder         color.Color
-	working, idle, errorColor, success, warning    color.Color
+	working, workingBadge, idle, errorColor        color.Color
+	success, warning                               color.Color
 	diffAdd, diffRemove, thinking                  color.Color
 	toolRead, toolEdit, toolWrite, toolShell       color.Color
 	toolSearch                                     color.Color
@@ -218,6 +219,7 @@ func fullTokens(p termPalette) themeTokens {
 	t.teal = mark(mixColor(t.aqua, t.green, 0.5))
 	t.indigo = mark(mixColor(t.blue, t.purple, 0.5))
 	t.working = mark(t.green)
+	t.workingBadge = t.working
 	t.errorColor = mark(t.red)
 	setHueRoles(&t)
 	t.inlineCode = inlineCodeFor(t)
@@ -275,6 +277,7 @@ func setANSIHues(t *themeTokens) {
 	t.waiting, t.waitingBorder = t.blue, t.blue
 	t.blocked, t.blockedBorder = t.yellow, t.yellow
 	t.working = t.green
+	t.workingBadge = t.working
 	t.errorColor = t.red
 	setHueRoles(t)
 }

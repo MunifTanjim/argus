@@ -20,7 +20,7 @@ const (
 	sideOffline
 )
 
-var sidebarSectionTitles = []string{"Blocked", "Waiting", "Working", "Idle", "Offline"}
+var sidebarSectionTitles = []string{"BLOCKED", "WAITING", "WORKING", "IDLE", "OFFLINE"}
 
 // sidebarSectionOf places a session; dead sessions are not listed.
 func sidebarSectionOf(s session.Session) (sidebarSection, bool) {

@@ -29,29 +29,15 @@ func tileStatusOf(s session.Session) (tileStatus, bool) {
 	return 0, false
 }
 
-// tileCounts counts every session per tile, before any filter.
-func tileCounts(sessions map[string]session.Session) [3]int {
-	var n [3]int
-	for _, s := range sessions {
-		if t, ok := tileStatusOf(s); ok {
-			n[t]++
-		}
-	}
-	return n
-}
-
 // homeStatusScope is home's status filter scope; a workspace's scope is its
 // ID.
 const homeStatusScope = "home"
 
 // tileCountsFor counts the sessions in scope per tile, before any filter.
 func (m model) tileCountsFor(scope string) [3]int {
-	if scope == homeStatusScope {
-		return tileCounts(m.sessions)
-	}
 	var n [3]int
 	for _, s := range m.sessions {
-		if t, ok := tileStatusOf(s); ok && s.WorkspaceID == scope {
+		if t, ok := tileStatusOf(s); ok && (scope == homeStatusScope || s.WorkspaceID == scope) {
 			n[t]++
 		}
 	}
