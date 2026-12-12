@@ -7,7 +7,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/session"
 )
@@ -299,13 +298,10 @@ func (m model) listedMultiAgent(ids []string) bool {
 // after the screen margin: status, title and last activity time, then where
 // it runs.
 func (m model) sidebarSessionRow(s session.Session, sel, focused, showAgent bool, w int) string {
-	glyph, gcolor := statusGlyph(s.Status), sessionColor(s)
-	if s.Status == session.StatusWorking {
-		glyph, gcolor = SpinnerFrames[m.spin%len(SpinnerFrames)], ColorOngoing
-	}
+	glyph, gcolor := m.sessionMark(s)
 	titleStyle := lipgloss.NewStyle()
 	if s.Offline {
-		glyph, gcolor, titleStyle = "○", ColorBorder, StyleDim
+		titleStyle = StyleDim
 	}
 	if sel {
 		titleStyle = titleStyle.Bold(true)
@@ -322,12 +318,12 @@ func (m model) sidebarSessionRow(s session.Session, sel, focused, showAgent bool
 		titleW -= lipgloss.Width(when) + 1
 	}
 	titleW = max(1, titleW)
-	title := xansi.Truncate(sessionLabel(s), titleW, "…")
-	top := fgStyle(gcolor).Render(glyph) + " " + titleStyle.Render(title)
+	title := titleStyle.Render(cutText(sessionLabel(s), titleW))
 	if when != "" {
-		top += strings.Repeat(" ", max(1, titleW-lipgloss.Width(title)+1)) + StyleDim.Render(when)
+		title = spaceBetween(title, StyleDim.Render(when), w-2)
 	}
-	bottom := "  " + StyleDim.Render(xansi.Truncate(m.sidebarSessionPlace(s, showAgent), max(1, w-2), "…"))
+	top := fgStyle(gcolor).Render(glyph) + " " + title
+	bottom := "  " + StyleDim.Render(cutText(m.sidebarSessionPlace(s, showAgent), max(1, w-2)))
 	if sel {
 		return selectedRow(top, focused, leftRowWidth(w)) + "\n" + selectedRow(bottom, focused, leftRowWidth(w))
 	}

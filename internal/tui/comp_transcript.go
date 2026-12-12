@@ -106,6 +106,9 @@ func (t transcriptComp) commands(c *ctx) []binding {
 		out = append(out, sessionKeys.Raw)
 	}
 	if s := c.m.sessions[t.sessionID]; t.live && !v.redactActive() {
+		if len(c.m.tasks[t.sessionID]) > 0 {
+			out = append(out, sessionKeys.Tasks)
+		}
 		if len(s.Subagents) > 0 {
 			out = append(out, sessionKeys.Subagents)
 		}
@@ -187,7 +190,7 @@ func (t transcriptComp) view(c *ctx, w, _ int) string {
 		return t.bind(c).historyTranscriptView()
 	}
 	if c.m.sessions[t.sessionID].Status == session.StatusStarting {
-		return startingNotice(*c.m)
+		return t.bind(c).headerAbove(startingNotice(*c.m))
 	}
 	return t.bind(c).historyBody()
 }
@@ -196,7 +199,29 @@ func (t transcriptComp) paneHeader(c *ctx, _ int) (string, int) {
 	if !t.live {
 		return "", 0
 	}
-	return sessionHeader(c.m.sessions[t.sessionID], c.m.paneHeadStyle()), c.m.transcriptTextX()
+	// While a header line shows, the header names the session. A file over
+	// the transcript hides it. The header's last line is blank, so it does
+	// not count.
+	v := t.bind(c)
+	if _, onTop := c.m.main.top().(transcriptComp); onTop && v.headerShown() {
+		n, scroll := len(v.headerLines())-1, t.transcript.scroll
+		// The drawn scroll is clamped to the layout. Each row takes a line at
+		// least, so with as many rows as the viewport the clamp cannot bring a
+		// scroll of n or more under n; only a shorter stream needs the layout.
+		if scroll >= n && len(v.displayRows()) < v.viewportHeight() {
+			scroll = min(scroll, v.maxScroll())
+		}
+		if scroll < n {
+			return "", 0
+		}
+	}
+	s := c.m.sessions[t.sessionID]
+	mark, markColor := c.m.sessionMark(s)
+	title, name := cardTitle(s)
+	if name == "" {
+		name = title
+	}
+	return fgStyle(markColor).Render(mark) + " " + c.m.paneHeadStyle().Render(name), c.m.transcriptTextX()
 }
 
 // footerPrompt is empty in visual mode, which takes every key a prompt would
@@ -266,6 +291,9 @@ func (m tview) liveKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case m.c.m.matches(msg, sessionKeys.Raw):
 		return openLiveScreen(m.c)
+	case m.c.m.matches(msg, sessionKeys.Tasks):
+		openTasks(m.c)
+		return nil
 	case m.c.m.matches(msg, sessionKeys.Subagents):
 		openRunning(m.c, runningSubagents)
 		return nil
@@ -509,6 +537,14 @@ func (t transcriptComp) owner() transcriptOwner {
 
 func streams(subID string) func(transcriptComp) bool {
 	return func(t transcriptComp) bool { return t.live && t.activeSub.subID == subID }
+}
+
+// sessionStream matches the live transcript that owns stream subID as its
+// session's stream, also while drilled into a subagent.
+func sessionStream(subID string) func(transcriptComp) bool {
+	return func(t transcriptComp) bool {
+		return t.live && (t.activeSub.subID == subID || t.sessionSub.subID == subID)
+	}
 }
 
 func (m model) transcriptAt(match func(transcriptComp) bool) int {

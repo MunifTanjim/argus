@@ -103,6 +103,7 @@ func TestEveryScreenStateFrameUnchanged(t *testing.T) {
 		build func() model
 	}{
 		{"session-dock-collapsed", waitingSession},
+		{"session-chips", chipSession},
 		{"session-dock-focused", func() model { return withFocus(waitingSession(), sessionDock) }},
 		{"session-tree-hidden", func() model {
 			m := waitingSession()
@@ -551,7 +552,7 @@ func TestDockPromptHasBlockedTopRule(t *testing.T) {
 	if !strings.Contains(view, blockedTop) {
 		t.Errorf("expanded dock lacks the blocked top rule:\n%q", view)
 	}
-	_, blockedBottom, _ := m.dockRules(containerWidthOf(m.width), ColorBlocked)
+	_, blockedBottom := m.dockRules(containerWidthOf(m.width), ColorBlocked)
 	if !strings.Contains(view, blockedBottom) {
 		t.Errorf("expanded dock lacks the blocked bottom rule:\n%q", view)
 	}

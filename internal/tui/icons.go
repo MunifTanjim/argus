@@ -150,6 +150,8 @@ const (
 	GlyphHRule            = "─"      // box drawing horizontal (compact separators)
 	GlyphAccentBarFocused = "▌"      // cursor gutter
 	GlyphBeadFull         = "\uEABC" // nf-cod-circle (activity indicator bead)
+	GlyphDiff             = "\uF440" // nf-oct-diff (changes chip)
+	GlyphTasks            = "\uF45E" // nf-oct-checklist (tasks chip)
 )
 
 // SpinnerFrames is a 10-frame braille spinner used for ongoing indicators.

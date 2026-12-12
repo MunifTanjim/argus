@@ -44,16 +44,47 @@ func (m model) sessionRows() int { return max(1, m.bodyHeight()-footerRows) }
 // that sets it off from the transcript, then the top and bottom rules.
 const dockChrome = 3
 
-// dockHeight is the region's height out of avail rows, its chrome included.
+// dockHeight is the region's height out of avail rows, its chrome and the
+// chips above it included.
 func (d dockComp) dockHeight(c *ctx, avail int) int {
+	h, _ := d.dockLayout(c, avail)
+	return h
+}
+
+// dockLayout is the region's height out of avail rows and the rows of it the
+// chips take. The chips drop when they would leave the body under one row.
+func (d dockComp) dockLayout(c *ctx, avail int) (h, chips int) {
+	chips = c.m.chipRows()
+	h = d.heightWith(c, avail, chips)
+	if chips > 0 && h-dockChrome-chips < 1 {
+		chips = 0
+		h = d.heightWith(c, avail, 0)
+	}
+	return h, chips
+}
+
+func (d dockComp) heightWith(c *ctx, avail, chips int) int {
 	switch {
 	case c.m.focused == sessionDock:
-		return min(max(d.dockContentLines(c)+dockChrome, dockChrome+1), avail-1)
+		return min(max(d.dockContentLines(c)+dockChrome, dockChrome+1)+chips, avail-1)
 	case c.m.composing():
-		return min(len(d.composeLines(c))+dockChrome, max(dockChrome+1, avail/3))
+		return min(len(d.composeLines(c))+dockChrome+chips, max(dockChrome+1+chips, avail/3))
 	default:
-		return dockChrome + 1
+		return dockChrome + 1 + chips
 	}
+}
+
+// dockChips is the rows the chips take in the drawn region.
+func (d dockComp) dockChips(c *ctx) int {
+	_, chips := d.dockLayout(c, c.m.sessionRows())
+	return chips
+}
+
+// dockBodyHeight is the rows the region's body gets: its height less the
+// chrome and the chips.
+func (d dockComp) dockBodyHeight(c *ctx) int {
+	h, chips := d.dockLayout(c, c.m.sessionRows())
+	return h - dockChrome - chips
 }
 
 // dockSummary is the one-line description shown in the collapsed dock.
@@ -244,13 +275,13 @@ func (d dockComp) dockScrolls(c *ctx) bool {
 	if c.m.focused != sessionDock || c.m.composing() {
 		return false
 	}
-	maxScroll, _ := d.dockScrollGeom(c, d.dockHeight(c, c.m.sessionRows())-dockChrome)
+	maxScroll, _ := d.dockScrollGeom(c, d.dockBodyHeight(c))
 	return maxScroll > 0
 }
 
 // scrollDock moves the dock body scroll offset by dir half-pages, clamped.
 func (d dockComp) scrollDock(c *ctx, dir int) dockComp {
-	maxScroll, page := d.dockScrollGeom(c, d.dockHeight(c, c.m.sessionRows())-dockChrome)
+	maxScroll, page := d.dockScrollGeom(c, d.dockBodyHeight(c))
 	cur := min(d.scroll, maxScroll) // re-clamp first: a resize may have shrunk the body
 	d.scroll = max(0, min(cur+dir*page, maxScroll))
 	return d
@@ -278,28 +309,6 @@ func windowLines(s string, height, anchor int) string {
 		offset = 0
 	}
 	return strings.Join(lines[offset:offset+height], "\n")
-}
-
-// sessionHeader names session s's live transcript, with its title in style
-// title.
-func sessionHeader(s session.Session, title lipgloss.Style) string {
-	name := s.Name
-	if name == "" {
-		name = s.Tmux.SessionName
-	}
-	var parts []string
-	if s.Repo != "" {
-		parts = append(parts, s.Repo)
-	}
-	if name != "" {
-		parts = append(parts, name)
-	}
-	header := title.Render(strings.Join(parts, " · "))
-	if s.Branch != "" {
-		branch := Icon.Branch.Render() + lipgloss.NewStyle().Foreground(ColorGitBranch).Render(" "+s.Branch)
-		header += title.Render(" · ") + branch
-	}
-	return header + dimStyle.Render(fmt.Sprintf("  [%s] %s", paneTag(s), statusWord(s)))
 }
 
 // liveScreenKey is the key that opens the live screen from the focused part of

@@ -216,9 +216,9 @@ func TestSeparatorBetweenEntries(t *testing.T) {
 		t.Fatalf("rows = %d, want 6", len(first))
 	}
 	var blanks []int
-	for i, l := range lines {
+	for i, l := range lines[first[0]:] { // past the session header
 		if l == "" {
-			blanks = append(blanks, i)
+			blanks = append(blanks, first[0]+i)
 		}
 	}
 	gap := []bool{false, true, true, true, true, true}
@@ -231,7 +231,7 @@ func TestSeparatorBetweenEntries(t *testing.T) {
 	if !reflect.DeepEqual(blanks, want) {
 		t.Fatalf("blank lines at %v, want %v", blanks, want)
 	}
-	prevEnd := 0
+	prevEnd := first[0]
 	for i := range first {
 		start, end := itemSpan(i, first, lines)
 		w := prevEnd

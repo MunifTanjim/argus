@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -15,25 +14,12 @@ var twoWorkflows = []session.RunningWorkflow{
 }
 
 func TestRunningWorkflowsCount(t *testing.T) {
-	m := withSession(sessionModel(nil), func(s *session.Session) {
-		s.Summary = &session.Summary{ModelName: "Opus 5.5", Effort: "high"}
-	})
-	m.width = 120
-	_, before, _ := m.dockRules(80, ColorBorder)
-	m = withSession(m, func(s *session.Session) { s.Workflows = twoWorkflows })
+	m := withSession(sessionModel(nil), func(s *session.Session) { s.Workflows = twoWorkflows })
 	if n := m.runningCount(runningWorkflows); n != 2 {
 		t.Fatalf("count = %d, want 2", n)
 	}
-	_, bottom, _ := m.dockRules(80, ColorBorder)
-	if got := ansi.Strip(bottom); !strings.HasPrefix(got, "── "+Icon.Workflow.Glyph+" 2 ") {
-		t.Fatalf("bottom rule should lead with the workflow count: %q", got)
-	}
-	m = withSession(m, func(s *session.Session) { s.Workflows = nil })
-	if _, bottom, _ := m.dockRules(80, ColorBorder); bottom != before {
-		t.Fatalf("nothing running: the rule should be unchanged: %q", ansi.Strip(bottom))
-	}
-	if runningWorkflows.label(0) != "" {
-		t.Fatalf("label(0) = %q, want empty", runningWorkflows.label(0))
+	if got, want := ansi.Strip(m.chipRow(&ctx{m: &m}, 80, 0)), " "+Icon.Workflow.Glyph+" 2 "; got != want {
+		t.Fatalf("chips = %q, want %q", got, want)
 	}
 }
 

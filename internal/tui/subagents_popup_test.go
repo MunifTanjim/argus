@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -49,27 +47,6 @@ func openSubagentsPopup(t *testing.T, m model) model {
 		t.Fatalf("open subagent should open the popup; front = %T", m.popups.front())
 	}
 	return m
-}
-
-func TestDockRuleShowsRunningSubagents(t *testing.T) {
-	m := withSession(sessionModel(nil), func(s *session.Session) {
-		s.Summary = &session.Summary{ModelName: "Opus 5.5", Effort: "high"}
-	})
-	m.width = 120
-	_, before, _ := m.dockRules(80, ColorBorder)
-	m = withSession(m, func(s *session.Session) { s.Subagents = twoRunning })
-	_, bottom, _ := m.dockRules(80, ColorBorder)
-	got := ansi.Strip(bottom)
-	if !strings.HasPrefix(got, "── "+Icon.Subagent.Glyph+" 2 ") || !strings.HasSuffix(got, " Opus 5.5 · high ──") {
-		t.Fatalf("bottom rule should lead with the running count: %q", got)
-	}
-	m = withSession(m, func(s *session.Session) { s.Subagents = nil })
-	if _, bottom, _ := m.dockRules(80, ColorBorder); bottom != before {
-		t.Fatalf("no running subagents: the rule should be unchanged: %q", ansi.Strip(bottom))
-	}
-	if runningSubagents.label(0) != "" {
-		t.Fatalf("runningSubagents.label(0) = %q, want empty", runningSubagents.label(0))
-	}
 }
 
 func TestSubagentsPopupListsRunning(t *testing.T) {
@@ -199,7 +176,7 @@ func TestSubagentsClickOpensPopup(t *testing.T) {
 	}
 	var zone hitZone
 	for _, z := range at.zones {
-		if z.target.kind == hitRunning && z.target.index == int(runningSubagents) {
+		if z.target.kind == hitChip && z.target.index == int(chipSubagents) {
 			zone = z
 		}
 	}
@@ -208,33 +185,11 @@ func TestSubagentsClickOpensPopup(t *testing.T) {
 	}
 	x, y := at.rect.Min.X+zone.rect.Min.X, at.rect.Min.Y+zone.rect.Min.Y
 	if l := strings.Split(viewText(m), "\n")[y]; !strings.Contains(l, Icon.Subagent.Glyph+" 2") {
-		t.Fatalf("the zone should sit on the count's row: %q", l)
+		t.Fatalf("the zone should sit on the chip's row: %q", l)
 	}
 	m, _ = click(m, x, y)
 	if _, ok := runningFront(m, runningSubagents); !ok || m.focused != mainPane {
-		t.Fatalf("a click on the count should open the popup and keep focus: %T focus=%v", m.popups.front(), m.focused)
-	}
-}
-
-func TestRunningCountZoneNeedsTheLabelDrawn(t *testing.T) {
-	m := withMouse(withSession(sessionModel(nil), func(s *session.Session) {
-		s.Subagents = twoRunning
-		s.Summary = &session.Summary{ModelName: "Opus 5.5", Effort: "high"}
-	}))
-	m.width, m.height = 120, 30
-	x, y, ok := zoneAt(m, runningSubagents)
-	if !ok {
-		t.Fatal("a wide dock should have a count zone")
-	}
-	if cell := ansi.Cut(strings.Split(ansi.Strip(m.View().Content), "\n")[y], x, x+1); cell != Icon.Subagent.Glyph {
-		t.Fatalf("the zone starts at %q, want the glyph", cell)
-	}
-	m.width = 24
-	if _, _, ok := zoneAt(m, runningSubagents); ok {
-		t.Fatal("a narrow dock draws no count, so it should have no zone")
-	}
-	if out := ansi.Strip(m.View().Content); strings.Contains(out, Icon.Subagent.Glyph) {
-		t.Fatalf("a narrow dock should not show the glyph:\n%s", out)
+		t.Fatalf("a click on the chip should open the popup and keep focus: %T focus=%v", m.popups.front(), m.focused)
 	}
 }
 

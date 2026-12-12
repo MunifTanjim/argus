@@ -15,7 +15,7 @@ import (
 // freshLines renders the transcript without the row cache, as the reference
 // the cached layout must match.
 func freshLines(m tview) []string {
-	var lines []string
+	lines := m.streamHeader()
 	gap := false
 	for i, r := range m.displayRows() {
 		if i > 0 && (gap || gapBefore(m.transcript.entries, r)) {

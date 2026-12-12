@@ -7,8 +7,6 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	lipgloss "charm.land/lipgloss/v2"
-	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/MunifTanjim/argus/internal/session"
 )
@@ -74,6 +72,9 @@ func (d dockComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bo
 		return d, nil, true
 	case c.m.matches(msg, sessionKeys.Raw):
 		return d, openLiveScreen(c), true
+	case c.m.matches(msg, sessionKeys.Tasks):
+		openTasks(c)
+		return d, nil, true
 	case c.m.matches(msg, sessionKeys.Subagents):
 		openRunning(c, runningSubagents)
 		return d, nil, true
@@ -149,11 +150,12 @@ func (d dockComp) view(c *ctx, w, h int) string {
 		ruleColor = ColorAccent
 	}
 	cw := containerWidthOf(w)
-	top, bottom, zones := c.m.dockRules(cw, ruleColor)
+	top, bottom := c.m.dockRules(cw, ruleColor)
 	if pending && !focused {
 		top = c.m.dockTopRule(cw, ColorBlocked)
 	}
-	bodyH := h - dockChrome
+	chipH := d.dockChips(c)
+	bodyH := h - dockChrome - chipH
 	var body string
 	switch {
 	case focused:
@@ -170,11 +172,15 @@ func (d dockComp) view(c *ctx, w, h int) string {
 	if !c.m.inputShown() {
 		body = indentBlock(body, strings.Repeat(" ", c.m.dockBodyIndent()))
 	}
-	// The counts are the bottom rule's left label; a click on one lists them.
-	for _, z := range zones {
-		c.hitZone(uv.Rect(centerGutter(cw, w)+dockRuleEdge+1+z.off, 2+lipgloss.Height(body), z.w, 1), hitTarget{kind: hitRunning, index: int(z.kind)})
+	head := "\n"
+	if chipH > 0 {
+		// The chips take the margin row, under a blank row of their own.
+		l := c.m.layout()
+		x := max(0, l.x+c.m.transcriptTextX()-l.dockX)
+		row := c.m.chipRow(c.right(x), c.m.transcriptWidth()-detailGutter, 1)
+		head = "\n" + strings.Repeat(" ", x) + row + "\n"
 	}
-	return "\n" + centerBlock(top+"\n"+body+"\n"+bottom, cw, w)
+	return head + centerBlock(top+"\n"+body+"\n"+bottom, cw, w)
 }
 
 func (d dockComp) footer(c *ctx) []binding {
@@ -228,51 +234,18 @@ func (m model) composing() bool {
 	return ix == nil || ix.Kind == session.InteractionIdle
 }
 
-// countZone is one running count within the bottom rule's left label, off
-// cells from the label's start.
-type countZone struct {
-	off, w int
-	kind   runningKind
-}
-
-// dockRules draws the dock's rules. zones are the running counts drawn on the
-// bottom rule: the counts that fit, dropped from the end. When the bottom rule
-// is short, the session info drops its parts after model and effort first,
-// then the running counts drop, then model and effort.
-func (m model) dockRules(w int, c color.Color) (top, bottom string, zones []countZone) {
+// dockRules draws the dock's rules. When the bottom rule is short, the
+// session info drops its parts from the end.
+func (m model) dockRules(w int, c color.Color) (top, bottom string) {
 	s := m.sessions[m.liveSessionID()]
 	top = m.dockTopRule(w, c)
-	info, base := sessionInfo(s.Summary)
-	var labels []string
-	var all []countZone
-	off := 0
-	for _, k := range runningKinds {
-		if l := k.label(m.runningCount(k)); l != "" {
-			labels = append(labels, l)
-			all = append(all, countZone{off: off, w: lipgloss.Width(l), kind: k})
-			off += lipgloss.Width(l) + 1
+	info := sessionInfo(s.Summary)
+	for n := len(info); n > 0; n-- {
+		if r := strings.Join(info[:n], dimStyle.Render(" · ")); dockRuleFits("", r, w) {
+			return top, dockRule("", r, w, c)
 		}
 	}
-	// Candidates in drop order, as (counts, info parts) kept; the last, (0, 0),
-	// always fits.
-	type keep struct{ counts, info int }
-	var order []keep
-	for n := len(info); n > base; n-- {
-		order = append(order, keep{len(labels), n})
-	}
-	for k := len(labels); k > 0; k-- {
-		order = append(order, keep{k, base})
-	}
-	for n := base; n >= 0; n-- {
-		order = append(order, keep{0, n})
-	}
-	for _, o := range order {
-		l, r := strings.Join(labels[:o.counts], " "), strings.Join(info[:o.info], dimStyle.Render(" · "))
-		if o == (keep{}) || dockRuleFits(l, r, w) {
-			return top, dockRule(l, r, w, c), all[:o.counts]
-		}
-	}
-	return top, bottom, nil
+	return top, dockRule("", "", w, c)
 }
 
 // spins while the session works or syncs: the top rule's spinners and timer
@@ -286,10 +259,12 @@ func (m model) dockFocused() bool {
 }
 
 func (m model) pasteDock(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
+	follows := m.liveFollows()
 	c := &ctx{m: &m}
 	d, cmd := m.dock.update(c, msg)
 	m.dock = d.(dockComp)
 	cmd = tea.Batch(cmd, m.apply(c))
+	m.keepFollowing(follows)
 	return m, cmd
 }
 
@@ -335,7 +310,7 @@ func (d dockComp) wheel(c *ctx, delta int) (component, tea.Cmd) {
 	if c.m.focused != sessionDock {
 		return d, nil
 	}
-	maxScroll, _ := d.dockScrollGeom(c, d.dockHeight(c, c.m.sessionRows())-dockChrome)
+	maxScroll, _ := d.dockScrollGeom(c, d.dockBodyHeight(c))
 	d.scroll = max(0, min(min(d.scroll, maxScroll)+delta, maxScroll))
 	return d, nil
 }

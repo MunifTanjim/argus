@@ -105,12 +105,12 @@ func interactionKindLabel(k session.InteractionKind) string {
 }
 
 // sessionInfo is the bottom rule's right label as parts: model, effort, usage,
-// cost, each left out when unknown. The first base parts are the model and
-// effort.
-func sessionInfo(sum *session.Summary) (parts []string, base int) {
+// cost, each left out when unknown.
+func sessionInfo(sum *session.Summary) []string {
 	if sum == nil {
-		return nil, 0
+		return nil
 	}
+	var parts []string
 	if sum.ModelName != "" {
 		st := dimStyle
 		if sum.ModelColor != "" {
@@ -121,14 +121,13 @@ func sessionInfo(sum *session.Summary) (parts []string, base int) {
 	if sum.Effort != "" {
 		parts = append(parts, dimStyle.Render(sum.Effort))
 	}
-	base = len(parts)
 	if u := usageLabel(sum); u != "" {
 		parts = append(parts, u)
 	}
 	if sum.HasCost {
 		parts = append(parts, dimStyle.Render(fmt.Sprintf("$%.2f", sum.CostUSD)))
 	}
-	return parts, base
+	return parts
 }
 
 // usageLabel is the context window's fill as "84.0k (42%)", in the context's

@@ -73,6 +73,11 @@ type model struct {
 	rebuildQueued bool // a rebuild waits for the running one to end
 	sessions      map[string]session.Session
 	killCounts    map[string]killCountMsg // session id -> the count its kill prompt waits for
+	changeCounts  map[string]int          // workspace id -> its uncommitted changed files, for the changes chip
+	changeGens    map[string]int          // workspace id -> the last changes count fetch; older replies drop
+	changeSeq     int                     // the last changes count generation, across workspaces
+	tasks         map[string][]api.Task   // session id -> its task list, for the tasks chip
+	taskGens      map[string]int          // session id -> the last tasks fetch; older replies drop
 	order         []string                // session IDs, sorted for stable display
 	statusFilters map[string][3]bool      // each scope (home, a workspace ID) shows only its selected status tiles; none selected shows all
 	sessionFilter string                  // the session lists show only the sessions that match it

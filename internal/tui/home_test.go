@@ -430,11 +430,12 @@ func TestFramedSessionHeaderInTopBar(t *testing.T) {
 	mm, _ := m.enterSession("n1:s1")
 	out := mm.View().Content
 	lines := strings.Split(ansi.Strip(out), "\n")
-	if !strings.Contains(lines[0], frameRow) || !strings.Contains(lines[0], "repo") {
-		t.Errorf("row 0 should be the frame header with the session, got %q", lines[0])
+	// The transcript opens on its header, so the top bar names nothing.
+	if !strings.Contains(lines[0], frameRow) || strings.Contains(lines[0], "repo") {
+		t.Errorf("row 0 should be the frame header without the session, got %q", lines[0])
 	}
-	if strings.Contains(lines[2], "repo") {
-		t.Errorf("the pane should not repeat the session header, got %q", lines[2])
+	if !strings.Contains(lines[2], "repo") {
+		t.Errorf("the pane should open on the session header, got %q", lines[2])
 	}
 	if len(lines) != mm.height {
 		t.Errorf("framed session is %d lines tall, want %d", len(lines), mm.height)
