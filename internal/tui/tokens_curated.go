@@ -25,7 +25,6 @@ func curatedTokens(p palette.Palette, canvas, fg color.Color) themeTokens {
 		text:          fg,
 		textSecondary: p.Fg1,
 		textDim:       or(o.TextDim, p.Dim),
-		idle:          p.Dim,
 		red:           p.Red,
 		orange:        p.Orange,
 		yellow:        p.Yellow,
@@ -71,7 +70,6 @@ func curatedTokens(p palette.Palette, canvas, fg color.Color) themeTokens {
 
 	setHueRoles(&t)
 	t.warning = or(o.Warning, p.Yellow)
-	t.thinking = or(o.Thinking, p.Yellow)
 	t.syntax = syntaxTokens{
 		comment:  or(o.SyntaxComment, p.Dim),
 		tag:      or(o.SyntaxTag, p.Fg1),

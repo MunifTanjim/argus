@@ -47,9 +47,9 @@ type themeTokens struct {
 	inlineCode                                     color.Color // markdown code spans, on surfaceRaised
 	waiting, waitingSurface, waitingBorder         color.Color
 	blocked, blockedSurface, blockedBorder         color.Color
-	working, workingBadge, idle, errorColor        color.Color
+	working, workingBadge, errorColor              color.Color
 	success, warning                               color.Color
-	diffAdd, diffRemove, thinking                  color.Color
+	diffAdd, diffRemove                            color.Color
 	toolRead, toolEdit, toolWrite, toolShell       color.Color
 	toolSearch                                     color.Color
 	red, orange, yellow, green, aqua, blue, purple color.Color
@@ -143,7 +143,6 @@ func baseTokens(fg, bg color.Color) themeTokens {
 		textDim:       dim,
 		textMuted:     muted,
 		quietTitle:    quiet,
-		idle:          dim,
 	}
 }
 
@@ -255,7 +254,6 @@ func fallbackTokens(p termPalette) themeTokens {
 		textDim:        none,
 		textMuted:      none,
 		quietTitle:     none,
-		idle:           none,
 		onAccent:       none,
 		waitingSurface: none,
 		blockedSurface: none,
@@ -290,7 +288,6 @@ func setHueRoles(t *themeTokens) {
 	t.warning = t.yellow
 	t.diffAdd = t.green
 	t.diffRemove = t.red
-	t.thinking = t.yellow
 	t.toolRead = t.blue
 	t.toolEdit = t.yellow
 	t.toolWrite = t.green

@@ -49,7 +49,6 @@ func (s StyledIcon) WithColor(c color.Color) string {
 const (
 	glyphRobot      = "\U000F167A" // nf-md-robot_outline
 	glyphRobotSolid = "\U000F06A9" // nf-md-robot
-	glyphWrench     = "\U000F0BE0" // nf-md-wrench_outline
 	glyphTerminal   = "\uF120"     // nf-fa-terminal
 
 	glyphSidebarLeft     = "\uEBF3" // nf-cod-layout_sidebar_left
@@ -80,7 +79,6 @@ var brandGlyphs = []string{
 // toolIcons groups per-category icons for the tool item rows.
 type toolIcons struct {
 	Err   StyledIcon
-	Ok    StyledIcon
 	Read  StyledIcon
 	Edit  StyledIcon
 	Write StyledIcon
@@ -192,8 +190,7 @@ func initIcons() {
 		User:         StyledIcon{Glyph: "\uF007", Color: ColorTextSecondary}, // nf-fa-user
 		Workflow:     StyledIcon{Glyph: "\U000F01FF", Color: ColorAccent},    // nf-md-sitemap
 		Tool: toolIcons{
-			Err:   StyledIcon{Glyph: "\U000F05D6", Color: ColorError}, // nf-md-alert_circle_outline
-			Ok:    markIcon(glyphWrench, ColorTextDim),
+			Err:   StyledIcon{Glyph: "\U000F05D6", Color: ColorError},     // nf-md-alert_circle_outline
 			Read:  StyledIcon{Glyph: "\uE28B", Color: ColorToolRead},      // nf-fae-book_open_o
 			Edit:  StyledIcon{Glyph: "\U000F0CB6", Color: ColorToolEdit},  // nf-md-pencil_outline
 			Write: StyledIcon{Glyph: "\U000F039D", Color: ColorToolWrite}, // nf-md-note_plus_outline
@@ -221,10 +218,7 @@ func toolDisplayName(agent, name string) string {
 	return name
 }
 
-func toolIcon(agent, name string, isError bool) StyledIcon {
-	if isError {
-		return Icon.Tool.Err
-	}
+func toolIcon(agent, name string) StyledIcon {
 	if meta, ok := lookupTool(agent, name); ok {
 		return categoryIcon(meta.category)
 	}

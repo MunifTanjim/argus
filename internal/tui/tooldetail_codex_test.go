@@ -81,7 +81,7 @@ func TestMCPDetailAndLookup(t *testing.T) {
 	if got := toolDisplayName("", "mcp__github__create_issue"); got != "github › create_issue" {
 		t.Errorf("display = %q", got)
 	}
-	if toolIcon("", "mcp__github__create_issue", false) != categoryIcon(transcript.CatOther) {
+	if toolIcon("", "mcp__github__create_issue") != categoryIcon(transcript.CatOther) {
 		t.Error("mcp tools use the other category")
 	}
 	out := bareTv().toolBody(codexItem("mcp__github__create_issue", `{"title":"Bug","labels":["a","b"],"repo":"o/r"}`, `{"number":7}`), 80)
