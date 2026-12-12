@@ -116,13 +116,7 @@ func (m model) sessionBody(s session.Session, w int, showAgent, showNode bool) [
 	filled := m.appearance.statusStyle == styleFilled
 	fg, dim := cardStyles(s.Offline)
 
-	mark, markColor := statusGlyph(s.Status), sessionColor(s)
-	if s.Status == session.StatusWorking {
-		mark, markColor = SpinnerFrames[m.spin%len(SpinnerFrames)], ColorOngoing
-	}
-	if s.Offline {
-		mark, markColor = "○", ColorBorder
-	}
+	mark, markColor := m.sessionMark(s)
 
 	var titleStyle lipgloss.Style
 	var trailing []string

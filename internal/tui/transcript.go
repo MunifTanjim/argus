@@ -791,14 +791,15 @@ func isTeammate(e transcript.Entry) bool {
 	return e.Kind == transcript.EntrySubagent && ok && s.IsTeammate
 }
 
-// layoutEntries stacks the rows, one blank line between those that take one
-// (see gapBefore and gapAfter).
+// layoutEntries stacks the rows under the session header (see streamHeader),
+// one blank line between those that take one (see gapBefore and gapAfter).
 func (m tview) layoutEntries() (lines []string, first []int) {
 	bodyW, containerW := m.c.m.bodyWidth(), m.c.m.containerWidth()
 	focused := m.c.m.mainFocused()
 	rows := m.displayRows()
 	first = make([]int, len(rows))
-	gap := false // the row above takes a blank line below it
+	lines = m.streamHeader() // not cached in rows
+	gap := false             // the row above takes a blank line below it
 	for i, dr := range rows {
 		if i > 0 && (gap || gapBefore(m.transcript.entries, dr)) {
 			lines = append(lines, "")
@@ -840,8 +841,18 @@ func (m tview) ensureEntryVisible() {
 	if m.transcript.cursor < 0 || m.transcript.cursor >= len(first) {
 		return
 	}
-	start, end := itemSpan(m.transcript.cursor, first, lines)
+	start, end := spanWithHeader(m.transcript.cursor, first, lines)
 	m.transcript.scroll = windowScroll(len(lines), start, end, m.viewportHeight(), m.transcript.scroll)
+}
+
+// spanWithHeader is itemSpan, with the first row's span taking the header above
+// it so that moving to the first row brings the header back into view.
+func spanWithHeader(i int, first []int, lines []string) (int, int) {
+	start, end := itemSpan(i, first, lines)
+	if i == 0 {
+		start = 0
+	}
+	return start, end
 }
 
 // cursorVisible reports whether the selected entry overlaps the current viewport.
@@ -850,7 +861,7 @@ func (m tview) cursorVisible() bool {
 	if m.transcript.cursor < 0 || m.transcript.cursor >= len(first) {
 		return false
 	}
-	start, end := itemSpan(m.transcript.cursor, first, lines)
+	start, end := spanWithHeader(m.transcript.cursor, first, lines)
 	return start < m.transcript.scroll+m.viewportHeight() && end > m.transcript.scroll
 }
 
@@ -947,7 +958,7 @@ func (m tview) transcriptBody() string {
 	var b strings.Builder
 
 	if m.transcript.err != nil && len(m.transcript.entries) == 0 {
-		b.WriteString(m.c.m.transcriptText(dimStyle.Render("transcript unavailable: " + m.transcript.err.Error())))
+		b.WriteString(m.headerAbove(m.c.m.transcriptText(dimStyle.Render("transcript unavailable: " + m.transcript.err.Error()))))
 		return b.String()
 	}
 	if len(m.transcript.entries) == 0 {
@@ -955,7 +966,7 @@ func (m tview) transcriptBody() string {
 		if _, ok := m.c.m.syncSince[m.activeSub.subID]; ok {
 			empty = "loading transcript…"
 		}
-		b.WriteString(m.c.m.transcriptText(dimStyle.Render(empty)))
+		b.WriteString(m.headerAbove(m.c.m.transcriptText(dimStyle.Render(empty))))
 		return b.String()
 	}
 
@@ -971,6 +982,11 @@ func (m tview) transcriptBody() string {
 	m.hitFoldMarkers(lines, m.displayRows(), first, scroll, end)
 	b.WriteString(strings.Join(m.paintVisual(lines[scroll:end]), "\n"))
 	return b.String()
+}
+
+// headerAbove puts the session header, when shown, above a notice.
+func (m tview) headerAbove(notice string) string {
+	return strings.Join(append(m.headerLines(), notice), "\n")
 }
 
 // hitFoldMarkers records the stream's fold zones (see hitFoldZones).

@@ -53,6 +53,22 @@ type changedFilesMsg struct {
 	err     error
 }
 
+// changesCountMsg is the count of workspace ws's uncommitted changed files.
+type changesCountMsg struct {
+	ws  string
+	gen int
+	n   int
+	err error
+}
+
+// tasksMsg is session sessionID's task list.
+type tasksMsg struct {
+	sessionID string
+	gen       int
+	tasks     []api.Task
+	err       error
+}
+
 type wsDiffMsg struct {
 	ws, path, diff string
 	against, rev   string

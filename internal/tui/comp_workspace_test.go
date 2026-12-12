@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
 // workspacePane is the workspace pane of n1:w1 (sessions n1:s1 and n1:s3),
@@ -360,18 +362,30 @@ func TestTopBarAlignsTheLiveTranscript(t *testing.T) {
 	if viewOf(m) != viewSession {
 		t.Fatalf("enter should open a session: view = %v", viewOf(m))
 	}
-	m = withEntries(m, sampleEntries())
-	divider, marker := paneCell(t, m, "│"), paneCell(t, m, "▌")
-	if dot, header := barHeader(m); dot != divider || header != marker+detailGutter || !strings.Contains(topBar(m), "repo  [") {
-		t.Fatalf("dot at %d, header at %d; want %d over the divider and %d over the transcript: %q",
-			dot, header, divider, marker+detailGutter, topBar(m))
+	var es []transcript.Entry
+	for i := range 40 {
+		es = append(es, transcript.Entry{ID: fmt.Sprintf("u%d", i), Kind: transcript.EntryUser, Text: "x"})
+	}
+	m = withEntries(m, es)
+	s := m.sessions[m.liveSessionID()]
+	mark, _ := m.sessionMark(s)
+	title, _ := cardTitle(s)
+	// The header in the transcript names the session; the top bar does not.
+	divider, text := paneCell(t, m, "│"), paneCell(t, m, mark+" "+title)
+	if strings.Contains(topBar(m), mark+" "+title) {
+		t.Errorf("header shown: top bar = %q, want no session", topBar(m))
+	}
+	m = withTr(m, func(t *transcriptComp) { t.transcript.scroll = 10 })
+	if dot, header := barHeader(m); dot != divider || header != text || !strings.Contains(topBar(m), mark+" "+title) {
+		t.Fatalf("dot at %d, header at %d; want %d over the divider and %d over the transcript text: %q",
+			dot, header, divider, text, topBar(m))
 	}
 	if strings.Contains(topBar(m), "repo  main") {
 		t.Errorf("a session should replace the workspace in the top bar: %q", topBar(m))
 	}
 
 	m = withFile(m, fileComp{ws: "n1:w1", path: "a.go", lines: []string{"x"}})
-	if !strings.Contains(topBar(m), "repo  [") {
+	if !strings.Contains(topBar(m), mark+" "+title) {
 		t.Errorf("file over the transcript: top bar = %q, want the session", topBar(m))
 	}
 	if v := strings.Split(viewText(m), "\n"); len(v) > 2 && strings.Contains(v[2], "repo") {

@@ -54,8 +54,8 @@ const (
 	hitFold
 	hitClose
 	hitBrand
-	// hitRunning is a running count; index is its runningKind.
-	hitRunning
+	// hitChip is a chip above the dock; index is its chipKind.
+	hitChip
 	// hitStatusTile is a status tile; index is its tileStatus and scope its
 	// filter scope.
 	hitStatusTile

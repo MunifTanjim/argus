@@ -91,14 +91,14 @@ func (m tview) actScrollUp(tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	lines, first := m.layoutEntries()
-	if start, _ := itemSpan(m.transcript.cursor, first, lines); start < m.transcript.scroll {
+	if start, _ := spanWithHeader(m.transcript.cursor, first, lines); start < m.transcript.scroll {
 		m.transcript.scroll -= 3
 		m.clampScrollNow()
 		return nil
 	}
 	if m.transcript.cursor > 0 {
 		m.transcript.cursor--
-		if start, end := itemSpan(m.transcript.cursor, first, lines); end <= m.transcript.scroll {
+		if start, end := spanWithHeader(m.transcript.cursor, first, lines); end <= m.transcript.scroll {
 			m.transcript.scroll = max(start, end-3)
 			m.clampScrollNow()
 		}

@@ -225,8 +225,10 @@ func (m model) componentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		comp, cmd, _ = m.right.current().handleKey(c, msg)
 		m.right = m.right.store(comp)
 	case sessionDock:
+		follows := m.liveFollows()
 		comp, cmd, _ = m.dock.handleKey(c, msg)
 		m.dock = comp.(dockComp)
+		m.keepFollowing(follows) // a draft that grows grows the dock
 	default:
 		cmd = m.mainKey(c, msg)
 	}

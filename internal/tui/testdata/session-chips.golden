@@ -1,28 +1,28 @@
  󰚩 Argus                                                                                               ◆ 1 blocked   
 
- Projects  Sessions                 │  ◆ repo
-                                    │  fix-login
-▌󰋜 Home                       1  2  │   main
- HOME                             ⌄ │  ───────────────────────────────────────────────────────────────────────────────
+ Projects  Sessions                 │ ◆ repo
+                                    │ fix-login
+▌󰋜 Home                       1  2  │  main
+ HOME                             ⌄ │ ─────────────────────────────────────────────────────────────────────────────────
  ⌄ argus                            │
    󰉋 repo               main  1  1  │▌                                                                                  
-    repo-feat          feature  1  │▌   You                                                                14:31:00   
-                                    │▌  fix the bug                                                                     
+    repo-feat          feature  1  │▌  You                                                                  14:31:00  
+                                    │▌ fix the bug                                                                      
                                     │▌                                                                                  
                                     │
-                                    │  Thought                                                                       ›
+                                    │ Thought                                                                         ›
                                     │
-                                    │  I'll check the handler.
+                                    │ I'll check the handler.
                                     │
-                                    │  Ran go test ./...                                                             ›
+                                    │ Ran go test ./...                                                               ›
                                     │
-                                    │  ── Opus 4.8 · 1m 2s ───────────────────────────────────────────────────────────
-                                    │
-                                    │
+                                    │ ── Opus 4.8 · 1m 2s ─────────────────────────────────────────────────────────────
                                     │
                                     │
                                     │
-                                    │    3 files    2 
+                                    │
+                                    │
+                                    │   3 files    2 
                                     │ ─────────────────────────────────────────────────────────────────── Permission ──
                                     │   Allow Bash?                                                   ⇥ Tab to answer
                                     │ ─────────────────────────────────────────────────────────────────────────────────

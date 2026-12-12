@@ -189,13 +189,15 @@ func (m model) updatePromptComplete(msg promptCompleteMsg) (tea.Model, tea.Cmd) 
 }
 
 // drawPromptMenu draws the menu over the transcript, right above the dock's
-// top rule, with its names in the input's text column.
+// top rule, so it sits on the input; it covers the chip row when the chips
+// show. Its names sit in the input's text column.
 func (m model) drawPromptMenu(scr uv.Screen) {
 	l := m.layout()
 	cw := containerWidthOf(l.dockW)
 	left := l.dockX + centerGutter(cw, l.dockW)
 	top := m.mainRect().Min.Y
-	ruleY := top + m.sessionRows() - m.dockRows() + 1
+	// The dock's top rule: under its margin row and the chip row.
+	ruleY := top + m.sessionRows() - m.dockRows() + 1 + m.dock.dockChips(&ctx{m: &m})
 	x := left + lipgloss.Width(promptMarker) - popupFrameW/2
 	p := m.dock.menu
 	n := min(cmdListRows, len(p.matches), ruleY-top-popupFrameH)

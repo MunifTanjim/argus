@@ -142,7 +142,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.connected {
 			// Reconnected: resync authoritatively; live events resume on their own.
 			m.reconnecting = false
-			cmd := tea.Batch(m.resyncCmd(), m.loadProjects(), m.loadTerminalsCmd(), m.resubscribeLive(""))
+			cmd := tea.Batch(m.resyncCmd(), m.loadProjects(), m.loadTerminalsCmd())
+			if c := m.resubscribeLive(""); c != nil {
+				cmd = tea.Batch(cmd, c, m.fetchTasks(m.liveSessionID()))
+			}
 			return m, cmd
 		}
 		m.reconnecting = true // keep the last-known list visible meanwhile
@@ -152,6 +155,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case sessionsReplacedMsg:
 		sel := m.rootSessionID() // before the workspace list re-sorts
+		follows := m.liveFollows()
 		m.sessions = make(map[string]session.Session, len(msg))
 		for _, s := range msg {
 			m.sessions[s.ID] = s
@@ -162,7 +166,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return !ok
 		})
 		m.syncRunning()
+		m.syncTasks()
 		m.refilter(sel)
+		m.keepFollowing(follows)
 		return m, nil
 	case transcriptMsg:
 		if msg.err != nil {
@@ -177,7 +183,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		res, hist := res.(model).updateHistory(msg)
 		mm := res.(model)
 		mm.refilter(mm.rootSessionID()) // project and workspace sections read the tree
-		return mm, tea.Batch(cmd, file, hist)
+		return mm, tea.Batch(cmd, file, hist, mm.fetchListedChangesCount())
 	case projectsActionMsg:
 		if msg.reloadChanges && msg.err == nil {
 			m.right.changes.reload()
@@ -188,10 +194,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case createDoneMsg:
 		return m.createDone(msg)
 	case changedFilesMsg, commitsMsg, commitFilesMsg, listDirMsg:
+		follows := m.liveFollows()
+		if msg, ok := msg.(changedFilesMsg); ok {
+			m.countChangedFiles(msg)
+		}
 		c := &ctx{m: &m}
 		var cmd tea.Cmd
 		m.right, cmd = m.right.update(c, msg)
 		cmd = tea.Batch(cmd, m.apply(c))
+		m.keepFollowing(follows)
 		return m, cmd
 	case wsDiffMsg, readFileMsg, setupLogMsg, setupLogTickMsg:
 		return m.updateFile(msg)
@@ -300,6 +311,22 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.flash = "rename to " + msg.name + " sent"
 		}
+		return m, nil
+	case changesCountMsg:
+		follows := m.liveFollows()
+		m.setChangesCount(msg)
+		m.keepFollowing(follows)
+		return m, nil
+	case tasksMsg:
+		follows := m.liveFollows()
+		if msg.err == nil && msg.gen == m.taskGens[msg.sessionID] {
+			if m.tasks == nil {
+				m.tasks = map[string][]api.Task{}
+			}
+			m.tasks[msg.sessionID] = msg.tasks
+		}
+		m.syncTasks()
+		m.keepFollowing(follows)
 		return m, nil
 	case resumeResultMsg:
 		if msg.err != nil {
@@ -490,6 +517,17 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 		ref := m.main[i].(transcriptComp).activeSub
 		return func() tea.Msg { return transcriptDeltaMsg{ref: ref, delta: d} }
 	}
+	if n.Method == api.MethodTasksChanged {
+		var d api.TasksChanged
+		if json.Unmarshal(n.Params, &d) != nil {
+			return nil
+		}
+		i := m.transcriptAt(sessionStream(d.SubID))
+		if i < 0 {
+			return nil
+		}
+		return m.fetchTasks(m.main[i].(transcriptComp).sessionID)
+	}
 	if n.Method != api.MethodSessionEvent {
 		return nil
 	}
@@ -498,6 +536,7 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 		return nil
 	}
 	sel := m.rootSessionID() // before the workspace list re-sorts
+	follows := m.liveFollows()
 	var cmd tea.Cmd
 	switch ev.Type {
 	case registry.EventAdded, registry.EventUpdated:
@@ -514,21 +553,30 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 			cmd = tea.Batch(cmd, m.left.tree.loadMissing(m.client, ws))
 		}
 		// An agent that stops working has likely changed files in its workspace.
-		if existed && prev.Status == session.StatusWorking && ev.Session.Status != session.StatusWorking &&
-			ev.Session.WorkspaceID != "" && ev.Session.WorkspaceID == m.right.changes.ws && m.right.changes.files != nil {
-			var refresh tea.Cmd
-			m.right.changes, refresh = m.right.changes.refresh(&ctx{m: m})
-			cmd = tea.Batch(cmd, refresh)
+		if existed && prev.Status == session.StatusWorking && ev.Session.Status != session.StatusWorking {
+			if ws := ev.Session.WorkspaceID; ws != "" && ws == m.right.changes.ws && m.right.changes.files != nil {
+				var refresh tea.Cmd
+				m.right.changes, refresh = m.right.changes.refresh(&ctx{m: m})
+				cmd = tea.Batch(cmd, refresh)
+			}
+			if ws, ok := m.sessionWorkspace(ev.Session.ID); ok && ev.Session.ID == m.liveSessionID() {
+				cmd = tea.Batch(cmd, m.fetchChangesCount(ws))
+			}
 		}
 		// /clear swaps the open session's transcript in place; re-subscribe so the
 		// stale (pre-clear) stream is dropped and the new file streams from the start.
+		// Each new stream refetches the tasks: the node signals them only as
+		// their count rises, so a /clear or a change while the stream was lost
+		// goes unsignaled.
 		if c := m.resubscribeOnClear(prev, existed, ev.Session); c != nil {
-			cmd = tea.Batch(cmd, c)
+			cmd = tea.Batch(cmd, c, m.fetchTasks(ev.Session.ID))
 		} else if (!existed || prev.Offline) && !ev.Session.Offline {
 			// A restarted node drops its subscriptions while this client's link
 			// stays up; its sessions come back online, or re-listed when a
 			// gateway restart outran the node's return.
-			cmd = tea.Batch(cmd, m.resubscribeLive(ev.Session.ID))
+			if c := m.resubscribeLive(ev.Session.ID); c != nil {
+				cmd = tea.Batch(cmd, c, m.fetchTasks(ev.Session.ID))
+			}
 		}
 	case registry.EventRemoved:
 		gone, ok := m.sessions[ev.Session.ID]
@@ -539,10 +587,14 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 		delete(m.sessions, ev.Session.ID)
 		delete(m.dock.drafts, ev.Session.ID)
 		delete(m.completions, ev.Session.ID)
+		delete(m.tasks, ev.Session.ID)
+		delete(m.taskGens, ev.Session.ID) // a late reply's gen no longer matches
 	}
 	m.syncPromptDraft() // reset a stale draft if the open session's prompt changed
 	m.syncRunning()
+	m.syncTasks()
 	m.refilter(sel)
+	m.keepFollowing(follows) // the event can add a chip, or change the dock
 	return cmd
 }
 
@@ -694,7 +746,10 @@ func (m model) enterSession(id string) (model, tea.Cmd) {
 	m.dock = m.dock.follow(&ctx{m: &m}, id)
 	ref := subRef{subID: newSubID(), sessionID: id, cacheKey: m.cacheKeyFor(id)}
 	bind := m.editTranscript(m.baseTop()-1, func(v tview) tea.Cmd { return v.bindStream(ref) })
-	return m, tea.Batch(cmd, bind)
+	if ws, ok := m.sessionWorkspace(id); ok {
+		cmd = tea.Batch(cmd, m.fetchChangesCount(ws))
+	}
+	return m, tea.Batch(cmd, bind, m.fetchTasks(id))
 }
 
 // planJump is the pure decision behind jump.

@@ -2,7 +2,6 @@ package tui
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -44,40 +43,22 @@ func runningFront(m model, k runningKind) (runningPopup, bool) {
 	return p, ok && p.kind == k
 }
 
-func zoneAt(m model, k runningKind) (x, y int, ok bool) {
-	m.View()
-	for _, a := range m.hits.areas {
-		for _, z := range a.zones {
-			if z.target.kind == hitRunning && z.target.index == int(k) {
-				return a.rect.Min.X + z.rect.Min.X, a.rect.Min.Y + z.rect.Min.Y, true
-			}
-		}
-	}
-	return 0, 0, false
-}
+// zoneAt is the screen cell where the chip of running kind k starts.
+func zoneAt(m model, k runningKind) (x, y int, ok bool) { return chipZoneAt(m, runningChips[k]) }
 
 func TestDockRuleShowsRunningShells(t *testing.T) {
 	m := withSession(sessionModel(nil), func(s *session.Session) {
 		s.Summary = &session.Summary{ModelName: "Opus 5.5", Effort: "high"}
 	})
 	m.width = 120
-	_, before, _ := m.dockRules(80, ColorBorder)
-	m = withSession(m, func(s *session.Session) { s.Shells = twoShells })
-	_, bottom, _ := m.dockRules(80, ColorBorder)
-	if got := ansi.Strip(bottom); !strings.HasPrefix(got, "── "+Icon.ShellRunning.Glyph+" 2 ") {
-		t.Fatalf("bottom rule should lead with the shell count: %q", got)
+	_, before := m.dockRules(80, ColorBorder)
+	m = withSession(m, func(s *session.Session) { s.Subagents, s.Shells = twoRunning, twoShells })
+	_, bottom := m.dockRules(80, ColorBorder)
+	if bottom != before {
+		t.Fatalf("running work should leave the rule unchanged: %q", ansi.Strip(bottom))
 	}
-	m = withSession(m, func(s *session.Session) { s.Subagents = twoRunning })
-	_, bottom, _ = m.dockRules(80, ColorBorder)
-	if got := ansi.Strip(bottom); !strings.HasPrefix(got, "── "+Icon.Subagent.Glyph+" 2 "+Icon.ShellRunning.Glyph+" 2 ") {
-		t.Fatalf("the subagent count should come first: %q", got)
-	}
-	m = withSession(m, func(s *session.Session) { s.Subagents, s.Shells = nil, nil })
-	if _, bottom, _ := m.dockRules(80, ColorBorder); bottom != before {
-		t.Fatalf("nothing running: the rule should be unchanged: %q", ansi.Strip(bottom))
-	}
-	if runningShells.label(0) != "" {
-		t.Fatalf("runningShells.label(0) = %q, want empty", runningShells.label(0))
+	if got := ansi.Strip(bottom); strings.Contains(got, Icon.ShellRunning.Glyph) || strings.Contains(got, Icon.Subagent.Glyph) {
+		t.Fatalf("the rule should hold no running counts: %q", got)
 	}
 }
 
@@ -162,66 +143,33 @@ func TestShellsClickOpensPopup(t *testing.T) {
 	if !ok {
 		t.Fatal("no shells hit zone")
 	}
-	if cell := ansi.Cut(strings.Split(ansi.Strip(m.View().Content), "\n")[y], x, x+1); cell != Icon.ShellRunning.Glyph {
-		t.Fatalf("the zone starts at %q, want the shell glyph", cell)
+	if cell := ansi.Cut(strings.Split(ansi.Strip(m.View().Content), "\n")[y], x+1, x+2); cell != Icon.ShellRunning.Glyph {
+		t.Fatalf("the pill holds %q after its pad, want the shell glyph", cell)
 	}
 	m2, _ := click(m, x, y)
 	if _, ok := runningFront(m2, runningShells); !ok || m2.focused != mainPane {
-		t.Fatalf("a click on the count should open the popup and keep focus: %T focus=%v", m2.popups.front(), m2.focused)
+		t.Fatalf("a click on the chip should open the popup and keep focus: %T focus=%v", m2.popups.front(), m2.focused)
 	}
 	x, y, _ = zoneAt(m, runningSubagents)
 	m, _ = click(m, x, y)
 	if _, ok := runningFront(m, runningSubagents); !ok {
-		t.Fatalf("the subagent count should still open its popup: %T", m.popups.front())
+		t.Fatalf("the subagent chip should still open its popup: %T", m.popups.front())
 	}
 }
 
-func TestShellCountZoneNeedsTheLabelDrawn(t *testing.T) {
-	m := withMouse(withSession(sessionModel(nil), func(s *session.Session) {
-		s.Shells = twoShells
-		s.Summary = &session.Summary{ModelName: "Opus 5.5", Effort: "high"}
-	}))
-	m.width, m.height = 24, 30
-	if _, _, ok := zoneAt(m, runningShells); ok {
-		t.Fatal("a narrow dock draws no count, so it should have no zone")
+func TestChipZoneNeedsThePillDrawn(t *testing.T) {
+	m := withSession(sessionModel(nil), func(s *session.Session) { s.Subagents, s.Shells = twoRunning, twoShells })
+	pw := ansi.StringWidth(" " + Icon.Subagent.Glyph + " 2 ")
+	c := &ctx{m: &m, area: &hitArea{}}
+	row := ansi.Strip(m.chipRow(c, pw+1+pw-1, 0))
+	if strings.Contains(row, Icon.ShellRunning.Glyph) || !strings.Contains(row, Icon.Subagent.Glyph) {
+		t.Fatalf("only the subagents pill fits: %q", row)
 	}
-	if out := ansi.Strip(m.View().Content); strings.Contains(out, Icon.ShellRunning.Glyph) {
-		t.Fatalf("a narrow dock should not show the glyph:\n%s", out)
+	if len(c.area.zones) != 1 || c.area.zones[0].target != (hitTarget{kind: hitChip, index: int(chipSubagents)}) {
+		t.Fatalf("zones = %+v, want the subagents chip only", c.area.zones)
 	}
-}
-
-func TestNarrowDockKeepsTheSubagentCount(t *testing.T) {
-	m := withSession(sessionModel(nil), func(s *session.Session) {
-		s.Subagents, s.Shells = twoRunning, twoShells
-		s.Summary = &session.Summary{ModelName: "Opus 5.5", Effort: "high"}
-	})
-	m.width = 120
-	subOnly := false
-	for w := 8; w <= 80; w++ {
-		_, bottom, zones := m.dockRules(w, ColorBorder)
-		got := ansi.Strip(bottom)
-		hasSub, hasShell := strings.Contains(got, Icon.Subagent.Glyph), strings.Contains(got, Icon.ShellRunning.Glyph)
-		if hasShell && !hasSub {
-			t.Fatalf("width %d: the shell count shows without the subagent count: %q", w, got)
-		}
-		var kinds []runningKind
-		for _, z := range zones {
-			kinds = append(kinds, z.kind)
-		}
-		want := []runningKind(nil)
-		if hasSub {
-			want = append(want, runningSubagents)
-		}
-		if hasShell {
-			want = append(want, runningShells)
-		}
-		if fmt.Sprint(kinds) != fmt.Sprint(want) {
-			t.Fatalf("width %d: zones %v, want %v for %q", w, kinds, want, got)
-		}
-		subOnly = subOnly || (hasSub && !hasShell)
-	}
-	if !subOnly {
-		t.Fatal("some width should fit the subagent count but not both")
+	if got := m.chipRow(&ctx{m: &m}, pw-1, 0); got != "" {
+		t.Fatalf("no pill fits: %q", got)
 	}
 }
 

@@ -13,8 +13,8 @@ import (
 	xansi "github.com/charmbracelet/x/ansi"
 )
 
-// runningKind is a list of work the live session runs now, counted on the
-// dock's bottom rule.
+// runningKind is a list of work the live session runs now, counted on a chip
+// above the dock.
 type runningKind int
 
 const (
@@ -41,18 +41,14 @@ func (k runningKind) title() string {
 	return "Subagents"
 }
 
-func (k runningKind) label(n int) string {
-	if n == 0 {
-		return ""
-	}
-	icon := Icon.Subagent
+func (k runningKind) icon() StyledIcon {
 	switch k {
 	case runningShells:
-		icon = Icon.ShellRunning
+		return Icon.ShellRunning
 	case runningWorkflows:
-		icon = Icon.Workflow
+		return Icon.Workflow
 	}
-	return icon.Render() + " " + strconv.Itoa(n)
+	return Icon.Subagent
 }
 
 func (m model) runningCount(k runningKind) int {
@@ -118,16 +114,10 @@ func (p runningPopup) spins(*ctx) bool                       { return true } // 
 func (p runningPopup) update(*ctx, tea.Msg) (popup, tea.Cmd) { return p, nil }
 
 func (p runningPopup) handleKey(c *ctx, msg tea.KeyPressMsg) (popup, tea.Cmd) {
-	switch msg.String() {
-	case "esc":
-		c.closePopup()
-	case "up", "k":
-		p.cursor = cursorUp(p.cursor)
-	case "down", "j":
-		p.cursor = cursorDown(p.cursor, c.m.runningCount(p.kind))
-	case "enter":
+	if msg.String() == "enter" {
 		return p, p.drill(c)
 	}
+	p.cursor = listKey(c, msg.String(), p.cursor, c.m.runningCount(p.kind))
 	return p, nil
 }
 
@@ -178,34 +168,64 @@ func (p runningPopup) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
 		if elapsed != "" {
 			room -= lipgloss.Width(elapsed) + 1
 		}
-		text := xansi.Truncate(r.text, max(0, room), "…")
-		st := lipgloss.NewStyle()
-		if i == cursor {
-			st = StyleSecondary.Reverse(true)
-		}
-		row := st.Render(text + strings.Repeat(" ", max(0, room-lipgloss.Width(text))))
+		row := listRow(xansi.Truncate(r.text, max(0, room), "…"), room, i == cursor)
 		if elapsed != "" {
 			row += " " + dimStyle.Render(elapsed)
 		}
 		l.add(i, row)
 	}
-	avail := max(1, min(len(rows), area.Dy()-popupFrameH-2*f.lines()))
-	f.parts = l.window(f.bodyCtx(c), cursor, avail)
-	c.hitRect(drawCenter(scr, area, f.render()))
+	drawList(c, scr, area, f, l, cursor, len(rows))
 }
 
 // syncRunning keeps an open running popup on the live session's list: it
 // closes when none run, and its cursor stays on a row when one ends.
 func (m *model) syncRunning() {
-	p, ok := m.popups.front().(runningPopup)
+	syncList(m, func(p runningPopup) int { return m.runningCount(p.kind) }, func(p *runningPopup) *int { return &p.cursor })
+}
+
+// listKey applies the keys the running and tasks popups share to cursor over
+// n rows: esc closes, up and down move.
+func listKey(c *ctx, key string, cursor, n int) int {
+	switch key {
+	case "esc":
+		c.closePopup()
+	case "up", "k":
+		return cursorUp(cursor)
+	case "down", "j":
+		return cursorDown(cursor, n)
+	}
+	return cursor
+}
+
+// listRow is a list popup row: text padded to room, reversed on the cursor.
+func listRow(text string, room int, on bool) string {
+	st := lipgloss.NewStyle()
+	if on {
+		st = StyleSecondary.Reverse(true)
+	}
+	return st.Render(text + strings.Repeat(" ", max(0, room-lipgloss.Width(text))))
+}
+
+// drawList draws frame f centered in area with the rows of l that fit around
+// cursor.
+func drawList(c *ctx, scr uv.Screen, area uv.Rectangle, f popupFrame, l itemLines, cursor, n int) {
+	avail := max(1, min(n, area.Dy()-popupFrameH-2*f.lines()))
+	f.parts = l.window(f.bodyCtx(c), cursor, avail)
+	c.hitRect(drawCenter(scr, area, f.render()))
+}
+
+// syncList keeps an open list popup of type P on its rows: it closes when
+// count reports none, and its cursor stays on a row when the rows shrink.
+func syncList[P popup](m *model, count func(P) int, cursor func(*P) *int) {
+	p, ok := m.popups.front().(P)
 	if !ok {
 		return
 	}
-	n := m.runningCount(p.kind)
+	n := count(p)
 	if n == 0 {
 		m.popups = m.popups.closeFront()
 		return
 	}
-	p.cursor = min(p.cursor, n-1)
+	*cursor(&p) = min(*cursor(&p), n-1)
 	m.popups = m.popups.replaceFront(p)
 }
