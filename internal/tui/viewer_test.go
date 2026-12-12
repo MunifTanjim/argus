@@ -47,7 +47,7 @@ func TestViewerModelStartsInTranscript(t *testing.T) {
 
 func TestViewerHeaderFromManifest(t *testing.T) {
 	m, _ := newTestViewerModel(t)
-	h := tvOf(&m).historyTranscriptHeader()
+	h := strings.Join(tvOf(&m).headerLines(), "\n")
 	if !strings.Contains(h, "T") {
 		t.Fatalf("viewer header should show manifest title/label, got %q", h)
 	}

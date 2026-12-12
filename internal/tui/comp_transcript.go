@@ -52,7 +52,6 @@ func newHistoryTranscript(p session.HistoryProject, s session.HistorySession) tr
 	t := newTranscript()
 	t.history = historyState{
 		project:     p,
-		title:       historySessionTitle(s),
 		openSession: s,
 		openNodeID:  p.NodeID,
 		openPath:    s.TranscriptPath,
@@ -127,6 +126,9 @@ func (t transcriptComp) commands(c *ctx) []binding {
 		return bindingsOf(append(out, detailKeys)...)
 	}
 	out = append(out, transcriptViewKeys...)
+	if !t.live {
+		out = append(out, historySessionsKeys.Info)
+	}
 	if !t.live && !c.m.viewer {
 		out = append(out, transcriptKeys.Resume, transcriptKeys.Export)
 	}
@@ -154,8 +156,12 @@ func (t transcriptComp) click(c *ctx, h hitTarget, focused bool) (component, tea
 	switch {
 	case h.kind == hitClose:
 		cmd = v.detailBack()
-	case h.kind == hitInfo:
+	case h.kind == hitInfo && t.live:
 		openInfo(c)
+	case h.kind == hitInfo:
+		openHistSession(c, t.history.openSession, t.history.project)
+	case h.kind == hitResume:
+		cmd = historyResume(c, t.history.openSession, t.history.project)
 	case t.historyView == histDetail && h.kind == hitFold:
 		cmd = v.clickFrameFold(h.index)
 	case t.historyView == histDetail:
@@ -198,25 +204,16 @@ func (t transcriptComp) view(c *ctx, w, _ int) string {
 	return t.bind(c).historyBody()
 }
 
+// paneHeader names the session once its header leaves the view (see
+// headerScrolledOut): a live session by its mark and name, a past one by its
+// title.
 func (t transcriptComp) paneHeader(c *ctx, _ int) (string, int) {
-	if !t.live {
+	v := t.bind(c)
+	if !v.headerScrolledOut() {
 		return "", 0
 	}
-	// While a header line shows, the header names the session. A file over
-	// the transcript hides it. The header's last line is blank, so it does
-	// not count.
-	v := t.bind(c)
-	if _, onTop := c.m.main.top().(transcriptComp); onTop && v.headerShown() {
-		n, scroll := len(v.headerLines())-1, t.transcript.scroll
-		// The drawn scroll is clamped to the layout. Each row takes a line at
-		// least, so with as many rows as the viewport the clamp cannot bring a
-		// scroll of n or more under n; only a shorter stream needs the layout.
-		if scroll >= n && len(v.displayRows()) < v.viewportHeight() {
-			scroll = min(scroll, v.maxScroll())
-		}
-		if scroll < n {
-			return "", 0
-		}
+	if !t.live {
+		return c.m.paneHeadStyle().Render(historySessionTitle(t.history.openSession)), c.m.transcriptTextX()
 	}
 	s := c.m.sessions[t.sessionID]
 	mark, markColor := c.m.sessionMark(s)
@@ -225,6 +222,27 @@ func (t transcriptComp) paneHeader(c *ctx, _ int) (string, int) {
 		name = title
 	}
 	return fgStyle(markColor).Render(mark) + " " + c.m.paneHeadStyle().Render(name), c.m.transcriptTextX()
+}
+
+// paneDetail is what the top bar adds after the session's name when it has
+// the room (see withDetail): the repo, unless the name is the repo, then the
+// branch. A past session has no branch.
+func (t transcriptComp) paneDetail(c *ctx) []string {
+	if !t.live {
+		if l := t.history.project.Label; l != "" && l != historySessionTitle(t.history.openSession) {
+			return []string{l}
+		}
+		return nil
+	}
+	s := c.m.sessions[t.sessionID]
+	var out []string
+	if _, name := cardTitle(s); name != "" && s.Repo != "" {
+		out = append(out, s.Repo)
+	}
+	if s.Branch != "" {
+		out = append(out, s.Branch)
+	}
+	return out
 }
 
 // footerPrompt is empty in visual mode, which takes every key a prompt would
@@ -353,6 +371,10 @@ func (m tview) historyKey(msg tea.KeyPressMsg) tea.Cmd {
 			return tea.Quit
 		}
 		m.c.back()
+		return nil
+	}
+	if m.historyView == histTranscript && m.c.m.matches(msg, historySessionsKeys.Info) {
+		openHistSession(m.c, m.history.openSession, m.history.project)
 		return nil
 	}
 	if m.historyView == histTranscript && !m.c.m.viewer && m.c.m.matches(msg, transcriptKeys.Resume) {

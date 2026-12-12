@@ -40,20 +40,26 @@ func containerWidthOf(w int) int {
 	return w
 }
 
-// transcriptWidth is the content column width: the container, less the one
-// blank cell a bare frame keeps off the terminal's edge.
+// transcriptWidth is the content column width, gutter included: the
+// container, less the blank cells right of the text (see textPadRight), and
+// less the one blank cell a bare frame keeps off the terminal's edge.
 func (m model) transcriptWidth() int {
-	pad := 0
+	pad := textPadRight
 	if m.layout().bare {
-		pad = 1
+		pad++
 	}
 	return max(20, m.containerWidth()-pad)
 }
 
+// textPadRight is the blank cells between the text and the column's right
+// edge, as the gutter's blank cell keeps the text off the bar on the left.
+const textPadRight = 1
+
 // selectedFill is the cells a selected block of a width-wide entry fills: the
-// raised fill takes the blank cell at the right of the rows, as the cursor bar
-// takes the one at their left.
-func selectedFill(width int) int { return width + 1 }
+// raised fill takes the blank cells at the right of the rows (textPadRight,
+// and the one past the column), as the cursor bar and its blank cell take
+// the gutter at their left.
+func selectedFill(width int) int { return width + textPadRight + 1 }
 
 // renderMD renders markdown at a wrap width. Caches both the per-width renderer
 // and the output (keyed by width+content) so the refresh re-renders only changes.
@@ -220,9 +226,9 @@ func (m tview) revealGroup(key string) {
 	if !ok {
 		return
 	}
-	lines, first := m.layoutEntries()
-	start, _ := itemSpan(head, first, lines)
-	_, end := itemSpan(foot, first, lines)
+	lines, first, ends := m.layoutEntries()
+	start, _ := itemSpan(head, first, ends)
+	_, end := itemSpan(foot, first, ends)
 	m.transcript.scroll = windowScroll(len(lines), start, end, m.viewportHeight(), m.transcript.scroll)
 }
 
@@ -324,7 +330,7 @@ func hiddenHint(n int) string { return StyleDim.Render(hiddenText(n)) }
 // -- Entry rendering ----------------------------------------------------------
 
 // gutterBlock draws an entry block's cursor column. An unselected block gets
-// one blank cell; a selected one is raised (see selectedBlock).
+// detailGutter blank cells; a selected one is raised (see selectedBlock).
 func gutterBlock(block string, selected, focused bool, w int) string {
 	if !selected {
 		return indentBlock(block, strings.Repeat(" ", detailGutter))
@@ -333,11 +339,13 @@ func gutterBlock(block string, selected, focused bool, w int) string {
 }
 
 // selectedBlock draws every line of block as the sidebar's selected row: the
-// bar, then the line on the raised fill out to w cells.
+// bar, then the gutter's blank cell and the line on the raised fill out to w
+// cells.
 func selectedBlock(block string, focused bool, w int) string {
+	pad := strings.Repeat(" ", detailGutter-1)
 	lines := strings.Split(block, "\n")
 	for i, l := range lines {
-		lines[i] = selectedRow(l, focused, w)
+		lines[i] = selectedRow(pad+l, focused, w)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -862,18 +870,26 @@ func isTeammate(e transcript.Entry) bool {
 
 // layoutEntries stacks the rows under the session header (see streamHeader),
 // one blank line between those that take one (see gapBefore and gapAfter),
-// and a member gap inside an expanded group (see memberGap).
-func (m tview) layoutEntries() (lines []string, first []int) {
+// and a member gap inside an expanded group (see memberGap). Row i takes the
+// lines [first[i], ends[i]).
+func (m tview) layoutEntries() (lines []string, first, ends []int) {
+	lines, first, ends, _ = m.layoutRows()
+	return lines, first, ends
+}
+
+// layoutRows is layoutEntries, with the display rows it laid out.
+func (m tview) layoutRows() (lines []string, first, ends []int, rows []displayRow) {
 	bodyW, containerW := m.c.m.bodyWidth(), m.c.m.containerWidth()
 	focused := m.c.m.mainFocused()
-	rows := m.displayRows()
-	first = make([]int, len(rows))
-	lines = m.streamHeader() // not cached in rows
-	gap := false             // the row above takes a blank line below it
+	rows = m.displayRows()
+	first, ends = make([]int, len(rows)), make([]int, len(rows))
+	lines, m.transcript.headerText, _ = m.streamHeaderRows() // not cached in rows
+	gap := false                                             // the row above takes a blank line below it
+	gaps := memberGaps{containerW: containerW, bodyW: bodyW}
 	for i, dr := range rows {
 		if i > 0 {
-			if l, ok := memberGap(rows[i-1], dr); ok {
-				lines = append(lines, centerBlock(l, containerW, bodyW))
+			if l, ok := gaps.at(rows[i-1], dr); ok {
+				lines = append(lines, l)
 			} else if gap || gapBefore(m.transcript.entries, dr) || controlGap(m.transcript.entries, rows[i-1], dr) {
 				lines = append(lines, "")
 			}
@@ -895,35 +911,43 @@ func (m tview) layoutEntries() (lines []string, first []int) {
 			m.transcript.rows[id] = r
 		}
 		lines = append(lines, r.lines...)
+		ends[i] = len(lines)
 		gap = gapAfter(m.transcript.entries, dr, len(r.lines))
 	}
-	return lines, first
+	return lines, first, ends, rows
 }
 
-// viewportHeight is the layout's history height for a live transcript so
-// scroll math matches what the frame draws. NOTE: sessionLayout must not call
-// this (recursion).
+// viewportHeight is the layout's history height for a live transcript, and
+// the session rows for a past one (less the offline viewer's title or the
+// resume bar), so scroll math matches what the frame draws. NOTE:
+// sessionLayout must not call this (recursion).
 func (m tview) viewportHeight() int {
 	if m.live {
 		h, _ := m.c.m.sessionLayout()
 		return h
 	}
-	return max(1, m.c.m.bodyHeight()-5)
+	if m.c.m.viewer {
+		return max(1, m.c.m.sessionRows()-viewerTitleRows)
+	}
+	if m.resumeBarShown() {
+		return max(1, m.c.m.sessionRows()-resumeBarRows)
+	}
+	return m.c.m.sessionRows()
 }
 
 func (m tview) ensureEntryVisible() {
-	lines, first := m.layoutEntries()
+	lines, first, ends := m.layoutEntries()
 	if m.transcript.cursor < 0 || m.transcript.cursor >= len(first) {
 		return
 	}
-	start, end := spanWithHeader(m.transcript.cursor, first, lines)
+	start, end := spanWithHeader(m.transcript.cursor, first, ends)
 	m.transcript.scroll = windowScroll(len(lines), start, end, m.viewportHeight(), m.transcript.scroll)
 }
 
 // spanWithHeader is itemSpan, with the first row's span taking the header above
 // it so that moving to the first row brings the header back into view.
-func spanWithHeader(i int, first []int, lines []string) (int, int) {
-	start, end := itemSpan(i, first, lines)
+func spanWithHeader(i int, first, ends []int) (int, int) {
+	start, end := itemSpan(i, first, ends)
 	if i == 0 {
 		start = 0
 	}
@@ -932,25 +956,25 @@ func spanWithHeader(i int, first []int, lines []string) (int, int) {
 
 // cursorVisible reports whether the selected entry overlaps the current viewport.
 func (m tview) cursorVisible() bool {
-	lines, first := m.layoutEntries()
+	_, first, ends := m.layoutEntries()
 	if m.transcript.cursor < 0 || m.transcript.cursor >= len(first) {
 		return false
 	}
-	start, end := spanWithHeader(m.transcript.cursor, first, lines)
+	start, end := spanWithHeader(m.transcript.cursor, first, ends)
 	return start < m.transcript.scroll+m.viewportHeight() && end > m.transcript.scroll
 }
 
 // keepCursorVisible moves the cursor one entry at a time toward the viewport,
 // stopping at the first entry not wholly outside it.
 func (m tview) keepCursorVisible() {
-	lines, first := m.layoutEntries()
+	_, first, ends := m.layoutEntries()
 	c := &m.transcript.cursor
 	if *c < 0 || *c >= len(first) {
 		return
 	}
 	top, bottom := m.transcript.scroll, m.transcript.scroll+m.viewportHeight()
 	for *c < len(first)-1 {
-		if _, end := itemSpan(*c, first, lines); end > top {
+		if _, end := itemSpan(*c, first, ends); end > top {
 			break
 		}
 		*c++
@@ -963,14 +987,14 @@ func (m tview) keepCursorVisible() {
 // entryAtLine returns the index of the entry whose span contains the given line
 // (the fallback when a single entry is taller than the viewport).
 func (m tview) entryAtLine(line int) int {
-	_, first := m.layoutEntries()
+	_, first, _ := m.layoutEntries()
 	return rowAtLine(first, line)
 }
 
 // firstVisibleEntry/lastVisibleEntry return the first/last entry starting within
 // the viewport, falling back to entryAtLine(scroll) when a tall entry fills it.
 func (m tview) firstVisibleEntry() int {
-	_, first := m.layoutEntries()
+	_, first, _ := m.layoutEntries()
 	h := m.viewportHeight()
 	for i, s := range first {
 		if s >= m.transcript.scroll && s < m.transcript.scroll+h {
@@ -981,7 +1005,7 @@ func (m tview) firstVisibleEntry() int {
 }
 
 func (m tview) lastVisibleEntry() int {
-	_, first := m.layoutEntries()
+	_, first, _ := m.layoutEntries()
 	h := m.viewportHeight()
 	last := -1
 	for i, s := range first {
@@ -1002,7 +1026,7 @@ func (m tview) clampScrollNow() {
 
 // maxScroll returns the largest valid top-line offset for the current layout.
 func (m tview) maxScroll() int {
-	lines, _ := m.layoutEntries()
+	lines, _, _ := m.layoutEntries()
 	return max(0, len(lines)-m.viewportHeight())
 }
 
@@ -1045,39 +1069,39 @@ func (m tview) transcriptBody() string {
 		return b.String()
 	}
 
-	lines, first := m.layoutEntries()
+	lines, first, ends, rows := m.layoutRows()
 	h := m.viewportHeight()
 	scroll := m.transcript.scroll
 	if maxScroll := max(0, len(lines)-h); scroll > maxScroll {
 		scroll = maxScroll
 	}
 	end := min(len(lines), scroll+h)
-	hitStarts(m.c, len(first), func(i int) (int, int) { return itemSpan(i, first, lines) }, scroll, end)
+	hitStarts(m.c, len(first), func(i int) (int, int) { return itemSpan(i, first, ends) }, scroll, end)
 	m.c.hitText(0, 0, scroll, end)
-	m.hitFoldMarkers(lines, m.displayRows(), first, scroll, end)
-	n := len(lines) // the stream header's lines: those above the first row
-	if len(first) > 0 {
-		n = first[0]
-	}
-	m.hitHeader(n, scroll, end)
+	m.hitFoldMarkers(lines, rows, first, scroll, end)
+	m.hitHeader(m.transcript.headerText, scroll, end)
 	b.WriteString(strings.Join(m.paintVisual(lines[scroll:end]), "\n"))
 	return b.String()
 }
 
 // headerAbove puts the session header, when shown, above a notice.
 func (m tview) headerAbove(notice string) string {
-	header := m.headerLines()
-	m.hitHeader(len(header), 0, len(header))
+	var header []string
+	text := 0
+	if m.headerShown() {
+		header, text, _ = m.streamHeaderRows()
+	}
+	m.hitHeader(text, 0, len(header))
 	return strings.Join(append(header, notice), "\n")
 }
 
-// hitHeader records the text lines of the session header, the first n stream
-// lines, among the lines [scroll, end) as a zone that opens the session info.
+// hitHeader records the session header's text lines, the first n stream
+// lines, among the lines [scroll, end) as a zone that opens the session info,
+// or a past session's details.
 func (m tview) hitHeader(n, scroll, end int) {
 	if !m.c.recording() || !m.headerShown() {
 		return
 	}
-	n -= 2 // less the rule and the blank line
 	x0, w := m.c.m.transcriptTextX(), max(m.c.m.transcriptWidth()-detailGutter, 10)
 	for y := max(0, scroll); y < min(n, end); y++ {
 		m.c.hitZone(uv.Rect(x0, y-scroll, w, 1), hitTarget{kind: hitInfo})

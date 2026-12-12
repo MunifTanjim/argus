@@ -13,6 +13,13 @@ import (
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
+// sessionCard draws a session as the app's SessionCard: the status frame
+// around the session body.
+func (m model) sessionCard(s session.Session, selected bool, cardW int, showAgent, showNode bool) string {
+	f, body := m.sessionCardParts(s, selected, cardW, showAgent, showNode)
+	return m.statusCard(f, body, cardW)
+}
+
 // hasBg reports whether out sets c as a background anywhere. The drawn frame
 // merges SGR sequences, so match the color parameters, not a whole sequence.
 func hasBg(out string, c color.Color) bool {

@@ -111,7 +111,7 @@ func TestFoldKeysExpandAndCollapse(t *testing.T) {
 func TestLayoutEntries(t *testing.T) {
 	mm := loaded()
 	m := tvOf(&mm)
-	lines, first := m.layoutEntries()
+	lines, first, _ := m.layoutEntries()
 	if len(lines) == 0 {
 		t.Fatal("layout produced no lines")
 	}
@@ -194,11 +194,11 @@ func lineScrollTestView() tview {
 
 func TestLineScrollDownNeverSkipsACard(t *testing.T) {
 	m := lineScrollTestView()
-	lines, first := m.layoutEntries()
+	_, first, ends := m.layoutEntries()
 	last := len(first) - 1
 	for range 200 {
 		cursor, scroll := m.transcript.cursor, m.transcript.scroll
-		_, end := itemSpan(cursor, first, lines)
+		_, end := itemSpan(cursor, first, ends)
 		bottomHidden := end > scroll+m.viewportHeight()
 		m = pressScrollKey(m, 'j')
 		switch {
@@ -225,12 +225,12 @@ func TestLineScrollDownNeverSkipsACard(t *testing.T) {
 
 func TestLineScrollUpNeverSkipsACard(t *testing.T) {
 	m := lineScrollTestView()
-	lines, first := m.layoutEntries()
+	_, first, ends := m.layoutEntries()
 	m.transcript.cursor = len(first) - 1
 	m.transcript.scroll = m.maxScroll()
 	for range 200 {
 		cursor, scroll := m.transcript.cursor, m.transcript.scroll
-		start, _ := itemSpan(cursor, first, lines)
+		start, _ := itemSpan(cursor, first, ends)
 		topHidden := start < scroll
 		m = pressScrollKey(m, 'k')
 		switch {
@@ -257,10 +257,10 @@ func TestLineScrollUpNeverSkipsACard(t *testing.T) {
 
 func TestLineScrollRevealsNextCardBelowViewport(t *testing.T) {
 	m := scrollTestView(14, "a", "b", "c", "d", "e", "f", "g", "h")
-	lines, first := m.layoutEntries()
+	_, first, ends := m.layoutEntries()
 	h := m.viewportHeight()
 	cursor := 3
-	_, end := itemSpan(cursor, first, lines)
+	_, end := itemSpan(cursor, first, ends)
 	m.transcript.cursor, m.transcript.scroll = cursor, end-h
 	if m.transcript.scroll <= 0 || first[cursor+1] < end {
 		t.Fatalf("setup: card %d should end at the bottom of a scrolled viewport (h=%d, first=%v)", cursor, h, first)
@@ -278,8 +278,8 @@ func TestLineScrollRevealsNextCardBelowViewport(t *testing.T) {
 func TestLineScrollInsideLongCardKeepsSelection(t *testing.T) {
 	m := scrollTestView(14, "a", "b", "c")
 	m.transcript.entries[1] = transcript.Entry{ID: "a1", Kind: transcript.EntryText, Text: strings.Repeat("line\n\n", 40)}
-	lines, first := m.layoutEntries()
-	if start, end := itemSpan(1, first, lines); end-start < m.viewportHeight()+6 {
+	_, first, ends := m.layoutEntries()
+	if start, end := itemSpan(1, first, ends); end-start < m.viewportHeight()+6 {
 		t.Fatalf("setup: card 1 should be taller than the viewport plus two scroll steps (span=%d, h=%d)", end-start, m.viewportHeight())
 	}
 	m.transcript.cursor = 1
@@ -446,16 +446,17 @@ func frameLineWith(t *testing.T, m model, s string) string {
 	return ""
 }
 
-// The transcript's rows sit one blank cell from the divider on the left and
-// one from the frame edge on the right.
+// The transcript's text sits two blank cells from the divider on the left (the
+// bar's cell and the gutter's blank) and two from the frame edge on the right
+// (textPadRight and the cell past the column).
 func TestTranscriptPaddingSymmetric(t *testing.T) {
 	m := withTr(idleSession(), func(t *transcriptComp) { t.transcript.cursor = 0 })
 	ln := xansi.Strip(frameLineWith(t, m, "Ran go test"))
 	div := dividerColumns(ln)[0]
 	left := colOf(ln, "Ran") - div - 1
 	right := m.width - 1 - colOf(ln, "›")
-	if left != 1 || right != 1 {
-		t.Errorf("blank cells left %d, right %d, want 1 each:\n%q", left, right, ln)
+	if left != detailGutter || right != textPadRight+1 {
+		t.Errorf("blank cells left %d, right %d, want %d each:\n%q", left, right, detailGutter, ln)
 	}
 }
 
@@ -463,15 +464,15 @@ func TestTranscriptTextColumn(t *testing.T) {
 	m := withTr(idleSession(), func(t *transcriptComp) { t.transcript.cursor = 0 })
 	you := xansi.Strip(frameLineWith(t, m, " You"))
 	div := dividerColumns(you)[0]
-	if c := colOf(you, Icon.User.Glyph); c != div+2+userBandPadX {
-		t.Errorf("the You head's icon is at %d, want the divider (%d) + 2 + the band pad:\n%q", c, div, you)
+	if c := colOf(you, Icon.User.Glyph); c != div+1+detailGutter+userBandPadX {
+		t.Errorf("the You head's icon is at %d, want past the divider (%d), the gutter and the band pad:\n%q", c, div, you)
 	}
 	if c := colOf(you, GlyphAccentBarFocused); c != div+1 {
 		t.Errorf("the selected entry's bar is at %d, want the divider (%d) + 1:\n%q", c, div, you)
 	}
 	text := xansi.Strip(frameLineWith(t, m, "I'll check the handler."))
-	if c := colOf(text, "I'll"); c != div+2 {
-		t.Errorf("the assistant text line starts at %d, want the divider (%d) + 2:\n%q", c, div, text)
+	if c := colOf(text, "I'll"); c != div+1+detailGutter {
+		t.Errorf("the assistant text line starts at %d, want past the divider (%d) and the gutter:\n%q", c, div, text)
 	}
 }
 
@@ -575,7 +576,7 @@ func TestSelectedEditKeepsDiffColor(t *testing.T) {
 	// code block or a pill, keeps it on the raised fill.
 	span := lipgloss.NewStyle().Background(ColorDiffAdd).Render("+ new")
 	buf := rowCells(selectedBlock("  "+span, true, 20), 20)
-	if c := buf.CellAt(3, 0); !sameColor(c.Style.Bg, ColorDiffAdd) {
+	if c := buf.CellAt(detailGutter+2, 0); !sameColor(c.Style.Bg, ColorDiffAdd) {
 		t.Errorf("a span's own background = %v, want %v", c.Style.Bg, ColorDiffAdd)
 	}
 	if c := buf.CellAt(19, 0); !sameColor(c.Style.Bg, ColorSurfaceRaised) {
@@ -583,8 +584,9 @@ func TestSelectedEditKeepsDiffColor(t *testing.T) {
 	}
 }
 
-// The dock prompt glyph stays at column 1, and the dock body starts on the
-// transcript text column: the divider + 2.
+// The dock prompt glyph sits at column 1, on the rules' left edge, and the
+// dock body starts on the transcript text column: past the divider and the
+// gutter.
 func TestDockColumns(t *testing.T) {
 	m := sessionModel(nil)
 	m.height = 30
@@ -596,12 +598,11 @@ func TestDockColumns(t *testing.T) {
 		}
 	}
 	if col != 1 {
-		t.Errorf("the dock's %s is at %d, want 1 as before the transcript's one-cell gutter", promptGlyph, col)
+		t.Errorf("the dock's %s is at %d, want 1", promptGlyph, col)
 	}
-	// The dock body starts on the transcript text column: the divider + 2.
 	ask := xansi.Strip(frameLineWith(t, withFocus(waitingSession(), sessionDock), "Allow Bash?"))
-	if c, div := colOf(ask, "Allow Bash?"), dividerColumns(ask)[0]; c != div+2 {
-		t.Errorf("the dock body is at %d, want the divider (%d) + 2:\n%q", c, div, ask)
+	if c, div := colOf(ask, "Allow Bash?"), dividerColumns(ask)[0]; c != div+1+detailGutter {
+		t.Errorf("the dock body is at %d, want past the divider (%d) and the gutter:\n%q", c, div, ask)
 	}
 }
 
@@ -648,8 +649,9 @@ func TestSelectedFillReachesFilesDivider(t *testing.T) {
 	}
 }
 
-// A selected entry's fill takes the blank cell on each side of the rows; an
-// unselected prompt's band leaves both blank.
+// A selected entry's fill takes the blank cells on each side of the rows; an
+// unselected prompt's band leaves them blank, from the text column to the
+// text's right edge.
 func TestUserBandEdges(t *testing.T) {
 	m := withTr(idleSession(), func(t *transcriptComp) { t.transcript.cursor = 0 })
 	check := func(m model, wantBg color.Color, left, right int) {
@@ -666,8 +668,8 @@ func TestUserBandEdges(t *testing.T) {
 		}
 	}
 	div := dividerColumns(xansi.Strip(frameLineWith(t, m, " You")))[0]
-	check(m, ColorSurfaceRaised, div+1, m.width-1)                                                       // selected: bar cell to the edge cell
-	check(withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 }), ColorUserBg, div+2, m.width-2) // unselected
+	check(m, ColorSurfaceRaised, div+1, m.width-1)                                                                                 // selected: bar cell to the edge cell
+	check(withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 }), ColorUserBg, div+1+detailGutter, m.width-2-textPadRight) // unselected
 }
 
 // fgIs reports whether the cell at x of a rendered line has foreground c.
@@ -910,7 +912,7 @@ func TestTraceTurnEndShowsModelByItsOwnList(t *testing.T) {
 		t.Fatalf("the main stream's second turn end shows its unchanged model: %q", got)
 	}
 	f := &detailFrame{items: []transcript.Entry{end("2.end")}, expanded: map[int]bool{}}
-	lines, _ := v.frameLines(f, v.c.m.transcriptWidth())
+	lines, _, _ := v.frameLines(f, v.c.m.transcriptWidth())
 	if got := xansi.Strip(strings.Join(lines, "\n")); !strings.Contains(got, "model-a") {
 		t.Errorf("the trace's first turn end hides its model:\n%s", got)
 	}

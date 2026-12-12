@@ -27,10 +27,10 @@ func themeColors() map[string]*color.Color {
 		"ColorAccent": &ColorAccent, "ColorOnAccent": &ColorOnAccent, "ColorError": &ColorError, "ColorInfo": &ColorInfo,
 		"ColorFocus": &ColorFocus, "ColorBlocked": &ColorBlocked, "ColorWaiting": &ColorWaiting,
 		"ColorBorder": &ColorBorder, "ColorUserBg": &ColorUserBg,
-		"ColorSurface": &ColorSurface, "ColorSurfaceRaised": &ColorSurfaceRaised, "ColorLine": &ColorLine,
+		"ColorSurface": &ColorSurface, "ColorSurfaceRaised": &ColorSurfaceRaised,
 		"ColorWaitingBorder": &ColorWaitingBorder, "ColorBlockedBorder": &ColorBlockedBorder,
-		"ColorQuietTitle": &ColorQuietTitle, "ColorCardText": &ColorCardText,
-		"ColorAssistant": &ColorAssistant, "ColorTokenHigh": &ColorTokenHigh,
+		"ColorQuietTitle":   &ColorQuietTitle,
+		"ColorAssistant":    &ColorAssistant,
 		"ColorOngoing":      &ColorOngoing,
 		"ColorWorkingBadge": &ColorWorkingBadge,
 		"ColorContextOk":    &ColorContextOk, "ColorContextWarn": &ColorContextWarn, "ColorContextCrit": &ColorContextCrit,
@@ -146,7 +146,7 @@ func cardChecks(tk themeTokens, fg, bg color.Color) []cardCheck {
 	// The card must stand off the terminal, and the selected card must stand
 	// off the others.
 	var out []cardCheck
-	for n, s := range map[string]color.Color{"surface": ColorSurface, "raised surface": ColorSurfaceRaised, "line": ColorLine} {
+	for n, s := range map[string]color.Color{"surface": ColorSurface, "raised surface": ColorSurfaceRaised, "line": ColorBorder} {
 		out = append(out, cardCheck{n + " vs terminal background ΔL*", math.Abs(lstar(s) - lstar(canvas)), 4 * scale})
 	}
 	out = append(out, cardCheck{"raised surface vs surface ΔL*", math.Abs(lstar(ColorSurfaceRaised) - lstar(ColorSurface)), 6 * scale})
@@ -156,12 +156,12 @@ func cardChecks(tk themeTokens, fg, bg color.Color) []cardCheck {
 	// cursor bar marks the selection, so the surface stays near the base. A
 	// quiet title cannot read better than the text.
 	pairs := []pair{
-		{"primary text on surface", ColorCardText, ColorSurface, math.Min(limit(4.5), 0.7*c)},
-		{"primary text on raised surface", ColorCardText, ColorSurfaceRaised, math.Min(limit(4.5), 0.7*c)},
+		{"primary text on surface", ColorTextPrimary, ColorSurface, math.Min(limit(4.5), 0.7*c)},
+		{"primary text on raised surface", ColorTextPrimary, ColorSurfaceRaised, math.Min(limit(4.5), 0.7*c)},
 		{"dim text on surface", ColorTextDim, ColorSurface, limit(3)},
 		{"dim text on raised surface", ColorTextDim, ColorSurfaceRaised, limit(2.4)},
-		{"quiet title on surface", ColorQuietTitle, ColorSurface, math.Min(limit(4.5), contrastRatio(ColorCardText, ColorSurface))},
-		{"quiet title on raised surface", ColorQuietTitle, ColorSurfaceRaised, math.Min(limit(4), contrastRatio(ColorCardText, ColorSurfaceRaised))},
+		{"quiet title on surface", ColorQuietTitle, ColorSurface, math.Min(limit(4.5), contrastRatio(ColorTextPrimary, ColorSurface))},
+		{"quiet title on raised surface", ColorQuietTitle, ColorSurfaceRaised, math.Min(limit(4), contrastRatio(ColorTextPrimary, ColorSurfaceRaised))},
 	}
 	if tk.mode == themeFull {
 		// The waiting and blocked borders carry the status in the filled
@@ -286,7 +286,7 @@ func TestPrimaryTextIsTerminalForeground(t *testing.T) {
 	defer setTestTheme()
 	p := fixture("gruvbox-light")
 	initTheme(deriveTokens(p, colorprofile.TrueColor))
-	for name, c := range map[string]color.Color{"ColorTextPrimary": ColorTextPrimary, "ColorCardText": ColorCardText} {
+	for name, c := range map[string]color.Color{"ColorTextPrimary": ColorTextPrimary} {
 		if c != p.fg {
 			t.Errorf("%s = %v, want the terminal foreground %v", name, c, p.fg)
 		}
@@ -301,7 +301,7 @@ func TestCuratedPrimaryTextIsTerminalForeground(t *testing.T) {
 	defer setTestTheme()
 	for _, p := range palette.All() {
 		initTheme(curatedTokens(p, p.TerminalBg, p.TerminalFg))
-		for name, c := range map[string]color.Color{"ColorTextPrimary": ColorTextPrimary, "ColorCardText": ColorCardText} {
+		for name, c := range map[string]color.Color{"ColorTextPrimary": ColorTextPrimary} {
 			if hexOf(c) != hexOf(p.TerminalFg) {
 				t.Errorf("%s: %s = %s, want the terminal foreground %s", p.Name, name, hexOf(c), hexOf(p.TerminalFg))
 			}
@@ -442,7 +442,7 @@ func inCardText(s, text string) bool {
 		return false
 	}
 	j := strings.LastIndex(s[:i], "\x1b[")
-	if _, none := ColorCardText.(lipgloss.NoColor); none {
+	if _, none := ColorTextPrimary.(lipgloss.NoColor); none {
 		if j < 0 {
 			return true
 		}
@@ -453,7 +453,7 @@ func inCardText(s, text string) bool {
 		return false
 	}
 	// The foreground parameters, as Lip Gloss writes them: "38;2;r;g;b".
-	sgr := strings.TrimSuffix(lipgloss.NewStyle().Foreground(ColorCardText).Render("x"), "x\x1b[m")
+	sgr := strings.TrimSuffix(lipgloss.NewStyle().Foreground(ColorTextPrimary).Render("x"), "x\x1b[m")
 	want := strings.TrimSuffix(strings.TrimPrefix(sgr, "\x1b["), "m")
 	return strings.Contains(s[j+2:i], want)
 }

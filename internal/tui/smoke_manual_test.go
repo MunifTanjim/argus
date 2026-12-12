@@ -27,11 +27,11 @@ func TestSmokeRealTranscript(t *testing.T) {
 	m.c.m.render.jsonHL = newCodeHighlighter("json")
 	m.transcript.entries = view.Entries
 
-	lines, first := m.layoutEntries()
+	lines, first, _ := m.layoutEntries()
 	t.Logf("collapsed layout: %d lines, %d entry offsets", len(lines), len(first))
 
 	setAllExpanded(m, true)
-	linesExp, _ := m.layoutEntries()
+	linesExp, _, _ := m.layoutEntries()
 	t.Logf("expanded layout: %d lines", len(linesExp))
 
 	m.transcript.cursor = max(0, len(m.transcript.entries)-1)

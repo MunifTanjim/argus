@@ -211,7 +211,7 @@ func groupModel(verbose bool) model {
 }
 
 func layoutText(m model) string {
-	lines, _ := tvOf(&m).layoutEntries()
+	lines, _, _ := tvOf(&m).layoutEntries()
 	return ansi.Strip(strings.Join(lines, "\n"))
 }
 
@@ -251,8 +251,8 @@ func folded(out, summary string) bool {
 func TestGroupRowsCarryTheCursorGutter(t *testing.T) {
 	m := groupModel(false)
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 })
-	lines, first := tvOf(&m).layoutEntries()
-	if got := ansi.Strip(lines[first[1]]); !strings.HasPrefix(got, GlyphAccentBarFocused+"Thought, read 2 files") {
+	lines, first, _ := tvOf(&m).layoutEntries()
+	if got := ansi.Strip(lines[first[1]]); !strings.HasPrefix(got, GlyphAccentBarFocused+" Thought, read 2 files") {
 		t.Errorf("selected summary row = %q, want the accent gutter then the summary", got)
 	}
 }
@@ -483,7 +483,7 @@ func groupFrameModel() tview {
 }
 
 func frameText(m tview) string {
-	lines, _ := m.frameLines(m.topFrame(), m.c.m.transcriptWidth())
+	lines, _, _ := m.frameLines(m.topFrame(), m.c.m.transcriptWidth())
 	return ansi.Strip(strings.Join(lines, "\n"))
 }
 
@@ -493,7 +493,7 @@ func TestFrameGroupsCollapsedByDefault(t *testing.T) {
 	if !folded(out, "Read 2 files") || strings.Contains(out, "file-fx1") {
 		t.Fatalf("a trace frame should fold its group:\n%s", out)
 	}
-	_, first := m.frameLayout(m.topFrame(), m.c.m.transcriptWidth())
+	_, first, _ := m.frameLayout(m.topFrame(), m.c.m.transcriptWidth())
 	if len(first) != 3 {
 		t.Errorf("frame rows = %d, want 3 (prompt, summary, output)", len(first))
 	}
@@ -632,9 +632,9 @@ func TestExpandRevealsGroup(t *testing.T) {
 	if !ok {
 		t.Fatal("group did not expand")
 	}
-	lines, first := v.layoutEntries()
-	_, end := itemSpan(foot, first, lines)
-	start, _ := itemSpan(head, first, lines)
+	_, first, ends := v.layoutEntries()
+	_, end := itemSpan(foot, first, ends)
+	start, _ := itemSpan(head, first, ends)
 	scroll, h := trOf(m).transcript.scroll, v.viewportHeight()
 	if end > scroll+h || start < scroll {
 		t.Errorf("group lines [%d,%d) not within viewport [%d,%d)", start, end, scroll, scroll+h)
@@ -672,7 +672,7 @@ func TestGroupSummaryIconsMuted(t *testing.T) {
 // takes: the last cell of the text area.
 func controlLine(t *testing.T, m model, i int) (raw string, markerX int) {
 	t.Helper()
-	lines, first := tvOf(&m).layoutEntries()
+	lines, first, _ := tvOf(&m).layoutEntries()
 	return lines[first[i]], m.transcriptTextX() + m.transcriptWidth() - detailGutter - 1
 }
 
@@ -751,7 +751,7 @@ func TestSpawnBetweenGroupsSpacing(t *testing.T) {
 		})
 		v := tvOf(&m)
 		rows := v.displayRows()
-		lines, first := v.layoutEntries()
+		lines, first, _ := v.layoutEntries()
 		sp := slices.IndexFunc(rows, func(r displayRow) bool { return !r.isControl() && es[r.entry].ID == "sp" })
 		if sp < 1 || sp+1 >= len(rows) || !rows[sp-1].isControl() || !rows[sp+1].isControl() {
 			t.Fatalf("expand %v: want the spawn between control rows, rows %v", expand, rows)
@@ -798,7 +798,7 @@ func TestTranscriptSpacing(t *testing.T) {
 		t.transcript.entries = es
 		t.transcript.expanded = map[string]bool{"x2": true, "t2": true}
 	})
-	lines, first := tvOf(&m).layoutEntries()
+	lines, first, _ := tvOf(&m).layoutEntries()
 	// gap[i] is whether a blank line comes before row i.
 	want := []bool{
 		false, // u1: the top of the stream

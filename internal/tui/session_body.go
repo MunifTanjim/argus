@@ -10,10 +10,16 @@ import (
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
-// sessionCard draws a session as the app's SessionCard: the status frame
-// around the session body.
-func (m model) sessionCard(s session.Session, selected bool, cardW int, showAgent, showNode bool) string {
-	f := cardFrame{mark: sessionColor(s), border: ColorLine, selected: selected}
+// addSessionCard adds session s's card to l as item i, painted only when the
+// list shows it (see itemLines.addLazy).
+func (m model) addSessionCard(l *itemLines, i int, s session.Session, selected bool, cardW int, showAgent, showNode bool) {
+	f, body := m.sessionCardParts(s, selected, cardW, showAgent, showNode)
+	l.addLazy(i, cardHeight(body), func() string { return m.statusCard(f, body, cardW) })
+}
+
+// sessionCardParts is the frame and body sessionCard draws.
+func (m model) sessionCardParts(s session.Session, selected bool, cardW int, showAgent, showNode bool) (cardFrame, []string) {
+	f := cardFrame{mark: sessionColor(s), border: ColorBorder, selected: selected}
 	if s.Offline {
 		f.mark = ColorBorder
 	}
@@ -23,12 +29,12 @@ func (m model) sessionCard(s session.Session, selected bool, cardW int, showAgen
 		if filled {
 			f.border = ColorBlockedBorder
 		}
-		return m.statusCard(f, m.blockedBody(s, w, showNode), cardW)
+		return f, m.blockedBody(s, w, showNode)
 	}
 	if filled && s.Status == session.StatusAwaitingInput {
 		f.border = ColorWaitingBorder
 	}
-	return m.statusCard(f, m.sessionBody(s, w, showAgent, showNode), cardW)
+	return f, m.sessionBody(s, w, showAgent, showNode)
 }
 
 // cutText cuts s to w cells, ending with … when it is cut.
@@ -79,8 +85,8 @@ func (m model) cardHeader(s session.Session, w int, mark string, markColor color
 	return lines
 }
 
-// cardHeaderLine is a card's line 1: the mark, the title, and the trailing
-// group at the right (at most half of w; the title is cut first).
+// cardHeaderLine is a card's line 1: the mark (none when ""), the title, and
+// the trailing group at the right (at most half of w; the title is cut first).
 func cardHeaderLine(w int, mark string, markColor color.Color, title string, titleStyle lipgloss.Style, trailing []string) string {
 	var parts []string
 	for _, t := range trailing {
@@ -89,11 +95,15 @@ func cardHeaderLine(w int, mark string, markColor color.Color, title string, tit
 		}
 	}
 	trail := cutText(strings.Join(parts, "  "), w/2)
-	room := w - lipgloss.Width(mark) - 1 // the mark and a space
+	room, lead := w, ""
+	if mark != "" {
+		room -= lipgloss.Width(mark) + 1 // the mark and a space
+		lead = fgStyle(markColor).Render(mark) + " "
+	}
 	if trail != "" {
 		room -= lipgloss.Width(trail) + 1
 	}
-	left := fgStyle(markColor).Render(mark) + " " + titleStyle.Render(cutText(title, room))
+	left := lead + titleStyle.Render(cutText(title, room))
 	if trail == "" {
 		return left
 	}
@@ -121,7 +131,7 @@ func (m model) sessionBody(s session.Session, w int, showAgent, showNode bool) [
 	var titleStyle lipgloss.Style
 	var trailing []string
 	if filled {
-		titleStyle = fg(ColorCardText).Bold(true)
+		titleStyle = fg(ColorTextPrimary).Bold(true)
 		if showAgent {
 			if label, st := agentLabel(s.Agent); label != "" {
 				if s.Offline {
@@ -131,7 +141,7 @@ func (m model) sessionBody(s session.Session, w int, showAgent, showNode bool) [
 			}
 		}
 	} else {
-		titleStyle = fg(ColorCardText)
+		titleStyle = fg(ColorTextPrimary)
 		switch s.Status {
 		case session.StatusIdle, session.StatusDead, session.StatusDiscovered:
 			if !s.Offline {

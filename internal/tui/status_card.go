@@ -12,7 +12,7 @@ import (
 // cardFrame is what statusCard needs to know about a card besides its body.
 type cardFrame struct {
 	mark     color.Color // stripe color: sessionColor, or ColorBlocked
-	border   color.Color // filled style only; ColorLine unless waiting/blocked
+	border   color.Color // filled style only; ColorBorder unless waiting/blocked
 	selected bool        // the cursor's card: raised surface and the cursor bar; the stripe keeps its color
 }
 
@@ -52,6 +52,17 @@ func (m model) statusCard(f cardFrame, body []string, cardW int) string {
 		rows[i] = ansi.Truncate(r, cardW, "")
 	}
 	return strings.Join(rows, "\n")
+}
+
+// cardHeight is the rows statusCard draws body in: the body's and the two edge
+// rows. It is 0 when a body line holds a newline, which only drawing measures.
+func cardHeight(body []string) int {
+	for _, l := range body {
+		if strings.Contains(l, "\n") {
+			return 0
+		}
+	}
+	return len(body) + 2
 }
 
 func (m model) cardRows(f cardFrame, body []string, cardW int) []string {

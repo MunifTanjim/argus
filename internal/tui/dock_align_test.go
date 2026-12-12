@@ -54,8 +54,8 @@ func TestIdleInputUnmoved(t *testing.T) {
 	m.sessions["n1:s1"] = s
 	want := thoughtCol(t, m)
 	line := viewLineWith(m, promptGlyph)
-	if got := colOf(line, promptGlyph); got != want {
-		t.Errorf("idle input column = %d, want %d (the Thought column): %q", got, want, line)
+	if got := colOf(line, promptGlyph); got != want-1 {
+		t.Errorf("idle input column = %d, want %d (one left of the Thought column): %q", got, want-1, line)
 	}
 }
 

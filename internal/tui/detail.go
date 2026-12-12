@@ -129,16 +129,16 @@ func (m tview) toggleFrameGroup(f *detailFrame, r displayRow) tea.Cmd {
 	if i := groupRowIndex(rows, r.group.key); i >= 0 {
 		f.cursor = i
 	}
-	lines, first := m.frameLines(f, m.c.m.transcriptWidth())
+	lines, first, ends := m.frameLines(f, m.c.m.transcriptWidth())
 	total, h := len(lines), m.detailWindowHeight(f)
-	start, end := f.cursorSpan(first, lines)
+	start, end := f.cursorSpan(first, ends)
 	f.scroll = windowScroll(total, start, end, h, f.scroll)
 	if !on {
 		return nil
 	}
 	if head, foot, ok := groupEdges(rows, r.group.key); ok {
-		start, _ := itemSpan(head, first, lines)
-		_, end := itemSpan(foot, first, lines)
+		start, _ := itemSpan(head, first, ends)
+		_, end := itemSpan(foot, first, ends)
 		f.scroll = windowScroll(total, start, end, h, f.scroll)
 		m.clampDetailScroll()
 	}
@@ -427,8 +427,8 @@ func (m tview) actDetailUp(tea.KeyPressMsg) tea.Cmd {
 // height h, returning h and the item's [start,end) line range. h matches
 // detailBody's content area so it agrees with ensureDetailVisible.
 func (m tview) cursorOverflow(f *detailFrame) (h, start, end int, ok bool) {
-	lines, first := m.frameLines(f, m.c.m.transcriptWidth())
-	start, end = f.cursorSpan(first, lines)
+	_, first, ends := m.frameLines(f, m.c.m.transcriptWidth())
+	start, end = f.cursorSpan(first, ends)
 	h = max(1, m.viewportHeight()-3)
 	return h, start, end, end-start > h
 }
@@ -575,33 +575,36 @@ func (m tview) actDetailBottom(tea.KeyPressMsg) tea.Cmd {
 }
 
 // frameLines renders all of a frame's rows to display lines, with each row's
-// first line (nil for a body frame).
-func (m tview) frameLines(f *detailFrame, width int) (lines []string, first []int) {
+// first line and end (nil for a body frame).
+func (m tview) frameLines(f *detailFrame, width int) (lines []string, first, ends []int) {
 	if f.items == nil {
 		// A body frame has no cursor gutter; indent to align with the
 		// breadcrumb/header and the padded session header.
 		body := indentBlock(f.body, strings.Repeat(" ", detailGutter))
-		return strings.Split(body, "\n"), nil
+		return strings.Split(body, "\n"), nil, nil
 	}
 	return m.frameLayout(f, width)
 }
 
 // cursorSpan is the [start,end) line range of the cursor row (0,0 when there
 // is none).
-func (f *detailFrame) cursorSpan(first []int, lines []string) (int, int) {
+func (f *detailFrame) cursorSpan(first, ends []int) (int, int) {
 	if f.cursor < 0 || f.cursor >= len(first) {
 		return 0, 0
 	}
-	return itemSpan(f.cursor, first, lines)
+	return itemSpan(f.cursor, first, ends)
 }
 
-func (m tview) frameLayout(f *detailFrame, width int) (lines []string, first []int) {
+// frameLayout lays out a frame's rows like layoutEntries: row i takes the
+// lines [first[i], ends[i]).
+func (m tview) frameLayout(f *detailFrame, width int) (lines []string, first, ends []int) {
 	rows := m.frameRows(f)
-	first = make([]int, len(rows))
+	first, ends = make([]int, len(rows)), make([]int, len(rows))
 	gap := false
+	var gaps memberGaps
 	for i, r := range rows {
 		if i > 0 {
-			if l, ok := memberGap(rows[i-1], r); ok {
+			if l, ok := gaps.at(rows[i-1], r); ok {
 				lines = append(lines, l)
 			} else if gap || gapBefore(f.items, r) || controlGap(f.items, rows[i-1], r) {
 				lines = append(lines, "")
@@ -616,9 +619,10 @@ func (m tview) frameLayout(f *detailFrame, width int) (lines []string, first []i
 		}
 		blockLines := strings.Split(block, "\n")
 		lines = append(lines, blockLines...)
+		ends[i] = len(lines)
 		gap = gapAfter(f.items, r, len(blockLines))
 	}
-	return lines, first
+	return lines, first, ends
 }
 
 // detailBreadcrumb renders the drill path (e.g. "opus4.8 › explorer › Read").
@@ -653,24 +657,12 @@ func (m tview) detailWindowHeight(f *detailFrame) int {
 	return h
 }
 
-// itemSpan is the [start,end) line range of row i: up to the next row's first
-// line, less the blank line or member gap between them when there is one
-// (see memberGap). A row's own
-// lines are never empty strings (they carry at least the gutter cell).
-func itemSpan(i int, first []int, lines []string) (int, int) {
-	start := first[i]
-	end := len(lines)
-	if i+1 < len(first) {
-		end = first[i+1]
-		if end > start && (lines[end-1] == "" || isMemberGap(lines[end-1])) {
-			end--
-		}
-	}
-	return start, end
-}
+// itemSpan is the [start,end) line range of row i, without the blank line or
+// member gap under it (see memberGap).
+func itemSpan(i int, first, ends []int) (int, int) { return first[i], ends[i] }
 
 func (m tview) itemAtLine(f *detailFrame, line int) int {
-	_, first := m.frameLayout(f, m.c.m.transcriptWidth())
+	_, first, _ := m.frameLayout(f, m.c.m.transcriptWidth())
 	return rowAtLine(first, line)
 }
 
@@ -678,16 +670,16 @@ func (m tview) detailCursorVisible(f *detailFrame) bool {
 	if f == nil || f.items == nil || f.cursor < 0 {
 		return false
 	}
-	lines, first := m.frameLayout(f, m.c.m.transcriptWidth())
+	_, first, ends := m.frameLayout(f, m.c.m.transcriptWidth())
 	if f.cursor >= len(first) {
 		return false
 	}
-	start, end := itemSpan(f.cursor, first, lines)
+	start, end := itemSpan(f.cursor, first, ends)
 	return start < f.scroll+m.detailWindowHeight(f) && end > f.scroll
 }
 
 func (m tview) firstVisibleItem(f *detailFrame) int {
-	_, first := m.frameLayout(f, m.c.m.transcriptWidth())
+	_, first, _ := m.frameLayout(f, m.c.m.transcriptWidth())
 	h := m.detailWindowHeight(f)
 	for i, s := range first {
 		if s >= f.scroll && s < f.scroll+h {
@@ -698,7 +690,7 @@ func (m tview) firstVisibleItem(f *detailFrame) int {
 }
 
 func (m tview) lastVisibleItem(f *detailFrame) int {
-	_, first := m.frameLayout(f, m.c.m.transcriptWidth())
+	_, first, _ := m.frameLayout(f, m.c.m.transcriptWidth())
 	h := m.detailWindowHeight(f)
 	last := -1
 	for i, s := range first {
@@ -717,13 +709,13 @@ func (m tview) ensureDetailVisible() {
 	if f == nil || f.items == nil {
 		return
 	}
-	lines, first := m.frameLines(f, m.c.m.transcriptWidth())
-	start, end := f.cursorSpan(first, lines)
+	lines, first, ends := m.frameLines(f, m.c.m.transcriptWidth())
+	start, end := f.cursorSpan(first, ends)
 	f.scroll = windowScroll(len(lines), start, end, m.detailWindowHeight(f), f.scroll)
 }
 
 func (m tview) frameMaxScroll(f *detailFrame) int {
-	lines, _ := m.frameLines(f, m.c.m.transcriptWidth())
+	lines, _, _ := m.frameLines(f, m.c.m.transcriptWidth())
 	bodyH := m.viewportHeight()
 	if crumb := truncateLine(m.detailBreadcrumb(), m.c.m.transcriptWidth()); crumb != "" {
 		bodyH = max(1, bodyH-2)
@@ -796,18 +788,18 @@ func (m tview) detailBody() string {
 	if f == nil {
 		return m.c.m.transcriptText(dimStyle.Render("(nothing to show)"))
 	}
-	lines, first := m.frameLines(f, cw)
+	lines, first, ends := m.frameLines(f, cw)
 	prefix, rows := m.detailPrefix(f)
 	m.hitCrumbClose(cw - detailGutter)
 	ch, overflow := m.detailBodyHeight(rows, len(lines))
 	if !overflow {
-		m.hitItems(f, first, lines, rows, 0, len(lines))
+		m.hitItems(f, first, ends, lines, rows, 0, len(lines))
 		m.hitDetailText(rows, 0, len(lines))
 		return m.c.m.center(prefix+strings.Join(m.paintVisual(lines), "\n"), m.c.m.containerWidth())
 	}
 	scroll := max(0, min(f.scroll, len(lines)-ch))
 	end := scroll + ch
-	m.hitItems(f, first, lines, rows, scroll, end)
+	m.hitItems(f, first, ends, lines, rows, scroll, end)
 	m.hitDetailText(rows, scroll, end)
 	body := strings.Join(m.paintVisual(lines[scroll:end]), "\n")
 	hint := scrollHint(scroll, len(lines)-end, cw)
@@ -832,12 +824,12 @@ func (m tview) hitCrumbClose(w int) {
 	m.c.hitZone(uv.Rect(x, 0, 1, 1), hitTarget{kind: hitClose})
 }
 
-func (m tview) hitItems(f *detailFrame, first []int, lines []string, rows, scroll, end int) {
+func (m tview) hitItems(f *detailFrame, first, ends []int, lines []string, rows, scroll, end int) {
 	if f.items == nil || !m.c.recording() {
 		return
 	}
 	c := m.c.below(rows)
-	hitStarts(c, len(first), func(i int) (int, int) { return itemSpan(i, first, lines) }, scroll, end)
+	hitStarts(c, len(first), func(i int) (int, int) { return itemSpan(i, first, ends) }, scroll, end)
 	m.hitFoldZones(c, f.items, lines, m.frameRows(f), first, scroll, end)
 }
 

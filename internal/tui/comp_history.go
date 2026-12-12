@@ -7,15 +7,16 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	lipgloss "charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
 // historyComp browses past sessions on disk: the project list, and a project's
 // paginated session list. err is shared by both views. The cursors index the
-// filtered rows. ws or projectID scopes it to that workspace's or project's
-// folders; neither is Home's History. all holds every folder, projects the
-// scope's.
+// filtered rows; projCursor indexes projRows, sessCursor sessRows. ws or
+// projectID scopes it to that workspace's or project's folders; neither is
+// Home's History. all holds every folder, projects the scope's.
 type historyComp struct {
 	ws            string
 	projectID     string
@@ -23,12 +24,15 @@ type historyComp struct {
 	projects      []session.HistoryProject
 	projCursor    int
 	projQuery     string
+	projFolded    map[string]bool // node groups folded in the projects view
 	err           error
 	inProject     bool                   // the sessions view of project, else the projects view
 	project       session.HistoryProject // the project being drilled into
 	sessions      []session.HistorySession
 	sessCursor    int
 	sessQuery     string
+	sessFolded    map[string]bool // day groups folded in the sessions view
+	sessKeep      string          // a refresh's cursor session, for the first page that reloads
 	filter        filterPrompt
 	hasMore       bool
 	loading       bool
@@ -43,11 +47,7 @@ func (h historyComp) fullScreen(*ctx) fullLevel { return notFull }
 func (h historyComp) close(*ctx) tea.Cmd        { return nil }
 func (h historyComp) layer() layer              { return baseLayer }
 func (h historyComp) pageStep(c *ctx) int {
-	// The session list uses session cards; the project list keeps box cards.
-	if h.inProject {
-		return sessionCardPageStep(c.m.paneRows() - 2)
-	}
-	return c.m.listPageStep()
+	return historyRowPageStep(c.m.paneRows() - 2)
 }
 
 // openHistory opens h as the History tab: Home's when h is zero, else the
@@ -75,9 +75,17 @@ func (h historyComp) click(c *ctx, t hitTarget, focused bool) (component, tea.Cm
 	if t.kind == hitTab {
 		return h, h.clickTab(c, t.index)
 	}
+	if t.kind == hitInfo {
+		openHistProject(c, h.project)
+		return h, nil
+	}
 	if h.inProject {
+		rows := h.sessRows()
 		switch {
-		case t.index >= len(h.shownSessions()):
+		case t.index >= len(rows):
+		case rows[t.index].kind == histHeader:
+			h.sessCursor = t.index
+			h = h.toggleSessFold()
 		case focused && t.index == h.sessCursor:
 			return h, h.openSession(c)
 		default:
@@ -85,8 +93,12 @@ func (h historyComp) click(c *ctx, t hitTarget, focused bool) (component, tea.Cm
 		}
 		return h, nil
 	}
+	rows := h.projRows()
 	switch {
-	case t.index >= len(h.shownProjects()):
+	case t.index >= len(rows):
+	case rows[t.index].kind == histHeader:
+		h.projCursor = t.index
+		h = h.toggleProjFold()
 	case focused && t.index == h.projCursor:
 		h, cmd := h.openProject(c)
 		return h, cmd
@@ -98,22 +110,22 @@ func (h historyComp) click(c *ctx, t hitTarget, focused bool) (component, tea.Cm
 
 func (h historyComp) wheel(_ *ctx, d int) (component, tea.Cmd) {
 	if h.inProject {
-		h.sessCursor = cursorBy(h.sessCursor, d, len(h.shownSessions()))
+		h.sessCursor = cursorBy(h.sessCursor, d, len(h.sessRows()))
 	} else {
-		h.projCursor = cursorBy(h.projCursor, d, len(h.shownProjects()))
+		h.projCursor = cursorBy(h.projCursor, d, len(h.projRows()))
 	}
 	return h, nil
 }
 
 func (h historyComp) menu(*ctx) []binding {
-	if !h.inProject || h.sessCursor >= len(h.shownSessions()) {
+	if _, ok := h.sessAt(); !h.inProject || !ok {
 		return nil
 	}
 	return []binding{historySessionsKeys.Resume, transcriptKeys.Export}
 }
 
 func (h historyComp) projectsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bool) {
-	m, k, n := c.m, historyProjectsKeys, len(h.shownProjects())
+	m, k, n := c.m, historyProjectsKeys, len(h.projRows())
 	var cmd tea.Cmd
 	switch {
 	case m.matches(msg, k.Up):
@@ -134,6 +146,14 @@ func (h historyComp) projectsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 		h.projCursor = cursorBy(h.projCursor, 2*m.cardListPageStep(), n)
 	case m.matches(msg, k.Open):
 		h, cmd = h.openProject(c)
+	case m.matches(msg, historySessionsKeys.Info):
+		if p, ok := h.projAt(); ok {
+			openHistProject(c, p)
+		}
+	case m.matches(msg, k.Fold):
+		h = h.foldProj(true)
+	case m.matches(msg, k.Unfold):
+		h = h.foldProj(false)
 	case m.matches(msg, k.Refresh):
 		h.all, h.projects, h.err = nil, nil, nil
 		cmd = m.fetchHistProjects()
@@ -153,14 +173,29 @@ func (h historyComp) projectsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 	return h, cmd, true
 }
 
+// projAt is the project under the cursor; ok is false on a header or past
+// the end.
+func (h historyComp) projAt() (session.HistoryProject, bool) {
+	rows := h.projRows()
+	if h.projCursor >= len(rows) || rows[h.projCursor].kind != histItem {
+		return session.HistoryProject{}, false
+	}
+	return h.shownProjects()[rows[h.projCursor].item], true
+}
+
+// openProject opens the project under the cursor; on a header it toggles the
+// group's fold.
 func (h historyComp) openProject(c *ctx) (historyComp, tea.Cmd) {
-	shown := h.shownProjects()
-	if h.projCursor >= len(shown) {
+	p, ok := h.projAt()
+	if !ok {
+		if h.projCursor < len(h.projRows()) {
+			h = h.toggleProjFold()
+		}
 		return h, nil
 	}
-	p := shown[h.projCursor]
 	h.project, h.inProject = p, true
 	h.sessions, h.sessCursor, h.sessQuery, h.hasMore = nil, 0, "", false
+	h.sessFolded, h.sessKeep = nil, ""
 	h.err, h.loading = nil, true
 	return h, c.m.fetchHistSessions(p.NodeID, p.ProjectDir, 0)
 }
@@ -174,8 +209,9 @@ func (h historyComp) sessionsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 		}
 		return h, nil, true
 	}
-	m, k, shown := c.m, historySessionsKeys, h.shownSessions()
-	n := len(shown)
+	m, k := c.m, historySessionsKeys
+	n := len(h.sessRows())
+	cur, onItem := h.sessAt()
 	var cmd tea.Cmd
 	switch {
 	case m.matches(msg, k.Up):
@@ -194,14 +230,24 @@ func (h historyComp) sessionsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 		h.sessCursor = cursorBy(h.sessCursor, -2*m.cardListPageStep(), n)
 	case m.matches(msg, k.PageDown):
 		h.sessCursor = cursorBy(h.sessCursor, 2*m.cardListPageStep(), n)
+	case m.matches(msg, k.Open) && !onItem:
+		h = h.toggleSessFold()
 	case m.matches(msg, k.Open):
 		cmd = h.openSession(c)
+	case m.matches(msg, historyProjectsKeys.Fold):
+		h = h.foldSess(true)
+	case m.matches(msg, historyProjectsKeys.Unfold):
+		h = h.foldSess(false)
 	case m.matches(msg, k.Resume):
-		if h.sessCursor < n {
-			cmd = historyResume(c, shown[h.sessCursor], h.project)
+		if onItem {
+			cmd = historyResume(c, cur, h.project)
+		}
+	case m.matches(msg, k.Info):
+		if onItem {
+			openHistSession(c, cur, h.project)
 		}
 	case m.matches(msg, transcriptKeys.Export):
-		if h.sessCursor < n {
+		if onItem {
 			h.pendingExport = true
 		}
 	case m.matches(msg, k.More):
@@ -218,6 +264,9 @@ func (h historyComp) sessionsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 	case h.scoped() && m.matches(msg, historyProjectsKeys.Refresh):
 		// Back to the folder fetch: rescope opens the folder again if it
 		// still lists.
+		if s, ok := h.sessAt(); ok {
+			h.sessKeep = s.SessionID
+		}
 		h.all, h.projects, h.sessions, h.err = nil, nil, nil, nil
 		h.inProject, h.loading, h.reopen = false, false, true
 		cmd = m.fetchHistProjects()
@@ -236,22 +285,21 @@ func (h historyComp) sessionsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 // openSession opens the cursor's transcript over the History tab; back from it
 // returns here.
 func (h historyComp) openSession(c *ctx) tea.Cmd {
-	shown := h.shownSessions()
-	if h.sessCursor >= len(shown) {
+	s, ok := h.sessAt()
+	if !ok {
 		return nil
 	}
-	t := newHistoryTranscript(h.project, shown[h.sessCursor])
+	t := newHistoryTranscript(h.project, s)
 	c.open(t)
 	return c.m.fetchHistTranscript(t.history.addr())
 }
 
 func (h historyComp) export(c *ctx) tea.Cmd {
-	shown := h.shownSessions()
-	if h.sessCursor >= len(shown) || shown[h.sessCursor].TranscriptPath == "" {
+	s, ok := h.sessAt()
+	if !ok || s.TranscriptPath == "" {
 		c.setFlash("export: no session open")
 		return nil
 	}
-	s := shown[h.sessCursor]
 	c.setFlash("exporting…")
 	return c.m.exportCmd(s.Agent, s.TranscriptPath, h.project.NodeID, historyExportMetadata(s, h.project))
 }
@@ -259,7 +307,13 @@ func (h historyComp) export(c *ctx) tea.Cmd {
 func (h historyComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 	switch msg := msg.(type) {
 	case histProjectsMsg:
+		// A first load puts the cursor on the first project, not a header.
+		fresh := h.all == nil && h.projCursor == 0
 		h.all, h.err = groupProjectsByNode(msg.projects), msg.err
+		if fresh {
+			h.projects = c.m.scopeFolders(h, h.all)
+			h.projCursor = histFirstItem(h.projRows())
+		}
 		return h.rescope(c)
 	case projectsTreeMsg:
 		// The tree names the scope's folders.
@@ -270,21 +324,32 @@ func (h historyComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 		if msg.nodeID != h.project.NodeID || msg.projectDir != h.project.ProjectDir {
 			break
 		}
+		// A later page asked for before a reopen or refresh does not follow
+		// the sessions loaded now.
+		if msg.offset > 0 && msg.offset != len(h.sessions) {
+			break
+		}
 		h.loading = false
 		if msg.err != nil {
 			h.err = msg.err
 			break
 		}
 		h.err = nil
+		// The cursor stays on its session, or its header, as rows move.
+		keepID, keepGroup := h.sessKeep, ""
+		if s, ok := h.sessAt(); ok {
+			keepID = s.SessionID
+		} else if rows := h.sessRows(); h.sessCursor < len(rows) {
+			keepGroup = rows[h.sessCursor].group
+		}
+		h.sessKeep = ""
 		if msg.offset == 0 {
 			h.sessions = msg.page.Items
 		} else {
 			h.sessions = append(h.sessions, msg.page.Items...)
 		}
 		h.hasMore = msg.page.HasMore
-		if n := len(h.shownSessions()); h.sessCursor >= n {
-			h.sessCursor = max(0, n-1)
-		}
+		h.sessCursor = h.sessRowOf(keepID, keepGroup)
 	}
 	return h, nil
 }
@@ -297,14 +362,21 @@ func (h historyComp) rescope(c *ctx) (component, tea.Cmd) {
 	if h.inProject && folderIndex(h.projects, h.project) < 0 {
 		h.inProject, h.sessions, h.loading = false, nil, false
 	}
-	if n := len(h.shownProjects()); h.projCursor >= n {
+	if n := len(h.projRows()); h.projCursor >= n {
 		h.projCursor = max(0, n-1)
 	}
 	if h.reopen {
 		h.reopen = false
 		if i := folderIndex(h.shownProjects(), h.project); i >= 0 {
-			h.projCursor = i
-			return h.openProject(c)
+			if h.projFolded[h.project.NodeID] {
+				h.projFolded = withFold(h.projFolded, h.project.NodeID, false)
+			}
+			h.projCursor = max(0, histItemAt(h.projRows(), i))
+			// The same folder again: keep its folds and cursor session.
+			folded, keep := h.sessFolded, h.sessKeep
+			h, cmd := h.openProject(c)
+			h.sessFolded, h.sessKeep = folded, keep
+			return h, cmd
 		}
 	}
 	// A workspace has one folder at most: its History is that folder's
@@ -324,14 +396,22 @@ func (h historyComp) view(c *ctx, w, ht int) string {
 
 func (h historyComp) footer(c *ctx) []binding {
 	if !h.inProject {
-		return []binding{listKeys.TabNext, historyProjectsKeys.Bottom, projectsKeys.Filter,
-			clearFilterKey(historyProjectsKeys.Back, h.projQuery != ""), historyProjectsKeys.Refresh, projectsKeys.Help}
+		binds := []binding{listKeys.TabNext, historyProjectsKeys.Bottom}
+		if h.projQuery == "" && slices.ContainsFunc(h.projRows(), func(r histRow) bool { return r.kind == histHeader }) {
+			binds = append(binds, historyProjectsKeys.Fold)
+		}
+		return append(binds, projectsKeys.Filter,
+			clearFilterKey(historyProjectsKeys.Back, h.projQuery != ""), historyProjectsKeys.Refresh, projectsKeys.Help)
 	}
 	var binds []binding
 	if h.scoped() {
 		binds = append(binds, listKeys.TabNext)
 	}
-	binds = append(binds, historySessionsKeys.Bottom, historySessionsKeys.Resume, transcriptKeys.Export, listKeys.Filter,
+	binds = append(binds, historySessionsKeys.Bottom)
+	if h.sessQuery == "" && slices.ContainsFunc(h.sessRows(), func(r histRow) bool { return r.kind == histHeader }) {
+		binds = append(binds, historyProjectsKeys.Fold)
+	}
+	binds = append(binds, historySessionsKeys.Resume, transcriptKeys.Export, listKeys.Filter,
 		clearFilterKey(historySessionsKeys.Back, h.sessQuery != ""))
 	if h.hasMore {
 		binds = append(binds, historySessionsKeys.More)
@@ -356,18 +436,115 @@ func (h historyComp) query() string {
 	return h.projQuery
 }
 
-// setQuery filters the open view and puts its cursor on the first row.
+// setQuery filters the open view and puts its cursor on the first row (the
+// first project in the projects view).
 func (h historyComp) setQuery(q string) historyComp {
 	if h.inProject {
 		if q != h.sessQuery {
-			h.sessQuery, h.sessCursor = q, 0
+			h.sessQuery = q
+			h.sessCursor = histFirstItem(h.sessRows())
 		}
 		return h
 	}
 	if q != h.projQuery {
-		h.projQuery, h.projCursor = q, 0
+		h.projQuery = q
+		h.projCursor = histFirstItem(h.projRows())
 	}
 	return h
+}
+
+// projGroups groups the shown projects by node, in list order; a lone node
+// shows no header.
+func (h historyComp) projGroups() []histGroup {
+	var groups []histGroup
+	for i, p := range h.shownProjects() {
+		if n := len(groups); n == 0 || groups[n-1].key != p.NodeID {
+			groups = append(groups, histGroup{key: p.NodeID, label: nodeDisplayLabel(p), hideHeader: true})
+		}
+		g := &groups[len(groups)-1]
+		g.items = append(g.items, i)
+	}
+	return groups
+}
+
+func (h historyComp) projRows() []histRow {
+	return histRows(h.projGroups(), h.projFolded, h.projQuery != "")
+}
+
+// foldProj folds or unfolds the group under the cursor; folding moves the
+// cursor to the group's header. A filter keeps every group open.
+func (h historyComp) foldProj(fold bool) historyComp {
+	if h.projQuery != "" {
+		return h
+	}
+	h.projFolded, h.projCursor = histFold(h.projRows(), h.projCursor, h.projFolded, fold)
+	return h
+}
+
+func (h historyComp) sessRows() []histRow { return h.sessRowsOf(h.shownSessions()) }
+
+// sessRowsOf is sessRows over shown, the shownSessions result.
+func (h historyComp) sessRowsOf(shown []session.HistorySession) []histRow {
+	return histRows(sessionGroups(shown, clockNow()), h.sessFolded, h.sessQuery != "")
+}
+
+// sessAt is the session under the cursor; ok is false on a header or past
+// the end.
+func (h historyComp) sessAt() (session.HistorySession, bool) {
+	shown := h.shownSessions()
+	rows := h.sessRowsOf(shown)
+	if h.sessCursor >= len(rows) || rows[h.sessCursor].kind != histItem {
+		return session.HistorySession{}, false
+	}
+	return shown[rows[h.sessCursor].item], true
+}
+
+// sessRowOf is the row of the shown session id, else of group's header, else
+// the first session's.
+func (h historyComp) sessRowOf(id, group string) int {
+	shown := h.shownSessions()
+	rows := h.sessRowsOf(shown)
+	if id != "" {
+		if i := slices.IndexFunc(shown, func(s session.HistorySession) bool { return s.SessionID == id }); i >= 0 {
+			if r := histItemAt(rows, i); r >= 0 {
+				return r
+			}
+		}
+	}
+	if group != "" {
+		if r := histHeaderAt(rows, group); r >= 0 {
+			return r
+		}
+	}
+	return histFirstItem(rows)
+}
+
+// foldSess folds or unfolds the day under the cursor; folding moves the
+// cursor to the day's header. A filter keeps every day open.
+func (h historyComp) foldSess(fold bool) historyComp {
+	if h.sessQuery != "" {
+		return h
+	}
+	h.sessFolded, h.sessCursor = histFold(h.sessRows(), h.sessCursor, h.sessFolded, fold)
+	return h
+}
+
+// toggleSessFold flips the fold of the day under the cursor.
+func (h historyComp) toggleSessFold() historyComp {
+	rows := h.sessRows()
+	if h.sessCursor >= len(rows) {
+		return h
+	}
+	return h.foldSess(!h.sessFolded[rows[h.sessCursor].group])
+}
+
+// toggleProjFold flips the fold of the group under the cursor.
+func (h historyComp) toggleProjFold() historyComp {
+	rows := h.projRows()
+	if h.projCursor >= len(rows) {
+		return h
+	}
+	return h.foldProj(!h.projFolded[rows[h.projCursor].group])
 }
 
 func (h historyComp) shownProjects() []session.HistoryProject {
@@ -443,26 +620,30 @@ func (h historyComp) projectsView(c *ctx, w, ht int) string {
 	}
 	shown := h.shownProjects()
 	if len(shown) == 0 {
-		return centerBlock(title+"\n\n"+h.noMatchHint(c, "projects", historyProjectsKeys.Back), cardW, w)
+		return centerBlock(title+"\n\n"+dimStyle.Render("No projects match."), cardW, w)
 	}
-	cards := make([]string, len(shown))
-	prevNode := ""
-	for i, p := range shown {
-		card := historyProjectRow(p, i == h.projCursor, c.m.mainFocused(), cardW)
-		if !h.scoped() && (i == 0 || p.NodeID != prevNode) {
-			card = historyNodeHeader(p) + "\n" + card
+	rows := h.projRows()
+	filtering, focused := h.projQuery != "", c.m.mainFocused()
+	blocks := make([]string, len(rows))
+	for i, r := range rows {
+		sel := i == h.projCursor
+		if r.kind == histHeader {
+			blocks[i] = historyHeaderRow(r, h.projFolded, filtering, sel, focused, cardW)
+		} else {
+			blocks[i] = historyProjectRow(shown[r.item], sel, focused, cardW)
 		}
-		prevNode = p.NodeID
-		cards[i] = card
 	}
-	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-projects", cards, h.projCursor, historyListHeight(title, ht), true)
+	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-projects", blocks, h.projCursor, historyListHeight(title, ht), true)
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
 
-// title is the tabs and scope line, or the folder's name in Home's folder.
+// title is the tabs and scope line, or the folder's name in Home's folder,
+// which a click opens the folder's details from.
 func (h historyComp) title(c *ctx, cardW, w int) string {
 	if h.inProject && !h.scoped() {
-		return headerStyle.Render("history · "+h.project.Label) + dimStyle.Render("  "+truncate(h.project.Cwd, 50)) + h.filterTitle()
+		name := headerStyle.Render(h.project.Label) + dimStyle.Render("  "+shortenPath(h.project.Cwd))
+		c.hitZone(uv.Rect(centerGutter(cardW, w), 0, lipgloss.Width(name), 1), hitTarget{kind: hitInfo})
+		return name + h.filterTitle()
 	}
 	return h.tabsHeader(c, centerGutter(cardW, w)) + h.filterTitle() + "\n" + h.scopeLine(c)
 }
@@ -490,11 +671,18 @@ func (h historyComp) sessionsView(c *ctx, w, ht int) string {
 		return centerBlock(title+"\n\n"+h.noMatchHint(c, "sessions", historySessionsKeys.Back), cardW, w)
 	}
 	showAgent := historyMultiAgent(h.sessions)
-	cards := make([]string, len(shown))
-	for i, s := range shown {
-		cards[i] = c.m.historySessionCard(s, i == h.sessCursor, cardW, showAgent)
+	rows := h.sessRowsOf(shown)
+	filtering, focused := h.sessQuery != "", c.m.mainFocused()
+	blocks := make([]string, len(rows))
+	for i, r := range rows {
+		sel := i == h.sessCursor
+		if r.kind == histHeader {
+			blocks[i] = historyHeaderRow(r, h.sessFolded, filtering, sel, focused, cardW)
+		} else {
+			blocks[i] = historySessionRow(shown[r.item], showAgent, sel, focused, cardW)
+		}
 	}
-	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-sessions", cards, h.sessCursor, historyListHeight(title, ht), c.m.cardGap())
+	body := renderCardList(c.below(lipgloss.Height(title)+1), "history-sessions", blocks, h.sessCursor, historyListHeight(title, ht), true)
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
 
@@ -521,13 +709,13 @@ func (m model) updateHistory(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (h historyComp) commands(*ctx) []binding {
 	if h.inProject {
-		out := bindingsOf(historySessionsKeys, transcriptKeys.Export, listKeys.Filter)
+		out := bindingsOf(historySessionsKeys, transcriptKeys.Export, listKeys.Filter, historyProjectsKeys.Fold, historyProjectsKeys.Unfold)
 		if h.scoped() {
 			out = append(out, listKeys.TabPrev, listKeys.TabNext, historyProjectsKeys.Refresh)
 		}
 		return out
 	}
-	return bindingsOf(historyProjectsKeys, listKeys.TabPrev, listKeys.TabNext, projectsKeys.Filter)
+	return bindingsOf(historyProjectsKeys, historySessionsKeys.Info, listKeys.TabPrev, listKeys.TabNext, projectsKeys.Filter)
 }
 
 func (h historyComp) offers(*ctx) []binding {
@@ -699,5 +887,5 @@ func (h historyComp) emptyText() string {
 	case h.projectID != "":
 		return "no past sessions in this project"
 	}
-	return "no past sessions found"
+	return "No past sessions found."
 }

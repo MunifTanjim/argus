@@ -440,7 +440,7 @@ func TestVisualCopyWholeToolCard(t *testing.T) {
 	// Unfold the group, step onto the tool, and expand it.
 	m = typeKeys(m, "ljl")
 	v := tvIn(m)
-	lines, first := v.layoutEntries()
+	lines, first, _ := v.layoutEntries()
 	r, ok := v.cursorRow()
 	if !ok || r.isControl() {
 		t.Fatal("the cursor must be on the tool card")

@@ -2,8 +2,6 @@ package tui
 
 import (
 	"strings"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 // A group's member rows draw as a timeline, as the app's group sheet does
@@ -48,30 +46,65 @@ func groupGuide() string { return fgStyle(ColorBorder).Render("│") + " " }
 // the head and before the foot it does not, as the line starts at the first
 // icon and stops at the last. ok is false for any other pair.
 func memberGap(prev, r displayRow) (line string, ok bool) {
+	guided, ok := memberGapKind(prev, r)
+	if !ok {
+		return "", false
+	}
+	return memberGapLine(guided), true
+}
+
+// memberGapKind reports whether rows prev and r take a member gap, and
+// whether it carries the group guide.
+func memberGapKind(prev, r displayRow) (guided, ok bool) {
 	_, prevMember := rowSlot(prev)
 	_, member := rowSlot(r)
 	if r.group.key == "" || r.group.key != prev.group.key {
-		return "", false
+		return false, false
 	}
-	line = strings.Repeat(" ", detailGutter)
 	switch {
 	case prevMember && member:
-		if groupIndented(r) {
-			line += groupGuide()
-		}
-		return line + timelineRail(timelineSlot{}), true
+		return groupIndented(r), true
 	case prev.kind == groupHead && member, prevMember && r.kind == groupFoot:
-		return line + fgStyle(ColorBorder).Render("│"), true
+		return false, true
 	}
-	return "", false
+	return false, false
 }
 
-// isMemberGap reports whether line l is a member gap (see memberGap): spaces,
-// then the guide or the rail or both, and nothing after. A tile's lines
-// always run on past the rail, at least by a space.
-func isMemberGap(l string) bool {
-	l = strings.TrimLeft(ansi.Strip(l), " ")
-	return l == "│" || l == "│ │"
+// memberGapLine draws a member gap: the gutter, the guide when guided, then
+// the line in the icon column.
+func memberGapLine(guided bool) string {
+	line := strings.Repeat(" ", detailGutter)
+	if guided {
+		line += groupGuide()
+	}
+	return line + fgStyle(ColorBorder).Render("│")
+}
+
+// memberGaps draws each kind of member gap once per layout pass. With bodyW
+// above 0, the lines are centered as centerBlock(l, containerW, bodyW).
+type memberGaps struct {
+	containerW, bodyW int
+	lines             [2]string // plain, guided; "" until drawn
+}
+
+// at is the member gap between rows prev and r, if they take one.
+func (g *memberGaps) at(prev, r displayRow) (string, bool) {
+	guided, ok := memberGapKind(prev, r)
+	if !ok {
+		return "", false
+	}
+	i := 0
+	if guided {
+		i = 1
+	}
+	if g.lines[i] == "" {
+		l := memberGapLine(guided)
+		if g.bodyW > 0 {
+			l = centerBlock(l, g.containerW, g.bodyW)
+		}
+		g.lines[i] = l
+	}
+	return g.lines[i], true
 }
 
 // timelineRail is the icon column on a line under a row's icon: the line, or

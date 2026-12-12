@@ -31,7 +31,7 @@ func TestStatusCardEdges(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			m := cardModel(tc.style)
-			f := cardFrame{mark: ColorAccent, border: ColorLine}
+			f := cardFrame{mark: ColorAccent, border: ColorBorder}
 			rows := strings.Split(m.statusCard(f, []string{"a", "b"}, 12), "\n")
 			if len(rows) != len(tc.want) {
 				t.Fatalf("rows = %d, want %d", len(rows), len(tc.want))
@@ -81,7 +81,7 @@ func TestStatusCardSelection(t *testing.T) {
 		t.Error("selected: the surface should be raised")
 	}
 	m = cardModel(styleFilled)
-	f = cardFrame{mark: ColorAccent, border: ColorLine, selected: true}
+	f = cardFrame{mark: ColorAccent, border: ColorBorder, selected: true}
 	if out := m.statusCard(f, []string{"a"}, 12); !paintedOn(out, "┌", ColorFocus, ColorSurfaceRaised) || !paintedOn(out, "│", ColorFocus, ColorSurfaceRaised) || !paintedOn(out, "┐", ColorFocus, ColorSurfaceRaised) || !paintedOn(out, "┘", ColorFocus, ColorSurfaceRaised) {
 		t.Error("filled selected: the whole border should take the cursor color")
 	}
@@ -90,7 +90,7 @@ func TestStatusCardSelection(t *testing.T) {
 func TestStatusCardTruncates(t *testing.T) {
 	for _, s := range []statusStyle{styleStripe, styleFilled} {
 		m := cardModel(s)
-		f := cardFrame{mark: ColorAccent, border: ColorLine}
+		f := cardFrame{mark: ColorAccent, border: ColorBorder}
 		long := lipgloss.NewStyle().Foreground(ColorError).Render(strings.Repeat("x", 40))
 		rows := strings.Split(m.statusCard(f, []string{long}, 12), "\n")
 		for i, r := range rows {
@@ -107,7 +107,7 @@ func TestStatusCardTruncates(t *testing.T) {
 func TestStatusCardWideRunesAndEmpty(t *testing.T) {
 	for _, s := range []statusStyle{styleStripe, styleDot, styleFilled} {
 		m := cardModel(s)
-		f := cardFrame{mark: ColorAccent, border: ColorLine}
+		f := cardFrame{mark: ColorAccent, border: ColorBorder}
 		for _, body := range [][]string{{"日本語日本語日本語日本語", "a😀b😀c😀d😀e😀f"}, {}} {
 			rows := strings.Split(m.statusCard(f, body, 12), "\n")
 			if len(rows) != len(body)+2 {
@@ -125,7 +125,7 @@ func TestStatusCardWideRunesAndEmpty(t *testing.T) {
 func TestStatusCardNarrow(t *testing.T) {
 	for _, s := range []statusStyle{styleStripe, styleDot, styleFilled} {
 		m := cardModel(s)
-		f := cardFrame{mark: ColorAccent, border: ColorLine}
+		f := cardFrame{mark: ColorAccent, border: ColorBorder}
 		for w := 1; w <= 6; w++ {
 			for i, row := range strings.Split(m.statusCard(f, []string{"abc", "d"}, w), "\n") {
 				if got := lipgloss.Width(row); got != w {
@@ -138,13 +138,13 @@ func TestStatusCardNarrow(t *testing.T) {
 
 func TestStatusCardFilledSurface(t *testing.T) {
 	m := cardModel(styleFilled)
-	f := cardFrame{mark: ColorAccent, border: ColorLine}
+	f := cardFrame{mark: ColorAccent, border: ColorBorder}
 	rows := strings.Split(m.statusCard(f, []string{"a"}, 12), "\n")
 	if !bgPainted(rows[1], ColorSurface, 8) {
 		t.Errorf("filled padding lacks the surface: %q", rows[1])
 	}
 	for i, glyph := range []string{"┌", "│", "└"} {
-		if !paintedOn(rows[i], glyph, ColorLine, ColorSurface) {
+		if !paintedOn(rows[i], glyph, ColorBorder, ColorSurface) {
 			t.Errorf("filled border %s should be on the surface: %q", glyph, rows[i])
 		}
 	}
@@ -153,7 +153,7 @@ func TestStatusCardFilledSurface(t *testing.T) {
 	if !bgPainted(rows[1], ColorSurfaceRaised, 8) {
 		t.Errorf("selected filled card should use the raised surface: %q", rows[1])
 	}
-	f = cardFrame{mark: ColorAccent, border: ColorLine, selected: true}
+	f = cardFrame{mark: ColorAccent, border: ColorBorder, selected: true}
 	m = withFocus(m, leftSidebar)
 	if out := m.statusCard(f, []string{"a"}, 12); paintedOn(out, "┌", ColorFocus, ColorSurfaceRaised) || !paintedOn(out, "┌", ColorTextDim, ColorSurfaceRaised) || !paintedOn(out, "┐", ColorTextDim, ColorSurfaceRaised) {
 		t.Error("selected, unfocused filled card should have the dim border")
@@ -221,10 +221,10 @@ func TestFilledWaitingBlockedCards(t *testing.T) {
 
 func TestStatusCardFilledBorderHasNoSurface(t *testing.T) {
 	m := cardModel(styleFilled)
-	f := cardFrame{mark: ColorAccent, border: ColorLine}
+	f := cardFrame{mark: ColorAccent, border: ColorBorder}
 	row := strings.Split(m.statusCard(f, []string{"a"}, 12), "\n")[1]
 	bg := bgPrefix(ColorSurface)
-	if strings.HasPrefix(row, bg) || strings.Contains(row, bg+lipgloss.NewStyle().Foreground(ColorLine).Render("│")) {
+	if strings.HasPrefix(row, bg) || strings.Contains(row, bg+lipgloss.NewStyle().Foreground(ColorBorder).Render("│")) {
 		t.Errorf("side border carries the surface background: %q", row)
 	}
 	if !bgPainted(row, ColorSurface, 8) {

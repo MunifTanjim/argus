@@ -36,12 +36,28 @@ type itemLines struct {
 	key   string // names the list in model.listScroll, so its scroll persists
 	lines []string
 	spans []rowSpan
+	paint map[int]func() string // items addLazy reserved blank lines for
 }
 
 func (l *itemLines) add(item int, block string) {
 	start := len(l.lines)
 	l.lines = append(l.lines, strings.Split(block, "\n")...)
 	l.spans = append(l.spans, rowSpan{index: item, top: start, bottom: len(l.lines)})
+}
+
+// addLazy adds item as n blank lines that window fills with paint's lines
+// only when it shows them; with n < 1 it paints the item now. paint must
+// return n lines.
+func (l *itemLines) addLazy(item, n int, paint func() string) {
+	if n < 1 {
+		l.add(item, paint())
+		return
+	}
+	if l.paint == nil {
+		l.paint = map[int]func() string{}
+	}
+	l.paint[item] = paint
+	l.add(item, strings.Repeat("\n", n-1))
 }
 
 func (l *itemLines) text(block string) { l.lines = append(l.lines, strings.Split(block, "\n")...) }
@@ -92,6 +108,11 @@ func (l itemLines) window(c *ctx, cursor, avail int) []string {
 	end := len(l.lines)
 	if avail > 0 {
 		end = min(end, scroll+avail)
+	}
+	for _, s := range l.spans {
+		if p := l.paint[s.index]; p != nil && s.top < end && s.bottom > scroll {
+			copy(l.lines[s.top:s.bottom], strings.Split(p(), "\n"))
+		}
 	}
 	l.hitVisible(c, scroll, end)
 	return l.lines[scroll:end]

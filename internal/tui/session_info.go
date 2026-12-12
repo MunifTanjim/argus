@@ -74,44 +74,58 @@ func (p infoPopup) handleKey(c *ctx, msg tea.KeyPressMsg) (popup, tea.Cmd) {
 		c.closePopup()
 		return p, nil
 	}
-	buf := slices.Concat(p.pending, []tea.KeyPressMsg{msg})
-	cmd, longer := infoCommand(m, buf)
-	if cmd == "" && !longer && len(p.pending) > 0 {
-		// The pending keys start no sequence with this key: it starts anew.
-		buf = []tea.KeyPressMsg{msg}
-		cmd, longer = infoCommand(m, buf)
-	}
-	p.pending = nil
-	switch {
-	case cmd == "" && longer:
-		p.pending = buf
-	case cmd == listKeys.Rename.name:
+	var cmd string
+	cmd, p.pending = popupKey(m, infoKeys, p.pending, msg)
+	switch cmd {
+	case listKeys.Rename.name:
 		var start tea.Cmd
 		p.rename, start = p.rename.start(s.ID, s.Name)
 		return p, start
-	case cmd == listKeys.Kill.name:
+	case listKeys.Kill.name:
 		if refusal := killRefusal(s); refusal != "" {
 			c.setFlash(refusal)
 			return p, nil
 		}
 		p.killing = true
 		return p, m.armKill(s.ID)
-	case cmd == infoCopy.name:
+	case infoCopy.name:
 		return p, copyText(c, s.ID, "copied the session id")
 	}
 	return p, nil
 }
 
-// infoCommand is the popup command whose key sequence buf is, "" for none,
-// and whether buf starts a longer one. It resolves buf as the keymap does,
-// against the rename and kill keys of infoScreen and the copy keys of visual
-// mode.
-func infoCommand(m *model, buf []tea.KeyPressMsg) (cmd string, longer bool) {
+// infoKeys are the popup's commands: the rename and kill keys of infoScreen
+// and the copy keys of visual mode.
+var infoKeys = []popupKeys{{infoScreen, []string{listKeys.Rename.name, listKeys.Kill.name}}, {"visual", []string{infoCopy.name}}}
+
+// popupKeys are commands of a keymap section that a popup reads.
+type popupKeys struct {
+	screen string
+	names  []string
+}
+
+// popupKey resolves msg, after the pending keys of a sequence, against keys
+// as the keymap does. cmd is the command the keys run, "" for none; rest
+// holds the keys while they start a longer sequence. Pending keys that start
+// no sequence with msg are dropped, and msg starts anew.
+func popupKey(m *model, keys []popupKeys, pending []tea.KeyPressMsg, msg tea.KeyPressMsg) (cmd string, rest []tea.KeyPressMsg) {
+	buf := slices.Concat(pending, []tea.KeyPressMsg{msg})
+	cmd, longer := popupCommand(m, keys, buf)
+	if cmd == "" && !longer && len(pending) > 0 {
+		buf = []tea.KeyPressMsg{msg}
+		cmd, longer = popupCommand(m, keys, buf)
+	}
+	if cmd == "" && longer {
+		return "", buf
+	}
+	return cmd, nil
+}
+
+// popupCommand is the command of keys whose key sequence buf is, "" for
+// none, and whether buf starts a longer one.
+func popupCommand(m *model, keys []popupKeys, buf []tea.KeyPressMsg) (cmd string, longer bool) {
 	var seqs []screenSeq
-	for _, e := range []struct {
-		screen string
-		names  []string
-	}{{infoScreen, []string{listKeys.Rename.name, listKeys.Kill.name}}, {"visual", []string{infoCopy.name}}} {
+	for _, e := range keys {
 		for _, ss := range m.keymap().screenKeys(e.screen).seqs {
 			if slices.Contains(e.names, ss.cmd) {
 				seqs = append(seqs, ss)
@@ -128,6 +142,32 @@ func infoCommand(m *model, buf []tea.KeyPressMsg) (cmd string, longer bool) {
 		}
 	}
 	return "", longer
+}
+
+// nonEmptyFields is fields without the rows whose value is empty.
+func nonEmptyFields(fields [][2]string) [][2]string {
+	var out [][2]string
+	for _, f := range fields {
+		if f[1] != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// fieldRows lays out a popup's (label, value) fields in w cells: the dim
+// labels in a column, each value cut to the room left.
+func fieldRows(fields [][2]string, w int) []string {
+	labelW := 0
+	for _, fl := range fields {
+		labelW = max(labelW, lipgloss.Width(fl[0]))
+	}
+	rows := make([]string, 0, len(fields))
+	for _, fl := range fields {
+		label := fl[0] + strings.Repeat(" ", labelW-lipgloss.Width(fl[0])+1)
+		rows = append(rows, dimStyle.Render(label)+cutText(fl[1], w-labelW-1))
+	}
+	return rows
 }
 
 func (p infoPopup) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
@@ -150,16 +190,7 @@ func (p infoPopup) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
 	}
 
 	head := c.m.sessionHeaderBlock(s, iw)
-	fields := infoFields(s)
-	labelW := 0
-	for _, fl := range fields {
-		labelW = max(labelW, lipgloss.Width(fl[0]))
-	}
-	rows := make([]string, 0, len(fields))
-	for _, fl := range fields {
-		label := fl[0] + strings.Repeat(" ", labelW-lipgloss.Width(fl[0])+1)
-		rows = append(rows, dimStyle.Render(label)+cutText(fl[1], iw-labelW-1))
-	}
+	rows := fieldRows(infoFields(s), iw)
 
 	body := append(head, "")
 	// The task takes the rows the rest of the popup leaves in the pane.
@@ -209,13 +240,7 @@ func infoFields(s session.Session) [][2]string {
 		}
 		tmux = strings.Join(parts, " · ")
 	}
-	var out [][2]string
-	for _, f := range [][2]string{{"status", status}, {"agent", agent}, {"dir", s.Cwd}, {"tmux", tmux}, {"id", s.ID}} {
-		if f[1] != "" {
-			out = append(out, f)
-		}
-	}
-	return out
+	return nonEmptyFields([][2]string{{"status", status}, {"agent", agent}, {"dir", s.Cwd}, {"tmux", tmux}, {"id", s.ID}})
 }
 
 // syncInfo closes every info popup whose session is gone.

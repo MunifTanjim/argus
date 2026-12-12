@@ -1,12 +1,12 @@
  󰚩 Argus                                                                                                             
 
- Projects  Sessions                 │ ◌ repo
-                                    │ fix-login
-▌󰋜 Home                          3  │  main
- HOME                             ⌄ │ ─────────────────────────────────────────────────────────────────────────────────
+ Projects  Sessions                 │  ◌ repo
+                                    │  fix-login
+▌󰋜 Home                          3  │   main
+ HOME                             ⌄ │  ───────────────────────────────────────────────────────────────────────────────
  ⌄ argus                            │
-   󰉋 repo                  main  2  │ Session is starting or waiting at a startup prompt.
-    repo-feat          feature  1  │ Press ^t to open the live screen and continue.
+   󰉋 repo                  main  2  │  Session is starting or waiting at a startup prompt.
+    repo-feat          feature  1  │  Press ^t to open the live screen and continue.
                                     │
                                     │
                                     │
@@ -24,7 +24,7 @@
                                     │
                                     │
                                     │ ─────────────────────────────────────────────────────────────────── Permission ──
-                                    │  Allow Bash?                                                     ⇥ Tab to answer
+                                    │   Allow Bash?                                                   ⇥ Tab to answer
                                     │ ─────────────────────────────────────────────────────────────────────────────────
 
                          }/{ prompt · h/l fold · enter detail · gg/G ends · tab answer · ^t raw

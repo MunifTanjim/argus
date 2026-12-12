@@ -149,7 +149,7 @@ func (m model) blockedBody(s session.Session, w int, showNode bool) []string {
 	if showNode {
 		trailing = append(trailing, dim.Render(Icon.Node.Glyph+" "+hostName(s.NodeLabel)))
 	}
-	lines := m.cardHeader(s, w, mark, markColor, fg(ColorCardText).Bold(true), trailing)
+	lines := m.cardHeader(s, w, mark, markColor, fg(ColorTextPrimary).Bold(true), trailing)
 
 	var question *session.QuestionSpec
 	if ix.Kind == session.InteractionQuestion && len(ix.Questions) > 0 {
@@ -167,7 +167,7 @@ func (m model) blockedBody(s session.Session, w int, showNode bool) []string {
 	}
 	if question != nil {
 		for _, l := range wrapLines(question.Question, w, 2) {
-			lines = append(lines, fg(ColorCardText).Render(l))
+			lines = append(lines, fg(ColorTextPrimary).Render(l))
 		}
 		if n := len(question.Options); n > 0 {
 			opts := question.Options
@@ -181,7 +181,7 @@ func (m model) blockedBody(s session.Session, w int, showNode bool) []string {
 	// The preview is one span per row, padded to w. It sets the default
 	// background (SGR 49) so it reads as inset against the card surface; the
 	// span holds no reset, so onSurface restores the surface only after it.
-	prev := fg(ColorCardText)
+	prev := fg(ColorTextPrimary)
 	for _, l := range blockedPreview(ix) {
 		l = stripControls(xansi.Strip(l))
 		row := " " + cutText(l, w-2) + " "

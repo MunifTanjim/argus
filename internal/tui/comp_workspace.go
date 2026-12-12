@@ -117,14 +117,7 @@ func (p workspaceComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 		default:
 			c.home()
 		}
-	case m.matches(msg, listKeys.StatusBlocked):
-		c.toggleStatusFilter(p.ws, tileBlocked)
-	case m.matches(msg, listKeys.StatusWaiting):
-		c.toggleStatusFilter(p.ws, tileWaiting)
-	case m.matches(msg, listKeys.StatusWorking):
-		c.toggleStatusFilter(p.ws, tileWorking)
-	case m.matches(msg, listKeys.StatusClear):
-		c.clearStatusFilter(p.ws)
+	case c.statusFilterKey(msg, p.ws):
 	case m.matches(msg, listKeys.Kill):
 		if p.cursor < len(ss) {
 			s := ss[p.cursor]
@@ -244,11 +237,14 @@ func (p workspaceComp) sessions(c *ctx, w, avail int) string {
 		return block + dimStyle.Render("no sessions in this workspace")
 	}
 	cardW := cardColumnWidth(w)
-	cards := make([]string, len(ss))
+	l := itemLines{key: "workspace:" + p.ws}
 	for i, s := range ss {
-		cards[i] = m.sessionCard(s, i == p.cursor, cardW, true, s.Status == session.StatusAwaitingInput && m.grouped())
+		if i > 0 && m.cardGap() {
+			l.text("")
+		}
+		m.addSessionCard(&l, i, s, i == p.cursor, cardW, true, s.Status == session.StatusAwaitingInput && m.grouped())
 	}
-	return block + renderCardList(c.below(strings.Count(block, "\n")), "workspace:"+p.ws, cards, p.cursor, avail, m.cardGap())
+	return block + strings.Join(l.window(c.below(strings.Count(block, "\n")), p.cursor, avail), "\n")
 }
 
 func (p workspaceComp) footerPrompt(c *ctx) string {
@@ -268,10 +264,7 @@ func (p workspaceComp) footer(c *ctx) []binding {
 	k := projectsKeys
 	out := []binding{listKeys.Jump, k.Spawn, listKeys.Kill}
 	if c.m.wsHasSessions(p.ws) {
-		out = append(out, listKeys.StatusBlocked)
-		if c.m.statusFilterOn(p.ws) {
-			out = append(out, helpAs(listKeys.StatusClear, "clear status"))
-		}
+		out = append(out, c.m.statusFooter(p.ws)...)
 	}
 	out = append(out, listKeys.Filter, clearFilterKey(k.Back, c.m.sessionFilter != ""))
 	return append(out, listKeys.TabNext, k.Help)

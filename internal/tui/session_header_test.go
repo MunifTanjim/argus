@@ -129,7 +129,7 @@ func TestHeaderTextAlignsWithRows(t *testing.T) {
 	if col := ansi.StringWidth(header[0][:strings.Index(header[0], mark)]); col != m.transcriptTextX() {
 		t.Fatalf("mark column = %d, want %d", col, m.transcriptTextX())
 	}
-	lines, first := v.layoutEntries()
+	lines, first, _ := v.layoutEntries()
 	row := strings.TrimRight(ansi.Strip(lines[first[0]]), " ")
 	if !strings.HasSuffix(row, "x") {
 		t.Fatalf("want a full-width row: %q", row)
@@ -182,12 +182,8 @@ func TestHeaderBackOnTopRow(t *testing.T) {
 	}
 }
 
-func TestHeaderNotOnDrilledOrHistory(t *testing.T) {
+func TestHeaderNotOnDrilled(t *testing.T) {
 	m := namedSession(sessionModel(nil))
-	h := newHistoryTranscript(session.HistoryProject{}, session.HistorySession{Title: "x"})
-	if got := tvOver(&m, h).headerLines(); len(got) != 0 {
-		t.Fatalf("history header = %q, want none", got)
-	}
 	m = withTr(m, func(t *transcriptComp) { t.sessionSub = subRef{subID: "sub1"} })
 	if got := m.liveView().headerLines(); len(got) != 0 {
 		t.Fatalf("drilled header = %q, want none", got)
@@ -287,5 +283,26 @@ func TestTopBarSwapsWhenHeaderScrollsAway(t *testing.T) {
 	m = withTr(m, func(t *transcriptComp) { t.transcript.scroll = 100 })
 	if title := ansi.Strip(m.frameTitle()); strings.Contains(title, "fix-login") {
 		t.Fatalf("short stream, stale scroll: title = %q, want no session name", title)
+	}
+}
+
+// Once the header scrolls away, the top bar adds the repo and the branch
+// after the session's name while they fit, and drops the branch first.
+func TestTopBarAddsRepoAndBranch(t *testing.T) {
+	m := longSession()
+	m = withTr(m, func(t *transcriptComp) { t.transcript.scroll = len(m.liveView().headerLines()) })
+	if title := ansi.Strip(m.frameTitle()); !strings.Contains(title, "fix-login  argus  main") {
+		t.Fatalf("title = %q, want the name, the repo and the branch", title)
+	}
+	if got := withDetail("fix-login", []string{"argus", "main"}, len("fix-login  argus")); ansi.Strip(got) != "fix-login  argus" {
+		t.Errorf("no room for the branch: %q, want the repo alone", ansi.Strip(got))
+	}
+	if got := withDetail("fix-login", []string{"argus", "main"}, len("fix-login  arg")); ansi.Strip(got) != "fix-login" {
+		t.Errorf("no room for the repo: %q, want the name alone", ansi.Strip(got))
+	}
+	// An unnamed session's title is its repo, so only the branch follows it.
+	m = withSession(m, func(s *session.Session) { s.Name, s.Tmux.SessionName = "", "" })
+	if title := ansi.Strip(m.frameTitle()); !strings.Contains(title, "argus  main") || strings.Contains(title, "argus  argus") {
+		t.Errorf("unnamed: title = %q, want the repo once, then the branch", title)
 	}
 }

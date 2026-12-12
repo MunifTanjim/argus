@@ -56,15 +56,6 @@ func TestSessionCardSelectionKeepsStatusStripe(t *testing.T) {
 	}
 }
 
-func TestHistoryCardSelectionDimsWithoutFocus(t *testing.T) {
-	if c, ch := historyCardChrome(true, true); c != ColorFocus || ch != cardHeavy {
-		t.Fatal("a selected history card in a focused pane should have the bright heavy border")
-	}
-	if c, ch := historyCardChrome(true, false); c != ColorTextDim || ch != cardHeavy {
-		t.Fatal("a selected history card in an unfocused pane should have the gray heavy border")
-	}
-}
-
 func TestHomeCardSelectionFollowsFocus(t *testing.T) {
 	m := homeTestModel()
 	m.width = 160

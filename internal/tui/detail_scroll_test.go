@@ -109,8 +109,8 @@ func manyItemDetailModel(t *testing.T) tview {
 
 func (m tview) cursorLineStart() int {
 	f := m.topFrame()
-	lines, first := m.frameLines(f, m.c.m.containerWidth())
-	start, _ := f.cursorSpan(first, lines)
+	_, first, ends := m.frameLines(f, m.c.m.containerWidth())
+	start, _ := f.cursorSpan(first, ends)
 	return start
 }
 

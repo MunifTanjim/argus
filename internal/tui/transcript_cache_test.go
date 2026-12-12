@@ -35,7 +35,7 @@ func freshLines(m tview) []string {
 
 func assertLayoutFresh(t *testing.T, m tview, step string) {
 	t.Helper()
-	got, _ := m.layoutEntries()
+	got, _, _ := m.layoutEntries()
 	if want := freshLines(m); !slices.Equal(got, want) {
 		t.Errorf("%s: cached layout differs from a fresh render:\n got:\n%s\nwant:\n%s",
 			step, strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -165,13 +165,13 @@ func TestLayoutCacheRefreshesOnToolBody(t *testing.T) {
 		t.transcript.expanded["1.0"] = true
 		t.toolBodies["tu1"] = toolBodyEntry{loading: true}
 	})
-	if lines, _ := tvOf(&m).layoutEntries(); !strings.Contains(strings.Join(lines, "\n"), "loading…") {
+	if lines, _, _ := tvOf(&m).layoutEntries(); !strings.Contains(strings.Join(lines, "\n"), "loading…") {
 		t.Fatalf("setup: expanded tool should show the loading placeholder:\n%s", strings.Join(lines, "\n"))
 	}
 	res, _ := m.Update(toolDetailMsg{owner: trOf(m).owner(), toolID: "tu1", detail: api.ToolDetail{Result: "fetched-body"}})
 	v := tvIn(res.(model))
 	assertLayoutFresh(t, v, "tool body")
-	if lines, _ := v.layoutEntries(); !strings.Contains(strings.Join(lines, "\n"), "fetched-body") {
+	if lines, _, _ := v.layoutEntries(); !strings.Contains(strings.Join(lines, "\n"), "fetched-body") {
 		t.Errorf("cached row should show the fetched body:\n%s", strings.Join(lines, "\n"))
 	}
 }
