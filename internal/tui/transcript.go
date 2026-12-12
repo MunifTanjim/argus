@@ -733,7 +733,7 @@ func rowLabel(label string, failed bool) string {
 
 // callIcon is a tool's category icon, in the error color on a failed call.
 func callIcon(agent, tool string, failed bool) string {
-	icon := toolIcon(agent, tool, false)
+	icon := toolIcon(agent, tool)
 	if failed {
 		return icon.WithColor(ColorError)
 	}

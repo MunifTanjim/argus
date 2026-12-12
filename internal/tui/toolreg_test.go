@@ -36,7 +36,7 @@ func TestToolRegistryDrivesIconColorName(t *testing.T) {
 	if got := toolDisplayName(transcript.AgentAntigravity, "run_command"); got != "Run Command" {
 		t.Errorf("display = %q, want Run Command", got)
 	}
-	if toolIcon(transcript.AgentAntigravity, "run_command", false) != categoryIcon(transcript.CatBash) {
+	if toolIcon(transcript.AgentAntigravity, "run_command") != categoryIcon(transcript.CatBash) {
 		t.Error("run_command icon should resolve via catBash")
 	}
 }

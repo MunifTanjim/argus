@@ -879,7 +879,7 @@ func TestTurnEndStyle(t *testing.T) {
 		if i == 0 && !strings.Contains(plain, "interrupted") {
 			t.Errorf("turn end %d lacks interrupted: %q", i, plain)
 		}
-		for _, bad := range []string{"7", "9", "12", Icon.Thinking.Glyph, "\uEDE8" /* nf-fa-coins */, Icon.Tool.Ok.Glyph} {
+		for _, bad := range []string{"7", "9", "12", Icon.Thinking.Glyph, "\uEDE8" /* nf-fa-coins */, "\U000F0BE0" /* nf-md-wrench_outline */} {
 			if strings.Contains(strings.ReplaceAll(plain, clock, ""), bad) {
 				t.Errorf("turn end %d has a count or icon %q: %q", i, bad, plain)
 			}
