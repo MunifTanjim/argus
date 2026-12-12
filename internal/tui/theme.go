@@ -45,10 +45,6 @@ var (
 	// Token highlight
 	ColorTokenHigh color.Color
 
-	// Group summary icons (thinking / tool counts on a collapsed group)
-	ColorGroupThinking color.Color
-	ColorGroupTool     color.Color // teal
-
 	// Ongoing indicator
 	ColorOngoing      color.Color
 	ColorWorkingBadge color.Color
@@ -159,9 +155,6 @@ func initTheme(t themeTokens) {
 
 	ColorAssistant = t.red
 	ColorTokenHigh = t.warning
-
-	ColorGroupThinking = t.thinking
-	ColorGroupTool = t.teal
 
 	ColorOngoing = t.working
 	ColorWorkingBadge = t.workingBadge

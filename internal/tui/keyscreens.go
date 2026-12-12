@@ -179,7 +179,7 @@ var sectionLists = map[string]sectionList{
 		focus: focusWithout("settings", paneKeys.Left, paneKeys.Right, projectsKeys.ToggleSidebar, projectsKeys.ToggleFiles),
 	},
 	"transcript": {
-		own: bindingsOf(slices.Concat(transcriptViewKeys, []any{detailKeys, sessionKeys.FocusPrompt, sessionKeys.Raw, sessionKeys.Tasks, sessionKeys.Subagents, sessionKeys.Shells, sessionKeys.Workspace, sessionKeys.Workflows,
+		own: bindingsOf(slices.Concat(transcriptViewKeys, []any{detailKeys, sessionKeys.FocusPrompt}, sharedSessionKeys, []any{
 			redactListKeys, transcriptKeys.Redact, transcriptKeys.RedactList, transcriptKeys.RedactSave,
 			transcriptKeys.Export, transcriptKeys.Resume})...),
 		focus: focusFor("transcript"),
@@ -195,7 +195,7 @@ var sectionLists = map[string]sectionList{
 		own: bindingsOf(choiceListKeys...),
 	},
 	"session-dock": {
-		own: bindingsOf(promptKeys, sessionKeys.FocusTranscript, sessionKeys.Raw, sessionKeys.Tasks, sessionKeys.Subagents, sessionKeys.Shells, sessionKeys.Workspace, sessionKeys.Workflows, paneKeys),
+		own: bindingsOf(slices.Concat([]any{promptKeys, sessionKeys.FocusTranscript}, sharedSessionKeys, []any{paneKeys})...),
 	},
 }
 

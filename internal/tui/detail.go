@@ -34,6 +34,7 @@ type detailFrame struct {
 	expanded        map[int]bool    // by item index, not display row
 	groups          map[string]bool // group key -> expanded, overriding verboseTranscript
 	focused         bool            // single-item focus frame: no further drilling
+	groupKey        string          // the group this frame lists ("" for other frames)
 	visual          *selection      // visual-mode selection; nil outside visual mode
 
 	// Identity header for a subagent's drilled-in trace frame.
@@ -61,6 +62,12 @@ func (f *detailFrame) toolAgent() string {
 	return f.agentID
 }
 
+// listsTrace reports whether the frame lists a subagent's whole trace, as
+// opposed to a leaf, a group, or a workflow page drilled from one.
+func (f *detailFrame) listsTrace() bool {
+	return f.agentID != "" && !f.focused && f.groupKey == "" && f.workflowRunID == ""
+}
+
 func (f *detailFrame) isExpanded(i int) bool {
 	if v, ok := f.expanded[i]; ok {
 		return v
@@ -76,12 +83,18 @@ func (f *detailFrame) toggle(i int) {
 }
 
 // frameRows folds a trace frame's items into display rows, as the main stream
-// does; a focused leaf or a body frame shows its items as they are.
+// does; a focused leaf, a group frame, or a body frame shows its items as they
+// are. Every row of a group frame is a member of the group, so it draws as a
+// timeline row (see rowSlot).
 func (m tview) frameRows(f *detailFrame) []displayRow {
-	if f.focused || f.items == nil {
+	if f.focused || f.groupKey != "" || f.items == nil {
+		var g groupInfo
+		if f.groupKey != "" {
+			g = groupInfo{key: f.groupKey, first: 0, last: len(f.items) - 1, inFrame: true}
+		}
 		rows := make([]displayRow, len(f.items))
 		for i := range rows {
-			rows[i] = displayRow{kind: entryRow, entry: i}
+			rows[i] = displayRow{kind: entryRow, entry: i, group: g}
 		}
 		return rows
 	}
@@ -183,10 +196,49 @@ func drillLabel(agent string, e transcript.Entry) string {
 func (m tview) enterDetail() tea.Cmd {
 	m.transcript.detailStack = nil
 	r, ok := m.cursorRow()
-	if !ok || r.isControl() {
+	if !ok {
 		return nil
 	}
+	if r.isControl() {
+		return m.drillGroup(m.transcript.entries, r, "")
+	}
 	return m.drillEntry(m.transcript.entries[r.entry], "")
+}
+
+// drillGroup pushes a frame listing the entries of control row r's group in es,
+// labeled with the group's summary.
+func (m tview) drillGroup(es []transcript.Entry, r displayRow, agentID string) tea.Cmd {
+	items, _ := groupEntries(es, r.group.key)
+	m.transcript.detailStack = append(m.transcript.detailStack, detailFrame{
+		label: groupLabel(items), items: items, groupKey: r.group.key, agentID: agentID, expanded: map[int]bool{},
+	})
+	return nil
+}
+
+// groupLabel is a group frame's breadcrumb label: the summary on the group's
+// last entry, or "Thinking" when it has none.
+func groupLabel(items []transcript.Entry) string {
+	if n := len(items); n > 0 && items[n-1].Group != nil && items[n-1].Group.Summary != "" {
+		return items[n-1].Group.Summary
+	}
+	return "Thinking"
+}
+
+// followGroupFrame re-picks the entries of the group frame at stack index i, if
+// there is one, from es, the stream or frame under it. A group that is gone
+// leaves the frame's last entries.
+func (m tview) followGroupFrame(i int, es []transcript.Entry) {
+	if i < 0 || i >= len(m.transcript.detailStack) {
+		return
+	}
+	f := &m.transcript.detailStack[i]
+	if f.groupKey == "" {
+		return
+	}
+	if items, ok := groupEntries(es, f.groupKey); ok {
+		m.followFrame(f, items)
+		f.label = groupLabel(items)
+	}
 }
 
 func (m tview) drillEntry(e transcript.Entry, agentID string) tea.Cmd {
@@ -468,8 +520,11 @@ func (m tview) actDetailDrill(tea.KeyPressMsg) tea.Cmd {
 	if !ok {
 		return nil
 	}
-	if r.isControl() {
+	switch r.kind {
+	case groupFoot:
 		return m.toggleFrameGroup(f, r)
+	case groupSummary, groupHead:
+		return m.drillGroup(f.items, r, f.toolAgent())
 	}
 	if !m.c.m.detailable(f.items[r.entry]) {
 		return nil
@@ -545,15 +600,19 @@ func (m tview) frameLayout(f *detailFrame, width int) (lines []string, first []i
 	first = make([]int, len(rows))
 	gap := false
 	for i, r := range rows {
-		if i > 0 && (gap || gapBefore(f.items, r)) {
-			lines = append(lines, "")
+		if i > 0 {
+			if l, ok := memberGap(rows[i-1], r); ok {
+				lines = append(lines, l)
+			} else if gap || gapBefore(f.items, r) || controlGap(f.items, rows[i-1], r) {
+				lines = append(lines, "")
+			}
 		}
 		first[i] = len(lines)
 		var block string
 		if r.isControl() {
 			block = controlBlock(r, m.c.m.groupSummary, i == f.cursor, true, width, selectedFill(width))
 		} else {
-			block = m.entryBlockIn(f.items, r.entry, f.isExpanded(r.entry), i == f.cursor, true, f.focused, width)
+			block = m.entryBlockIn(f.items, r, f.isExpanded(r.entry), i == f.cursor, true, f.focused, width)
 		}
 		blockLines := strings.Split(block, "\n")
 		lines = append(lines, blockLines...)
@@ -595,14 +654,15 @@ func (m tview) detailWindowHeight(f *detailFrame) int {
 }
 
 // itemSpan is the [start,end) line range of row i: up to the next row's first
-// line, less the blank line between them when there is one. A row's own
+// line, less the blank line or member gap between them when there is one
+// (see memberGap). A row's own
 // lines are never empty strings (they carry at least the gutter cell).
 func itemSpan(i int, first []int, lines []string) (int, int) {
 	start := first[i]
 	end := len(lines)
 	if i+1 < len(first) {
 		end = first[i+1]
-		if end > start && end-1 < len(lines) && lines[end-1] == "" {
+		if end > start && (lines[end-1] == "" || isMemberGap(lines[end-1])) {
 			end--
 		}
 	}

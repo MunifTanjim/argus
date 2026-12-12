@@ -59,6 +59,8 @@ const (
 	// hitStatusTile is a status tile; index is its tileStatus and scope its
 	// filter scope.
 	hitStatusTile
+	// hitInfo opens the session info.
+	hitInfo
 )
 
 type hitTarget struct {

@@ -14,7 +14,7 @@ import (
 
 // entryBlock renders e on its own, as entryBlockIn draws an entry of a list.
 func (m tview) entryBlock(e transcript.Entry, expanded, selected, focused, full bool, width int) string {
-	return m.entryBlockIn([]transcript.Entry{e}, 0, expanded, selected, focused, full, width)
+	return m.entryBlockIn([]transcript.Entry{e}, displayRow{}, expanded, selected, focused, full, width)
 }
 
 func sampleEntries() []transcript.Entry {

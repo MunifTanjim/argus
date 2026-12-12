@@ -17,7 +17,7 @@ func TestFocusAccentIsReserved(t *testing.T) {
 		initTheme(deriveTokens(fixture(name), colorprofile.TrueColor))
 		for n, c := range map[string]color.Color{
 			"ColorToolTask": ColorToolTask, "ColorToolWeb": ColorToolWeb,
-			"ColorGroupTool": ColorGroupTool, "ColorTeamCyan": ColorTeamCyan,
+			"ColorTeamCyan": ColorTeamCyan,
 		} {
 			if sameColor(c, ColorAccent) {
 				t.Errorf("%s: %s %v equals ColorAccent (reserved for focus)", name, n, c)

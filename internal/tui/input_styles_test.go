@@ -40,6 +40,26 @@ func TestApplyPaletteRestylesInputs(t *testing.T) {
 	}
 }
 
+// A palette change restyles the info popup's rename input.
+func TestApplyPaletteRestylesInfoRename(t *testing.T) {
+	defer setTestTheme()
+	m := infoModel()
+	m.profile = colorprofile.TrueColor
+	m.applyPalette(fixture("catppuccin-mocha"))
+	m, _ = upd(m, cmdMsg(sessionKeys.Info.name))
+	m = typeKeys(m, "r")
+	oldDim := ColorTextDim
+
+	m.applyPalette(fixture("catppuccin-latte"))
+	if ColorTextDim == oldDim {
+		t.Fatal("the light theme has the dark theme's dim color")
+	}
+	p := m.popups.front().(infoPopup)
+	if got := p.rename.input.Styles().Focused.Placeholder.GetForeground(); got != ColorTextDim {
+		t.Errorf("rename input placeholder = %v, want the new dim color %v", got, ColorTextDim)
+	}
+}
+
 // Inputs take no 256-color or 16-color index from the bubbles defaults: their
 // text is the terminal's foreground, their placeholder the dim color.
 func TestInputStylesUseTheTheme(t *testing.T) {

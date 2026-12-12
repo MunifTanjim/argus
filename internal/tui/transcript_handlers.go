@@ -187,10 +187,10 @@ func (m tview) actDrill(tea.KeyPressMsg) tea.Cmd {
 	if !ok {
 		return nil
 	}
-	if r.isControl() {
+	switch {
+	case r.kind == groupFoot:
 		return m.toggleGroupRow(r)
-	}
-	if !m.c.m.detailable(m.transcript.entries[r.entry]) {
+	case !r.isControl() && !m.c.m.detailable(m.transcript.entries[r.entry]):
 		return nil
 	}
 	m.historyView = histDetail

@@ -143,7 +143,8 @@ func (m model) mouseClick(ms tea.Mouse) (tea.Model, tea.Cmd) {
 			return m.openMenuOnly(ms), nil // the selection stays, so no card-select click
 		}
 	case tea.MouseLeft:
-		if selects && a.text != nil && (!hit || t.kind == hitRow) {
+		// The session header opens the info on a click, and selects on a drag.
+		if selects && a.text != nil && (!hit || t.kind == hitRow || t.kind == hitInfo) {
 			if line, col, inside := a.textAt(ms.X, ms.Y); inside {
 				m.drag = dragSelect
 				m.sel = selectDrag{k: k, line: line, col: col, target: t, hit: hit, focused: focused}
@@ -374,6 +375,10 @@ func (m model) titleClick(a *hitArea, ms tea.Mouse) model {
 		m = m.toggleFilesFocus()
 	case t.index == brandIcon:
 		m.cycleBrand()
+	case t.index == paneTitleIcon:
+		c := &ctx{m: &m}
+		openInfo(c)
+		m.apply(c)
 	}
 	return m
 }

@@ -286,6 +286,33 @@ func (c *ctx) clearStatusFilter(scope string) {
 	c.actions = append(c.actions, action{kind: actClearStatus, id: scope})
 }
 
+// sharedSessionKeys are the session keys that a live transcript and the
+// session dock both take (see sessionAction).
+var sharedSessionKeys = []any{sessionKeys.Raw, sessionKeys.Tasks, sessionKeys.Info, sessionKeys.Subagents, sessionKeys.Shells, sessionKeys.Workspace, sessionKeys.Workflows}
+
+// sessionAction runs one of sharedSessionKeys. It reports whether msg was one.
+func sessionAction(c *ctx, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	switch {
+	case c.m.matches(msg, sessionKeys.Raw):
+		return openLiveScreen(c), true
+	case c.m.matches(msg, sessionKeys.Tasks):
+		openTasks(c)
+	case c.m.matches(msg, sessionKeys.Info):
+		openInfo(c)
+	case c.m.matches(msg, sessionKeys.Subagents):
+		openRunning(c, runningSubagents)
+	case c.m.matches(msg, sessionKeys.Shells):
+		openRunning(c, runningShells)
+	case c.m.matches(msg, sessionKeys.Workspace):
+		openSessionWorkspace(c)
+	case c.m.matches(msg, sessionKeys.Workflows):
+		openRunning(c, runningWorkflows)
+	default:
+		return nil, false
+	}
+	return nil, true
+}
+
 // cycleGroupBy steps the home sessions list to its next grouping.
 func (c *ctx) cycleGroupBy() { c.actions = append(c.actions, action{kind: actCycleGroupBy}) }
 

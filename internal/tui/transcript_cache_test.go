@@ -17,9 +17,14 @@ import (
 func freshLines(m tview) []string {
 	lines := m.streamHeader()
 	gap := false
-	for i, r := range m.displayRows() {
-		if i > 0 && (gap || gapBefore(m.transcript.entries, r)) {
-			lines = append(lines, "")
+	rows := m.displayRows()
+	for i, r := range rows {
+		if i > 0 {
+			if l, ok := memberGap(rows[i-1], r); ok {
+				lines = append(lines, centerBlock(l, m.c.m.containerWidth(), m.c.m.bodyWidth()))
+			} else if gap || gapBefore(m.transcript.entries, r) || controlGap(m.transcript.entries, rows[i-1], r) {
+				lines = append(lines, "")
+			}
 		}
 		block := strings.Split(centerBlock(m.renderRow(r, i == m.transcript.cursor), m.c.m.containerWidth(), m.c.m.bodyWidth()), "\n")
 		lines = append(lines, block...)

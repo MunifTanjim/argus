@@ -167,6 +167,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 		m.syncRunning()
 		m.syncTasks()
+		m.syncInfo()
 		m.refilter(sel)
 		m.keepFollowing(follows)
 		return m, nil
@@ -593,6 +594,7 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 	m.syncPromptDraft() // reset a stale draft if the open session's prompt changed
 	m.syncRunning()
 	m.syncTasks()
+	m.syncInfo()
 	m.refilter(sel)
 	m.keepFollowing(follows) // the event can add a chip, or change the dock
 	return cmd

@@ -28,12 +28,14 @@ type groupInfo struct {
 	key         string
 	first, last int
 	group       *transcript.Group
+	inFrame     bool // the rows of a group frame, which lists the group alone
 }
 
 type displayRow struct {
-	kind  rowKind
-	entry int // index into the entries, for entry rows
-	group groupInfo
+	kind     rowKind
+	entry    int // index into the entries, for entry rows
+	group    groupInfo
+	liveTail bool // the running tool kept out of its group's fold
 }
 
 func (r displayRow) isControl() bool { return r.kind != entryRow }
@@ -84,6 +86,26 @@ func allGroupable(es []transcript.Entry) bool {
 	return true
 }
 
+// groupKeyAt is the key of the group that starts at es[i]: its first entry's
+// id, or its index when the entry has none.
+func groupKeyAt(es []transcript.Entry, i int) string {
+	if es[i].ID != "" {
+		return es[i].ID
+	}
+	return "#" + strconv.Itoa(i)
+}
+
+// groupEntries is the entries of group key in es, by the grouping buildRows
+// folds.
+func groupEntries(es []transcript.Entry, key string) ([]transcript.Entry, bool) {
+	for start, last := range groupEnds(es) {
+		if groupKeyAt(es, start) == key {
+			return es[start : last+1], true
+		}
+	}
+	return nil, false
+}
+
 // buildRows folds each group the node marked. When live (the session is
 // working), the newest group's last tool stays out of its fold, so what runs
 // now is in view.
@@ -97,10 +119,7 @@ func buildRows(es []transcript.Entry, verbose bool, overrides map[string]bool, l
 			i++
 			continue
 		}
-		g := groupInfo{key: es[i].ID, first: i, last: last, group: es[last].Group}
-		if g.key == "" {
-			g.key = "#" + strconv.Itoa(i)
-		}
+		g := groupInfo{key: groupKeyAt(es, i), first: i, last: last, group: es[last].Group}
 		i = last + 1
 		expanded, ok := overrides[g.key]
 		if !ok {
@@ -112,7 +131,7 @@ func buildRows(es []transcript.Entry, verbose bool, overrides map[string]bool, l
 				older.last--
 				rows = append(rows, displayRow{kind: groupSummary, group: older})
 			}
-			rows = append(rows, displayRow{kind: entryRow, entry: g.last})
+			rows = append(rows, displayRow{kind: entryRow, entry: g.last, liveTail: true})
 			continue
 		}
 		if !expanded {
@@ -178,16 +197,16 @@ func groupRowIndex(rows []displayRow, key string) int {
 	return -1
 }
 
-// groupKindIcon renders the icon of a Group.CountByKind kind: the group colors
-// for thinking and tool kinds, the error color for failed.
+// groupKindIcon renders the icon of a Group.CountByKind kind, dim like the
+// rest of the summary row, as the app's group toggle draws it.
 func groupKindIcon(kind string) string {
 	switch kind {
 	case transcript.GroupKindThinking:
-		return Icon.Thinking.WithColor(ColorGroupThinking)
+		return StyleDim.Render(Icon.Thinking.Glyph)
 	case transcript.GroupKindFailed:
-		return Icon.Tool.Err.Render()
+		return StyleDim.Render(Icon.Tool.Err.Glyph)
 	}
-	return categoryIcon(transcript.GroupKindCategory(kind)).WithColor(ColorGroupTool)
+	return StyleDim.Render(categoryIcon(transcript.GroupKindCategory(kind)).Glyph)
 }
 
 // groupText renders a group's summary: the node's words, or an icon and count
@@ -212,17 +231,17 @@ func groupText(g groupInfo, style config.GroupSummaryStyle) string {
 		return StyleDim.Render(g.group.Summary)
 	}
 	// An older node sends no words for a group of thinking alone.
-	return Icon.Thinking.WithColor(ColorGroupThinking) + StyleDim.Render(" "+strconv.Itoa(g.group.Count))
+	return groupKindIcon(transcript.GroupKindThinking) + StyleDim.Render(" "+strconv.Itoa(g.group.Count))
 }
 
 // controlText is a control row at w cells: the summary with its marker at the
-// right end, or the foot's Collapse label with ⌃.
+// right end; the foot repeats the head with ⌃ in place of ⌄.
 func controlText(r displayRow, style config.GroupSummaryStyle, w int) string {
 	switch r.kind {
 	case groupSummary:
 		return withMarker(groupText(r.group, style), rowMarker(false), w)
 	case groupFoot:
-		return withMarker(StyleDim.Render("Collapse"), StyleDim.Render(collapseMarker), w)
+		return withMarker(groupText(r.group, style), StyleDim.Render(collapseMarker), w)
 	}
 	return withMarker(groupText(r.group, style), rowMarker(true), w)
 }

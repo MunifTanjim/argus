@@ -47,12 +47,10 @@ func (s StyledIcon) WithColor(c color.Color) string {
 // Shared glyphs, named so reuse is explicit. Unicode escapes guard against silent
 // corruption by LLM tools.
 const (
-	glyphRobot        = "\U000F167A" // nf-md-robot_outline
-	glyphRobotSolid   = "\U000F06A9" // nf-md-robot
-	glyphWrench       = "\U000F0BE0" // nf-md-wrench_outline
-	glyphFolderSearch = "\U000F0968" // nf-md-folder_search
-	glyphPenNib       = "\uEE75"     // nf-fa-pen_nib
-	glyphTerminal     = "\uF120"     // nf-fa-terminal
+	glyphRobot      = "\U000F167A" // nf-md-robot_outline
+	glyphRobotSolid = "\U000F06A9" // nf-md-robot
+	glyphWrench     = "\U000F0BE0" // nf-md-wrench_outline
+	glyphTerminal   = "\uF120"     // nf-fa-terminal
 
 	glyphSidebarLeft     = "\uEBF3" // nf-cod-layout_sidebar_left
 	glyphSidebarLeftOff  = "\uEC02" // nf-cod-layout_sidebar_left_off
@@ -194,19 +192,19 @@ func initIcons() {
 		User:         StyledIcon{Glyph: "\uF007", Color: ColorTextSecondary}, // nf-fa-user
 		Workflow:     StyledIcon{Glyph: "\U000F01FF", Color: ColorAccent},    // nf-md-sitemap
 		Tool: toolIcons{
-			Err:   StyledIcon{Glyph: glyphWrench, Color: ColorError},
+			Err:   StyledIcon{Glyph: "\U000F05D6", Color: ColorError}, // nf-md-alert_circle_outline
 			Ok:    markIcon(glyphWrench, ColorTextDim),
-			Read:  StyledIcon{Glyph: "\uE28B", Color: ColorToolRead}, // nf-fae-book_open_o
-			Edit:  StyledIcon{Glyph: glyphPenNib, Color: ColorToolEdit},
-			Write: StyledIcon{Glyph: glyphPenNib, Color: ColorToolWrite},
-			Bash:  StyledIcon{Glyph: glyphWrench, Color: ColorToolBash},
-			Grep:  StyledIcon{Glyph: glyphFolderSearch, Color: ColorToolGrep},
-			Glob:  StyledIcon{Glyph: glyphFolderSearch, Color: ColorToolGlob},
+			Read:  StyledIcon{Glyph: "\uE28B", Color: ColorToolRead},      // nf-fae-book_open_o
+			Edit:  StyledIcon{Glyph: "\U000F0CB6", Color: ColorToolEdit},  // nf-md-pencil_outline
+			Write: StyledIcon{Glyph: "\U000F039D", Color: ColorToolWrite}, // nf-md-note_plus_outline
+			Bash:  StyledIcon{Glyph: "\U000F018D", Color: ColorToolBash},  // nf-md-console
+			Grep:  StyledIcon{Glyph: "\U000F0349", Color: ColorToolGrep},  // nf-md-magnify
+			Glob:  StyledIcon{Glyph: "\U000F0DCF", Color: ColorToolGlob},  // nf-md-folder_open_outline
 			Task:  StyledIcon{Glyph: glyphRobot, Color: ColorToolTask},
-			Todo:  StyledIcon{Glyph: "\U000F0755", Color: ColorToolEdit}, // nf-md-format_list_checks
+			Todo:  StyledIcon{Glyph: "\U000F0756", Color: ColorToolEdit}, // nf-md-format_list_checks
 			Skill: StyledIcon{Glyph: "", Color: ColorToolSkill},         // nf-fa-graduation_cap
-			Web:   StyledIcon{Glyph: "\U000F059F", Color: ColorToolWeb},  // nf-md-web
-			Misc:  markIcon(glyphWrench, ColorToolOther),
+			Web:   StyledIcon{Glyph: "\U000F01E7", Color: ColorToolWeb},  // nf-md-earth
+			Misc:  markIcon("\U000F040A", ColorToolOther),                // nf-md-play
 		},
 		Task: taskIcons{
 			Done:    StyledIcon{Glyph: "\U000F0133", Color: ColorOngoing}, // nf-md-checkbox_marked_circle

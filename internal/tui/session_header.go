@@ -37,9 +37,8 @@ func (m tview) headerLines() []string {
 	return m.streamHeader()
 }
 
-// streamHeader is the session header at the top of the live stream: the mark
-// and title (the repo as a dim label over the bold name for a named session),
-// the node when grouped, the meta line, a rule, and a blank line. The text
+// streamHeader is the session header at the top of the live stream: the
+// header block (see sessionHeaderBlock), a rule, and a blank line. The text
 // spans the rows' text column. The stream's layout holds it under the detail
 // view too, so the stream's scroll holds while a frame covers it.
 func (m tview) streamHeader() []string {
@@ -48,11 +47,25 @@ func (m tview) streamHeader() []string {
 		return nil
 	}
 	w := max(m.c.m.transcriptWidth()-detailGutter, 10)
-	mark, markColor := m.c.m.sessionMark(s)
+	lines := append(m.c.m.sessionHeaderBlock(s, w), fgStyle(ColorBorder).Render(strings.Repeat("─", w)))
+
+	gutter := strings.Repeat(" ", detailGutter)
+	for i, l := range lines {
+		lines[i] = gutter + l
+	}
+	block := centerBlock(strings.Join(lines, "\n"), m.c.m.containerWidth(), m.c.m.bodyWidth())
+	return append(strings.Split(block, "\n"), "")
+}
+
+// sessionHeaderBlock is session s's header in w cells: the mark and title
+// (the repo as a dim label over the bold name for a named session), the node
+// when grouped, and the meta line.
+func (m model) sessionHeaderBlock(s session.Session, w int) []string {
+	mark, markColor := m.sessionMark(s)
 	bold := lipgloss.NewStyle().Bold(true)
 
 	var trailing []string
-	if m.c.m.grouped() && s.NodeLabel != "" {
+	if m.grouped() && s.NodeLabel != "" {
 		trailing = append(trailing, dimStyle.Render(Icon.Node.Glyph+" "+hostName(s.NodeLabel)))
 	}
 	title, name := cardTitle(s)
@@ -67,14 +80,7 @@ func (m tview) streamHeader() []string {
 	if meta := headerMeta(s); meta != "" {
 		lines = append(lines, cutText(meta, w))
 	}
-	lines = append(lines, fgStyle(ColorBorder).Render(strings.Repeat("─", w)))
-
-	gutter := strings.Repeat(" ", detailGutter)
-	for i, l := range lines {
-		lines[i] = gutter + l
-	}
-	block := centerBlock(strings.Join(lines, "\n"), m.c.m.containerWidth(), m.c.m.bodyWidth())
-	return append(strings.Split(block, "\n"), "")
+	return lines
 }
 
 // headerMeta is the header's meta line: branch, model, context, tokens, and

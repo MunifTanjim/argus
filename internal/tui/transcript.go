@@ -40,11 +40,6 @@ func containerWidthOf(w int) int {
 	return w
 }
 
-// contentPadX is the right-edge padding of the dock body. The transcript has
-// none: its rows end at the pane's last cell, one blank cell from the divider
-// or the frame edge, as its text starts one cell after the divider.
-const contentPadX = 1
-
 // transcriptWidth is the content column width: the container, less the one
 // blank cell a bare frame keeps off the terminal's edge.
 func (m model) transcriptWidth() int {
@@ -353,26 +348,27 @@ func (m tview) renderRow(r displayRow, selected bool) string {
 		w := m.c.m.transcriptWidth()
 		return controlBlock(r, m.c.m.groupSummary, selected, m.c.m.mainFocused(), w, selectedFill(w))
 	}
-	return m.renderEntry(r.entry, selected)
+	return m.renderEntryRow(r, selected)
 }
 
-// renderEntry renders entry i of the main stream (no centering).
-func (m tview) renderEntry(i int, selected bool) string {
-	return m.entryBlockIn(m.transcript.entries, i, m.entryExpanded(m.transcript.entries[i]), selected, m.c.m.mainFocused(), false, m.c.m.transcriptWidth())
+// renderEntryRow renders entry row r of the main stream (no centering).
+func (m tview) renderEntryRow(r displayRow, selected bool) string {
+	return m.entryBlockIn(m.transcript.entries, r, m.entryExpanded(m.transcript.entries[r.entry]), selected, m.c.m.mainFocused(), false, m.c.m.transcriptWidth())
 }
 
-// entryBlockIn renders entry i of es, the list being drawn (the main stream or
-// a trace frame's items), gutter included, at width. full shows a tool's whole
-// body (the focused detail frame) instead of the first lines.
-func (m tview) entryBlockIn(es []transcript.Entry, i int, expanded, selected, focused, full bool, width int) string {
-	block, _ := m.entryLayoutIn(es, i, expanded, selected, focused, full, width)
+// entryBlockIn renders entry row r of es, the list being drawn (the main
+// stream or a trace frame's items), gutter included, at width. full shows a
+// tool's whole body (the focused detail frame) instead of the first lines. A
+// group member draws as a timeline row (see rowSlot).
+func (m tview) entryBlockIn(es []transcript.Entry, r displayRow, expanded, selected, focused, full bool, width int) string {
+	block, _ := m.entryLayoutIn(es, r, expanded, selected, focused, full, width)
 	return block
 }
 
 // entryLayoutIn is entryBlockIn plus what each run of its lines copies in a
 // line selection (see cardSpan).
-func (m tview) entryLayoutIn(es []transcript.Entry, i int, expanded, selected, focused, full bool, width int) (string, []cardSpan) {
-	e := es[i]
+func (m tview) entryLayoutIn(es []transcript.Entry, r displayRow, expanded, selected, focused, full bool, width int) (string, []cardSpan) {
+	e := es[r.entry]
 	iw := max(width-detailGutter, 10)
 	var body string
 	var spans []cardSpan
@@ -389,14 +385,19 @@ func (m tview) entryLayoutIn(es []transcript.Entry, i int, expanded, selected, f
 			// cell stays blank, as the cell past its right end does.
 			return indentBlock(body, strings.Repeat(" ", detailGutter)), spans
 		}
+	} else if groupIndented(r) {
+		body, spans = m.entryContent(es, r, expanded, full, iw-groupIndent)
+		body = indentBlock(body, groupGuide())
 	} else {
-		body, spans = m.entryContent(es, i, expanded, full, iw)
+		body, spans = m.entryContent(es, r, expanded, full, iw)
 	}
 	return gutterBlock(body, selected, focused, selectedFill(width)), spans
 }
 
-func (m tview) entryContent(es []transcript.Entry, i int, expanded, full bool, iw int) (string, []cardSpan) {
+func (m tview) entryContent(es []transcript.Entry, r displayRow, expanded, full bool, iw int) (string, []cardSpan) {
+	i := r.entry
 	e := es[i]
+	slot, onTimeline := rowSlot(r)
 	switch e.Kind {
 	case transcript.EntryText:
 		block := m.c.m.renderMD(e.Text, max(iw, 10))
@@ -404,15 +405,29 @@ func (m tview) entryContent(es []transcript.Entry, i int, expanded, full bool, i
 	case transcript.EntryThinking:
 		head := Icon.Thinking.Render() + " " + StyleDim.Render("Thinking")
 		if strings.TrimSpace(e.Text) == "" {
+			if onTimeline {
+				return timelineTile(head, "", "", slot, iw), chromeSpans(2)
+			}
 			return head, chromeSpans(1)
 		}
 		if m.entryHasMarker(e) {
 			head = withMarker(head, rowMarker(expanded), iw)
 		}
+		var body string
+		if expanded {
+			body = wrapDim(e.Text, iw-2)
+		}
+		if onTimeline && body != "" {
+			// The body's first line takes line 2, so it does not repeat.
+			return timelineBody(head, body, slot), append(chromeSpans(1), textSpan(body, e.Text))
+		}
+		if onTimeline {
+			return timelineTile(head, firstTextLine(e.Text), "", slot, iw), chromeSpans(2)
+		}
 		if !expanded {
 			return head, chromeSpans(1)
 		}
-		body := indentBlock(wrapDim(e.Text, iw-2), "  ")
+		body = indentBlock(body, "  ")
 		return head + "\n" + body, append(chromeSpans(1), textSpan(body, e.Text))
 	case transcript.EntryTurnEnd:
 		return turnEndLine(e, turnEndShowsModel(es, i), iw), nil
@@ -427,12 +442,19 @@ func (m tview) entryContent(es []transcript.Entry, i int, expanded, full bool, i
 			return m.teammateRow(e, s, expanded || full, iw)
 		}
 	}
-	return m.callRow(e, expanded, full, iw)
+	if onTimeline {
+		return m.callRow(e, &slot, expanded, full, iw)
+	}
+	return m.callRow(e, nil, expanded, full, iw)
 }
 
-// callRow renders a tool, skill, or subagent op.
-func (m tview) callRow(e transcript.Entry, expanded, full bool, iw int) (string, []cardSpan) {
-	row := itemRow(m.agent(), e)
+// callRow renders a tool, skill, or subagent op; a timeline row when slot is
+// not nil.
+func (m tview) callRow(e transcript.Entry, slot *timelineSlot, expanded, full bool, iw int) (string, []cardSpan) {
+	row, subtitle := itemRow(m.agent(), e), ""
+	if slot != nil {
+		row, subtitle = itemParts(m.agent(), e)
+	}
 	// A workflow agent never expands in place; it only drills.
 	expands := !isWorkflowAgent(e)
 	if m.entryHasMarker(e) {
@@ -441,6 +463,9 @@ func (m tview) callRow(e transcript.Entry, expanded, full bool, iw int) (string,
 		row = truncateLine(row, iw)
 	}
 	if !expanded || !expands {
+		if slot != nil {
+			return timelineTile(row, subtitle, "", *slot, iw), chromeSpans(2)
+		}
 		return row, chromeSpans(1)
 	}
 	var body string
@@ -473,6 +498,12 @@ func (m tview) callRow(e transcript.Entry, expanded, full bool, iw int) (string,
 			body = t + "\n" + hiddenHint(hidden)
 			spans = append(clipSpans(spans, maxCollapsedLines), chromeSpans(1)...)
 		}
+	}
+	if slot != nil {
+		if body == "" {
+			return timelineTile(row, subtitle, "", *slot, iw), chromeSpans(2)
+		}
+		return timelineTile(row, subtitle, body, *slot, iw), append(chromeSpans(2), spans...)
 	}
 	if body == "" {
 		return row, chromeSpans(1)
@@ -704,33 +735,44 @@ func callIcon(agent, tool string, failed bool) string {
 // itemRow is a tool, skill or subagent row: icon, label, two spaces, a dim
 // preview. callRow cuts it to the width.
 func itemRow(agent string, it transcript.Entry) string {
+	head, subtitle := itemParts(agent, it)
+	switch {
+	case isWorkflowAgent(it): // the status column, even when empty
+	case it.Kind == transcript.EntrySubagent, subtitle == "":
+		// A subagent's description shows only on a timeline row.
+		return head
+	}
+	return head + "  " + StyleDim.Render(subtitle)
+}
+
+// itemParts is a tool, skill or subagent row in two: the head (icon and
+// label) and the subtitle (the input preview's first line, a workflow agent's
+// status, a subagent's description), unstyled.
+func itemParts(agent string, it transcript.Entry) (head, subtitle string) {
 	if it.IsWorkflow() {
-		return workflowRow(it.Workflow.Name, it.Workflow.Status)
+		return workflowRow(it.Workflow.Name, it.Workflow.Status), ""
 	}
 	failed := it.ResultIsError
 	if isWorkflowScript(it) {
-		return callIcon(agent, it.ToolName, failed) + " " + rowLabel("Script", failed)
+		return callIcon(agent, it.ToolName, failed) + " " + rowLabel("Script", failed), ""
 	}
 	if isWorkflowAgent(it) {
 		s, _ := soleSubagent(it)
-		return Icon.Subagent.Render() + " " + rowLabel(cmp.Or(s.Name, s.ID), false) + "  " + StyleDim.Render(s.Status)
+		return Icon.Subagent.Render() + " " + rowLabel(cmp.Or(s.Name, s.ID), false), s.Status
 	}
 	if it.Kind == transcript.EntrySubagent {
 		var name string
+		s, _ := soleSubagent(it)
 		if transcript.IsAgentRefTool(it.ToolName) {
 			name = agentToolLabel(it)
 		} else {
-			s, _ := soleSubagent(it)
 			name = spawnAgentLabel(s.Type, s.Name)
 		}
-		return Icon.Subagent.Render() + " " + rowLabel(name, false)
+		return Icon.Subagent.Render() + " " + rowLabel(name, false), firstTextLine(s.Desc)
 	}
-	row := callIcon(agent, it.ToolName, failed) + " " + rowLabel(toolDisplayName(agent, it.ToolName), failed)
-	preview, _, _ := strings.Cut(strings.TrimSpace(it.InputPreview), "\n")
-	if preview == "" {
-		return row
-	}
-	return row + "  " + StyleDim.Render(preview)
+	head = callIcon(agent, it.ToolName, failed) + " " + rowLabel(toolDisplayName(agent, it.ToolName), failed)
+	subtitle, _, _ = strings.Cut(strings.TrimSpace(it.InputPreview), "\n")
+	return head, subtitle
 }
 
 // -- Layout, view, scrolling --------------------------------------------------
@@ -743,6 +785,8 @@ type rowKey struct {
 	width                       int
 	theme                       int
 	selected, focused, expanded bool
+	timeline                    bool         // a group member, drawn as a timeline row
+	slot                        timelineSlot // the member's place in its group
 	group                       *transcript.Group
 	style                       config.GroupSummaryStyle
 }
@@ -753,8 +797,8 @@ type rowEntry struct {
 }
 
 // gapBefore reports whether row r of es takes a blank line above it: a user
-// band, assistant text, a turn end, and the system, shell, compact, Argus
-// and teammate rows.
+// band, assistant text, a turn end, and the system, shell, compact, Argus,
+// teammate and subagent spawn rows.
 func gapBefore(es []transcript.Entry, r displayRow) bool {
 	if r.isControl() {
 		return false
@@ -764,16 +808,20 @@ func gapBefore(es []transcript.Entry, r displayRow) bool {
 		transcript.EntrySystem, transcript.EntryShell, transcript.EntryCompact:
 		return true
 	default:
-		return isTeammate(e)
+		return standsApart(e)
 	}
 }
 
 // gapAfter reports whether row r of es, drawn n lines tall, takes a blank
-// line below it: a user band, assistant text, the system, shell, compact, Argus and
-// teammate rows, and an expanded tool or thinking body. Collapsed tool,
-// thinking and group rows stack.
+// line below it: a user band, assistant text, the system, shell, compact, Argus,
+// teammate and subagent spawn rows, and an expanded tool or thinking body. Collapsed tool,
+// thinking and group rows stack. The rows of a group take a member gap
+// instead, so the timeline's line runs on (see memberGap).
 func gapAfter(es []transcript.Entry, r displayRow, n int) bool {
 	if r.isControl() {
+		return false
+	}
+	if _, ok := rowSlot(r); ok {
 		return false
 	}
 	switch e := es[r.entry]; e.Kind {
@@ -782,8 +830,29 @@ func gapAfter(es []transcript.Entry, r displayRow, n int) bool {
 	case transcript.EntryUser, transcript.EntryText, transcript.EntrySystem, transcript.EntryShell, transcript.EntryCompact:
 		return true
 	default:
-		return isTeammate(e) || n > 1
+		return standsApart(e) || n > 1
 	}
+}
+
+// controlGap reports whether rows prev and r of es take a blank line between
+// them: the live tail tool (see buildRows) under its group's summary, and a
+// control row next to a call that never joins a group (a subagent spawn or a
+// workflow), which would read as one more member.
+func controlGap(es []transcript.Entry, prev, r displayRow) bool {
+	if r.liveTail && prev.kind == groupSummary {
+		return true
+	}
+	ungrouped := func(r displayRow) bool {
+		return !r.isControl() && es[r.entry].IsToolCall() && !transcript.InGroup(es[r.entry])
+	}
+	return prev.isControl() && ungrouped(r) || r.isControl() && ungrouped(prev)
+}
+
+// standsApart reports whether e is a teammate or a subagent spawn row, which
+// takes a blank line on each side. A workflow agent row and a codex
+// wait_agent or close_agent row stack.
+func standsApart(e transcript.Entry) bool {
+	return e.Kind == transcript.EntrySubagent && !isWorkflowAgent(e) && !transcript.IsAgentRefTool(e.ToolName)
 }
 
 func isTeammate(e transcript.Entry) bool {
@@ -792,7 +861,8 @@ func isTeammate(e transcript.Entry) bool {
 }
 
 // layoutEntries stacks the rows under the session header (see streamHeader),
-// one blank line between those that take one (see gapBefore and gapAfter).
+// one blank line between those that take one (see gapBefore and gapAfter),
+// and a member gap inside an expanded group (see memberGap).
 func (m tview) layoutEntries() (lines []string, first []int) {
 	bodyW, containerW := m.c.m.bodyWidth(), m.c.m.containerWidth()
 	focused := m.c.m.mainFocused()
@@ -801,8 +871,12 @@ func (m tview) layoutEntries() (lines []string, first []int) {
 	lines = m.streamHeader() // not cached in rows
 	gap := false             // the row above takes a blank line below it
 	for i, dr := range rows {
-		if i > 0 && (gap || gapBefore(m.transcript.entries, dr)) {
-			lines = append(lines, "")
+		if i > 0 {
+			if l, ok := memberGap(rows[i-1], dr); ok {
+				lines = append(lines, centerBlock(l, containerW, bodyW))
+			} else if gap || gapBefore(m.transcript.entries, dr) || controlGap(m.transcript.entries, rows[i-1], dr) {
+				lines = append(lines, "")
+			}
 		}
 		first[i] = len(lines)
 		selected := i == m.transcript.cursor
@@ -811,6 +885,7 @@ func (m tview) layoutEntries() (lines []string, first []int) {
 			key.group, key.style = dr.group.group, m.c.m.groupSummary
 		} else {
 			key.expanded = m.entryExpanded(m.transcript.entries[dr.entry])
+			key.slot, key.timeline = rowSlot(dr)
 		}
 		id := rowID(m.transcript.entries, dr)
 		r, ok := m.transcript.rows[id]
@@ -980,13 +1055,33 @@ func (m tview) transcriptBody() string {
 	hitStarts(m.c, len(first), func(i int) (int, int) { return itemSpan(i, first, lines) }, scroll, end)
 	m.c.hitText(0, 0, scroll, end)
 	m.hitFoldMarkers(lines, m.displayRows(), first, scroll, end)
+	n := len(lines) // the stream header's lines: those above the first row
+	if len(first) > 0 {
+		n = first[0]
+	}
+	m.hitHeader(n, scroll, end)
 	b.WriteString(strings.Join(m.paintVisual(lines[scroll:end]), "\n"))
 	return b.String()
 }
 
 // headerAbove puts the session header, when shown, above a notice.
 func (m tview) headerAbove(notice string) string {
-	return strings.Join(append(m.headerLines(), notice), "\n")
+	header := m.headerLines()
+	m.hitHeader(len(header), 0, len(header))
+	return strings.Join(append(header, notice), "\n")
+}
+
+// hitHeader records the text lines of the session header, the first n stream
+// lines, among the lines [scroll, end) as a zone that opens the session info.
+func (m tview) hitHeader(n, scroll, end int) {
+	if !m.c.recording() || !m.headerShown() {
+		return
+	}
+	n -= 2 // less the rule and the blank line
+	x0, w := m.c.m.transcriptTextX(), max(m.c.m.transcriptWidth()-detailGutter, 10)
+	for y := max(0, scroll); y < min(n, end); y++ {
+		m.c.hitZone(uv.Rect(x0, y-scroll, w, 1), hitTarget{kind: hitInfo})
+	}
 }
 
 // hitFoldMarkers records the stream's fold zones (see hitFoldZones).
