@@ -147,6 +147,7 @@ func (t transcriptComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.C
 		cmd = v.historyKey(msg)
 	}
 	v.dropStaleVisual()
+	v.syncFollow()
 	return t, cmd, true
 }
 
@@ -171,6 +172,7 @@ func (t transcriptComp) click(c *ctx, h hitTarget, focused bool) (component, tea
 	default:
 		cmd = v.clickEntry(h.index, focused)
 	}
+	v.syncFollow()
 	return t, cmd
 }
 
@@ -184,6 +186,7 @@ func (t transcriptComp) wheel(c *ctx, d int) (component, tea.Cmd) {
 	} else {
 		v.wheelEntries(d)
 	}
+	v.syncFollow()
 	return t, nil
 }
 
@@ -461,6 +464,7 @@ func (m tview) updateMsg(msg tea.Msg) tea.Cmd {
 		m.setEntries(msg.entries)
 		m.transcript.err = msg.err
 		m.transcript.cursor, m.transcript.scroll = 0, 0
+		m.transcript.follow = false
 	case histSubagentMsg:
 		// Match the trace frame by agentID, not topFrame(): the user may have
 		// drilled into a leaf or a group above it, which share its agentID.
@@ -489,6 +493,7 @@ func (m tview) updateMsg(msg tea.Msg) tea.Cmd {
 				delete(m.transcript.rows, rowRef{id: en.ID})
 			}
 		}
+		m.syncFollow() // a body that grows the view does not follow
 	case tea.PasteMsg:
 		var cmd tea.Cmd
 		m.redact.input, cmd = m.redact.input.Update(msg)
@@ -529,6 +534,18 @@ func tailFollows(pinned bool, sel *selection) bool { return pinned && sel == nil
 
 func (m tview) streamFollows() bool {
 	return tailFollows(m.transcript.scroll >= m.maxScroll(), m.transcript.visual)
+}
+
+// syncFollow sets whether the stream and its top frame follow their tails from
+// where they are. User input calls it, and so do content changes that do not
+// follow (a tool body or a workflow page that grows); new entries set it in
+// restoreEntryCursor and followFrame. A layout change keeps it: see
+// pinFollowing.
+func (m tview) syncFollow() {
+	m.transcript.follow = m.streamFollows()
+	if f := m.topFrame(); f != nil {
+		f.follow = tailFollows(f.scroll >= m.frameMaxScroll(f), f.visual)
+	}
 }
 
 func isHistory(t transcriptComp) bool { return !t.live }
@@ -606,6 +623,29 @@ func (m model) updateDelta(msg transcriptDeltaMsg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmd, m.saveDue(msg.ref))
 }
 
+// pinFollowing keeps the live transcript and its top frame at their tails while
+// they follow: a resize, a taller dock or a new chip row moves the tail under
+// an unchanged scroll. Update calls it once per message.
+func (m *model) pinFollowing() {
+	i := m.transcriptAt(isLive)
+	if i < 0 {
+		return
+	}
+	t := m.main[i].(transcriptComp)
+	v := t.bind(&ctx{m: m})
+	f := v.topFrame()
+	if !v.transcript.follow && (f == nil || !f.follow) {
+		return
+	}
+	if v.transcript.follow {
+		v.transcript.scroll = v.maxScroll()
+	}
+	if f != nil && f.follow {
+		f.scroll = v.frameMaxScroll(f)
+	}
+	m.main = m.main.replaceAt(i, t)
+}
+
 func (m *model) editTranscript(i int, f func(v tview) tea.Cmd) tea.Cmd {
 	t, ok := m.main[i].(transcriptComp)
 	if !ok {
@@ -663,6 +703,7 @@ func (m *model) toggleVerboseTranscript() tea.Cmd {
 			} else {
 				v.ensureEntryVisible()
 			}
+			v.syncFollow()
 			return nil
 		}))
 	}
@@ -696,4 +737,88 @@ func (t transcriptComp) menu(c *ctx) []binding {
 		return []binding{detailKeys.Copy}
 	}
 	return []binding{transcriptKeys.Copy}
+}
+
+// viewAnchor is where a view's selected row was on screen at the last Update:
+// its line offset from the top of the viewport, in a layout of width w and
+// height h.
+type viewAnchor struct {
+	set       bool
+	w, h, row int
+	off       int
+}
+
+// anchoredScroll is the scroll that keeps row [start,end) where a recorded
+// at the same offset from the top, when the width or the height changed since
+// a was recorded. If the row then falls outside the viewport of n lines and
+// height h, the scroll slides only as far as needed to bring it back.
+func anchoredScroll(a viewAnchor, w, h, row, start, end, n, scroll int) int {
+	if !a.set || a.row != row || (a.w == w && a.h == h) {
+		return scroll
+	}
+	if a.off < -(end-start) || a.off >= a.h {
+		return scroll // the row was out of view
+	}
+	scroll = start - a.off
+	if end <= scroll {
+		scroll = start
+	} else if start >= scroll+h {
+		scroll = min(start, end-h)
+	}
+	return max(0, min(scroll, n-h))
+}
+
+// holdSelection keeps the selected row of each open transcript, and of its top
+// frame, in view across a resize or a change in the viewport's height, while
+// the view does not follow its tail. Update calls it once per message, after
+// pinFollowing.
+func (m *model) holdSelection() {
+	for _, match := range []func(transcriptComp) bool{isLive, isHistory} {
+		i := m.transcriptAt(match)
+		if i < 0 {
+			continue
+		}
+		t := m.main[i].(transcriptComp)
+		v := t.bind(&ctx{m: m})
+		w := m.transcriptWidth()
+		if f := v.topFrame(); f != nil {
+			v.holdFrameSelection(f, w)
+		} else {
+			v.holdStreamSelection(w)
+		}
+		m.main = m.main.replaceAt(i, t)
+	}
+}
+
+func (m tview) holdStreamSelection(w int) {
+	s := &m.transcript
+	lines, first, ends := m.layoutEntries()
+	if s.cursor < 0 || s.cursor >= len(first) {
+		s.anchor = viewAnchor{}
+		return
+	}
+	h := m.viewportHeight()
+	start, end := itemSpan(s.cursor, first, ends)
+	if !s.follow {
+		s.scroll = anchoredScroll(s.anchor, w, h, s.cursor, start, end, len(lines), s.scroll)
+	}
+	s.anchor = viewAnchor{set: true, w: w, h: h, row: s.cursor, off: start - s.scroll}
+}
+
+func (m tview) holdFrameSelection(f *detailFrame, w int) {
+	if f.items == nil {
+		f.anchor = viewAnchor{}
+		return
+	}
+	lines, first, ends := m.frameLines(f, w)
+	if f.cursor < 0 || f.cursor >= len(first) {
+		f.anchor = viewAnchor{}
+		return
+	}
+	h := m.detailWindowHeight(f)
+	start, end := f.cursorSpan(first, ends)
+	if !f.follow {
+		f.scroll = anchoredScroll(f.anchor, w, h, f.cursor, start, end, len(lines), f.scroll)
+	}
+	f.anchor = viewAnchor{set: true, w: w, h: h, row: f.cursor, off: start - f.scroll}
 }

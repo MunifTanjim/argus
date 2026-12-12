@@ -178,7 +178,7 @@ func TestBackOutOfASessionShowsTheWorkspaceListOnReturn(t *testing.T) {
 }
 
 func TestEnterOnTheShownRowOnlyMovesFocus(t *testing.T) {
-	m := withTr(workspaceSession(nil), func(tr *transcriptComp) { tr.transcript.scroll = 5 })
+	m := withTr(workspaceSession(nil), func(tr *transcriptComp) { tr.transcript.scroll, tr.transcript.follow = 5, false })
 	sub := trOf(m).activeSub.subID
 	m = pressKeys(pressKeys(m, cw('h')...), keyMsg("enter"))
 	if tr := trOf(m); tr.transcript.scroll != 5 || tr.activeSub.subID != sub || m.focused != mainPane {

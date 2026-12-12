@@ -158,46 +158,6 @@ func (m *model) countChangedFiles(msg changedFilesMsg) {
 	m.setChangesCount(changesCountMsg{ws: msg.ws, gen: m.nextChangeGen(msg.ws), n: len(msg.files)})
 }
 
-// liveFollow is whether the live transcript's stream, and its top drilled
-// frame, follow their tails.
-type liveFollow struct{ stream, frame bool }
-
-// liveFollows reports whether the live transcript and its top drilled frame
-// follow their tails.
-func (m *model) liveFollows() liveFollow {
-	i := m.transcriptAt(isLive)
-	if i < 0 {
-		return liveFollow{}
-	}
-	t := m.main[i].(transcriptComp)
-	v := t.bind(&ctx{m: m})
-	lf := liveFollow{stream: v.streamFollows()}
-	if f := v.topFrame(); f != nil {
-		lf.frame = tailFollows(f.scroll >= v.frameMaxScroll(f), f.visual)
-	}
-	return lf
-}
-
-// keepFollowing pins the live transcript and its top drilled frame back to
-// their tails when they followed before a change (follows, from liveFollows)
-// that can resize the dock: a taller dock shrinks the viewport under a scroll
-// that was at its bottom.
-func (m *model) keepFollowing(follows liveFollow) {
-	i := m.transcriptAt(isLive)
-	if follows == (liveFollow{}) || i < 0 {
-		return
-	}
-	t := m.main[i].(transcriptComp)
-	v := t.bind(&ctx{m: m})
-	if follows.stream {
-		v.transcript.scroll = v.maxScroll()
-	}
-	if f := v.topFrame(); f != nil && follows.frame {
-		f.scroll = v.frameMaxScroll(f)
-	}
-	m.main = m.main.replaceAt(i, t)
-}
-
 // fetchListedChangesCount fetches the live session's changes count when its
 // workspace is listed and no fetch for it has been made: the tree listed it
 // after the session opened.

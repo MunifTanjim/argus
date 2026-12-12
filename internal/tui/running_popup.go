@@ -148,7 +148,12 @@ func (p runningPopup) drill(c *ctx) tea.Cmd {
 	}
 	c.closeFile()
 	c.focusOn(mainPane)
-	return c.m.editTranscript(i, rows[p.cursor].open)
+	open := rows[p.cursor].open
+	return c.m.editTranscript(i, func(v tview) tea.Cmd {
+		cmd := open(v)
+		v.syncFollow()
+		return cmd
+	})
 }
 
 func (p runningPopup) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {

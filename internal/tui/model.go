@@ -164,7 +164,9 @@ type transcriptState struct {
 	rows        map[rowRef]rowEntry // rendered row lines
 	groups      map[string]bool     // group key -> expanded, overriding verboseTranscript
 	visual      *selection          // visual-mode selection in the stream; nil outside visual mode
+	follow      bool                // the stream stays at its tail (see syncFollow, pinFollowing)
 	headerText  int                 // the stream header block's rows in the last layout (see streamHeaderRows)
+	anchor      viewAnchor          // where the selected row was on screen (see holdSelection)
 }
 
 // renderCache is what the transcript and the dock draw markdown and code with.

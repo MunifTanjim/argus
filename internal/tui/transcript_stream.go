@@ -160,6 +160,7 @@ func (m tview) bindStream(ref subRef) tea.Cmd {
 	m.setEntries(cached.entries)
 	m.transcript.cursor = max(0, len(m.displayRows())-1)
 	m.transcript.scroll = m.maxScroll()
+	m.transcript.follow = true
 	return m.c.m.subscribeCmd(ref, m.c.m.haveEntries(ref))
 }
 
