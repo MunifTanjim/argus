@@ -15,12 +15,11 @@ var keyWhere = map[[2]string]string{
 }
 
 func commandTable() string {
-	// A key that works in fewer sections than its command does, when some
-	// section binds the command with no keys, lists the sections it works in.
+	// A key that works in fewer sections than its command does names them,
+	// or the sections it does not work in when that list is shorter.
 	type column struct {
-		keys    []string
-		secs    map[string][]string
-		partial bool
+		keys []string
+		secs map[string][]string
 	}
 	type row struct {
 		sections        []string
@@ -28,9 +27,6 @@ func commandTable() string {
 	}
 	rows := map[string]*row{}
 	add := func(c *column, toks, sec string) {
-		if strings.TrimSpace(toks) == "" {
-			c.partial = true
-		}
 		for _, tok := range strings.Fields(toks) {
 			v := "`" + tok + "`"
 			if !slices.Contains(c.keys, v) {
@@ -68,7 +64,19 @@ func commandTable() string {
 		out := make([]string, len(c.keys))
 		for i, v := range c.keys {
 			out[i] = v
-			if secs := slices.Sorted(slices.Values(c.secs[v])); c.partial && !slices.Equal(secs, sections) {
+			secs := slices.Sorted(slices.Values(c.secs[v]))
+			if slices.Equal(secs, sections) {
+				continue
+			}
+			var not []string
+			for _, sec := range sections {
+				if !slices.Contains(secs, sec) {
+					not = append(not, sec)
+				}
+			}
+			if len(not) < len(secs) {
+				out[i] += " (not " + strings.Join(not, ", ") + ")"
+			} else {
 				out[i] += " (" + strings.Join(secs, ", ") + ")"
 			}
 		}

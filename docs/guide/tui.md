@@ -300,7 +300,7 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `goto top` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `gg` |  |
 | `help` |  | changes (over the workspace pane), file (over the workspace pane), file-tree (over the workspace pane), history (project list), home, logs, node, project, project-tree, settings, sidebar-sessions, terminals, workspace |  | `g?` |
 | `hover` |  | changes, file-tree, project-tree, sidebar-sessions |  | `K` |
-| `next` |  | add-project, changes, file-tree, history, home, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, workspace | `<Down>` `j` |  |
+| `next` |  | add-project, changes, file-tree, history, home, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, workspace | `<Down>` `j` (not session-dock) |  |
 | `next diff-file` |  | file |  | `]f` |
 | `next prompt` |  | transcript | `}` |  |
 | `node wakelock` |  | node, project-tree |  | `w` |
@@ -314,7 +314,7 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `open tmux-pane` |  | home, workspace |  | `O` |
 | `open workflow` |  | session-dock, transcript |  |  |
 | `open workspace` | `session.workspace.open` | session-dock, transcript |  |  |
-| `prev` |  | add-project, changes, file-tree, history, home, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, workspace | `<Up>` `k` |  |
+| `prev` |  | add-project, changes, file-tree, history, home, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, workspace | `<Up>` `k` (not session-dock) |  |
 | `prev diff-file` |  | file |  | `[f` |
 | `prev prompt` |  | transcript | `{` |  |
 | `project add` |  | project-tree |  | `A` |
@@ -329,8 +329,8 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `scroll down` |  | file, logs, settings, transcript | `<Down>` `j` |  |
 | `scroll half-page-down` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `<C-d>` |  |
 | `scroll half-page-up` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `<C-u>` |  |
-| `scroll page-down` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, spawn, terminals, transcript, visual, workspace | `<C-f>` `<PageDown>` |  |
-| `scroll page-up` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, spawn, terminals, transcript, visual, workspace | `<C-b>` `<PageUp>` |  |
+| `scroll page-down` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, spawn, terminals, transcript, visual, workspace | `<C-f>` (not session-dock) `<PageDown>` |  |
+| `scroll page-up` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, spawn, terminals, transcript, visual, workspace | `<C-b>` (not session-dock) `<PageUp>` |  |
 | `scroll up` |  | file, logs, settings, transcript | `<Up>` `k` |  |
 | `session info` |  | history, session-dock, transcript | `i` (history, past transcript) |  |
 | `session kill` |  | home, sidebar-sessions, workspace |  | `dd` |
@@ -349,8 +349,8 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `settings unpin` |  | settings | `P` |  |
 | `sidebar narrower` |  | changes, file-tree, node, project, project-tree, sidebar-sessions, workspace | `<C-w><lt>` |  |
 | `sidebar wider` |  | changes, file-tree, node, project, project-tree, sidebar-sessions, workspace | `<C-w>>` |  |
-| `tab next` | `client.pane.tab.next` | changes, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, terminals, workspace | `<Right>` `gt` |  |
-| `tab prev` | `client.pane.tab.previous` | changes, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, terminals, workspace | `<Left>` `gT` |  |
+| `tab next` | `client.pane.tab.next` | changes, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, terminals, workspace | `<Right>` (session-dock) `gt` (not session-dock) |  |
+| `tab prev` | `client.pane.tab.previous` | changes, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, terminals, workspace | `<Left>` (session-dock) `gT` (not session-dock) |  |
 | `terminal kill` |  | terminals |  | `dd` |
 | `terminal rename` |  | terminals |  | `r` |
 | `terminal spawn` |  | terminals |  | `a` |
