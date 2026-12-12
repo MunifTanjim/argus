@@ -36,6 +36,8 @@ type detailFrame struct {
 	focused         bool            // single-item focus frame: no further drilling
 	groupKey        string          // the group this frame lists ("" for other frames)
 	visual          *selection      // visual-mode selection; nil outside visual mode
+	follow          bool            // the frame stays at its tail (see syncFollow, pinFollowing)
+	anchor          viewAnchor      // where the selected row was on screen (see holdSelection)
 
 	// Identity header for a subagent's drilled-in trace frame.
 	subagentType   string
@@ -1015,6 +1017,7 @@ func (m tview) followFrame(f *detailFrame, entries []transcript.Entry) {
 	first := len(f.items) == 0
 	wasLast := first || f.cursor == len(m.frameRows(f))-1
 	atBottom := tailFollows(first || f.scroll >= m.frameMaxScroll(f), f.visual)
+	f.follow = atBottom
 	ref := m.frameRowID(f)
 	f.items = entries
 	f.cursor = restoreRowCursor(f.items, m.frameRows(f), ref, f.cursor, atBottom && wasLast)

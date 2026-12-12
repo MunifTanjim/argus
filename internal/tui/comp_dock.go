@@ -245,12 +245,10 @@ func (m model) dockFocused() bool {
 }
 
 func (m model) pasteDock(msg tea.PasteMsg) (tea.Model, tea.Cmd) {
-	follows := m.liveFollows()
 	c := &ctx{m: &m}
 	d, cmd := m.dock.update(c, msg)
 	m.dock = d.(dockComp)
 	cmd = tea.Batch(cmd, m.apply(c))
-	m.keepFollowing(follows)
 	return m, cmd
 }
 

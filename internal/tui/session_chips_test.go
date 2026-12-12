@@ -611,3 +611,36 @@ func TestNewChipKeepsTheDrilledFrameFollowing(t *testing.T) {
 		t.Fatalf("the frame's last line should stay in view:\n%s", viewText(m))
 	}
 }
+
+// Focus that moves to a pending prompt grows the dock from its summary line
+// to the prompt; a transcript at its bottom keeps following.
+func TestFocusOnATallDockKeepsTheTranscriptFollowing(t *testing.T) {
+	m := withSession(longSession(), func(s *session.Session) {
+		s.Status = session.StatusAwaitingInput
+		s.Interaction = &session.Interaction{Kind: session.InteractionQuestion, Questions: []session.QuestionSpec{{
+			Question: "Which one?",
+			Options:  []string{"a", "b", "c", "d"},
+		}}}
+	})
+	m.width, m.height = 120, 30
+	m = withFocus(typeKeys(m, "G"), mainPane)
+	if !m.liveView().streamFollows() {
+		t.Fatal("want following after G")
+	}
+	_, before := m.sessionLayout()
+	m, _ = upd(m, tea.KeyPressMsg{Code: 'w', Mod: tea.ModCtrl})
+	m = typeKeys(m, "j")
+	if m.focused != sessionDock {
+		t.Fatalf("focused = %v, want the dock", m.focused)
+	}
+	if _, after := m.sessionLayout(); after <= before {
+		t.Fatalf("dock %d -> %d rows: want it to grow", before, after)
+	}
+	v := m.liveView()
+	if !v.streamFollows() {
+		t.Fatalf("scroll %d, max %d: want following", v.transcript.scroll, v.maxScroll())
+	}
+	if !strings.Contains(ansi.Strip(v.historyBody()), "prompt 39") {
+		t.Fatal("the last line should stay in view")
+	}
+}

@@ -1046,6 +1046,7 @@ func (m tview) clampCursor() {
 func (m tview) restoreEntryCursor(ref rowRef, follow, wasLast bool) {
 	m.transcript.cursor = restoreRowCursor(m.transcript.entries, m.displayRows(), ref, m.transcript.cursor, follow && wasLast)
 	maxScroll := m.maxScroll()
+	m.transcript.follow = follow
 	if follow {
 		m.transcript.scroll = maxScroll
 	}

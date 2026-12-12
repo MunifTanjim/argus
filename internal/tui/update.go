@@ -62,6 +62,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next = next.leaveTree(m.focused)
 	next = next.syncDock()
 	next, sync := next.syncSidebar()
+	next.pinFollowing()
+	next.holdSelection()
 	next = next.syncHover()
 	spin := next.maybeSpin()
 	return next, tea.Batch(cmd, mem, sync, spin, next.syncScreenSize())
@@ -156,7 +158,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case sessionsReplacedMsg:
 		sel := m.rootSessionID() // before the workspace list re-sorts
-		follows := m.liveFollows()
 		m.sessions = make(map[string]session.Session, len(msg))
 		for _, s := range msg {
 			m.sessions[s.ID] = s
@@ -170,7 +171,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncTasks()
 		m.syncInfo()
 		m.refilter(sel)
-		m.keepFollowing(follows)
 		return m, nil
 	case transcriptMsg:
 		if msg.err != nil {
@@ -196,7 +196,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case createDoneMsg:
 		return m.createDone(msg)
 	case changedFilesMsg, commitsMsg, commitFilesMsg, listDirMsg:
-		follows := m.liveFollows()
 		if msg, ok := msg.(changedFilesMsg); ok {
 			m.countChangedFiles(msg)
 		}
@@ -204,7 +203,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.right, cmd = m.right.update(c, msg)
 		cmd = tea.Batch(cmd, m.apply(c))
-		m.keepFollowing(follows)
 		return m, cmd
 	case wsDiffMsg, readFileMsg, setupLogMsg, setupLogTickMsg:
 		return m.updateFile(msg)
@@ -315,12 +313,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case changesCountMsg:
-		follows := m.liveFollows()
 		m.setChangesCount(msg)
-		m.keepFollowing(follows)
 		return m, nil
 	case tasksMsg:
-		follows := m.liveFollows()
 		if msg.err == nil && msg.gen == m.taskGens[msg.sessionID] {
 			if m.tasks == nil {
 				m.tasks = map[string][]api.Task{}
@@ -328,7 +323,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.tasks[msg.sessionID] = msg.tasks
 		}
 		m.syncTasks()
-		m.keepFollowing(follows)
 		return m, nil
 	case resumeResultMsg:
 		if msg.err != nil {
@@ -538,7 +532,6 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 		return nil
 	}
 	sel := m.rootSessionID() // before the workspace list re-sorts
-	follows := m.liveFollows()
 	var cmd tea.Cmd
 	switch ev.Type {
 	case registry.EventAdded, registry.EventUpdated:
@@ -597,7 +590,6 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 	m.syncTasks()
 	m.syncInfo()
 	m.refilter(sel)
-	m.keepFollowing(follows) // the event can add a chip, or change the dock
 	return cmd
 }
 

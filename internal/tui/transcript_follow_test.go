@@ -6,8 +6,10 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
@@ -226,5 +228,166 @@ func TestScrollPastEndAfterLayoutChangeStillMoves(t *testing.T) {
 	}
 	if got, maxS := trOf(m).transcript.scroll, tvOf(&m).maxScroll(); got > maxS {
 		t.Errorf("scroll should be clamped: scroll=%d, maxScroll=%d", got, maxS)
+	}
+}
+
+// atTail reports whether the live stream is at its tail, its last prompt in view.
+func atTail(t *testing.T, m model) {
+	t.Helper()
+	v := m.liveView()
+	if v.transcript.scroll != v.maxScroll() {
+		t.Fatalf("scroll %d, max %d: want the stream at its tail", v.transcript.scroll, v.maxScroll())
+	}
+	if !strings.Contains(ansi.Strip(v.historyBody()), "prompt 39") {
+		t.Fatal("the last line should stay in view")
+	}
+}
+
+// A resize that shrinks the viewport keeps a following stream at its tail.
+func TestResizeKeepsTheTranscriptFollowing(t *testing.T) {
+	m := longSession()
+	m.width, m.height = 120, 30
+	m = typeKeys(m, "G")
+	before := m.liveView().maxScroll()
+	m, _ = upd(m, tea.WindowSizeMsg{Width: 120, Height: 20})
+	if after := m.liveView().maxScroll(); after <= before {
+		t.Fatalf("max scroll %d -> %d: want the resize to raise it", before, after)
+	}
+	atTail(t, m)
+}
+
+// A palette that arrives through Update keeps a following stream at its tail.
+func TestPaletteKeepsTheTranscriptFollowing(t *testing.T) {
+	defer setTestTheme()
+	m := longSession()
+	m.applyPalette(fixture("gruvbox"))
+	m.width, m.height = 120, 30
+	m = typeKeys(m, "G")
+	m, _ = upd(m, tea.FocusMsg{})
+	for _, msg := range paletteReplies(fixture("gruvbox-light")) {
+		m, _ = upd(m, msg)
+	}
+	if !m.palette.equal(fixture("gruvbox-light")) {
+		t.Fatal("the palette was not applied")
+	}
+	atTail(t, m)
+}
+
+// A layout change does not pull a stream the user scrolled up back to its
+// tail.
+func TestLayoutChangeKeepsAScrolledUpTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(model) model
+	}{
+		{"resize", func(m model) model {
+			m, _ = upd(m, tea.WindowSizeMsg{Width: 120, Height: 20})
+			return m
+		}},
+		{"chip", func(m model) model {
+			s := m.sessions["s1"]
+			s.Shells = twoShells
+			m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventUpdated, s)))
+			if m.chipRows() == 0 {
+				t.Fatal("want a chip row")
+			}
+			return m
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := longSession()
+			m.width, m.height = 120, 30
+			m = typeKeys(m, "G")
+			m, _ = upd(m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+			v := m.liveView()
+			scroll := v.transcript.scroll
+			if scroll >= v.maxScroll() {
+				t.Fatalf("scroll %d, max %d: want the stream scrolled up", scroll, v.maxScroll())
+			}
+			m = tc.change(m)
+			if got := m.liveView().transcript.scroll; got != scroll {
+				t.Fatalf("scroll = %d, want %d: a layout change should not move it", got, scroll)
+			}
+		})
+	}
+}
+
+// A resize keeps a drilled frame at its tail following.
+func TestResizeKeepsTheDrilledFrameFollowing(t *testing.T) {
+	rc := &recordingClient{}
+	m := resumeInto(streamModel(rc), "n1:s1", subagentEntry())
+	m.width, m.height = 120, 30
+	m, cmd := upd(m, keyMsg("enter"))
+	var es []transcript.Entry
+	for i := range 40 {
+		es = append(es, transcript.Entry{ID: fmt.Sprintf("x%d", i), Kind: transcript.EntryText, Text: fmt.Sprintf("step %d", i)})
+	}
+	m = liveDeltas(m, cmd, es)
+	v := m.liveView()
+	before := v.frameMaxScroll(v.topFrame())
+	m, _ = upd(m, tea.WindowSizeMsg{Width: 120, Height: 20})
+	v = m.liveView()
+	f := v.topFrame()
+	if mx := v.frameMaxScroll(f); mx <= before || f.scroll != mx {
+		t.Fatalf("scroll %d, max %d (was %d): want the frame at its new tail", f.scroll, mx, before)
+	}
+	if !strings.Contains(viewText(m), "step 39") {
+		t.Fatalf("the frame's last line should stay in view:\n%s", viewText(m))
+	}
+}
+
+// A resize keeps the selected row of a stream that does not follow in view.
+func TestResizeKeepsTheSelectedRowInView(t *testing.T) {
+	m := longSession()
+	m.width, m.height = 120, 30
+	m = typeKeys(m, "gg")
+	v := m.liveView()
+	for v.firstVisibleEntry() == 0 || !v.cursorVisible() || v.lastVisibleEntry()-v.transcript.cursor > 1 {
+		m = typeKeys(m, "j")
+		v = m.liveView()
+	}
+	if v.streamFollows() {
+		t.Fatal("want a stream that does not follow")
+	}
+	cursor := v.transcript.cursor
+	m, _ = upd(m, tea.WindowSizeMsg{Width: 120, Height: 16})
+	v = m.liveView()
+	if v.transcript.cursor != cursor {
+		t.Fatalf("cursor %d, want %d", v.transcript.cursor, cursor)
+	}
+	if !v.cursorVisible() {
+		t.Fatalf("the selected row %d should stay in view:\n%s", cursor, viewText(m))
+	}
+}
+
+// A resize keeps the selected row of a drilled frame that does not follow in
+// view.
+func TestResizeKeepsTheFrameSelectedRowInView(t *testing.T) {
+	rc := &recordingClient{}
+	m := resumeInto(streamModel(rc), "n1:s1", subagentEntry())
+	m.width, m.height = 120, 30
+	m, cmd := upd(m, keyMsg("enter"))
+	var es []transcript.Entry
+	for i := range 40 {
+		es = append(es, transcript.Entry{ID: fmt.Sprintf("x%d", i), Kind: transcript.EntryText, Text: fmt.Sprintf("step %d", i)})
+	}
+	m = liveDeltas(m, cmd, es)
+	m = typeKeys(m, "gg")
+	for range 12 {
+		m = typeKeys(m, "j")
+	}
+	v := m.liveView()
+	f := v.topFrame()
+	if f.follow {
+		t.Fatal("want a frame that does not follow")
+	}
+	cursor := f.cursor
+	m, _ = upd(m, tea.WindowSizeMsg{Width: 120, Height: 16})
+	v = m.liveView()
+	f = v.topFrame()
+	_, first, ends := v.frameLines(f, m.transcriptWidth())
+	start, end := f.cursorSpan(first, ends)
+	if f.cursor != cursor || end <= f.scroll || start >= f.scroll+v.detailWindowHeight(f) {
+		t.Fatalf("cursor %d [%d,%d), scroll %d, height %d: want row %d in view", f.cursor, start, end, f.scroll, v.detailWindowHeight(f), cursor)
 	}
 }

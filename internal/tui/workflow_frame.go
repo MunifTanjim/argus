@@ -148,6 +148,7 @@ func (m tview) applyWorkflow(msg workflowMsg) tea.Cmd {
 		}
 	}
 	m.clampDetailScroll()
+	m.syncFollow() // a page that grows does not follow
 	return tea.Batch(ticks...)
 }
 

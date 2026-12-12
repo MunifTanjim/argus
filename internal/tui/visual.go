@@ -464,6 +464,7 @@ func (m tview) dropStaleVisual() {
 	ids, ok := m.visualRows()
 	if !ok || !slices.Contains(ids, sel.anchor.row) || !slices.Contains(ids, sel.cursor.row) {
 		m.clearVisual()
+		m.syncFollow()
 	}
 }
 
@@ -497,11 +498,14 @@ func (t transcriptComp) selectText(c *ctx, line, col int, extend bool) component
 		a = absPos{}
 	}
 	v.setVisualCursor(vt, a, extend)
+	v.syncFollow()
 	return t
 }
 
 func (t transcriptComp) endVisual(c *ctx) component {
-	t.bind(c).clearVisual()
+	v := t.bind(c)
+	v.clearVisual()
+	v.syncFollow()
 	return t
 }
 
