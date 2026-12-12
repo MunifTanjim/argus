@@ -211,7 +211,7 @@ func TestSeparatorBetweenEntries(t *testing.T) {
 	es := append(sampleEntries(), transcript.Entry{ID: "2", Kind: transcript.EntryUser, Text: "again"})
 	m := liveWith(es)
 	v := tvOf(&m)
-	lines, first := v.layoutEntries()
+	lines, first, ends := v.layoutEntries()
 	if len(first) != 6 {
 		t.Fatalf("rows = %d, want 6", len(first))
 	}
@@ -233,7 +233,7 @@ func TestSeparatorBetweenEntries(t *testing.T) {
 	}
 	prevEnd := first[0]
 	for i := range first {
-		start, end := itemSpan(i, first, lines)
+		start, end := itemSpan(i, first, ends)
 		w := prevEnd
 		if gap[i] {
 			w++ // the separator

@@ -181,7 +181,7 @@ var sectionLists = map[string]sectionList{
 	"transcript": {
 		own: bindingsOf(slices.Concat(transcriptViewKeys, []any{detailKeys, sessionKeys.FocusPrompt}, sharedSessionKeys, []any{
 			redactListKeys, transcriptKeys.Redact, transcriptKeys.RedactList, transcriptKeys.RedactSave,
-			transcriptKeys.Export, transcriptKeys.Resume})...),
+			transcriptKeys.Export, transcriptKeys.Resume, historySessionsKeys.Info})...),
 		focus: focusFor("transcript"),
 	},
 	"visual": {

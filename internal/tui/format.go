@@ -133,7 +133,7 @@ func statusColor(s session.Status) color.Color {
 }
 
 // relTime formats an RFC3339 timestamp as a compact age relative to now ("now",
-// "5m", "2h", "3d"). Returns "" for an empty or unparseable timestamp.
+// "5m", "2h", "3d", "4mo", "2y"). Returns "" for an empty or unparseable timestamp.
 func relTime(iso string) string {
 	if iso == "" {
 		return ""
@@ -150,8 +150,14 @@ func relTime(iso string) string {
 		return fmt.Sprintf("%dm", int(d.Minutes()))
 	case d < 24*time.Hour:
 		return fmt.Sprintf("%dh", int(d.Hours()))
+	}
+	switch days := int(d.Hours()) / 24; {
+	case days >= 365:
+		return fmt.Sprintf("%dy", days/365)
+	case days >= 30:
+		return fmt.Sprintf("%dmo", days/30)
 	default:
-		return fmt.Sprintf("%dd", int(d.Hours())/24)
+		return fmt.Sprintf("%dd", days)
 	}
 }
 
@@ -245,10 +251,10 @@ func cardBottom(ch cardChrome, bs lipgloss.Style, cardW int, label string, label
 	return bs.Render(ch.bl+strings.Repeat(ch.h, dashN)+" ") + labeled + bs.Render(trail)
 }
 
-// detailGutter is the width of the cursor gutter (the bar's cell) every entry
-// block starts with, used to align detail lines (breadcrumb, header) with entry
-// text.
-const detailGutter = 1
+// detailGutter is the width of the cursor gutter every entry block starts
+// with: the bar's cell and a blank cell before the text. It aligns detail
+// lines (breadcrumb, header) with entry text.
+const detailGutter = 2
 
 func teamColor(name string) color.Color {
 	switch name {

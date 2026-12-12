@@ -33,17 +33,12 @@ var (
 	// Session card surfaces
 	ColorSurface       color.Color
 	ColorSurfaceRaised color.Color
-	ColorLine          color.Color
 	ColorWaitingBorder color.Color
 	ColorBlockedBorder color.Color
 	ColorQuietTitle    color.Color // an idle or dead session's title: dimmed, but still body text
-	ColorCardText      color.Color // primary text on a card: the terminal's own foreground
 
 	// Assistant accent (brand/selection markers, footers)
 	ColorAssistant color.Color // red
-
-	// Token highlight
-	ColorTokenHigh color.Color
 
 	// Ongoing indicator
 	ColorOngoing      color.Color
@@ -146,15 +141,12 @@ func initTheme(t themeTokens) {
 	ColorUserBg = t.surface
 	ColorSurface = t.surface
 	ColorSurfaceRaised = t.surfaceRaised
-	ColorLine = t.line
 	surfaceBg, raisedBg = bgPrefix(t.surface), bgPrefix(t.surfaceRaised)
 	ColorWaitingBorder = t.waitingBorder
 	ColorBlockedBorder = t.blockedBorder
 	ColorQuietTitle = t.quietTitle
-	ColorCardText = t.text
 
 	ColorAssistant = t.red
-	ColorTokenHigh = t.warning
 
 	ColorOngoing = t.working
 	ColorWorkingBadge = t.workingBadge

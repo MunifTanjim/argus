@@ -120,14 +120,7 @@ func (h homeComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bo
 		} else {
 			c.focusTree()
 		}
-	case m.matches(msg, k.StatusBlocked):
-		c.toggleStatusFilter(homeStatusScope, tileBlocked)
-	case m.matches(msg, k.StatusWaiting):
-		c.toggleStatusFilter(homeStatusScope, tileWaiting)
-	case m.matches(msg, k.StatusWorking):
-		c.toggleStatusFilter(homeStatusScope, tileWorking)
-	case m.matches(msg, k.StatusClear):
-		c.clearStatusFilter(homeStatusScope)
+	case c.statusFilterKey(msg, homeStatusScope):
 	case m.matches(msg, k.GroupBy):
 		c.cycleGroupBy()
 	case m.matches(msg, k.Filter):
@@ -195,7 +188,7 @@ func (h homeComp) view(c *ctx, w, ht int) string {
 			l.text(hdr)
 		}
 		prev = sec
-		l.add(i, m.sessionCard(s, i == sel, cardW, showAgent, grouped && !sec.namesHost))
+		m.addSessionCard(&l, i, s, i == sel, cardW, showAgent, grouped && !sec.namesHost)
 	}
 	lines := l.window(c.below(top+2), sel, max(1, ht-chrome))
 	return centerBlock(head+strings.Join(lines, "\n"), cardW, w)
@@ -286,18 +279,11 @@ func (h homeComp) footer(c *ctx) []binding {
 		return []binding{k.TabNext, k.New, k.Refresh, c.m.listBackKey()}
 	}
 	clear := clearFilterKey(k.Back, c.m.sessionFilter != "")
-	statusClear := helpAs(k.StatusClear, "clear status")
 	if len(c.m.order) == 0 {
-		out := []binding{k.StatusBlocked}
-		if c.m.statusFilterOn(homeStatusScope) {
-			out = append(out, statusClear)
-		}
+		out := c.m.statusFooter(homeStatusScope)
 		return append(out, k.Filter, clear, k.TabNext, k.New, k.Refresh, c.m.quitKey(), projectsKeys.Help)
 	}
-	out := []binding{k.Jump, k.TabNext, k.New, k.Kill, k.StatusBlocked}
-	if c.m.statusFilterOn(homeStatusScope) {
-		out = append(out, statusClear)
-	}
+	out := append([]binding{k.Jump, k.TabNext, k.New, k.Kill}, c.m.statusFooter(homeStatusScope)...)
 	return append(out, k.Filter, clear, k.Refresh, c.m.quitKey(), projectsKeys.Help)
 }
 

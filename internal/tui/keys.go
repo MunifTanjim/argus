@@ -338,7 +338,7 @@ var promptKeys = struct {
 }
 
 var historyProjectsKeys = struct {
-	Up, Down, Top, Bottom, HalfUp, HalfDown, PageUp, PageDown, Open, Refresh, Back binding
+	Up, Down, Top, Bottom, HalfUp, HalfDown, PageUp, PageDown, Open, Refresh, Back, Fold, Unfold binding
 }{
 	Up:       nb("prev", "<Up> k", "move"),
 	Down:     nb("next", "<Down> j", ""),
@@ -351,10 +351,12 @@ var historyProjectsKeys = struct {
 	Open:     nb("open", "<CR>", "open"),
 	Refresh:  nm("refresh", "gr", "refresh"),
 	Back:     nb("back", "<Esc>", "back"),
+	Fold:     nb("fold close", "h <Left> zc", "fold"),
+	Unfold:   nb("fold open", "l <Right> zo", ""),
 }
 
 var historySessionsKeys = struct {
-	Up, Down, Top, Bottom, HalfUp, HalfDown, PageUp, PageDown, Open, More, Back, Resume binding
+	Up, Down, Top, Bottom, HalfUp, HalfDown, PageUp, PageDown, Open, More, Back, Resume, Info binding
 }{
 	Up:       nb("prev", "<Up> k", "move"),
 	Down:     nb("next", "<Down> j", ""),
@@ -368,6 +370,9 @@ var historySessionsKeys = struct {
 	More:     nm("session load-more", "m", "more"),
 	Back:     nb("back", "<Esc>", "back"),
 	Resume:   nm("session resume", "R", "resume"),
+	// Info is the info command of the history lists and a past transcript,
+	// with a built-in key that a live transcript does not take.
+	Info: nb("session info", "i", "info"),
 }
 
 var logsKeys = struct {

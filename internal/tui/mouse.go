@@ -377,7 +377,11 @@ func (m model) titleClick(a *hitArea, ms tea.Mouse) model {
 		m.cycleBrand()
 	case t.index == paneTitleIcon:
 		c := &ctx{m: &m}
-		openInfo(c)
+		if pt, ok := m.titleTranscript(); ok && !pt.live {
+			openHistSession(c, pt.history.openSession, pt.history.project)
+		} else {
+			openInfo(c)
+		}
 		m.apply(c)
 	}
 	return m

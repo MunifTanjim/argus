@@ -8,13 +8,36 @@ import (
 	"testing"
 )
 
+// keyWhere names the part of a section where a binding's keys work, when that
+// is less than the section.
+var keyWhere = map[[2]string]string{
+	{"transcript", historySessionsKeys.Info.defKey}: "past transcript",
+}
+
 func commandTable() string {
-	type row struct{ sections, builtin, mapped []string }
+	// A key that works in fewer sections than its command does, when some
+	// section binds the command with no keys, lists the sections it works in.
+	type column struct {
+		keys    []string
+		secs    map[string][]string
+		partial bool
+	}
+	type row struct {
+		sections        []string
+		builtin, mapped column
+	}
 	rows := map[string]*row{}
-	add := func(list *[]string, toks string) {
+	add := func(c *column, toks, sec string) {
+		if strings.TrimSpace(toks) == "" {
+			c.partial = true
+		}
 		for _, tok := range strings.Fields(toks) {
-			if v := "`" + tok + "`"; !slices.Contains(*list, v) {
-				*list = append(*list, v)
+			v := "`" + tok + "`"
+			if !slices.Contains(c.keys, v) {
+				c.keys = append(c.keys, v)
+			}
+			if !slices.Contains(c.secs[v], sec) {
+				c.secs[v] = append(c.secs[v], sec)
 			}
 		}
 	}
@@ -22,7 +45,7 @@ func commandTable() string {
 		for _, b := range bs {
 			r := rows[b.name]
 			if r == nil {
-				r = &row{}
+				r = &row{builtin: column{secs: map[string][]string{}}, mapped: column{secs: map[string][]string{}}}
 				rows[b.name] = r
 			}
 			label := section
@@ -32,22 +55,35 @@ func commandTable() string {
 			if !slices.Contains(r.sections, label) {
 				r.sections = append(r.sections, label)
 			}
-			add(&r.builtin, b.defaults+" "+b.quiet)
-			add(&r.mapped, b.maps)
+			keySec := label
+			if w := keyWhere[[2]string{section, b.defKey}]; w != "" {
+				keySec = w
+			}
+			add(&r.builtin, b.defaults+" "+b.quiet, keySec)
+			add(&r.mapped, b.maps, keySec)
 		}
+	}
+	keys := func(c column, sections []string) string {
+		slices.Sort(c.keys)
+		out := make([]string, len(c.keys))
+		for i, v := range c.keys {
+			out[i] = v
+			if secs := slices.Sorted(slices.Values(c.secs[v])); c.partial && !slices.Equal(secs, sections) {
+				out[i] += " (" + strings.Join(secs, ", ") + ")"
+			}
+		}
+		return strings.Join(out, " ")
 	}
 	var b strings.Builder
 	b.WriteString("| Command | Action | Sections | Built-in keys | Default mappings |\n|---|---|---|---|---|\n")
 	for _, name := range slices.Sorted(maps.Keys(rows)) {
 		r := rows[name]
 		slices.Sort(r.sections)
-		slices.Sort(r.builtin)
-		slices.Sort(r.mapped)
 		act := ""
 		if a := actionFor(name); a != "" {
 			act = "`" + a + "`"
 		}
-		b.WriteString("| `" + name + "` | " + act + " | " + strings.Join(r.sections, ", ") + " | " + strings.Join(r.builtin, " ") + " | " + strings.Join(r.mapped, " ") + " |\n")
+		b.WriteString("| `" + name + "` | " + act + " | " + strings.Join(r.sections, ", ") + " | " + keys(r.builtin, r.sections) + " | " + keys(r.mapped, r.sections) + " |\n")
 	}
 	return b.String()
 }

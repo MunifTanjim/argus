@@ -351,7 +351,7 @@ func TestWorkspaceTabLineCarriesTheFilter(t *testing.T) {
 
 func TestTopBarWorkspaceFollowsTheBrandWithoutRoom(t *testing.T) {
 	m, _ := workspaceTerminalsPane(t, capable("n1"))
-	title, _, _ := m.titlePaneAt("Argus", "repo  main", 60, m.width-40)
+	title, _, _ := m.titlePaneAt("Argus", "repo  main", nil, 60, m.width-40)
 	got := ansi.Strip(title)
 	if got != "Argus · repo  main" {
 		t.Errorf("with a wide right side: title = %q, want the header after the brand", got)

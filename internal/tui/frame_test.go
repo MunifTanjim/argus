@@ -66,7 +66,6 @@ func historyTranscript(viewer bool) model {
 	m = withView(m, viewHistoryTranscript)
 	m = withTr(m, func(t *transcriptComp) {
 		t.history.project = histProj
-		t.history.title = "first session"
 		t.history.openSession = session.HistorySession{Title: "first session", ModelName: "Opus 4.8"}
 	})
 	return withEntries(m, sampleEntries())
@@ -246,7 +245,7 @@ func TestViewerTakesTheWholeTerminal(t *testing.T) {
 	if strings.Contains(out, "Projects") || strings.Contains(out, "Files  Changes") {
 		t.Errorf("the viewer should draw no sidebars:\n%s", out)
 	}
-	if !strings.HasPrefix(strings.TrimSpace(out), "Argus · proj") {
+	if !strings.HasPrefix(strings.TrimSpace(out), "Argus") {
 		t.Errorf("the viewer should draw its own title:\n%s", out)
 	}
 }
@@ -333,7 +332,7 @@ func TestSpinnerStartsWhenASpinningComponentShows(t *testing.T) {
 // that pages a card list. The steps are the base code's: (H-4)/10 where the
 // tree screen or a bare pane showed, (H-6)/10 under the frame elsewhere.
 // Session card lists (Home, workspace) page by their taller cards: (H-4)/12
-// and (H-6)/12.
+// and (H-6)/12. History's rows (projects, sessions) take three lines: (H-6)/6.
 func TestCardListPageStepMatchesTheBase(t *testing.T) {
 	onTree := func(m model) model { return pressKeys(m, cw('h')...) }
 	wide := func(m model) model {
@@ -346,6 +345,8 @@ func TestCardListPageStepMatchesTheBase(t *testing.T) {
 	framedStep := map[int]int{23: 1, 24: 1, 25: 1, 26: 2, 30: 2, 31: 2, 34: 2, 35: 2}
 	sessionTree := map[int]int{23: 1, 27: 1, 28: 2, 29: 2, 30: 2, 39: 2, 40: 3, 41: 3}
 	sessionFramed := map[int]int{23: 1, 27: 1, 28: 1, 29: 1, 30: 2, 39: 2, 40: 2, 41: 2}
+	historyRows := map[int]int{23: 2, 24: 3, 25: 3, 26: 3, 30: 4, 31: 4, 34: 4, 35: 4}
+	historySessionRows := map[int]int{23: 2, 27: 3, 28: 3, 29: 3, 30: 4, 39: 5, 40: 5, 41: 5}
 	// The tile row and its blank line take two more rows on Home and in a
 	// workspace with sessions, and so in the panes that page with them.
 	tiles := func(steps map[int]int) map[int]int {
@@ -366,8 +367,8 @@ func TestCardListPageStepMatchesTheBase(t *testing.T) {
 			m.sessions, m.order = map[string]session.Session{}, nil
 			return m
 		}, sessionTree},
-		{"history projects", func() model { return withHistoryProjects(homeTestModel(), historyProjects()...) }, framedStep},
-		{"history sessions", func() model { return withHistorySessions(homeTestModel(), histProj, historyPage()) }, sessionFramed},
+		{"history projects", func() model { return withHistoryProjects(homeTestModel(), historyProjects()...) }, historyRows},
+		{"history sessions", func() model { return withHistorySessions(homeTestModel(), histProj, historyPage()) }, historySessionRows},
 		{"tree focused over History", func() model {
 			return withFocus(withHistoryProjects(homeTestModel(), historyProjects()...), leftSidebar)
 		}, framedStep},

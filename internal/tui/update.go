@@ -56,6 +56,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !ok {
 		return res, cmd
 	}
+	next.syncHistoryPopups()
 	next, mem := next.syncMemory()
 	next = next.repairFocus()
 	next = next.leaveTree(m.focused)

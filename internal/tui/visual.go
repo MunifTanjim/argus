@@ -186,8 +186,7 @@ func rowIDs(es []transcript.Entry, rows []displayRow) []rowRef {
 var bodyRow = []rowRef{{id: "body"}}
 
 func (m tview) streamSurface() textSurface {
-	lines, first := m.layoutEntries()
-	rows := m.displayRows()
+	lines, first, _, rows := m.layoutRows()
 	ids := rowIDs(m.transcript.entries, rows)
 	h := m.viewportHeight()
 	scroll := min(m.transcript.scroll, max(0, len(lines)-h)) // as transcriptBody draws it
@@ -200,7 +199,7 @@ func (m tview) streamSurface() textSurface {
 // cursor gutter; its text starts right after the indent.
 func (m tview) detailSurface(f *detailFrame) textSurface {
 	cw := m.c.m.transcriptWidth()
-	lines, first := m.frameLines(f, cw)
+	lines, first, _ := m.frameLines(f, cw)
 	_, rows := m.detailPrefix(f)
 	ch, overflow := m.detailBodyHeight(rows, len(lines))
 	scroll := 0

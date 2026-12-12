@@ -27,9 +27,10 @@ See [Single Machine](/guide/single-machine) for the node it connects to,
 - **Transcript**: the full conversation, with foldable sections and tool-call details.
 - **Live screen**: a session's terminal. You can type into it.
 - **History**: past projects and sessions, on Home or in a workspace or
-  project. You can resume a session if its directory still exists. In
-  History, `/` filters only the sessions that are loaded. Press `m` to load
-  more.
+  project. Projects from more than one node are grouped by node; `h` and `l`
+  fold and unfold a group. You can resume a session if its directory still
+  exists. In History, `/` filters only the sessions that are loaded. Press
+  `m` to load more.
 - **Terminals**: shells on a node or in a workspace.
 
 ## Sessions
@@ -72,6 +73,13 @@ run. Run `open tasks` to see the session's task list. Run `session info`, or
 click the session header or the session name in the top bar, to see the
 session's details; there `r` renames the session, `dd` kills it, and `y`
 copies its ID.
+
+In History and in a past session's transcript, `session info` has the key
+`i`. On a project row it shows the project's details, where `y` copies its
+folder. On a session row, or in a past transcript, it shows the session's
+details: `R` resumes it, `E` exports it, and `y` copies its ID. Click a past
+session's header, or its title in the top bar, to see its details. In Home's History, click the project
+name above the project's sessions to see the project's details.
 
 ### Select and copy
 
@@ -286,8 +294,8 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `focus right` | `client.pane.focus.right` | changes, file, file-tree, history, home, logs, node, project, project-tree, session-dock, sidebar-sessions, terminals, transcript, visual, workspace | `<C-w><Right>` `<C-w>l` |  |
 | `focus transcript` |  | session-dock | `<Tab>` | `<Tab>` |
 | `focus up` | `client.pane.focus.up` | changes, file, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, terminals, transcript, visual, workspace | `<C-w><Up>` `<C-w>k` |  |
-| `fold close` |  | changes, file-tree, project-tree, transcript | `<Left>` `h` `zc` |  |
-| `fold open` |  | changes, file-tree, project-tree, transcript | `<Right>` `l` `zo` |  |
+| `fold close` |  | changes, file-tree, history, project-tree, transcript | `<Left>` `h` `zc` |  |
+| `fold open` |  | changes, file-tree, history, project-tree, transcript | `<Right>` `l` `zo` |  |
 | `goto bottom` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `G` |  |
 | `goto top` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `gg` |  |
 | `help` |  | changes (over the workspace pane), file (over the workspace pane), file-tree (over the workspace pane), history (project list), home, logs, node, project, project-tree, settings, sidebar-sessions, terminals, workspace |  | `g?` |
@@ -324,7 +332,7 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `scroll page-down` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, spawn, terminals, transcript, visual, workspace | `<C-f>` `<PageDown>` |  |
 | `scroll page-up` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, spawn, terminals, transcript, visual, workspace | `<C-b>` `<PageUp>` |  |
 | `scroll up` |  | file, logs, settings, transcript | `<Up>` `k` |  |
-| `session info` |  | session-dock, transcript |  |  |
+| `session info` |  | history, session-dock, transcript | `i` (history, past transcript) |  |
 | `session kill` |  | home, sidebar-sessions, workspace |  | `dd` |
 | `session load-more` |  | history |  | `m` |
 | `session rename` |  | home, sidebar-sessions, workspace |  | `r` |

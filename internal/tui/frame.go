@@ -250,8 +250,8 @@ func (m model) frameTitle() string {
 		right += m.sidebarIcons()
 	}
 	headX, headW := 0, 0
-	if header, col := m.paneTitle(); header != "" {
-		left, headX, headW = m.titlePaneAt(left, header, col, lipgloss.Width(right))
+	if header, col, detail := m.paneTitle(); header != "" {
+		left, headX, headW = m.titlePaneAt(left, header, detail, col, lipgloss.Width(right))
 	}
 	if right == "" {
 		m.hitPaneTitle(headX, headW)
@@ -267,10 +267,10 @@ func (m model) frameTitle() string {
 }
 
 // hitPaneTitle records the w cells of the pane header at column x as a zone
-// that opens the session info, when the header names the live session's own
-// stream (see headerShown).
+// that opens the session info, or a past session's details, when the header
+// names the session's own stream (see headerShown).
 func (m model) hitPaneTitle(x, w int) {
-	t, ok := m.contextComp().(transcriptComp)
+	t, ok := m.titleTranscript()
 	if !ok || w <= 0 || !t.bind(&ctx{m: &m}).headerShown() {
 		return
 	}
@@ -279,20 +279,66 @@ func (m model) hitPaneTitle(x, w int) {
 	}
 }
 
+// titleTranscript is the transcript the top bar's pane header names: a past
+// one on top of the pane once its header scrolls out (see paneTitle), else
+// the context's.
+func (m model) titleTranscript() (transcriptComp, bool) {
+	if t, ok := m.baseComp().(transcriptComp); ok && !t.live && t.bind(&ctx{m: &m}).headerScrolledOut() {
+		return t, true
+	}
+	t, ok := m.contextComp().(transcriptComp)
+	return t, ok
+}
+
 // paneHeader is a pane that names its context in the top bar; col is the
 // column of the pane content the header lines up with.
 type paneHeader interface {
 	paneHeader(c *ctx, w int) (header string, col int)
 }
 
-func (m model) paneTitle() (header string, col int) {
-	p, ok := m.contextComp().(paneHeader)
-	if !ok || m.paneCovered() {
-		return "", 0
+// paneDetailer is a pane header with parts the top bar adds after it when it
+// has the room, most important first.
+type paneDetailer interface {
+	paneDetail(c *ctx) []string
+}
+
+// paneTitle is the context's header (see contextComp), except that a past
+// transcript's own header wins when it names the session. detail is the
+// header's optional parts (see paneDetailer).
+func (m model) paneTitle() (header string, col int, detail []string) {
+	if m.paneCovered() {
+		return "", 0, nil
 	}
-	r := m.mainRect()
-	header, col = p.paneHeader(&ctx{m: &m}, r.Dx())
-	return header, r.Min.X + col
+	c, r := &ctx{m: &m}, m.mainRect()
+	if t, ok := m.baseComp().(transcriptComp); ok && !t.live {
+		if header, col = t.paneHeader(c, r.Dx()); header != "" {
+			return header, r.Min.X + col, t.paneDetail(c)
+		}
+	}
+	p, ok := m.contextComp().(paneHeader)
+	if !ok {
+		return "", 0, nil
+	}
+	header, col = p.paneHeader(c, r.Dx())
+	if d, ok := p.(paneDetailer); ok && header != "" {
+		detail = d.paneDetail(c)
+	}
+	return header, r.Min.X + col, detail
+}
+
+// withDetail is header with the parts of detail that fit in w cells, each
+// dim after two spaces, as the workspace header shows its branch. It stops
+// at the first part that does not fit, so a later part never shows without
+// an earlier one.
+func withDetail(header string, detail []string, w int) string {
+	for _, d := range detail {
+		next := header + StyleDim.Render("  "+d)
+		if lipgloss.Width(next) > w {
+			break
+		}
+		header = next
+	}
+	return header
 }
 
 // paneCovered is true while the spawn flow covers the pane and its chrome.
@@ -305,19 +351,21 @@ func (m model) paneCovered() bool {
 // column headX. Without the tree, or without the room, the header follows the
 // brand, clipped so that the brand and the right side stay. x and w are the
 // column and width the header takes in the title; w is 0 when it is left out.
-func (m model) titlePaneAt(brand, header string, headX, rightW int) (title string, x, w int) {
+// The parts of detail that fit follow the header (see withDetail).
+func (m model) titlePaneAt(brand, header string, detail []string, headX, rightW int) (title string, x, w int) {
 	dot := dimStyle.Render("·")
 	room := m.width - screenMargin - 1 - rightW
 	if l := m.layout(); l.left > 0 && !l.full {
 		dotX := l.left + screenMargin + 1
 		if dotX > lipgloss.Width(brand) && headX > dotX+1 && headX+lipgloss.Width(header) <= room {
+			header = withDetail(header, detail, room-headX)
 			return brand + strings.Repeat(" ", dotX-lipgloss.Width(brand)) + dot +
 				strings.Repeat(" ", headX-dotX-1) + header, headX, lipgloss.Width(header)
 		}
 	}
 	prefix := brand + " " + dot + " "
 	if avail := room - lipgloss.Width(prefix); avail > 0 {
-		header = truncateLine(header, avail)
+		header = truncateLine(withDetail(header, detail, avail), avail)
 		return prefix + header, lipgloss.Width(prefix), lipgloss.Width(header)
 	}
 	return brand, 0, 0

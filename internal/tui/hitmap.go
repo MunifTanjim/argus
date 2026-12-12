@@ -59,8 +59,10 @@ const (
 	// hitStatusTile is a status tile; index is its tileStatus and scope its
 	// filter scope.
 	hitStatusTile
-	// hitInfo opens the session info.
+	// hitInfo opens the details of the session, or of History's project.
 	hitInfo
+	// hitResume resumes the open past session.
+	hitResume
 )
 
 type hitTarget struct {

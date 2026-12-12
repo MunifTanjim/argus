@@ -62,7 +62,7 @@ func withWordMotion(ta textarea.Model) textarea.Model {
 // textarea shares its viewport by pointer, so width must be set in the update
 // path, never during render, or a render-time resize would corrupt the offset.
 func (d *dockComp) sizeIdleReply(c *ctx) {
-	d.reply.SetWidth(max(1, c.m.dockWidth()-lipgloss.Width(promptMarker)))
+	d.reply.SetWidth(max(1, c.m.inputWidth()-lipgloss.Width(promptMarker)))
 }
 
 // -- Interaction / question accessors -----------------------------------------
@@ -423,8 +423,12 @@ func (d dockComp) promptBody(c *ctx) string {
 	return strings.Join(lines, "\n")
 }
 
-// promptLines renders the dock body at the container width.
+// promptLines renders the dock body at the container width, or the input
+// at its own (see inputWidth).
 func (d dockComp) promptLines(c *ctx) ([]string, int, int) {
+	if c.m.inputShown() {
+		return d.promptLinesWidth(c, c.m.inputWidth())
+	}
 	return d.promptLinesWidth(c, c.m.dockWidth())
 }
 
@@ -706,7 +710,7 @@ func (d dockComp) composeLines(c *ctx) []string {
 	if s := c.m.sessions[c.m.liveSessionID()]; !s.AcceptsInput() {
 		return respondElsewhereLines(s)
 	}
-	width := c.m.dockWidth()
+	width := c.m.inputWidth()
 	q := queueLines(c.m.liveQueue(), width)
 	v := strings.TrimRight(d.reply.Value(), "\n")
 	if strings.TrimSpace(v) == "" {

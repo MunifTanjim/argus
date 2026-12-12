@@ -38,7 +38,7 @@ func paletteModel() model {
 }
 
 func paletteFrame(m *model) string {
-	lines, _ := tvOf(m).layoutEntries()
+	lines, _, _ := tvOf(m).layoutEntries()
 	return strings.Join(lines, "\n")
 }
 

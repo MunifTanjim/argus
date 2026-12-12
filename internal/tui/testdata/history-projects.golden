@@ -3,16 +3,16 @@
  Projects  Sessions                 │ Sessions  History  Terminals
                                     │ all projects · 2 folders
 ▌󰋜 Home                          3  │
- HOME                             ⌄ │  n1
- ⌄ argus                            │ ┏━ ○ proj ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━┓
-   󰉋 repo                  main  2  │ ┃ 0 sessions                                                                    ┃
-    repo-feat          feature  1  │ ┃                                                                               ┃
-                                    │ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ HOME                             ⌄ │ ▌ proj                                                                           
+ ⌄ argus                            │ ▌ 0 sessions                                                                     
+   󰉋 repo                  main  2  │
+    repo-feat          feature  1  │   other
+                                    │   0 sessions · /q
                                     │
-                                    │ ╭─ ○ other ──────────────────────────────────────────────────────────────────  ─╮
-                                    │ │ 0 sessions                                                                    │
-                                    │ │ /q                                                                            │
-                                    │ ╰───────────────────────────────────────────────────────────────────────────────╯
+                                    │
+                                    │
+                                    │
+                                    │
                                     │
                                     │
                                     │

@@ -83,7 +83,7 @@ func TestGroupIndentNotInFrame(t *testing.T) {
 	v := tvOf(&m)
 	f := v.topFrame()
 	f.cursor = -1
-	all, first := v.frameLines(f, m.transcriptWidth())
+	all, first, _ := v.frameLines(f, m.transcriptWidth())
 	for i := range first {
 		ls := rowLinesOf(all, first, i)
 		if got := cellAt(ls[0], detailGutter); got == "│" || got == " " {
@@ -97,7 +97,7 @@ func TestGroupIndentInTraceFrame(t *testing.T) {
 	f := m.topFrame()
 	f.groups = map[string]bool{"ft": true}
 	f.cursor = -1
-	all, first := m.frameLines(f, m.c.m.transcriptWidth())
+	all, first, _ := m.frameLines(f, m.c.m.transcriptWidth())
 	// The prompt, the head, three members, the foot.
 	markerX := m.c.m.transcriptWidth() - 1 // the text area's last cell
 	for i := 2; i <= 4; i++ {
@@ -159,8 +159,8 @@ func TestLiveTailGap(t *testing.T) {
 	if rows[1].kind != groupSummary || rows[2].group.key != "" {
 		t.Fatalf("setup: rows 1 and 2 = %v, %v, want the summary and the live tail", rows[1].kind, rows[2].kind)
 	}
-	all, first := tvOf(&m).layoutEntries()
-	if _, end := itemSpan(1, first, all); first[2]-end != 1 || all[end] != "" {
+	all, first, ends := tvOf(&m).layoutEntries()
+	if _, end := itemSpan(1, first, ends); first[2]-end != 1 || all[end] != "" {
 		t.Errorf("summary to live tail: %d lines between them, want one blank line", first[2]-end)
 	}
 }

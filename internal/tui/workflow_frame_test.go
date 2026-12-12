@@ -138,7 +138,7 @@ func TestWorkflowFrameShowsFetchedView(t *testing.T) {
 	if got := ansi.Strip(f.detailHeaderText(80)); !strings.Contains(got, "review · running") {
 		t.Errorf("header should show name · status, got %q", got)
 	}
-	lines, _ := m.frameLines(f, 100)
+	lines, _, _ := m.frameLines(f, 100)
 	body := ansi.Strip(strings.Join(lines, "\n"))
 	for _, want := range []string{"Scan", "scan api", "done"} {
 		if !strings.Contains(body, want) {
@@ -372,7 +372,7 @@ func TestWorkflowFrameScriptRow(t *testing.T) {
 	if len(rows) == 0 || rows[0].kind != entryRow || !isWorkflowScript(f.items[rows[0].entry]) {
 		t.Fatalf("the first row should be the unfolded script row: %+v", rows)
 	}
-	lines, _ := v.frameLines(f, 100)
+	lines, _, _ := v.frameLines(f, 100)
 	if body := ansi.Strip(strings.Join(lines, "\n")); !strings.Contains(body, "Script") {
 		t.Errorf("the page should show a Script row:\n%s", body)
 	}

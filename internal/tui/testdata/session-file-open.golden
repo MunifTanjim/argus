@@ -1,4 +1,4 @@
- 󰚩 Argus                            ·  ◆ fix-login                                                                                             ◆ 1 blocked   
+ 󰚩 Argus                            ·   ◆ fix-login  repo  main                                                                                ◆ 1 blocked   
 
  Projects  Sessions                 │ go.mod                                                                               │ Files  Changes
                                     │ module argus                                                                         │
@@ -24,7 +24,7 @@
                                     │                                                                                      │
                                     │                                                                                      │
                                     │ ────────────────────────────────────────────────────────────────────── Permission ── │
-                                    │   Allow Bash?                                                       ⇥ Tab to answer │
+                                    │    Allow Bash?                                                     ⇥ Tab to answer  │
                                     │ ──────────────────────────────────────────────────────────────────────────────────── │
 
                                              ↑/↓ scroll · ^u/^d half · gg/G ends · yow wrap · gr reload · esc close

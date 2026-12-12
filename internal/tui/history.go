@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"fmt"
-	"image/color"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -110,16 +108,8 @@ func exportPrompt(pending bool) string {
 }
 
 func historyResume(c *ctx, s session.HistorySession, p session.HistoryProject) tea.Cmd {
-	if !s.Resumable {
-		c.setFlash("resume not supported for this session")
-		return nil
-	}
-	if p.Cwd == "" {
-		c.setFlash("resume unavailable: unknown working directory")
-		return nil
-	}
-	if p.Missing {
-		c.setFlash("resume unavailable: directory no longer exists")
+	if why := historyResumeBlock(s, p); why != "" {
+		c.setFlash(why)
 		return nil
 	}
 	return c.m.resumeCmd(p.NodeID, s.Agent, s.SessionID, p.Cwd)
@@ -141,16 +131,21 @@ func renderCardList(c *ctx, key string, cards []string, cursor, avail int, gap b
 	return strings.Join(l.window(c, cursor, avail), "\n")
 }
 
+// historyTranscriptView is a past session's transcript under its session
+// header (see streamHeader); the offline viewer, which has no frame, puts its
+// own title line above it.
 func (m tview) historyTranscriptView() string {
-	header := m.c.m.transcriptText(m.historyTranscriptHeader())
-	var body string
+	c, title := m.c, ""
+	if m.c.m.viewer {
+		title = m.c.m.transcriptText(m.viewerTitle()) + strings.Repeat("\n", viewerTitleRows)
+		c = m.c.below(viewerTitleRows)
+	}
 	if m.redactListActive() {
 		// The list (D) replaces the transcript body so the queued secrets are visible.
-		body = m.c.m.transcriptText(m.redactListBody())
-	} else {
-		body = m.transcriptComp.bind(m.c.below(lipgloss.Height(header) + 1)).historyBody()
+		return title + m.c.m.transcriptText(m.redactListBody())
 	}
-	return header + "\n\n" + body
+	v := m.transcriptComp.bind(c)
+	return title + v.resumeBarBelow(v.historyBody())
 }
 
 func (m tview) historyTranscriptBinds() []binding {
@@ -161,72 +156,24 @@ func (m tview) historyTranscriptBinds() []binding {
 	return append(binds, transcriptKeys.Resume)
 }
 
-// historyTranscriptHeader renders the open-transcript header: a manifest-driven
-// summary offline (no live node/history breadcrumb), else the history breadcrumb.
-func (m tview) historyTranscriptHeader() string {
-	if m.c.m.viewer {
-		s := m.history.openSession
-		title := s.Title
-		if title == "" {
-			title = s.FirstMessage
-		}
-		label := m.history.project.Label
-		if label == "" {
-			label = "session"
-		}
-		header := headerStyle.Render("Argus · " + label)
-		if title != "" {
-			header += dimStyle.Render("  " + truncate(title, 50))
-		}
-		if s.ModelName != "" {
-			header += dimStyle.Render("  · " + s.ModelName)
-		}
-		return header
+// viewerTitleRows is the rows the offline viewer's title takes: the line
+// and a blank line under it.
+const viewerTitleRows = 2
+
+// viewerTitle is the offline viewer's title line, in place of the frame's
+// top bar: the brand, then the session's title once its header scrolls out.
+func (m tview) viewerTitle() string {
+	title := headerStyle.Render("Argus")
+	if m.headerScrolledOut() {
+		title += dimStyle.Render("  " + historySessionTitle(m.history.openSession))
 	}
-	parts := []string{"history"}
-	if lbl := m.history.project.Label; lbl != "" {
-		parts = append(parts, lbl)
-	}
-	header := headerStyle.Render(strings.Join(parts, " · "))
-	if m.history.title != "" {
-		header += dimStyle.Render("  " + truncate(m.history.title, 60))
-	}
-	return header
+	return title
 }
 
 // --- row rendering ------------------------------------------------------------
 
 func historyWidth(w int) int {
 	return max(30, cardColumnWidth(containerWidthOf(w)))
-}
-
-// historyCardChrome returns a history card's border color and glyphs, matching
-// live session cards: heavy when selected, bright only while focused.
-func historyCardChrome(sel, focused bool) (color.Color, cardChrome) {
-	switch {
-	case sel && focused:
-		return ColorFocus, cardHeavy
-	case sel:
-		return ColorTextDim, cardHeavy
-	}
-	return ColorBorder, cardRounded
-}
-
-func historyProjectRow(p session.HistoryProject, sel, focused bool, w int) string {
-	border, chrome := historyCardChrome(sel, focused)
-	titleLeft := dimStyle.Render("○") + " " + headlineStyle(sel).Render(p.Label)
-	titleRight := dimStyle.Render(relTime(p.LastActivity))
-
-	// Node is shown by the group header above; card carries only counts and path.
-	body := []string{
-		dimStyle.Render(fmt.Sprintf("%d sessions", p.SessionCount)),
-		dimStyle.Render(p.Cwd),
-	}
-	return cardTitled(titleLeft, titleRight, body, w, border, chrome, "", nil)
-}
-
-func historyNodeHeader(p session.HistoryProject) string {
-	return Icon.Node.Render() + " " + StyleSecondaryBold.Render(nodeDisplayLabel(p))
 }
 
 // nodeDisplayLabel is the human name for a project's origin node, falling back to
@@ -238,7 +185,7 @@ func nodeDisplayLabel(p session.HistoryProject) string {
 	if p.NodeID != "" {
 		return p.NodeID
 	}
-	return "this machine"
+	return "This machine"
 }
 
 // groupProjectsByNode makes each node's projects contiguous, preserving the
@@ -257,69 +204,6 @@ func groupProjectsByNode(ps []session.HistoryProject) []session.HistoryProject {
 		out = append(out, buckets[id]...)
 	}
 	return out
-}
-
-// historySessionCard draws a past session in the session card frame: the
-// mark, the title and the time; the first message when it is not the title;
-// then agent, model, turns, tokens and duration.
-func (m model) historySessionCard(s session.HistorySession, sel bool, cardW int, showAgent bool) string {
-	filled := m.appearance.statusStyle == styleFilled
-	w := m.cardInnerWidth(cardW)
-	title := historySessionTitle(s)
-
-	titleStyle := lipgloss.NewStyle().Foreground(ColorCardText)
-	var trailing []string
-	if filled {
-		titleStyle = titleStyle.Bold(true)
-		if showAgent {
-			if label, st := agentLabel(s.Agent); label != "" {
-				trailing = append(trailing, st.Render(label))
-			}
-		}
-	}
-	trailing = append(trailing, dimStyle.Render(relTime(s.LastActivity)))
-	lines := []string{cardHeaderLine(w, "○", ColorTextMuted, title, titleStyle, trailing)}
-
-	if s.FirstMessage != "" && s.FirstMessage != title {
-		st := dimStyle
-		if filled {
-			st = StyleSecondary
-		}
-		for _, l := range wrapLines(s.FirstMessage, w, 2) {
-			lines = append(lines, st.Render(l))
-		}
-	}
-
-	sep := " · "
-	var meta []string
-	if filled {
-		sep = "  ·  "
-	} else if showAgent {
-		if label, _ := agentLabel(s.Agent); label != "" {
-			meta = append(meta, dimStyle.Render(label))
-		}
-	}
-	if s.ModelName != "" {
-		meta = append(meta, lipgloss.NewStyle().Foreground(modelColorOf(s.ModelColor)).Render(s.ModelName))
-	}
-	switch {
-	case s.TurnCount == 1:
-		meta = append(meta, dimStyle.Render("1 turn"))
-	case s.TurnCount > 1:
-		meta = append(meta, dimStyle.Render(fmt.Sprintf("%d turns", s.TurnCount)))
-	}
-	if s.Tokens > 0 {
-		meta = append(meta, dimStyle.Render(formatTokens(s.Tokens)+" tok"))
-	}
-	if s.DurationMs > 0 {
-		meta = append(meta, dimStyle.Render(formatDuration(s.DurationMs)))
-	}
-	if len(meta) > 0 {
-		lines = append(lines, cutText(strings.Join(meta, dimStyle.Render(sep)), w))
-	}
-
-	f := cardFrame{mark: ColorTextMuted, border: ColorLine, selected: sel}
-	return m.statusCard(f, lines, cardW)
 }
 
 func historyMultiAgent(ss []session.HistorySession) bool {
@@ -344,13 +228,13 @@ func headlineStyle(sel bool) lipgloss.Style {
 	return StyleSecondary
 }
 
-// historySessionTitle picks the best label for a past session.
+// historySessionTitle picks the best label for a past session, on one line.
 func historySessionTitle(s session.HistorySession) string {
 	if s.Title != "" {
-		return s.Title
+		return oneLine(s.Title)
 	}
 	if s.FirstMessage != "" {
-		return s.FirstMessage
+		return oneLine(s.FirstMessage)
 	}
 	return s.SessionID
 }

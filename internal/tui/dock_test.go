@@ -258,12 +258,12 @@ func TestInputHasNoLineHighlight(t *testing.T) {
 	if strings.Contains(ansi.Strip(m.dock.reply.View()), "❯") {
 		t.Fatalf("the marker should not be inside the textarea: %q", ansi.Strip(m.dock.reply.View()))
 	}
-	lines, _, _ := m.dock.idleLines(&ctx{m: &m}, m.containerWidth())
+	lines, _, _ := m.dock.idleLines(&ctx{m: &m}, m.inputWidth())
 	if got := ansi.Strip(lines[0]); !strings.HasPrefix(got, promptMarker+"hi") {
 		t.Fatalf("first input line = %q, want it to start with %q", got, promptMarker+"hi")
 	}
-	if w, want := lipgloss.Width(lines[0]), m.dockWidth(); w != want {
-		t.Fatalf("input line is %d wide, want the region's full %d", w, want)
+	if w, want := lipgloss.Width(lines[0]), m.inputWidth(); w != want {
+		t.Fatalf("input line is %d wide, want the input's full %d", w, want)
 	}
 	st := m.dock.reply.Styles()
 	if st.Focused.CursorLine.GetBackground() != st.Focused.Text.GetBackground() {
@@ -315,8 +315,8 @@ func TestTabHintSitsAtTheRightOfTheEmptyInput(t *testing.T) {
 		t.Fatalf("empty input is %d lines, want 1", len(lines))
 	}
 	got := ansi.Strip(lines[0])
-	if !strings.HasPrefix(got, promptMarker) || !strings.HasSuffix(got, "⇥ Tab to type") || lipgloss.Width(got) != m.dockWidth() {
-		t.Fatalf("empty input = %q (width %d), want the marker left and the hint at the right edge of %d", got, lipgloss.Width(got), m.dockWidth())
+	if !strings.HasPrefix(got, promptMarker) || !strings.HasSuffix(got, "⇥ Tab to type") || lipgloss.Width(got) != m.inputWidth() {
+		t.Fatalf("empty input = %q (width %d), want the marker left and the hint at the right edge of %d", got, lipgloss.Width(got), m.inputWidth())
 	}
 }
 

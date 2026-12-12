@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/charmbracelet/colorprofile"
@@ -11,21 +10,17 @@ import (
 )
 
 // dimMarks draws marks, labels and icons in the dim and muted colors: an idle
-// card's mark, a history card's mark, an unknown agent's label, an idle
-// status section icon, and dim icons.
+// card's mark, an unknown agent's label, an idle status section icon, and dim
+// icons.
 func dimMarks(t *testing.T) map[string][2]string {
 	t.Helper()
 	m := cardModel(styleStripe)
-	hs := session.HistorySession{SessionID: "s1", Agent: "future-agent", LastActivity: "2026-01-01T00:00:00Z"}
-	hist := m.historySessionCard(hs, false, 60, true)
-	// The filled style puts the agent label on the title line.
-	label := cardModel(styleFilled).historySessionCard(hs, false, 60, true)
+	label, labelStyle := agentLabel("future-agent")
 	m.groupBy = groupByStatus
 	idle := m.sessionSection(bodySession()).icon
 	return map[string][2]string{
 		"idle card mark":      {m.sessionCard(bodySession(), false, 60, false, false), "○"},
-		"history card mark":   {hist, "○"},
-		"unknown agent label": {strings.Split(label, "\n")[1], "future-agent"},
+		"unknown agent label": {labelStyle.Render(label), "future-agent"},
 		"idle section icon":   {idle.Render(), idle.Glyph},
 		"thinking icon":       {Icon.Thinking.Render(), Icon.Thinking.Glyph},
 		"muted dot icon":      {Icon.Dot.Render(), Icon.Dot.Glyph},

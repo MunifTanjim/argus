@@ -286,6 +286,32 @@ func (c *ctx) clearStatusFilter(scope string) {
 	c.actions = append(c.actions, action{kind: actClearStatus, id: scope})
 }
 
+// statusFilterKey runs a status tile key on scope's filter. It reports whether
+// msg was one.
+func (c *ctx) statusFilterKey(msg tea.KeyPressMsg, scope string) bool {
+	switch {
+	case c.m.matches(msg, listKeys.StatusBlocked):
+		c.toggleStatusFilter(scope, tileBlocked)
+	case c.m.matches(msg, listKeys.StatusWaiting):
+		c.toggleStatusFilter(scope, tileWaiting)
+	case c.m.matches(msg, listKeys.StatusWorking):
+		c.toggleStatusFilter(scope, tileWorking)
+	case c.m.matches(msg, listKeys.StatusClear):
+		c.clearStatusFilter(scope)
+	default:
+		return false
+	}
+	return true
+}
+
+// statusFooter is the footer's status filter keys for scope.
+func (m model) statusFooter(scope string) []binding {
+	if m.statusFilterOn(scope) {
+		return []binding{listKeys.StatusBlocked, helpAs(listKeys.StatusClear, "clear status")}
+	}
+	return []binding{listKeys.StatusBlocked}
+}
+
 // sharedSessionKeys are the session keys that a live transcript and the
 // session dock both take (see sessionAction).
 var sharedSessionKeys = []any{sessionKeys.Raw, sessionKeys.Tasks, sessionKeys.Info, sessionKeys.Subagents, sessionKeys.Shells, sessionKeys.Workspace, sessionKeys.Workflows}

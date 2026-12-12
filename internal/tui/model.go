@@ -164,6 +164,7 @@ type transcriptState struct {
 	rows        map[rowRef]rowEntry // rendered row lines
 	groups      map[string]bool     // group key -> expanded, overriding verboseTranscript
 	visual      *selection          // visual-mode selection in the stream; nil outside visual mode
+	headerText  int                 // the stream header block's rows in the last layout (see streamHeaderRows)
 }
 
 // renderCache is what the transcript and the dock draw markdown and code with.
@@ -187,7 +188,6 @@ func newRenderCache() renderCache {
 // address its reads go to.
 type historyState struct {
 	project     session.HistoryProject
-	title       string                 // header for the open historical transcript
 	openSession session.HistorySession // retained for export metadata and resume
 	// openNodeID/openPath/openAgent route per-tool detail fetches to the right adapter.
 	openNodeID string

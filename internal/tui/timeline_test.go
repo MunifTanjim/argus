@@ -11,6 +11,13 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
+// isMemberGap reports whether line l is a member gap (see memberGap): spaces,
+// then the guide or the rail or both, and nothing after.
+func isMemberGap(l string) bool {
+	l = strings.TrimLeft(ansi.Strip(l), " ")
+	return l == "│" || l == "│ │"
+}
+
 func tlTool(id, name, preview string) transcript.Entry {
 	return transcript.Entry{ID: id, Kind: transcript.EntryTool, ToolName: name, InputPreview: preview}
 }
@@ -39,7 +46,7 @@ func timelineModel(es []transcript.Entry) model {
 // line that may follow it, and a group member's icon column (behind the
 // group's guide).
 func streamRowLines(m model, i int) (lines []string, iconX int) {
-	all, first := tvOf(&m).layoutEntries()
+	all, first, _ := tvOf(&m).layoutEntries()
 	return rowLinesOf(all, first, i), m.transcriptTextX() + groupIndent
 }
 
@@ -149,7 +156,7 @@ func TestTimelineInGroupFrame(t *testing.T) {
 		t.Fatal("<CR> on the head should open the group frame")
 	}
 	f.cursor = -1 // no selection fill
-	all, first := v.frameLines(f, m.transcriptWidth())
+	all, first, _ := v.frameLines(f, m.transcriptWidth())
 	rows := func(i int) []string { return rowLinesOf(all, first, i) }
 	assertTimeline(t, rows, detailGutter, 0, timelinePreviews)
 }
@@ -159,7 +166,7 @@ func TestTimelineInTraceFrame(t *testing.T) {
 	f := m.topFrame()
 	f.groups = map[string]bool{"ft": true}
 	f.cursor = -1
-	all, first := m.frameLines(f, m.c.m.transcriptWidth())
+	all, first, _ := m.frameLines(f, m.c.m.transcriptWidth())
 	rows := func(i int) []string { return rowLinesOf(all, first, i) }
 	// The prompt, the head, then the members.
 	assertTimeline(t, rows, detailGutter+groupIndent, 2, []string{"pondering ft", "file-fx1", "file-fx2"})
@@ -278,7 +285,7 @@ func TestTimelineExpandedToolBody(t *testing.T) {
 	// Unfold the group, step onto the first Read, and expand it.
 	m = typeKeys(m, "ljl")
 	v := tvIn(m)
-	all, first := v.layoutEntries()
+	all, first, _ := v.layoutEntries()
 	c := trOf(m).transcript.cursor
 	if r, ok := v.cursorRow(); !ok || r.isControl() || r.entry != 0 {
 		t.Fatal("the cursor must be on the first Read")
@@ -311,10 +318,10 @@ func TestTimelineExpandedToolBody(t *testing.T) {
 
 // assertMemberGaps checks that one gap line, the rail at iconX and nothing
 // after it, sits between consecutive members (rows from to to).
-func assertMemberGaps(t *testing.T, all []string, first []int, from, to, iconX int) {
+func assertMemberGaps(t *testing.T, all []string, first, ends []int, from, to, iconX int) {
 	t.Helper()
 	for i := from; i < to; i++ {
-		_, end := itemSpan(i, first, all)
+		_, end := itemSpan(i, first, ends)
 		if first[i+1]-end != 1 {
 			t.Fatalf("rows %d and %d: %d lines between them, want 1", i, i+1, first[i+1]-end)
 		}
@@ -327,9 +334,9 @@ func assertMemberGaps(t *testing.T, all []string, first []int, from, to, iconX i
 
 func TestTimelineMemberGap(t *testing.T) {
 	m := timelineModel(timelineFixture())
-	all, first := tvOf(&m).layoutEntries()
+	all, first, ends := tvOf(&m).layoutEntries()
 	_, iconX := streamRowLines(m, 2)
-	assertMemberGaps(t, all, first, 2, 5, iconX)
+	assertMemberGaps(t, all, first, ends, 2, 5, iconX)
 	if testing.Verbose() {
 		for _, l := range all {
 			t.Log(ansi.Strip(l))
@@ -337,7 +344,7 @@ func TestTimelineMemberGap(t *testing.T) {
 	}
 	x := m.transcriptTextX()
 	for _, i := range []int{1, 5} { // after the head, before the foot
-		_, end := itemSpan(i, first, all)
+		_, end := itemSpan(i, first, ends)
 		if first[i+1]-end != 1 {
 			t.Fatalf("after row %d: %d lines before the next row, want 1", i, first[i+1]-end)
 		}
@@ -355,6 +362,6 @@ func TestTimelineMemberGapInGroupFrame(t *testing.T) {
 	v := tvOf(&m)
 	f := v.topFrame()
 	f.cursor = -1
-	all, first := v.frameLines(f, m.transcriptWidth())
-	assertMemberGaps(t, all, first, 0, len(first)-1, detailGutter)
+	all, first, ends := v.frameLines(f, m.transcriptWidth())
+	assertMemberGaps(t, all, first, ends, 0, len(first)-1, detailGutter)
 }
