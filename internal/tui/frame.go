@@ -249,18 +249,34 @@ func (m model) frameTitle() string {
 	if !m.viewer && m.width >= sidebarMinWidth {
 		right += m.sidebarIcons()
 	}
+	headX, headW := 0, 0
 	if header, col := m.paneTitle(); header != "" {
-		left = m.titleWithPane(left, header, col, lipgloss.Width(right))
+		left, headX, headW = m.titlePaneAt(left, header, col, lipgloss.Width(right))
 	}
 	if right == "" {
+		m.hitPaneTitle(headX, headW)
 		return left
 	}
 	gap := max(1, m.width-screenMargin-lipgloss.Width(left)-lipgloss.Width(right))
 	title := left + strings.Repeat(" ", gap) + right
 	if lipgloss.Width(title) <= m.width-screenMargin {
 		m.hitBrandIcon()
+		m.hitPaneTitle(headX, headW)
 	}
 	return truncateLeft(title, max(1, m.width-screenMargin))
+}
+
+// hitPaneTitle records the w cells of the pane header at column x as a zone
+// that opens the session info, when the header names the live session's own
+// stream (see headerShown).
+func (m model) hitPaneTitle(x, w int) {
+	t, ok := m.contextComp().(transcriptComp)
+	if !ok || w <= 0 || !t.bind(&ctx{m: &m}).headerShown() {
+		return
+	}
+	if a := m.hits.add(regTitle, uv.Rect(x, 0, w, 1)); a != nil {
+		a.zones = []hitZone{{rect: uv.Rect(0, 0, w, 1), target: hitTarget{kind: hitTab, index: paneTitleIcon}}}
+	}
 }
 
 // paneHeader is a pane that names its context in the top bar; col is the
@@ -285,30 +301,33 @@ func (m model) paneCovered() bool {
 	return top == nil || top.layer() == overLayer
 }
 
-// titleWithPane sets the dot over the tree divider and the pane header at
+// titlePaneAt sets the dot over the tree divider and the pane header at
 // column headX. Without the tree, or without the room, the header follows the
-// brand, clipped so that the brand and the right side stay.
-func (m model) titleWithPane(brand, header string, headX, rightW int) string {
+// brand, clipped so that the brand and the right side stay. x and w are the
+// column and width the header takes in the title; w is 0 when it is left out.
+func (m model) titlePaneAt(brand, header string, headX, rightW int) (title string, x, w int) {
 	dot := dimStyle.Render("·")
 	room := m.width - screenMargin - 1 - rightW
 	if l := m.layout(); l.left > 0 && !l.full {
 		dotX := l.left + screenMargin + 1
 		if dotX > lipgloss.Width(brand) && headX > dotX+1 && headX+lipgloss.Width(header) <= room {
 			return brand + strings.Repeat(" ", dotX-lipgloss.Width(brand)) + dot +
-				strings.Repeat(" ", headX-dotX-1) + header
+				strings.Repeat(" ", headX-dotX-1) + header, headX, lipgloss.Width(header)
 		}
 	}
 	prefix := brand + " " + dot + " "
 	if avail := room - lipgloss.Width(prefix); avail > 0 {
-		return prefix + truncateLine(header, avail)
+		header = truncateLine(header, avail)
+		return prefix + header, lipgloss.Width(prefix), lipgloss.Width(header)
 	}
-	return brand
+	return brand, 0, 0
 }
 
 const (
 	treeIcon = iota
 	filesIcon
 	brandIcon
+	paneTitleIcon
 )
 
 func (m model) hitBrandIcon() {

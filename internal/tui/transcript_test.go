@@ -19,6 +19,12 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
+// renderEntry renders entry i of the main stream (no centering) outside any
+// group.
+func (m tview) renderEntry(i int, selected bool) string {
+	return m.renderEntryRow(displayRow{kind: entryRow, entry: i}, selected)
+}
+
 func testModel() model {
 	return model{
 		render: renderCache{
@@ -577,7 +583,9 @@ func TestSelectedEditKeepsDiffColor(t *testing.T) {
 	}
 }
 
-func TestDockColumnUnchanged(t *testing.T) {
+// The dock prompt glyph stays at column 1, and the dock body starts on the
+// transcript text column: the divider + 2.
+func TestDockColumns(t *testing.T) {
 	m := sessionModel(nil)
 	m.height = 30
 	m = pressKeys(m, keyMsg("tab"))
@@ -590,10 +598,10 @@ func TestDockColumnUnchanged(t *testing.T) {
 	if col != 1 {
 		t.Errorf("the dock's %s is at %d, want 1 as before the transcript's one-cell gutter", promptGlyph, col)
 	}
-	// The dock body keeps its column too: the divider + 3, as in the base frame.
+	// The dock body starts on the transcript text column: the divider + 2.
 	ask := xansi.Strip(frameLineWith(t, withFocus(waitingSession(), sessionDock), "Allow Bash?"))
-	if c, div := colOf(ask, "Allow Bash?"), dividerColumns(ask)[0]; c != div+3 {
-		t.Errorf("the dock body is at %d, want the divider (%d) + 3:\n%q", c, div, ask)
+	if c, div := colOf(ask, "Allow Bash?"), dividerColumns(ask)[0]; c != div+2 {
+		t.Errorf("the dock body is at %d, want the divider (%d) + 2:\n%q", c, div, ask)
 	}
 }
 
@@ -834,7 +842,7 @@ func TestToolRowStyle(t *testing.T) {
 
 func TestToolRowNarrow(t *testing.T) {
 	v := bareTv()
-	w := minPaneWidth - contentPadX
+	w := minPaneWidth - 1 // one cell narrower than the narrowest pane
 	e := transcript.Entry{Kind: transcript.EntryTool, ToolName: "mcp__plugin_server__a_very_long_tool_name",
 		InputPreview: strings.Repeat("preview ", 20)}
 	line := strings.Split(v.entryBlock(e, false, false, true, false, w), "\n")[0]

@@ -121,10 +121,11 @@ func (m tview) actCopyCard(tea.KeyPressMsg) tea.Cmd {
 // by an icon (or indented under one): the icon and its space.
 const iconInset = 2
 
-// textInsets is each line's inset from the text column: assistant text, a
-// group control row start at the text column; a prompt sits
-// userBandPadX in; every
-// other line sits past an icon or under one (iconInset).
+// textInsets is each line's inset from the text column: assistant text and a
+// group's control rows start at the text column; a prompt sits userBandPadX
+// in; every other line
+// sits past an icon or under one (iconInset), and an indented group's rows
+// past its guide too (groupIndent + iconInset).
 func textInsets(es []transcript.Entry, rows []displayRow, first []int, n int) []int {
 	insets := make([]int, n)
 	for i, r := range rows {
@@ -141,6 +142,8 @@ func textInsets(es []transcript.Entry, rows []displayRow, first []int, n int) []
 			switch {
 			case r.isControl():
 				insets[l] = 0 // the summary starts at the text column
+			case groupIndented(r):
+				insets[l] = groupIndent + iconInset // past the guide and the icon
 			case e.Kind == transcript.EntryText:
 				insets[l] = 0
 			case e.Kind == transcript.EntryUser && len(e.ArgusMessages) == 0 && l == first[i]+1:
@@ -214,8 +217,8 @@ func (m tview) detailSurface(f *detailFrame) textSurface {
 }
 
 // rowSource reads rows only when a copy asks for a source. spans is what the
-// lines of entry i copy in a line selection.
-func (m tview) rowSource(es []transcript.Entry, rows func() []displayRow, spans func(i int) []cardSpan) func(int) cardSource {
+// lines of entry row r copy in a line selection.
+func (m tview) rowSource(es []transcript.Entry, rows func() []displayRow, spans func(r displayRow) []cardSpan) func(int) cardSource {
 	rows = sync.OnceValue(rows)
 	return func(i int) cardSource {
 		rs := rows()
@@ -223,7 +226,7 @@ func (m tview) rowSource(es []transcript.Entry, rows func() []displayRow, spans 
 			return cardSource{}
 		}
 		src, _, _ := m.entrySource(es[rs[i].entry])
-		return cardSource{text: src, spans: func() []cardSpan { return resolveSpans(spans(rs[i].entry)) }}
+		return cardSource{text: src, spans: func() []cardSpan { return resolveSpans(spans(rs[i])) }}
 	}
 }
 
@@ -243,8 +246,8 @@ func (m tview) visualTarget() (visualTarget, bool) {
 			return cardSource{text: src, spans: func() []cardSpan { return f.bodySpans }}
 		}
 		if f.items != nil {
-			source = m.rowSource(f.items, func() []displayRow { return m.frameRows(f) }, func(i int) []cardSpan {
-				_, spans := m.entryLayoutIn(f.items, i, f.isExpanded(i), false, true, f.focused, m.c.m.transcriptWidth())
+			source = m.rowSource(f.items, func() []displayRow { return m.frameRows(f) }, func(r displayRow) []cardSpan {
+				_, spans := m.entryLayoutIn(f.items, r, f.isExpanded(r.entry), false, true, f.focused, m.c.m.transcriptWidth())
 				return spans
 			})
 		}
@@ -258,8 +261,8 @@ func (m tview) visualTarget() (visualTarget, bool) {
 		return visualTarget{}, false
 	}
 	return visualTarget{s: s, sel: &m.transcript.visual, scroll: &m.transcript.scroll,
-		cursor: &m.transcript.cursor, source: m.rowSource(m.transcript.entries, m.displayRows, func(i int) []cardSpan {
-			_, spans := m.entryLayoutIn(m.transcript.entries, i, m.entryExpanded(m.transcript.entries[i]), false, false, false, m.c.m.transcriptWidth())
+		cursor: &m.transcript.cursor, source: m.rowSource(m.transcript.entries, m.displayRows, func(r displayRow) []cardSpan {
+			_, spans := m.entryLayoutIn(m.transcript.entries, r, m.entryExpanded(m.transcript.entries[r.entry]), false, false, false, m.c.m.transcriptWidth())
 			return spans
 		})}, true
 }

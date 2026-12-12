@@ -196,6 +196,7 @@ func applyDelta(entries []transcript.Entry, d api.TranscriptDelta) []transcript.
 func (m tview) setEntries(entries []transcript.Entry) {
 	m.transcript.entries = entries
 	clear(m.transcript.rows)
+	m.followGroupFrame(0, entries)
 }
 
 func (m tview) applyEntryDelta(d api.TranscriptDelta) tea.Cmd {
@@ -203,6 +204,7 @@ func (m tview) applyEntryDelta(d api.TranscriptDelta) tea.Cmd {
 		delete(m.transcript.rows, rowRef{id: e.ID})
 	}
 	m.transcript.entries = applyDelta(m.transcript.entries, d)
+	m.followGroupFrame(0, m.transcript.entries)
 	return m.refetchStaleToolBodies(d.Entries, "")
 }
 

@@ -68,7 +68,10 @@ that the session runs now and open its transcript. Run `open shell` to pick one
 of the session's background shells and open the call that started it. Run
 `open workflow` to pick one of the workflows that the session runs now and open
 its page. On a workflow page, open the Script row to see the script of the
-run. Run `open tasks` to see the session's task list.
+run. Run `open tasks` to see the session's task list. Run `session info`, or
+click the session header or the session name in the top bar, to see the
+session's details; there `r` renames the session, `dd` kills it, and `y`
+copies its ID.
 
 ### Select and copy
 
@@ -321,6 +324,7 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `scroll page-down` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, spawn, terminals, transcript, visual, workspace | `<C-f>` `<PageDown>` |  |
 | `scroll page-up` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, spawn, terminals, transcript, visual, workspace | `<C-b>` `<PageUp>` |  |
 | `scroll up` |  | file, logs, settings, transcript | `<Up>` `k` |  |
+| `session info` |  | session-dock, transcript |  |  |
 | `session kill` |  | home, sidebar-sessions, workspace |  | `dd` |
 | `session load-more` |  | history |  | `m` |
 | `session rename` |  | home, sidebar-sessions, workspace |  | `r` |

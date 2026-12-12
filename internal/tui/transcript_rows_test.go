@@ -234,13 +234,13 @@ func TestGroupRowsRender(t *testing.T) {
 			t.Errorf("expanded group missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Count(out, "Thought, read 2 files") != 1 || strings.Count(out, groupOpen) != 1 {
-		t.Errorf("want one head with the summary and one Collapse foot:\n%s", out)
+	if strings.Count(out, "Thought, read 2 files") != 2 || strings.Count(out, groupOpen) != 1 {
+		t.Errorf("want the summary on the head and on the one foot:\n%s", out)
 	}
 }
 
-// groupOpen is the foot row's label, shown while a group is expanded.
-const groupOpen = "Collapse"
+// groupOpen is the foot row's marker, shown while a group is expanded.
+const groupOpen = collapseMarker
 
 // folded reports whether out shows summary on a collapsed group, with no
 // group expanded.
@@ -282,17 +282,6 @@ func TestExpandAndCollapseGroupByKeys(t *testing.T) {
 	if strings.Contains(layoutText(m), groupOpen) || cursorOf(m) != 1 {
 		t.Fatalf("h on the head should collapse the group, cursor on its summary (got %d)", cursorOf(m))
 	}
-	m, _ = upd(m, keyMsg("enter"))
-	if !strings.Contains(layoutText(m), groupOpen) {
-		t.Fatal("<CR> on the summary should expand the group")
-	}
-	if trOf(m).historyView != histTranscript {
-		t.Fatal("<CR> on a control row must not drill")
-	}
-	m, _ = upd(m, keyMsg("enter"))
-	if strings.Contains(layoutText(m), groupOpen) {
-		t.Fatal("<CR> on the head should collapse the group")
-	}
 	// l on the head does nothing: the group stays expanded.
 	m, _ = upd(m, keyMsg("l"))
 	m, _ = upd(m, keyMsg("l"))
@@ -323,12 +312,14 @@ func TestEntryInsideGroupKeepsItsOwnFold(t *testing.T) {
 	m := groupModel(true)
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 2 }) // the thinking entry
 	m, _ = upd(m, keyMsg("l"))
-	if !strings.Contains(layoutText(m), "pondering t1") {
+	// The timeline row shows the first line folded or not; ask the state.
+	expanded := func(m model) bool { v := tvIn(m); return v.entryExpanded(v.transcript.entries[1]) }
+	if !expanded(m) {
 		t.Fatalf("l on an entry inside a group should expand the entry:\n%s", layoutText(m))
 	}
 	m, _ = upd(m, keyMsg("h"))
 	out := layoutText(m)
-	if strings.Contains(out, "pondering t1") || !strings.Contains(out, groupOpen) {
+	if expanded(m) || !strings.Contains(out, groupOpen) {
 		t.Fatalf("h on the entry should fold the entry, not the group:\n%s", out)
 	}
 }
@@ -524,14 +515,11 @@ func TestFrameGroupExpandCollapseByKeys(t *testing.T) {
 	if strings.Contains(frameText(m), groupOpen) || f.cursor != 1 {
 		t.Fatalf("h on the head should collapse the group (cursor %d)", f.cursor)
 	}
-	m.actDetailDrill(k)
-	if len(m.transcript.detailStack) != 1 || !strings.Contains(frameText(m), groupOpen) {
-		t.Fatal("<CR> on the summary should expand the group, not drill")
-	}
+	m.actDetailExpand(k)
 	f.cursor = 5 // the foot
-	m.actDetailDrill(k)
+	m.actDetailCollapse(k)
 	if len(m.transcript.detailStack) != 1 || strings.Contains(frameText(m), groupOpen) || f.cursor != 1 {
-		t.Fatalf("<CR> on the foot should collapse the group onto its summary (cursor %d)", f.cursor)
+		t.Fatalf("h on the foot should collapse the group onto its summary (cursor %d)", f.cursor)
 	}
 	m.clickItem(1, false)
 	if !strings.Contains(frameText(m), groupOpen) {
@@ -665,6 +653,21 @@ func TestGroupRowsRenderIconsStyle(t *testing.T) {
 	}
 }
 
+func TestGroupSummaryIconsMuted(t *testing.T) {
+	m := groupModel(false)
+	m.groupSummary = config.GroupSummaryIcons
+	raw, _ := controlLine(t, m, 1)
+	for _, icon := range []string{StyleDim.Render(Icon.Thinking.Glyph), StyleDim.Render(categoryIcon(transcript.CatRead).Glyph)} {
+		if !strings.Contains(raw, icon) {
+			t.Errorf("summary row = %q, want the dim icon %q", raw, icon)
+		}
+	}
+	g := groupInfo{group: &transcript.Group{Count: 2}} // an older node's thinking alone
+	if got, want := groupText(g, config.GroupSummaryText), StyleDim.Render(Icon.Thinking.Glyph); !strings.HasPrefix(got, want) {
+		t.Errorf("thinking-only summary = %q, want the dim icon first", got)
+	}
+}
+
 // controlLine is row i's head line in the stream, and the cell its marker
 // takes: the last cell of the text area.
 func controlLine(t *testing.T, m model, i int) (raw string, markerX int) {
@@ -716,16 +719,47 @@ func TestExpandedGroupRows(t *testing.T) {
 	}
 	raw, mx = controlLine(t, m, 5)
 	got = ansi.Strip(raw)
-	if ansi.Cut(got, x0, x0+len("Collapse")) != "Collapse" || stripCell(raw, mx) != "⌃" {
-		t.Errorf("foot row = %q, want Collapse at the text column and ⌃ last", got)
+	if ansi.Cut(got, x0, x0+len("Thought, read 2 files")) != "Thought, read 2 files" || stripCell(raw, mx) != "⌃" {
+		t.Errorf("foot row = %q, want the summary at the text column, as on the head, and ⌃ last", got)
 	}
-	if !strings.Contains(raw, StyleDim.Render("Collapse")) || !strings.Contains(raw, StyleDim.Render("⌃")) {
-		t.Errorf("foot row = %q, want a dim Collapse and a dim ⌃", raw)
+	if !strings.Contains(raw, StyleDim.Render("Thought, read 2 files")) || !strings.Contains(raw, StyleDim.Render("⌃")) {
+		t.Errorf("foot row = %q, want the dim summary and a dim ⌃", raw)
 	}
 	out := layoutText(m)
 	for _, g := range []string{"\uF078", "\uF077", Icon.Collapsed.Glyph} { // nf-fa chevrons
 		if strings.Contains(out, g) {
 			t.Errorf("expanded group shows the chevron %q:\n%s", g, out)
+		}
+	}
+}
+
+// A spawn between two groups would read as one more member: it takes a blank
+// line from the control rows on both sides, folded or not.
+func TestSpawnBetweenGroupsSpacing(t *testing.T) {
+	es := []transcript.Entry{
+		userEntry("u1", "go"),
+		grouped(rtThink("t1"), 1, "Thought"),
+		rtSpawn("sp"),
+		grouped(rtThink("t2"), 1, "Thought"),
+	}
+	for _, expand := range []bool{false, true} {
+		m := deltaModel()
+		m.height = 80
+		m = withTr(m, func(t *transcriptComp) {
+			t.transcript.entries = es
+			t.transcript.groups = map[string]bool{"t1": expand, "t2": expand}
+		})
+		v := tvOf(&m)
+		rows := v.displayRows()
+		lines, first := v.layoutEntries()
+		sp := slices.IndexFunc(rows, func(r displayRow) bool { return !r.isControl() && es[r.entry].ID == "sp" })
+		if sp < 1 || sp+1 >= len(rows) || !rows[sp-1].isControl() || !rows[sp+1].isControl() {
+			t.Fatalf("expand %v: want the spawn between control rows, rows %v", expand, rows)
+		}
+		for _, i := range []int{sp, sp + 1} {
+			if lines[first[i]-1] != "" {
+				t.Errorf("expand %v: row %d takes no blank line above it", expand, i)
+			}
 		}
 	}
 }
@@ -751,6 +785,9 @@ func TestTranscriptSpacing(t *testing.T) {
 		rtTeammate("tm1"),
 		rtThink("t2"), // expanded
 		rtThink("t3"),
+		rtSpawn("sp1"),
+		rtSpawn("sp2"),
+		bash("x5"),
 		{ID: "e1", Kind: transcript.EntryTurnEnd, DurationMs: 1000},
 		userEntry("u2", "thanks"),
 	}
@@ -780,6 +817,9 @@ func TestTranscriptSpacing(t *testing.T) {
 		true,  // tm1: after an Argus card, before a teammate
 		true,  // t2: after a teammate
 		true,  // t3: after an expanded thinking body
+		true,  // sp1: before a subagent spawn
+		true,  // sp2: between two subagent spawns
+		true,  // x5: after a subagent spawn
 		true,  // e1: before a turn end
 		true,  // u2: before a user band
 	}
@@ -859,8 +899,8 @@ func TestClickGroupFootCollapses(t *testing.T) {
 		t.Fatal("the foot row has no fold zone")
 	}
 	mx := p[0] + m.transcriptWidth() - detailGutter - 1
-	if got := ansi.Cut(lines[p[1]], p[0], p[0]+len("Collapse")); got != "Collapse" || ansi.Cut(lines[p[1]], mx, mx+1) != "⌃" {
-		t.Fatalf("foot row = %q, want Collapse at its zone and ⌃ last", lines[p[1]])
+	if got := ansi.Cut(lines[p[1]], p[0], p[0]+len("Thought, read 2 files")); got != "Thought, read 2 files" || ansi.Cut(lines[p[1]], mx, mx+1) != "⌃" {
+		t.Fatalf("foot row = %q, want the summary at its zone and ⌃ last", lines[p[1]])
 	}
 	m, _ = click(m, mx, p[1])
 	if out := layoutText(m); !folded(out, "Thought, read 2 files") || cursorOf(m) != 1 {
@@ -930,9 +970,14 @@ func TestFrameFoldClicks(t *testing.T) {
 	if f, rows = frame(m); f.cursor != 4 || !f.isExpanded(rows[4].entry) || len(trOf(m).transcript.detailStack) != 1 {
 		t.Fatalf("marker click: cursor=%d expanded=%v, want row 4 expanded and selected, no drill", f.cursor, f.isExpanded(rows[4].entry))
 	}
-	// A click on the foot folds the group.
+	// A click on the foot folds the group. The cursor moves to the foot first,
+	// to scroll it into the short frame.
+	m, _ = upd(m, keyMsg("j"))
 	m.View()
-	p = foldZoneCells(m)[5]
+	p, ok = foldZoneCells(m)[5]
+	if !ok {
+		t.Fatal("the foot has no fold zone")
+	}
 	m, _ = click(m, p[0]+1, p[1])
 	if f, rows = frame(m); len(rows) != 3 || f.cursor != 1 {
 		t.Fatalf("a click on the foot should fold the group onto its summary: rows=%d cursor=%d", len(rows), f.cursor)

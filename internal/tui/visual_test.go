@@ -450,9 +450,9 @@ func TestVisualCopyWholeToolCard(t *testing.T) {
 	if c+1 < len(first) {
 		end = first[c+1]
 	}
-	// V on the card's first line, then down to its last text line (the row's
-	// final line is the blank separator).
-	m = typeKeys(m, "V"+strings.Repeat("j", end-first[c]-2))
+	// V on the card's first line, then down to its last line (a group's row
+	// stacks on the foot: no blank separator).
+	m = typeKeys(m, "V"+strings.Repeat("j", end-first[c]-1))
 	m, cmd := typeKeysCmd(m, "y")
 	runAll(m, cmd)
 	if len(*got) != 1 {
@@ -1203,9 +1203,10 @@ func charCopy(t *testing.T, m model, text string, c0, c1 int) string {
 
 func TestVisualCopyBodyLineKeepsTrailingChevron(t *testing.T) {
 	m := visualModel()
-	// A thinking body wraps at the area's width less its indent; this line
-	// fills it and ends in " ›", which is text, not a row marker.
-	w := m.transcriptWidth() - detailGutter - iconInset
+	// A thinking body wraps at the area's width less its indents (the
+	// group's guide, then the icon); this line fills it and ends in " ›",
+	// which is text, not a row marker.
+	w := m.transcriptWidth() - detailGutter - groupIndent - iconInset
 	line := strings.Repeat("x", w-2) + " ›"
 	m = expandedTool(transcript.Entry{ID: "k1", Kind: transcript.EntryThinking, Text: line + " more"})
 	if got := charCopy(t, m, "xxx", 0, w-1); got != line {

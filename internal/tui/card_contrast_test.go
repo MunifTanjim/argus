@@ -31,7 +31,6 @@ func themeColors() map[string]*color.Color {
 		"ColorWaitingBorder": &ColorWaitingBorder, "ColorBlockedBorder": &ColorBlockedBorder,
 		"ColorQuietTitle": &ColorQuietTitle, "ColorCardText": &ColorCardText,
 		"ColorAssistant": &ColorAssistant, "ColorTokenHigh": &ColorTokenHigh,
-		"ColorGroupThinking": &ColorGroupThinking, "ColorGroupTool": &ColorGroupTool,
 		"ColorOngoing":      &ColorOngoing,
 		"ColorWorkingBadge": &ColorWorkingBadge,
 		"ColorContextOk":    &ColorContextOk, "ColorContextWarn": &ColorContextWarn, "ColorContextCrit": &ColorContextCrit,

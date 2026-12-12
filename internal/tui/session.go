@@ -132,19 +132,15 @@ func (m model) dockSummaryLine(width int) string {
 
 func (m model) dockWidth() int { return containerWidthOf(m.layout().dockW) }
 
-// dockGutter is the dock's lead cells before its body. It keeps the dock's
-// column apart from the transcript's one-cell gutter.
-const dockGutter = 2
-
-// dockBodyIndent is where the dock body starts: one cell right of the
-// transcript text above (dockGutter is 2, detailGutter 1), until the composer
-// restyle aligns them.
+// dockBodyIndent is where the dock body starts: on the transcript text column,
+// past the transcript's gutter.
 func (m model) dockBodyIndent() int {
 	l := m.layout()
-	return l.x + dockGutter - l.dockX
+	return l.x + detailGutter - l.dockX
 }
 
-func (m model) dockContentWidth() int { return max(1, m.containerWidth()-dockGutter-contentPadX) }
+// dockContentWidth is the dock body's width: the transcript text width.
+func (m model) dockContentWidth() int { return max(1, m.transcriptWidth()-detailGutter) }
 
 // dockWidths splits the dock into an option-list column and a preview column.
 // side is false (single full-width column) when there's no preview or the

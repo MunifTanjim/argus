@@ -106,6 +106,7 @@ func (t transcriptComp) commands(c *ctx) []binding {
 		out = append(out, sessionKeys.Raw)
 	}
 	if s := c.m.sessions[t.sessionID]; t.live && !v.redactActive() {
+		out = append(out, sessionKeys.Info)
 		if len(c.m.tasks[t.sessionID]) > 0 {
 			out = append(out, sessionKeys.Tasks)
 		}
@@ -153,6 +154,8 @@ func (t transcriptComp) click(c *ctx, h hitTarget, focused bool) (component, tea
 	switch {
 	case h.kind == hitClose:
 		cmd = v.detailBack()
+	case h.kind == hitInfo:
+		openInfo(c)
 	case t.historyView == histDetail && h.kind == hitFold:
 		cmd = v.clickFrameFold(h.index)
 	case t.historyView == histDetail:
@@ -289,23 +292,9 @@ func (m tview) liveKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.c.focusOn(sessionDock)
 		}
 		return nil
-	case m.c.m.matches(msg, sessionKeys.Raw):
-		return openLiveScreen(m.c)
-	case m.c.m.matches(msg, sessionKeys.Tasks):
-		openTasks(m.c)
-		return nil
-	case m.c.m.matches(msg, sessionKeys.Subagents):
-		openRunning(m.c, runningSubagents)
-		return nil
-	case m.c.m.matches(msg, sessionKeys.Shells):
-		openRunning(m.c, runningShells)
-		return nil
-	case m.c.m.matches(msg, sessionKeys.Workspace):
-		openSessionWorkspace(m.c)
-		return nil
-	case m.c.m.matches(msg, sessionKeys.Workflows):
-		openRunning(m.c, runningWorkflows)
-		return nil
+	}
+	if cmd, ok := sessionAction(m.c, msg); ok {
+		return cmd
 	}
 	if m.c.m.matches(msg, transcriptKeys.Back) {
 		if m.historyView == histDetail {
@@ -435,6 +424,7 @@ func (m tview) updateMsg(msg tea.Msg) tea.Cmd {
 						f.err = nil
 					}
 					m.followFrame(f, m.c.m.transcriptCache[msg.ref.key()].entries)
+					m.followGroupFrame(i+1, f.items)
 					break
 				}
 			}
@@ -450,11 +440,13 @@ func (m tview) updateMsg(msg tea.Msg) tea.Cmd {
 		m.transcript.err = msg.err
 		m.transcript.cursor, m.transcript.scroll = 0, 0
 	case histSubagentMsg:
-		// Match by agentID, not topFrame(): the user may have drilled into a leaf above this frame.
+		// Match the trace frame by agentID, not topFrame(): the user may have
+		// drilled into a leaf or a group above it, which share its agentID.
 		if msg.err == nil {
 			for i := len(m.transcript.detailStack) - 1; i >= 0; i-- {
-				if m.transcript.detailStack[i].agentID == msg.agentID {
-					m.transcript.detailStack[i].items = msg.entries
+				if f := &m.transcript.detailStack[i]; f.listsTrace() && f.agentID == msg.agentID {
+					f.items = msg.entries
+					m.followGroupFrame(i+1, msg.entries)
 					break
 				}
 			}

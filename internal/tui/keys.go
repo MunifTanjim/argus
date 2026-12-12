@@ -289,12 +289,13 @@ var visualKeys = struct {
 // sessionKeys are taken by a live transcript and the session dock before their
 // own keys.
 var sessionKeys = struct {
-	FocusPrompt, FocusTranscript, Raw, Tasks, Subagents, Shells, Workspace, Workflows binding
+	FocusPrompt, FocusTranscript, Raw, Tasks, Info, Subagents, Shells, Workspace, Workflows binding
 }{
 	FocusPrompt:     nm("focus prompt", "<Tab>", "prompt"),
 	FocusTranscript: nm("focus transcript", "<Tab>", "read"),
 	Raw:             nm("open live-screen", "<C-t>", "raw"),
 	Tasks:           nm("open tasks", "", "tasks"),
+	Info:            nm("session info", "", "info"),
 	Subagents:       nm("open subagent", "", "subagents"),
 	Shells:          nm("open shell", "", "shells"),
 	Workspace:       nm("open workspace", "", "workspace"),

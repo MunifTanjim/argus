@@ -134,6 +134,9 @@ func restyledComponent(c component) component {
 
 func restyledPopup(p popup) popup {
 	switch p := p.(type) {
+	case infoPopup:
+		p.rename.restyle()
+		return p
 	case cmdLinePopup:
 		restyleInput(&p.input)
 		return p
