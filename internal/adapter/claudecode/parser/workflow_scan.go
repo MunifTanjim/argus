@@ -51,6 +51,9 @@ func (s *WorkflowScanner) reset() {
 func (s *WorkflowScanner) Scan() error {
 	f, err := os.Open(s.path)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil // not written yet; scanned once it appears
+		}
 		return err
 	}
 	defer f.Close()
