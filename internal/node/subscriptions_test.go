@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -209,6 +210,41 @@ func mustJSON(v any) json.RawMessage {
 		panic(err)
 	}
 	return b
+}
+
+// A fresh Claude session is subscribed before its transcript file exists; the
+// poller pushes its entries once the file appears.
+func TestSubscribeBeforeTranscriptExists(t *testing.T) {
+	d := newNode(nil)
+	path := filepath.Join(t.TempDir(), "late.jsonl")
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{AgentSessionID: "c1", TranscriptPath: path, Status: session.StatusIdle})
+	fn := &fakeNotifier{ch: make(chan api.Notification, 8)}
+	d.registerConn(fn)
+	defer d.dropConn(fn)
+	ctx := api.WithNotifier(context.Background(), fn)
+	res, err := d.handleTranscriptSubscribe(ctx, mustJSON(api.TranscriptSubscribeParams{SubID: "x", SessionID: s.ID}))
+	if err != nil {
+		t.Fatalf("handleTranscriptSubscribe: %v", err)
+	}
+	if got := res.(api.TranscriptDelta); len(got.Entries) != 0 {
+		t.Fatalf("catch-up entries = %d, want 0", len(got.Entries))
+	}
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	appendTranscriptLine(t, path)
+	select {
+	case n := <-fn.ch:
+		var got api.TranscriptDelta
+		if err := json.Unmarshal(n.Params, &got); err != nil {
+			t.Fatalf("unmarshal delta: %v", err)
+		}
+		if n.Method != api.MethodTranscriptDelta || len(got.Entries) != 1 {
+			t.Fatalf("got %s with %d entries, want a delta with 1", n.Method, len(got.Entries))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no delta after the transcript appeared")
+	}
 }
 
 func TestSubscribePushesDeltaOnAppend(t *testing.T) {

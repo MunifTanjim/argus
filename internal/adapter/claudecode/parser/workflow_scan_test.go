@@ -169,6 +169,29 @@ func TestWorkflowScannerTruncation(t *testing.T) {
 	}
 }
 
+// A fresh session's transcript doesn't exist until Claude writes its first
+// line; the scanner reads it once it appears.
+func TestWorkflowScannerMissingFile(t *testing.T) {
+	data, err := os.ReadFile(workflowFixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	s := NewWorkflowScanner(path)
+	if err := s.Scan(); err != nil {
+		t.Fatalf("missing file: %v", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Scan(); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(s.Launches()); n != 4 {
+		t.Fatalf("launches = %d, want 4", n)
+	}
+}
+
 func TestMapWorkflowEnd(t *testing.T) {
 	for in, want := range map[string]string{
 		"completed": "completed",
