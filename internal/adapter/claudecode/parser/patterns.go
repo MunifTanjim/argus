@@ -46,7 +46,7 @@ var (
 	// wraps it in a preamble + footer that the extraction regexes strip.
 	teammateMessageRe  = regexp.MustCompile(`(?m)^<teammate-message\s+teammate_id="[^"]+"`)
 	teammateIDRe       = regexp.MustCompile(`teammate_id="([^"]+)"`)
-	teammateContentRe  = regexp.MustCompile(`(?s)<teammate-message[^>]*>(.*?)</teammate-message>`)
+	teammateBlockRe    = regexp.MustCompile(`(?s)(<teammate-message\s[^>]*>)(.*?)</teammate-message>`)
 	teammateSummaryRe  = regexp.MustCompile(`<teammate-message[^>]*\bsummary="([^"]+)"`)
 	teammateColorRe    = regexp.MustCompile(`<teammate-message[^>]*\bcolor="([^"]+)"`)
 	teammateProtocolRe = regexp.MustCompile(`^\s*\{\s*"type"\s*:\s*"(idle_notification|shutdown_approved|shutdown_request|teammate_terminated|task_assignment)"`)

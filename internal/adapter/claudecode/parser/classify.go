@@ -2,20 +2,22 @@ package parser
 
 import (
 	"strings"
+	"time"
 )
 
-// Classify maps a raw Entry to a classified message type.
-// Returns false for noise and sidechain entries.
-func Classify(e Entry) (ClassifiedMsg, bool) {
+// ClassifyAll maps a raw Entry to its classified messages: one, or one per
+// teammate block when Claude Code delivers several teammate messages in one
+// prompt. Returns nil for noise and sidechain entries.
+func ClassifyAll(e Entry) []ClassifiedMsg {
 	// Sidechain = off main thread; we only show the main thread.
 	if e.IsSidechain {
-		return nil, false
+		return nil
 	}
 
 	ts := parseTimestamp(e.Timestamp)
 
 	if noiseEntryTypes[e.Type] {
-		return nil, false
+		return nil
 	}
 
 	// Only nested_memory ("Loaded X") and queued user prompts surface; every
@@ -23,22 +25,22 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 	// infrastructure. Enumerating tightly keeps the "unknown → drop" invariant.
 	if e.Type == "attachment" {
 		if e.Attachment.Type == "nested_memory" && e.Attachment.DisplayPath != "" {
-			return MemoryLoadMsg{
+			return one(MemoryLoadMsg{
 				Timestamp:   ts,
 				DisplayPath: e.Attachment.DisplayPath,
-			}, true
+			})
 		}
 		if e.Attachment.Type == "queued_command" && e.Attachment.CommandMode == "prompt" &&
 			strings.TrimSpace(e.Attachment.Prompt) != "" {
 			if o := e.Attachment.Origin; o.Kind == "peer" {
 				if text := peerText(o, e.Attachment.Prompt); text != "" {
-					return TeammateMsg{Timestamp: ts, Text: text, TeammateID: peerName(o)}, true
+					return one(TeammateMsg{Timestamp: ts, Text: text, TeammateID: peerName(o)})
 				}
-				return nil, false
+				return nil
 			}
-			return QueuedPromptMsg{Timestamp: ts, Text: e.Attachment.Prompt}, true
+			return one(QueuedPromptMsg{Timestamp: ts, Text: e.Attachment.Prompt})
 		}
-		return nil, false
+		return nil
 	}
 
 	// System side-events: only away_summary (the session recap) surfaces as a system
@@ -46,22 +48,22 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 	if e.Type == "system" {
 		if e.Subtype == "away_summary" {
 			if text := strings.TrimSpace(ExtractText(e.Content)); text != "" {
-				return SystemMsg{Timestamp: ts, Output: text, Label: "Recap"}, true
+				return one(SystemMsg{Timestamp: ts, Output: text, Label: "Recap"})
 			}
 		}
-		return nil, false
+		return nil
 	}
 
 	// Summary entries are compression boundaries; title is in e.Summary, not content.
 	if e.Type == "summary" {
-		return CompactMsg{
+		return one(CompactMsg{
 			Timestamp: ts,
 			Text:      e.Summary,
-		}, true
+		})
 	}
 
 	if e.Type == "assistant" && e.Message.Model == "<synthetic>" {
-		return nil, false
+		return nil
 	}
 
 	content := decodeContent(e.Message.Content)
@@ -71,42 +73,17 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 	// IsOngoing can see a turn that ended by interrupt; the raw marker text is
 	// otherwise dropped as noise.
 	if e.Type == "user" && isInterruptMarker(content, strings.TrimSpace(contentStr)) {
-		return AIMsg{Timestamp: ts, SessionID: e.SessionID, IsMeta: true, Interrupted: true}, true
+		return one(AIMsg{Timestamp: ts, SessionID: e.SessionID, IsMeta: true, Interrupted: true})
 	}
 
 	if e.Type == "user" && isUserNoise(contentStr) {
-		return nil, false
+		return nil
 	}
 
 	if e.Type == "user" {
 		trimmed := strings.TrimSpace(contentStr)
 		if teammateMessageRe.MatchString(trimmed) {
-			innerContent := extractTeammateContent(trimmed)
-			teammateID := extractTeammateID(trimmed)
-			color := extractTeammateColor(trimmed)
-
-			// Team-coordination protocol JSON (idle/shutdown/assignments) is not
-			// human-readable output. Surface idle_notification as a "went idle / done"
-			// marker; drop the rest (shutdown handshakes, task assignments).
-			if m := teammateProtocolRe.FindStringSubmatch(innerContent); m != nil {
-				if m[1] == "idle_notification" {
-					return TeammateMsg{
-						Timestamp:  ts,
-						TeammateID: teammateID,
-						Color:      color,
-						IsIdle:     true,
-					}, true
-				}
-				return nil, false
-			}
-
-			text := SanitizeContent(innerContent)
-			return TeammateMsg{
-				Timestamp:  ts,
-				Text:       text,
-				TeammateID: teammateID,
-				Color:      color,
-			}, true
+			return teammateMsgs(trimmed, ts)
 		}
 	}
 
@@ -114,10 +91,10 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 	if e.Type == "user" {
 		trimmed := strings.TrimSpace(contentStr)
 		if strings.HasPrefix(trimmed, localCommandStdoutTag) || strings.HasPrefix(trimmed, localCommandStderrTag) {
-			return SystemMsg{
+			return one(SystemMsg{
 				Timestamp: ts,
 				Output:    ExtractCommandOutput(contentStr),
-			}, true
+			})
 		}
 
 		// Inline !bash mode input.
@@ -126,7 +103,7 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 			if m := reBashInput.FindStringSubmatch(contentStr); m != nil {
 				cmd = strings.TrimSpace(m[1])
 			}
-			return ShellMsg{Timestamp: ts, Command: cmd}, true
+			return one(ShellMsg{Timestamp: ts, Command: cmd})
 		}
 
 		// Inline !bash mode output.
@@ -135,11 +112,11 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 			if m := reBashStderr.FindStringSubmatch(contentStr); m != nil {
 				stderrContent = strings.TrimSpace(m[1])
 			}
-			return ShellOutputMsg{
+			return one(ShellOutputMsg{
 				Timestamp: ts,
 				Output:    extractBashOutput(contentStr),
 				IsError:   stderrContent != "",
-			}, true
+			})
 		}
 
 		// Background task notifications.
@@ -148,11 +125,11 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 			if m := reTaskNotifyStatus.FindStringSubmatch(contentStr); m != nil {
 				status = strings.TrimSpace(m[1])
 			}
-			return SystemMsg{
+			return one(SystemMsg{
 				Timestamp: ts,
 				Output:    extractTaskNotification(contentStr),
 				IsError:   status == "killed",
-			}, true
+			})
 		}
 	}
 
@@ -160,10 +137,10 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 	// here so they don't become a UserMsg that starts a spurious user chunk.
 	if e.Type == "user" && strings.TrimSpace(contentStr) == "Tool loaded." {
 		if names := extractToolSearchMatches(e.ToolUseResult); len(names) > 0 {
-			return SystemMsg{
+			return one(SystemMsg{
 				Timestamp: ts,
 				Output:    "Loaded: " + strings.Join(names, ", "),
-			}, true
+			})
 		}
 	}
 
@@ -171,9 +148,9 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 	// messaging this one) lands mid-turn like a teammate message.
 	if e.Type == "user" && e.Origin.Kind == "peer" {
 		if text := peerText(e.Origin, contentStr); text != "" {
-			return TeammateMsg{Timestamp: ts, Text: text, TeammateID: peerName(e.Origin)}, true
+			return one(TeammateMsg{Timestamp: ts, Text: text, TeammateID: peerName(e.Origin)})
 		}
-		return nil, false
+		return nil
 	}
 
 	// User message: type=user, not isMeta, real content, not system output.
@@ -189,13 +166,13 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 		}
 
 		if !excluded && hasUserContent(content, contentStr) {
-			return UserMsg{
+			return one(UserMsg{
 				Timestamp:      ts,
 				SessionID:      e.SessionID,
 				UUID:           e.UUID,
 				Text:           SanitizeContent(contentStr),
 				PermissionMode: e.PermissionMode,
-			}, true
+			})
 		}
 	}
 
@@ -206,7 +183,7 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 		if e.Message.StopReason != nil {
 			stopReason = *e.Message.StopReason
 		}
-		return AIMsg{
+		return one(AIMsg{
 			Timestamp:     ts,
 			SessionID:     e.SessionID,
 			Model:         e.Message.Model,
@@ -223,7 +200,7 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 			},
 			MessageID:  e.Message.ID,
 			StopReason: stopReason,
-		}, true
+		})
 	}
 
 	// Fallback for remaining user entries (isMeta slash commands, and
@@ -234,13 +211,13 @@ func Classify(e Entry) (ClassifiedMsg, bool) {
 	if len(blocks) == 1 && blocks[0].Type == "tool_result" {
 		blocks[0].GitOp = parseGitOp(e.ToolUseResult, blocks[0].Content)
 	}
-	return AIMsg{
+	return one(AIMsg{
 		Timestamp: ts,
 		SessionID: e.SessionID,
 		Text:      contentStr,
 		IsMeta:    true,
 		Blocks:    blocks,
-	}, true
+	})
 }
 
 // peerPreamble is the harness text ahead of a subagent's hand-back report; the
@@ -276,3 +253,34 @@ func peerName(o Origin) string {
 		return "agent"
 	}
 }
+
+// teammateMsgs maps each <teammate-message> block of a prompt to a
+// TeammateMsg, in order. Team-coordination protocol JSON (idle, shutdown,
+// assignments) is not human-readable output: an idle_notification becomes a
+// "went idle / done" marker, and the rest (shutdown handshakes, task
+// assignments) drop. A tag with no closing tag is one block that holds the
+// whole text.
+func teammateMsgs(text string, ts time.Time) []ClassifiedMsg {
+	blocks := teammateBlockRe.FindAllStringSubmatch(text, -1)
+	if len(blocks) == 0 {
+		blocks = [][]string{{text, text, text}}
+	}
+	var out []ClassifiedMsg
+	for _, b := range blocks {
+		tag, inner := b[1], strings.TrimSpace(b[2])
+		tm := TeammateMsg{Timestamp: ts, TeammateID: extractTeammateID(tag), Color: extractTeammateColor(tag)}
+		if m := teammateProtocolRe.FindStringSubmatch(inner); m != nil {
+			if m[1] != "idle_notification" {
+				continue
+			}
+			tm.IsIdle = true
+		} else {
+			tm.Text = SanitizeContent(inner)
+			tm.Summary = extractTeammateSummary(tag)
+		}
+		out = append(out, tm)
+	}
+	return out
+}
+
+func one(m ClassifiedMsg) []ClassifiedMsg { return []ClassifiedMsg{m} }

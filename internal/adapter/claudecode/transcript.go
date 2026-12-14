@@ -235,6 +235,7 @@ func (f *folder) foldItem(pit parser.DisplayItem, id string) (Entry, bool) {
 			Name:       pit.TeammateID,
 			Color:      pit.TeammateColor,
 			Idle:       pit.TeammateIdle,
+			Summary:    pit.TeammateSummary,
 			IsTeammate: true,
 		}}
 	case parser.ItemToolCall:

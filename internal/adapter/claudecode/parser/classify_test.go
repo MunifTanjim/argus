@@ -592,6 +592,67 @@ func TestClassify_TeammateMessageExtractsColor(t *testing.T) {
 	}
 }
 
+func TestClassify_TeammateMessageExtractsSummary(t *testing.T) {
+	content := `<teammate-message teammate_id="worker" color="yellow" summary="Fixed the retry header bug">Task done</teammate-message>`
+	e := makeEntry("user", "u1", "2025-01-15T10:00:00Z", jsonStr(content))
+
+	msg, ok := parser.Classify(e)
+	if !ok {
+		t.Fatal("teammate message should not be filtered")
+	}
+	if tm := msg.(parser.TeammateMsg); tm.Summary != "Fixed the retry header bug" {
+		t.Errorf("Summary = %q, want the tag's summary", tm.Summary)
+	}
+}
+
+// Claude Code delivers teammate messages that arrive together in one prompt.
+func TestClassifyAll_SplitsBatchedTeammateMessages(t *testing.T) {
+	content := "Another Claude session sent a message:\n" +
+		`<teammate-message teammate_id="beta" color="green" summary="Reply with name">` + "\nbeta ready\n</teammate-message>\n\n" +
+		`<teammate-message teammate_id="gamma" color="yellow">` + "\n" + `{"type":"shutdown_approved","from":"gamma"}` + "\n</teammate-message>\n\n" +
+		`<teammate-message teammate_id="alpha" color="blue">` + "\n" + `{"type":"idle_notification","from":"alpha"}` + "\n</teammate-message>\n\n" +
+		`<teammate-message teammate_id="gamma" color="yellow" summary="Reply">` + "\ngamma ready\n</teammate-message>\n\n" +
+		"This came from another Claude session."
+	e := makeEntry("user", "u1", "2025-01-15T10:00:00Z", jsonStr(content))
+
+	msgs := parser.ClassifyAll(e)
+	want := []parser.TeammateMsg{
+		{TeammateID: "beta", Color: "green", Text: "beta ready", Summary: "Reply with name"},
+		{TeammateID: "alpha", Color: "blue", IsIdle: true},
+		{TeammateID: "gamma", Color: "yellow", Text: "gamma ready", Summary: "Reply"},
+	}
+	if len(msgs) != len(want) {
+		t.Fatalf("ClassifyAll = %d messages, want %d (the shutdown drops): %+v", len(msgs), len(want), msgs)
+	}
+	for i, w := range want {
+		tm, ok := msgs[i].(parser.TeammateMsg)
+		if !ok {
+			t.Fatalf("msgs[%d] = %T, want TeammateMsg", i, msgs[i])
+		}
+		w.Timestamp = tm.Timestamp
+		if tm != w {
+			t.Errorf("msgs[%d] = %+v, want %+v", i, tm, w)
+		}
+	}
+	if m, ok := parser.Classify(e); !ok || m.(parser.TeammateMsg).TeammateID != "beta" {
+		t.Errorf("Classify = %+v, %v; want the first message, beta's", m, ok)
+	}
+}
+
+// A dropped protocol block first does not hide the messages after it.
+func TestClassify_TeammateBatchSkipsLeadingProtocol(t *testing.T) {
+	content := `<teammate-message teammate_id="gamma">{"type":"shutdown_approved","from":"gamma"}</teammate-message>` + "\n" +
+		`<teammate-message teammate_id="alpha">alpha ready</teammate-message>`
+	e := makeEntry("user", "u1", "2025-01-15T10:00:00Z", jsonStr(content))
+	m, ok := parser.Classify(e)
+	if !ok || m.(parser.TeammateMsg).TeammateID != "alpha" {
+		t.Fatalf("Classify = %+v, %v; want alpha's message", m, ok)
+	}
+	if n := len(parser.ClassifyAll(e)); n != 1 {
+		t.Errorf("ClassifyAll = %d messages, want 1", n)
+	}
+}
+
 func TestClassify_TeammateMessageNoColor(t *testing.T) {
 	content := `<teammate-message teammate_id="worker">No color here</teammate-message>`
 	e := makeEntry("user", "u1", "2025-01-15T10:00:00Z", jsonStr(content))

@@ -46,9 +46,10 @@ type DisplayItem struct {
 	TeamMemberName string // team member name from Task input (e.g. "file-counter")
 
 	// Teammate fields (ItemTeammateMessage only)
-	TeammateID    string
-	TeammateColor string // team color name (e.g. "blue", "green")
-	TeammateIdle  bool   // idle_notification: the teammate went idle / finished
+	TeammateID      string
+	TeammateColor   string // team color name (e.g. "blue", "green")
+	TeammateIdle    bool   // idle_notification: the teammate went idle / finished
+	TeammateSummary string // the sender's one-line summary
 }
 
 // ChunkType discriminates the chunk categories.
@@ -180,11 +181,12 @@ func BuildChunks(msgs []ClassifiedMsg) []Chunk {
 				Timestamp: m.Timestamp,
 				IsMeta:    true,
 				Blocks: []ContentBlock{{
-					Type:          "teammate",
-					Text:          m.Text,
-					TeammateID:    m.TeammateID,
-					TeammateColor: m.Color,
-					TeammateIdle:  m.IsIdle,
+					Type:            "teammate",
+					Text:            m.Text,
+					TeammateID:      m.TeammateID,
+					TeammateColor:   m.Color,
+					TeammateIdle:    m.IsIdle,
+					TeammateSummary: m.Summary,
 				}},
 			})
 		case MemoryLoadMsg:

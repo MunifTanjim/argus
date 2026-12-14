@@ -44,7 +44,8 @@ type Subagent struct {
 	Status     string  `json:"status,omitempty"` // running/closed
 	Color      string  `json:"color,omitempty"`  // team color; teammate only
 	IsTeammate bool    `json:"isTeammate,omitempty"`
-	Idle       bool    `json:"idle,omitempty"` // teammate went idle / finished (IsTeammate only)
+	Idle       bool    `json:"idle,omitempty"`    // teammate went idle / finished (IsTeammate only)
+	Summary    string  `json:"summary,omitempty"` // the sender's one-line summary of its message (IsTeammate only)
 	HasTrace   bool    `json:"hasTrace,omitempty"`
 	Trace      []Entry `json:"trace,omitempty"` // inline execution trace (history only)
 }

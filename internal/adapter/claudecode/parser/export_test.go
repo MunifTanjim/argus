@@ -12,3 +12,12 @@ func ScanSessionPreview(path string) (string, int) {
 
 // IsNarration exposes isNarration for tests.
 var IsNarration = isNarration
+
+// Classify returns the first message ClassifyAll finds in e.
+func Classify(e Entry) (ClassifiedMsg, bool) {
+	ms := ClassifyAll(e)
+	if len(ms) == 0 {
+		return nil, false
+	}
+	return ms[0], true
+}

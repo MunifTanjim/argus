@@ -22,14 +22,8 @@ func extractTeammateID(s string) string { return firstSubmatch(s, teammateIDRe) 
 // extractTeammateColor returns the color attribute from a teammate-message tag.
 func extractTeammateColor(s string) string { return firstSubmatch(s, teammateColorRe) }
 
-// extractTeammateContent returns the inner text of a teammate-message wrapper.
-func extractTeammateContent(s string) string {
-	m := teammateContentRe.FindStringSubmatch(s)
-	if m == nil {
-		return s // no match: fall back to full string
-	}
-	return strings.TrimSpace(m[1])
-}
+// extractTeammateSummary returns the summary attribute from a teammate-message tag.
+func extractTeammateSummary(s string) string { return firstSubmatch(s, teammateSummaryRe) }
 
 // parseTimestamp parses an ISO 8601 timestamp. Returns zero time on failure.
 func parseTimestamp(s string) time.Time {

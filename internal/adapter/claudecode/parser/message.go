@@ -24,18 +24,19 @@ func (UserMsg) classifiedMsg() {}
 
 // ContentBlock represents a single content block from an assistant or tool result message.
 type ContentBlock struct {
-	Type          string          // "thinking", "text", "tool_use", "tool_result", "teammate", "memory_load", "queued_prompt"
-	Text          string          // thinking or text content
-	ToolID        string          // tool_use: call ID; tool_result: tool_use_id
-	ToolName      string          // tool_use only
-	ToolInput     json.RawMessage // tool_use only
-	Content       string          // tool_result content (stringified)
-	IsError       bool            // tool_result only
-	TeammateID    string          // teammate only
-	TeammateColor string          // teammate only: team color name
-	TeammateIdle  bool            // teammate only: idle_notification ("went idle / done")
-	DisplayPath   string          // memory_load only: path shown in the "Loaded X" pill
-	GitOp         *GitOp          // tool_result only: the git operation Claude Code recorded for the call
+	Type            string          // "thinking", "text", "tool_use", "tool_result", "teammate", "memory_load", "queued_prompt"
+	Text            string          // thinking or text content
+	ToolID          string          // tool_use: call ID; tool_result: tool_use_id
+	ToolName        string          // tool_use only
+	ToolInput       json.RawMessage // tool_use only
+	Content         string          // tool_result content (stringified)
+	IsError         bool            // tool_result only
+	TeammateID      string          // teammate only
+	TeammateColor   string          // teammate only: team color name
+	TeammateIdle    bool            // teammate only: idle_notification ("went idle / done")
+	TeammateSummary string          // teammate only: the sender's one-line summary
+	DisplayPath     string          // memory_load only: path shown in the "Loaded X" pill
+	GitOp           *GitOp          // tool_result only: the git operation Claude Code recorded for the call
 }
 
 // GitOp is a git or GitHub operation a Bash call performed, as Claude Code
@@ -118,6 +119,7 @@ type TeammateMsg struct {
 	Text       string // sanitized inner content
 	TeammateID string
 	Color      string // team color name (e.g. "blue", "green")
+	Summary    string // the sender's one-line summary (the tag's summary attr)
 	IsIdle     bool   // idle_notification: the teammate went idle / finished ("<id> is done")
 }
 
