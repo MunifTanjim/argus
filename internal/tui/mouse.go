@@ -172,7 +172,9 @@ func (m model) mouseClick(ms tea.Mouse) (tea.Model, tea.Cmd) {
 		if !ok {
 			return comp, nil, false
 		}
-		comp, cmd := cl.click(c, t, focused)
+		// A left sidebar row opens on one click. In other panes, a click from
+		// another pane only selects.
+		comp, cmd := cl.click(c, t, focused || k == leftSidebar)
 		return comp, cmd, true
 	})
 }

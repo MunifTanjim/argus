@@ -99,13 +99,17 @@ func TestSidebarSessionsView(t *testing.T) {
 
 func TestSidebarSessionsClick(t *testing.T) {
 	c := sidebarSessionsCtx()
-	comp, _ := sidebarSessionsComp{}.click(c, hitTarget{kind: hitRow, index: 1}, true)
+	comp, _ := sidebarSessionsComp{}.click(c, hitTarget{kind: hitRow, index: 1}, false)
 	if s := comp.(sidebarSessionsComp); s.sel != "n1:b" || len(c.actions) != 0 {
-		t.Fatalf("a click on another row selects it: sel=%q actions=%v", s.sel, actionKinds(c))
+		t.Fatalf("a click that does not open selects the row: sel=%q actions=%v", s.sel, actionKinds(c))
 	}
-	comp, _ = comp.(sidebarSessionsComp).click(c, hitTarget{kind: hitRow, index: 1}, true)
-	if len(c.actions) != 1 || c.actions[0].kind != actOpenSession || c.actions[0].id != "n1:b" {
-		t.Fatalf("a click on the selected row opens it: %v", actionKinds(c))
+	c = sidebarSessionsCtx()
+	comp, _ = sidebarSessionsComp{}.click(c, hitTarget{kind: hitRow, index: 2}, true)
+	if s := comp.(sidebarSessionsComp); s.sel != "n1:c" {
+		t.Fatalf("a click that opens selects the row: sel=%q", s.sel)
+	}
+	if len(c.actions) != 1 || c.actions[0].kind != actOpenSession || c.actions[0].id != "n1:c" {
+		t.Fatalf("a click that opens opens the row: %v", actionKinds(c))
 	}
 }
 

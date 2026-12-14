@@ -230,16 +230,17 @@ func (s sidebarSessionsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, 
 	return s, nil, true
 }
 
-func (s sidebarSessionsComp) click(c *ctx, h hitTarget, focused bool) (component, tea.Cmd) {
+// click selects the row and, if open is true, opens its session.
+func (s sidebarSessionsComp) click(c *ctx, h hitTarget, open bool) (component, tea.Cmd) {
 	ids := s.ids(c)
 	if h.index >= len(ids) {
 		return s, nil
 	}
-	if focused && h.index == s.index(ids) {
+	s = s.moveTo(ids, h.index)
+	if open {
 		c.openSession(ids[h.index])
-		return s, nil
 	}
-	return s.moveTo(ids, h.index), nil
+	return s, nil
 }
 
 func (s sidebarSessionsComp) wheel(c *ctx, d int) (component, tea.Cmd) {
