@@ -86,7 +86,7 @@ func (m model) renderMD(text string, width int) string {
 		m.render.mdRenderers[width] = nr
 		r = nr
 	}
-	out, err := r.Render(stackWideTables(text, width))
+	out, err := r.Render(prepareTables(text, width))
 	if err != nil {
 		out = text
 	}

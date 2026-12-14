@@ -131,8 +131,8 @@ func TestStackWideTables(t *testing.T) {
 			if tt.want != "" {
 				want = stacked(tt.want)
 			}
-			if got := stackWideTables(tt.in, tt.width); got != want {
-				t.Errorf("stackWideTables(width=%d)\n got: %q\nwant: %q", tt.width, got, want)
+			if got := prepareTables(tt.in, tt.width); got != want {
+				t.Errorf("prepareTables(width=%d)\n got: %q\nwant: %q", tt.width, got, want)
 			}
 		})
 	}
@@ -141,11 +141,11 @@ func TestStackWideTables(t *testing.T) {
 func TestStackWideTablesWideRunes(t *testing.T) {
 	cjk := "日本語テキスト"
 	narrow := mdTable(cells(2, cjk), cells(2, cjk))
-	if got := stackWideTables(narrow, 40); got != narrow {
+	if got := prepareTables(narrow, 40); got != narrow {
 		t.Errorf("2 CJK columns at width 40 changed:\n%q", got)
 	}
 	wide := mdTable([]string{"a", "b", "c", "d"}, cells(4, cjk))
-	if got := stackWideTables(wide, 40); !strings.Contains(got, "- **a:** "+cjk) {
+	if got := prepareTables(wide, 40); !strings.Contains(got, "- **a:** "+cjk) {
 		t.Errorf("4 CJK columns at width 40 not stacked:\n%q", got)
 	}
 }
@@ -153,10 +153,10 @@ func TestStackWideTablesWideRunes(t *testing.T) {
 func TestStackWideTablesNoTrailingPipe(t *testing.T) {
 	with := mdTable([]string{"h1", "h2"}, []string{c20, "v"})
 	without := "| h1 | h2\n|---|---\n| " + c20 + " | v"
-	if a := stackWideTables(with, 18); a == with {
+	if a := prepareTables(with, 18); a == with {
 		t.Fatalf("table not stacked: %q", a)
 	}
-	if a, b := stackWideTables(with, 18), stackWideTables(without, 18); a != b {
+	if a, b := prepareTables(with, 18), prepareTables(without, 18); a != b {
 		t.Errorf("trailing pipe changes output:\n with: %q\n without: %q", a, b)
 	}
 }
@@ -164,7 +164,7 @@ func TestStackWideTablesNoTrailingPipe(t *testing.T) {
 func TestStackWideTablesTwoTables(t *testing.T) {
 	narrow := mdTable([]string{"a", "b"}, []string{"1", "2"})
 	wide := mdTable([]string{"h1", "h2"}, []string{c30, c30})
-	got := stackWideTables(narrow+"\n\ntext\n\n"+wide, 20)
+	got := prepareTables(narrow+"\n\ntext\n\n"+wide, 20)
 	want := narrow + "\n\ntext\n\n" + stacked("- **h1:** "+c30+"\n- **h2:** "+c30)
 	if got != want {
 		t.Errorf("got: %q\nwant: %q", got, want)
@@ -236,5 +236,93 @@ func TestStripInline(t *testing.T) {
 		if got := stripInline(in); got != want {
 			t.Errorf("stripInline(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestPrepareTablesMarksGridRows(t *testing.T) {
+	in := mdTable([]string{"a", "b"}, []string{"1", "2"}, []string{"3", "4"}, []string{"5", "6"})
+	lines := strings.Split(in, "\n")
+	mark := rowMarkLine(2)
+	want := strings.Join([]string{lines[0], lines[1], lines[2], mark, lines[3], mark, lines[4]}, "\n")
+	if got := prepareTables(in, 80); got != want {
+		t.Errorf("got: %q\nwant: %q", got, want)
+	}
+	header := mdTable([]string{"a", "b"}) + "\n\nafter"
+	if got := prepareTables(header, 80); got != header {
+		t.Errorf("header-only table changed: %q", got)
+	}
+}
+
+func TestRenderMDRulesBetweenGridRows(t *testing.T) {
+	in := mdTable([]string{"Name", "Description"},
+		[]string{"a", "short"}, []string{"b", strings.Repeat("long text ", 8)}, []string{"c", "x"})
+	out := ansi.Strip(testModel().renderMD(in, 50))
+	if strings.Contains(out, tableRowMark) {
+		t.Fatalf("output keeps a row marker:\n%s", out)
+	}
+	lines := strings.Split(out, "\n")
+	i := slices.IndexFunc(lines, isGridRule)
+	if i < 0 {
+		t.Fatalf("no header rule:\n%s", out)
+	}
+	headerRule := strings.TrimRight(lines[i], " ")
+	var got []string
+	for _, l := range lines[i+1:] {
+		switch l = strings.TrimRight(l, " "); {
+		case l == headerRule:
+			got = append(got, "rule")
+		case strings.HasPrefix(strings.TrimSpace(l), "│"):
+			got = append(got, "wrap")
+		case l != "":
+			got = append(got, strings.Fields(l)[0])
+		}
+	}
+	want := []string{"a", "rule", "b", "wrap", "rule", "c"}
+	if !slices.Equal(got, want) {
+		t.Errorf("layout = %v, want %v:\n%s", got, want, out)
+	}
+}
+
+// Every border of a grid table is dim, like the rules between its rows: the
+// header rule, the column lines, and the borders of a one-row table.
+func TestRenderMDDimsGridBorders(t *testing.T) {
+	dim, _, _ := strings.Cut(StyleDim.Render("x"), "x")
+	if dim == "" {
+		t.Fatal("StyleDim has no color in tests")
+	}
+	for name, in := range map[string]string{
+		"rows": mdTable([]string{"Name", "Description"},
+			[]string{"a", "**bold** short"}, []string{"b", strings.Repeat("long text ", 8)}, []string{"c", "x"}),
+		"one row": mdTable([]string{"Name", "Description"}, []string{"a", "short"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := testModel().renderMD(in, 50)
+			var borders int
+			for _, l := range strings.Split(out, "\n") {
+				plain := strings.TrimRight(ansi.Strip(l), " ")
+				if isGridRule(plain) {
+					borders++
+					if strings.TrimRight(l, " ") != StyleDim.Render(plain) {
+						t.Errorf("rule is not dim: %q", l)
+					}
+					continue
+				}
+				for rest := l; ; {
+					i := strings.Index(rest, "│")
+					if i < 0 {
+						break
+					}
+					borders++
+					if !strings.HasSuffix(rest[:i], dim) {
+						t.Errorf("column line is not dim: %q", l)
+						break
+					}
+					rest = rest[i+len("│"):]
+				}
+			}
+			if borders == 0 {
+				t.Fatalf("no borders:\n%s", out)
+			}
+		})
 	}
 }
