@@ -26,7 +26,7 @@ func dimMarks(t *testing.T) map[string][2]string {
 		"muted dot icon":      {Icon.Dot.Render(), Icon.Dot.Glyph},
 		"misc tool icon":      {Icon.Tool.Misc.Render(), Icon.Tool.Misc.Glyph},
 		"other section icon":  {otherSection(Icon.Repo).icon.Render(), Icon.Repo.Glyph},
-		"turn ended label":    {argusHeading(transcript.ArgusMessage{Kind: "turn_ended", ID: "m1"}, "", 60), "turn ended"},
+		"turn ended icon":     {argusHeading(transcript.ArgusMessage{Kind: "turn_ended", ID: "m1"}, "", "", true, 60), Icon.Teammate.Glyph},
 		"settings tone dot":   {statusRow("Label", ToneDim, "text", 40), "●"},
 	}
 }
