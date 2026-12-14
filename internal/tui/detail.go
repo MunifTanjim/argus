@@ -862,7 +862,8 @@ func (m tview) clickFrameFold(i int) tea.Cmd {
 	return m.fetchToolBodyCmd(f.items[e], f.toolAgent())
 }
 
-func (m tview) clickItem(i int, focused bool) tea.Cmd {
+// clickItem selects row i, and opens it if open is set and it is already selected.
+func (m tview) clickItem(i int, open bool) tea.Cmd {
 	f := m.topFrame()
 	if f == nil || f.items == nil {
 		return nil
@@ -875,7 +876,7 @@ func (m tview) clickItem(i int, focused bool) tea.Cmd {
 		f.cursor = i
 		return m.toggleFrameGroup(f, rows[i])
 	}
-	if focused && i == f.cursor {
+	if open && i == f.cursor {
 		return m.actDetailDrill(tea.KeyPressMsg{})
 	}
 	f.cursor = i

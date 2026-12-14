@@ -197,7 +197,8 @@ func (m tview) actDrill(tea.KeyPressMsg) tea.Cmd {
 	return m.enterDetail()
 }
 
-func (m tview) clickEntry(i int, focused bool) tea.Cmd {
+// clickEntry selects row i, and opens it if open is set and it is already selected.
+func (m tview) clickEntry(i int, open bool) tea.Cmd {
 	rows := m.displayRows()
 	if i < 0 || i >= len(rows) {
 		return nil
@@ -206,7 +207,7 @@ func (m tview) clickEntry(i int, focused bool) tea.Cmd {
 		m.transcript.cursor = i
 		return m.toggleGroupRow(rows[i])
 	}
-	if focused && i == m.transcript.cursor {
+	if open && i == m.transcript.cursor {
 		return m.actDrill(tea.KeyPressMsg{})
 	}
 	m.selectEntry(i)
