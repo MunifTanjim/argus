@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -138,11 +139,7 @@ func TestLiveScreenTakesEveryKeyButTheLeaveKey(t *testing.T) {
 		t.Fatal("ctrl+c on the live screen quit argus")
 	}
 	m = pressKeys(m, keyMsg("esc"), keyMsg("q"), keyMsg(" "))
-	var got []string
-	for len(m.termKeyCh) > 0 {
-		got = append(got, string((<-m.termKeyCh).data))
-	}
-	if !slices.Equal(got, []string{"\x03", "\x1b", "q", " "}) {
+	if got := sentKeys(m); !slices.Equal(got, []string{"\x03", "\x1b", "q", " "}) {
 		t.Errorf("keys on the live screen: queued %q, want ^C, esc, q, the leader", got)
 	}
 	if _, ok := m.liveScreen(); !ok {
@@ -427,24 +424,17 @@ func TestLiveScreenForwardsMouseButtons(t *testing.T) {
 	m.mouse = false // the live screen takes the mouse with the setting off, like the wheel
 	r := m.mainRect()
 	x, y := r.Min.X+screenBodyX+3, r.Min.Y+screenBodyY+1
-	queued := func(m model) []string {
-		var got []string
-		for len(m.termKeyCh) > 0 {
-			got = append(got, string((<-m.termKeyCh).data))
-		}
-		return got
-	}
 	m.View()
 	m, _ = upd(m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	m, _ = upd(m, tea.MouseMotionMsg{X: x + 1, Y: y, Button: tea.MouseLeft})
 	m, _ = upd(m, tea.MouseReleaseMsg{X: x + 1, Y: y, Button: tea.MouseLeft})
 	m, _ = upd(m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseRight})
 	want := []string{"\x1b[<0;4;2M", "\x1b[<32;5;2M", "\x1b[<0;5;2m", "\x1b[<2;4;2M"}
-	if got := queued(m); !slices.Equal(got, want) {
+	if got := sentKeys(m); !slices.Equal(got, want) {
 		t.Fatalf("queued %q, want %q", got, want)
 	}
 	m, _ = upd(m, tea.MouseClickMsg{X: x, Y: r.Min.Y, Button: tea.MouseLeft})
-	if got := queued(m); len(got) != 0 {
+	if got := sentKeys(m); len(got) != 0 {
 		t.Errorf("a click on the header queued %q, want nothing", got)
 	}
 }
@@ -553,5 +543,171 @@ func TestHeldFrameSchedulesARepaint(t *testing.T) {
 	}
 	if !strings.Contains(m.View().Content, "partial") {
 		t.Fatalf("view after the timeout still holds the frame:\n%s", m.View().Content)
+	}
+}
+
+// screenWithSides is the live screen with both sidebars shown and the mouse
+// on.
+func screenWithSides(t *testing.T) model {
+	t.Helper()
+	m := withMouse(liveScreenModelWith(func(m *model) { m.width, m.right.hidden = 160, false }))
+	if m.currentWorkspace() == "" {
+		t.Fatal("the screen's session has no workspace")
+	}
+	return m
+}
+
+// sentKeys drains the keys queued for the terminal.
+func sentKeys(m model) []string {
+	var got []string
+	for len(m.termKeyCh) > 0 {
+		got = append(got, string((<-m.termKeyCh).data))
+	}
+	return got
+}
+
+// wantKeysReachScreen fails unless a typed key goes to the terminal.
+func wantKeysReachScreen(t *testing.T, m model) {
+	t.Helper()
+	sentKeys(m)
+	m, _ = upd(m, keyMsg("x"))
+	if got := sentKeys(m); !slices.Equal(got, []string{"x"}) {
+		t.Fatalf("typed x queued %q, want the key sent to the terminal", got)
+	}
+}
+
+func TestScreenTreeRowClickLeavesAndOpens(t *testing.T) {
+	m := screenWithSides(t)
+	y, x := findBlock(t, m, "feature")
+	m, _ = click(m, x, y)
+	if m.topScreen() >= 0 {
+		t.Fatal("a tree row click should leave the screen")
+	}
+	if p, ok := m.baseComp().(workspaceComp); !ok || p.ws != "n1:w2" || m.focused != mainPane {
+		t.Errorf("base=%T focused=%v, want workspace n1:w2 with the main pane focused", m.baseComp(), m.focused)
+	}
+}
+
+// A Sessions row click over the screen of a session closes that screen, so its
+// terminal does not stay attached under the new session.
+func TestScreenSessionsRowClickLeavesAndOpens(t *testing.T) {
+	m, c := liveSession(t)
+	m = withMouse(openScreen(t, m))
+	m.width, m.right.hidden = 160, false
+	m.left.tab = leftSessions
+	x, y := itemCell(t, m, regTree, 1)
+	ids := m.left.sessions.ids(&ctx{m: &m})
+	m, cmd := click(m, x, y)
+	runCmd(cmd)
+	for _, comp := range m.main {
+		if _, ok := comp.(screenComp); ok {
+			t.Fatal("a Sessions row click should close the screen")
+		}
+	}
+	if called(c, api.MethodTerminalClose) != 1 {
+		t.Errorf("calls %v, want one terminal.close", c.calls)
+	}
+	if got := m.liveSessionID(); got != ids[1] {
+		t.Errorf("live session = %q, want %q", got, ids[1])
+	}
+}
+
+func TestScreenSideClicksThatOpenNothingKeepTheScreen(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		edit       func(*model)
+		press      func(model, int, int) (model, tea.Cmd)
+		check      func(*testing.T, model)
+	}{
+		{"fold", "⌄ argus", nil, click, func(t *testing.T, m model) {
+			if !m.left.tree.isFolded("n1:p1") {
+				t.Error("the fold click should fold the project")
+			}
+		}},
+		{"left tab", "Sessions", nil, click, func(t *testing.T, m model) {
+			if m.left.tab != leftSessions {
+				t.Errorf("tab = %v, want Sessions", m.left.tab)
+			}
+		}},
+		{"right tab", "Changes", nil, click, func(t *testing.T, m model) {
+			if m.right.tab != sideChanges {
+				t.Errorf("tab = %v, want Changes", m.right.tab)
+			}
+		}},
+		{"right click", "feature", nil, rightClick, func(t *testing.T, m model) {
+			if len(m.popups) > 0 {
+				t.Errorf("popups=%d: a right click beside the screen must do nothing", len(m.popups))
+			}
+		}},
+		{"mouse setting off", "feature", func(m *model) { m.mouse = false }, click, func(*testing.T, model) {}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := screenWithSides(t)
+			if tc.edit != nil {
+				tc.edit(&m)
+			}
+			focused, cursor := m.focused, m.left.tree.cursor
+			y, x := findBlock(t, m, tc.text)
+			m, _ = tc.press(m, x, y)
+			tc.check(t, m)
+			if m.topScreen() < 0 || m.focused != focused {
+				t.Fatalf("screen=%v focused=%v, want the screen kept with focus %v", m.topScreen() >= 0, m.focused, focused)
+			}
+			if tc.text == "feature" && m.left.tree.cursor != cursor {
+				t.Errorf("cursor = %d, want %d", m.left.tree.cursor, cursor)
+			}
+			wantKeysReachScreen(t, m)
+		})
+	}
+}
+
+// A file click beside the screen opens the file above the screen, also when a
+// file is open under the screen. Closing the file brings the screen back.
+func TestScreenFileClickOpensAboveTheScreen(t *testing.T) {
+	for _, fileUnder := range []bool{false, true} {
+		t.Run(fmt.Sprintf("file under=%v", fileUnder), func(t *testing.T) {
+			m := screenWithSides(t)
+			m, _ = upd(m, spinTickMsg{}) // the right sidebar takes the screen's workspace
+			ws := m.currentWorkspace()
+			if fileUnder {
+				top := len(m.main) - 1
+				m.main = append(m.main[:top:top], fileComp{ws: ws, path: "a.go"}, m.main[top])
+			}
+			m = withTreeEntries(m, ws, "a.go", "b.go")
+			x, y := itemCell(t, m, regRight, 1)
+			m, _ = click(m, x, y)
+			if f, ok := m.main.top().(fileComp); !ok || f.path != "b.go" {
+				t.Fatalf("top = %T, want b.go open above the screen after one click", m.main.top())
+			}
+			m, _ = upd(m, keyMsg("esc"))
+			if m.topScreen() < 0 {
+				t.Fatalf("top = %T, want the screen back after the file closes", m.main.top())
+			}
+			if m.focused != mainPane {
+				t.Errorf("focused = %v, want the main pane under the screen", m.focused)
+			}
+			if fileUnder {
+				if f, ok := m.main[len(m.main)-2].(fileComp); !ok || f.path != "a.go" {
+					t.Errorf("under the screen = %T, want a.go kept", m.main[len(m.main)-2])
+				}
+			}
+			wantKeysReachScreen(t, m)
+		})
+	}
+}
+
+func TestScreenTreeDividerDrags(t *testing.T) {
+	m := screenWithSides(t)
+	w := m.projectsLeftW()
+	x := w + screenMargin + 1
+	if g := glyphAt(m, x); g != "│" {
+		t.Fatalf("glyph at %d = %q, want the divider", x, g)
+	}
+	m = drag(m, x, x+6)
+	if got := m.projectsLeftW(); got != w+6 || m.drag != dragNone {
+		t.Fatalf("tree width = %d drag=%v, want %d and the drag ended", got, m.drag, w+6)
+	}
+	if m.topScreen() < 0 {
+		t.Error("a divider drag should keep the screen")
 	}
 }

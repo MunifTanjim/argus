@@ -100,17 +100,13 @@ func (m model) mouseClick(ms tea.Mouse) (tea.Model, tea.Cmd) {
 	if m.topScreen() >= 0 || m.prompting() || !ok {
 		return m, nil
 	}
+	if d, ok := dividerDrag(a.region); ok {
+		if ms.Button == tea.MouseLeft {
+			m.drag = d
+		}
+		return m, nil
+	}
 	switch a.region {
-	case regTreeDivider:
-		if ms.Button == tea.MouseLeft {
-			m.drag = dragTree
-		}
-		return m, nil
-	case regFilesDivider:
-		if ms.Button == tea.MouseLeft {
-			m.drag = dragFiles
-		}
-		return m, nil
 	case regTitle:
 		return m.titleClick(a, ms), nil
 	}
@@ -159,13 +155,8 @@ func (m model) mouseClick(ms tea.Mouse) (tea.Model, tea.Cmd) {
 	if ms.Button == tea.MouseRight {
 		return m.openMenu(k, t, ms)
 	}
-	if k == leftSidebar && t.kind == hitTab {
-		m.left = m.left.setTab(&ctx{m: &m}, leftTab(t.index))
-		return m, nil
-	}
-	if k == rightSidebar && t.kind == hitTab {
-		m.right.tab = sideTab(t.index)
-		return m, nil
+	if next, ok := m.sideTabClick(k, t); ok {
+		return next, nil
 	}
 	return m.paneMouse(k, func(c *ctx, comp component) (component, tea.Cmd, bool) {
 		cl, ok := comp.(clicker)
@@ -387,6 +378,92 @@ func (m model) titleClick(a *hitArea, ms tea.Mouse) model {
 		m.apply(c)
 	}
 	return m
+}
+
+// besideScreen is the sidebar or divider under ms while the live screen shows,
+// if the mouse setting is on. The screen takes every other mouse event.
+func (m model) besideScreen(ms tea.Mouse) (*hitArea, bool) {
+	if !m.mouse {
+		return nil, false
+	}
+	a, ok := m.hits.at(ms.X, ms.Y)
+	if !ok {
+		return nil, false
+	}
+	k, _ := a.region.container()
+	_, divider := dividerDrag(a.region)
+	if divider || k == leftSidebar || k == rightSidebar {
+		return a, true
+	}
+	return nil, false
+}
+
+// clickBesideScreen handles a press on a sidebar or a divider while the live
+// screen shows. A row click opens the row on one click: a tree or Sessions row
+// leaves the screen, and a file opens above it. A click that opens nothing
+// keeps the focus and the keys on the screen. A right click does nothing,
+// because the screen would take the keys of its menu.
+func (m model) clickBesideScreen(ms tea.Mouse, a *hitArea) (tea.Model, tea.Cmd) {
+	m.drag = dragNone
+	if ms.Button != tea.MouseLeft {
+		return m, nil
+	}
+	if d, ok := dividerDrag(a.region); ok {
+		m.drag = d
+		return m, nil
+	}
+	k, _ := a.region.container()
+	t, hit := a.target(ms.X, ms.Y)
+	if !hit {
+		return m, nil
+	}
+	if next, ok := m.sideTabClick(k, t); ok {
+		return next, nil
+	}
+	return m.paneMouse(k, func(c *ctx, comp component) (component, tea.Cmd, bool) {
+		cl, ok := comp.(clicker)
+		if !ok {
+			return comp, nil, false
+		}
+		// A left sidebar row opens in place of the screen, so the screen closes
+		// first, as ^] closes it; its terminal must not stay attached under the
+		// row. A right sidebar pane opens only its selected row, so the row is
+		// selected first. A fold mark only folds.
+		if t.kind != hitFold {
+			if k == leftSidebar {
+				c.back()
+			} else {
+				comp, _ = cl.click(c, t, false)
+				cl = comp.(clicker)
+			}
+		}
+		comp, cmd := cl.click(c, t, true)
+		return comp, cmd, true
+	})
+}
+
+// dividerDrag is the drag that a press on divider region r starts.
+func dividerDrag(r region) (dragTarget, bool) {
+	switch r {
+	case regTreeDivider:
+		return dragTree, true
+	case regFilesDivider:
+		return dragFiles, true
+	}
+	return dragNone, false
+}
+
+// sideTabClick switches the tab that t names on sidebar k, if t is a tab.
+func (m model) sideTabClick(k container, t hitTarget) (model, bool) {
+	switch {
+	case k == leftSidebar && t.kind == hitTab:
+		m.left = m.left.setTab(&ctx{m: &m}, leftTab(t.index))
+	case k == rightSidebar && t.kind == hitTab:
+		m.right.tab = sideTab(t.index)
+	default:
+		return m, false
+	}
+	return m, true
 }
 
 // screenMouse hands a button event over the main pane to the live screen; a

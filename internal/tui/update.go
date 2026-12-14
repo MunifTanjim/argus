@@ -111,16 +111,19 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.mouseWheel(msg)
 	case tea.MouseClickMsg:
 		if m.liveScreenTakesWheel() {
+			if a, ok := m.besideScreen(msg.Mouse()); ok {
+				return m.clickBesideScreen(msg.Mouse(), a)
+			}
 			return m.screenMouse(msg.Mouse(), mousePress)
 		}
 		return m.mouseClick(msg.Mouse())
 	case tea.MouseMotionMsg:
-		if m.liveScreenTakesWheel() {
+		if m.liveScreenTakesWheel() && m.drag == dragNone {
 			return m.screenMouse(msg.Mouse(), mouseDrag)
 		}
 		return m.mouseMotion(msg.Mouse())
 	case tea.MouseReleaseMsg:
-		if m.liveScreenTakesWheel() {
+		if m.liveScreenTakesWheel() && m.drag == dragNone {
 			return m.screenMouse(msg.Mouse(), mouseRelease)
 		}
 		return m.mouseRelease(msg.Mouse())

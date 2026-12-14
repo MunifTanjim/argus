@@ -25,7 +25,10 @@ See [Single Machine](/guide/single-machine) for the node it connects to,
   the ones that need you first. Open a session from either. You can limit the
   sessions to the workspace of the session you have open.
 - **Transcript**: the full conversation, with foldable sections and tool-call details.
-- **Live screen**: a session's terminal. You can type into it.
+- **Live screen**: a session's terminal. You can type into it. With the mouse
+  on, a click on a row in the left sidebar leaves the screen and opens the
+  row. The session keeps running. A click on a file in the right sidebar opens
+  the file above the screen, and closing the file brings the screen back.
 - **History**: past projects and sessions, on Home or in a workspace or
   project. Projects from more than one node are grouped by node; `h` and `l`
   fold and unfold a group. You can resume a session if its directory still
