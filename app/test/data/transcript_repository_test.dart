@@ -8,7 +8,7 @@ void main() {
     final repo = TranscriptRepositoryRemote(() => null);
     final sub = repo.open(
       sessionId: 's',
-      store: TranscriptNotifier(),
+      store: TranscriptNotifier('k'),
     );
     expect(sub, isNull);
   });

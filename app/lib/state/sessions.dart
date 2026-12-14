@@ -22,6 +22,8 @@ class SessionsNotifier extends Notifier<Map<String, Session>> {
   @override
   Map<String, Session> build() => const {};
 
+  Session? session(String id) => state[id];
+
   void _pruneDrafts() =>
       ref.read(promptDraftsProvider.notifier).retain(state.keys);
 

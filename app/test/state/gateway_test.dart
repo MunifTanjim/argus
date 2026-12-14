@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:argus/models/session.dart';
 import 'package:argus/data/client_identity_store.dart';
 import 'package:argus/data/trust_chain_store.dart';
 import 'package:argus/pairing/gateway_store.dart';
@@ -12,6 +13,7 @@ import 'package:argus/state/gateway.dart';
 import 'package:argus/state/profiles.dart';
 import 'package:argus/state/push.dart';
 import 'package:argus/state/sessions.dart';
+import 'package:argus/state/transcript_controller.dart';
 import 'package:argus/transport/gateway_client.dart';
 import 'package:argus/transport/jsonrpc.dart';
 import 'package:argus/transport/rpc_client.dart';
@@ -158,4 +160,80 @@ void main() {
       );
     },
   );
+  group('awaitsNewInput', () {
+    Session s(String status, {String? kind, String? req}) =>
+        Session.fromJson(jsonDecode(_s1) as Map<String, dynamic>
+          ..['status'] = status
+          ..['interaction'] = kind == null
+              ? null
+              : {'kind': kind, 'request_id': ?req});
+
+    test('a change to awaiting input', () {
+      expect(awaitsNewInput(s('working'), s('awaiting_input', kind: 'idle')),
+          isTrue);
+      expect(
+          awaitsNewInput(
+              s('working'), s('awaiting_input', kind: 'permission', req: 'r1')),
+          isTrue);
+    });
+
+    test('a new decision while awaiting input', () {
+      final asked = s('awaiting_input', kind: 'question', req: 'r1');
+      expect(awaitsNewInput(asked, s('awaiting_input', kind: 'question', req: 'r2')),
+          isTrue);
+      expect(awaitsNewInput(s('awaiting_input', kind: 'terminal'), asked), isTrue);
+    });
+
+    test('no change, another status, or no previous session', () {
+      final asked = s('awaiting_input', kind: 'question', req: 'r1');
+      expect(awaitsNewInput(asked, s('awaiting_input', kind: 'question', req: 'r1')),
+          isFalse);
+      expect(awaitsNewInput(asked, s('working')), isFalse);
+      expect(awaitsNewInput(null, asked), isFalse);
+    });
+  });
+
+  test('dispatchEvent reports a session that changed to awaiting input', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final store = container.read(sessionsProvider.notifier);
+    final awaiting = <String>[];
+    void send(String status) => dispatchEvent(
+          RpcMessage.fromJson(jsonDecode(
+              '{"jsonrpc":"2.0","method":"session.event","params":{"type":"updated","session":${_s1.replaceFirst('"working"', '"$status"')}}}')),
+          store,
+          onAwaiting: (s) => awaiting.add(s.id),
+        );
+
+    send('working');
+    send('awaiting_input');
+    send('awaiting_input');
+    expect(awaiting, ['mac:%1']);
+  });
+
+  test('prefetchAwaitingSession fills the store of the transcript key',
+      () async {
+    final incoming = StreamController<RpcMessage>();
+    final sent = <String>[];
+    final client = RpcClient(incoming: incoming.stream, sendFrame: sent.add);
+    addTearDown(client.close);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final s = Session.fromJson(jsonDecode(_s1) as Map<String, dynamic>
+      ..['status'] = 'awaiting_input'
+      ..['agent_session_id'] = 'agent-1');
+
+    prefetchAwaitingSession(
+        client, (key) => container.read(transcriptProvider(key).notifier), s);
+    final req = jsonDecode(sent.single.trim()) as Map;
+    expect(req['method'], 'transcript.subscribe');
+    expect((req['params'] as Map)['session_id'], 'mac:%1');
+    final sub = (req['params'] as Map)['sub_id'] as String;
+    incoming.add(RpcMessage.fromJson(jsonDecode(
+        '{"jsonrpc":"2.0","id":"${req['id']}","result":{"sub_id":"$sub","from_index":0,"entries":[{"id":"c1","kind":"user","text":"hi"}]}}')));
+    await pumpEventQueue();
+
+    expect(container.read(transcriptProvider('agent-1')).entries.single.id,
+        'c1');
+  });
 }

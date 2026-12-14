@@ -83,7 +83,7 @@ Session _s({
     });
 
 class _SeededTranscript extends TranscriptNotifier {
-  _SeededTranscript(this._seed);
+  _SeededTranscript(this._seed) : super('x');
   final List<Entry> _seed;
   @override
   TranscriptState build() =>
@@ -91,6 +91,7 @@ class _SeededTranscript extends TranscriptNotifier {
 }
 
 class _SyncingTranscript extends TranscriptNotifier {
+  _SyncingTranscript() : super('x');
   @override
   TranscriptState build() => const TranscriptState(
       subId: 'x',
@@ -101,7 +102,7 @@ class _SyncingTranscript extends TranscriptNotifier {
 }
 
 class _ErrorTranscript extends TranscriptNotifier {
-  _ErrorTranscript({required this.loaded});
+  _ErrorTranscript({required this.loaded}) : super('x');
   final bool loaded;
   @override
   TranscriptState build() => TranscriptState(

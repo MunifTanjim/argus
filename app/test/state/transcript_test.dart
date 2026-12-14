@@ -5,7 +5,7 @@ import 'package:argus/state/transcript.dart';
 import 'package:argus/state/transcript_controller.dart';
 
 final _provider =
-    NotifierProvider<TranscriptNotifier, TranscriptState>(TranscriptNotifier.new);
+    NotifierProvider<TranscriptNotifier, TranscriptState>(() => TranscriptNotifier('k'));
 
 Entry _c(String id) => Entry(id: id, kind: EntryKind.user, text: id);
 TranscriptDelta _d(String sub, int from, List<String> ids) =>
@@ -143,7 +143,7 @@ void main() {
     test('restore after a subscribe error shows entries and keeps the error',
         () {
       n.setSubId('s1');
-      n.setError('boom');
+      n.setError('s1', 'boom');
       n.restore([_c('x')]);
       final s = c.read(_provider);
       expect(s.entries.single.id, 'x');
@@ -166,8 +166,71 @@ void main() {
     test('setError stops syncing', () {
       n.setSubId('s1');
       expect(c.read(_provider).syncing, isTrue);
-      n.setError('boom');
+      n.setError('s1', 'boom');
       expect(c.read(_provider).syncing, isFalse);
+    });
+
+    test('setError ignores a replaced subscription', () {
+      n.setSubId('s1');
+      n.setSubId('s2');
+      n.applyDelta(_d('s2', 0, ['a']));
+      n.setError('s1', 'boom');
+      final s = c.read(_provider);
+      expect(s.error, isNull);
+      expect(s.entries.single.id, 'a');
+    });
+  });
+  group('memory limit', () {
+    ProviderContainer container() {
+      final c = ProviderContainer(overrides: [
+        transcriptKeepAliveProvider.overrideWithValue(TranscriptKeepAlive(2)),
+      ]);
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    void fill(ProviderContainer c, String key) {
+      final n = c.read(transcriptProvider(key).notifier);
+      n.setSubId('s');
+      n.applyDelta(_d('s', 0, [key]));
+    }
+
+    test('keeps only the most recently used stores', () async {
+      final c = container();
+      fill(c, 'a');
+      fill(c, 'b');
+      fill(c, 'c');
+      await c.pump();
+
+      expect(c.exists(transcriptProvider('a')), isFalse);
+      expect(c.read(transcriptProvider('b')).entries.single.id, 'b');
+      expect(c.read(transcriptProvider('c')).entries.single.id, 'c');
+    });
+
+    test('a subscribe makes a store the most recently used', () async {
+      final c = container();
+      fill(c, 'a');
+      fill(c, 'b');
+      c.read(transcriptProvider('a').notifier).setSubId('s2');
+      fill(c, 'c');
+      await c.pump();
+
+      expect(c.exists(transcriptProvider('b')), isFalse);
+      expect(c.read(transcriptProvider('a')).entries.single.id, 'a');
+    });
+
+    test('a listened store outlives its eviction', () async {
+      final c = container();
+      final sub = c.listen(transcriptProvider('a'), (_, _) {});
+      fill(c, 'a');
+      fill(c, 'b');
+      fill(c, 'c');
+      await c.pump();
+      expect(c.read(transcriptProvider('a')).entries.single.id, 'a');
+
+      sub.close();
+      await c.pump();
+      expect(c.exists(transcriptProvider('a')), isFalse);
     });
   });
 }
