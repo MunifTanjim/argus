@@ -428,6 +428,38 @@ func TestFoldMarkerClickTogglesArgusBand(t *testing.T) {
 	}
 }
 
+// Claude ends each thinking block with a blank line; the expanded body drops
+// it, as the app does.
+func TestExpandedThinkingDropsTrailingBlankLines(t *testing.T) {
+	e := transcript.Entry{ID: "th", Kind: transcript.EntryThinking, Text: "first idea\nsecond idea\n\n"}
+	m := liveWith([]transcript.Entry{e})
+	out := xansi.Strip(tvOf(&m).entryBlock(e, true, false, false, false, m.transcriptWidth()))
+	lines := strings.Split(out, "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "second idea" {
+		t.Errorf("the body ends in %q, want the last text line:\n%q", last, out)
+	}
+}
+
+// Only blank lines go: an indented first line keeps its indent, so it lines up
+// with the next.
+func TestExpandedThinkingKeepsFirstLineIndent(t *testing.T) {
+	e := transcript.Entry{ID: "th", Kind: transcript.EntryThinking, Text: "\n  - step one\n  - step two\n\n"}
+	m := liveWith([]transcript.Entry{e})
+	out := xansi.Strip(tvOf(&m).entryBlock(e, true, false, false, false, m.transcriptWidth()))
+	var one, two string
+	for _, l := range strings.Split(out, "\n") {
+		if i := strings.Index(l, "- step one"); i >= 0 {
+			one = l[:i]
+		}
+		if i := strings.Index(l, "- step two"); i >= 0 {
+			two = l[:i]
+		}
+	}
+	if one == "" || one != two {
+		t.Errorf("the step lines do not line up:\n%s", out)
+	}
+}
+
 func TestAgentMessageFoldsToPreview(t *testing.T) {
 	long := transcript.Entry{ID: "1.0", Kind: transcript.EntrySubagent, Text: "Report\n" + strings.Repeat("- finding\n", 20),
 		Subagents: []transcript.Subagent{{Name: "Explore", IsTeammate: true}}}
