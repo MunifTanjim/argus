@@ -4,16 +4,31 @@ import type { Color, Register, RenderElement } from 'claude-code'
 // own code raised, and argus submits the prompts these rows draw.
 export const register: Register = on => {
   // argus types its messages as <argus-message> blocks for Claude to read; the
-  // person sees them drawn. ctrl+o still shows the raw prompt.
+  // person sees them drawn, as the argus TUI draws them: folded, each message
+  // is one framed line (who, what they did, a preview of the body); ctrl+o
+  // unfolds each frame to the whole body.
   on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
-    const blocks = e.props.isExpanded ? [] : argusMessages(e.props.text)
+    const blocks = argusMessages(e.props.text)
     if (blocks.length === 0) return next(e)
+    const expanded = e.props.isExpanded
     const { Box, Text, Markdown } = $.ui.resolve(e)
     const rows = blocks.map(b => {
-      const style = KIND[b.kind] ?? { label: b.kind, color: 'subtle' as Color, markdown: false }
+      const style = kindOf(b.kind)
+      const who = [
+        h(Text, { color: style.color }, ICON),
+        h(Text, { bold: true }, b.who),
+        h(Text, null, style.verb),
+      ]
+      if (!expanded) {
+        const preview = previewOf(b.body, style.markdown)
+        const heading = h(Text, { wrap: 'truncate-end' },
+          ...who.flatMap((t, i) => (i === 0 ? [t] : [' ', t])),
+          ...(preview ? [h(Text, { dimColor: true }, `  ·  ${preview}`)] : []),
+        )
+        return h(Box, { borderStyle: 'round', borderColor: style.color, paddingX: 1 }, heading)
+      }
       const heading = h(Box, { flexDirection: 'row', gap: 1 },
-        h(Text, { bold: true, color: style.color }, style.label),
-        h(Text, null, b.who),
+        ...who,
         ...(b.session ? [h(Text, { dimColor: true }, b.session)] : []),
         h(Text, { dimColor: true }, b.id),
       )
@@ -29,18 +44,45 @@ export const register: Register = on => {
 }
 
 type ArgusMessage = { kind: string; who: string; session: string; id: string; body: string }
+type KindStyle = { verb: string; color: Color; markdown: boolean }
 
 const BLOCK = /<argus-message ([^>]*)>\n([\s\S]*?)\n<\/argus-message>/g
 const ATTR = /([a-z-]+)="([^"]*)"/g
 
-// Theme keys, so the colors follow the person's theme.
-const KIND: Record<string, { label: string; color: Color; markdown: boolean }> = {
-  text: { label: 'message', color: 'success', markdown: true },
-  task: { label: 'task', color: 'suggestion', markdown: true },
-  reply: { label: 'reply', color: 'success', markdown: true },
-  interaction: { label: 'prompt', color: 'permission', markdown: false },
-  turn_ended: { label: 'turn ended', color: 'subtle', markdown: false },
-  interaction_ended: { label: 'prompt ended', color: 'subtle', markdown: false },
+// The heading's mark, in the kind's color. A plain glyph: the terminal may
+// have no Nerd Font for the argus TUI's robot.
+const ICON = '●'
+
+// What the heading's name did, as internal/tui/argus_band.go says it. Colors
+// are theme keys, so they follow the person's theme.
+const KIND: Record<string, KindStyle> = {
+  text: { verb: 'sent a message', color: 'success', markdown: true },
+  task: { verb: 'sent a task', color: 'suggestion', markdown: true },
+  reply: { verb: 'sent a reply', color: 'success', markdown: true },
+  interaction: { verb: 'needs input', color: 'permission', markdown: false },
+  turn_ended: { verb: 'finished its turn', color: 'subtle', markdown: false },
+  interaction_ended: { verb: 'closed a prompt', color: 'subtle', markdown: false },
+}
+
+function kindOf(kind: string): KindStyle {
+  return KIND[kind] ?? { verb: `sent a ${kind}`, color: 'subtle', markdown: false }
+}
+
+// previewOf is the body's first non-blank line. Of markdown, it is the first
+// line with a word that is not a code fence line, as the argus TUI shows it:
+// without a heading's # marks, a list mark, emphasis and code marks, or a
+// link's URL.
+function previewOf(body: string, markdown: boolean): string {
+  const lines = body.split('\n').map(l => l.trim())
+  if (!markdown) return lines.find(l => l !== '') ?? ''
+  const line = lines.find(l => !/^(```|~~~)/.test(l) && /[\p{L}\p{N}]/u.test(l)) ?? ''
+  return line
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(\*\*|__|`)/g, '')
+    .replace(/(^|\W)([*_])(\S(?:.*?\S)?)\2(?=\W|$)/g, '$1$3')
+    .trim()
 }
 
 function unescape(s: string): string {

@@ -34,17 +34,18 @@ function engineRow(on: On) {
   })
 }
 
-test('an argus message row draws each block, not the raw tags', async ($, on) => {
+test('expanded, an argus message row draws each block whole, not the raw tags', async ($, on) => {
   engineRow(on)
   for (const surface of SURFACES) {
-    const ui = await $.ui.mount(userMessage(surface, `${REPLY.split('\n\nReply')[0]}\n\n${NOTICE}\n\nfooter`))
+    const ui = await $.ui.mount(userMessage(surface, `${REPLY.split('\n\nReply')[0]}\n\n${NOTICE}\n\nfooter`, true))
     expect((await ui.find({ type: 'Text', text: /argus · 2 messages/ }))).toBeDefined()
-    expect((await ui.find({ type: 'Text', text: /^reply$/ }))?.props).toMatchObject({ bold: true, color: 'success' })
-    expect((await ui.find({ type: 'Text', text: /^worker-api$/ }))).toBeDefined()
+    expect((await ui.find({ type: 'Text', text: /^●$/ }))?.props).toMatchObject({ color: 'success' })
+    expect((await ui.find({ type: 'Text', text: /^worker-api$/ }))?.props).toMatchObject({ bold: true })
+    expect((await ui.find({ type: 'Text', text: /^sent a reply$/ }))).toBeDefined()
     expect((await ui.find({ type: 'Text', text: /^home:argus:%5$/ }))?.props).toMatchObject({ dimColor: true })
     expect((await ui.find({ type: 'Text', text: /^home:m-1a2b3c4d$/ }))?.props).toMatchObject({ dimColor: true })
     expect((await ui.find({ type: 'Markdown', text: /^All tests pass\.$/ }))).toBeDefined()
-    expect((await ui.find({ type: 'Text', text: /^prompt$/ }))?.props).toMatchObject({ color: 'permission' })
+    expect((await ui.find({ type: 'Text', text: /^needs input$/ }))).toBeDefined()
     expect((await ui.find({ type: 'Text', text: /^worker-db$/ }))).toBeDefined()
     expect((await ui.find({ type: 'Text', text: /^home:argus:%7$/ }))).toBeDefined()
     expect((await ui.find({ type: 'Text', text: /^Tool: Bash$/ }))).toBeDefined()
@@ -57,9 +58,46 @@ test('an argus message row draws each block, not the raw tags', async ($, on) =>
   }
 })
 
+test('folded, each argus message is one framed line: who, what they did, a preview', async ($, on) => {
+  engineRow(on)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount(userMessage(surface, `${REPLY.split('\n\nReply')[0]}\n\n${NOTICE}\n\nfooter`))
+    expect((await ui.find({ type: 'Text', text: /argus · 2 messages/ }))).toBeDefined()
+    const frames = (await ui.findAll({ type: 'Box' })).filter(b => b.props.borderStyle === 'round')
+    expect(frames.map(b => b.props.borderColor)).toEqual(['success', 'permission'])
+    const heads = (await ui.findAll({ type: 'Text' })).filter(t => t.props.wrap === 'truncate-end')
+    expect(heads.map(t => t.text)).toEqual([
+      '● worker-api sent a reply  ·  All tests pass.',
+      '● worker-db needs input  ·  worker-db (home:argus:%7) asks for permission:',
+    ])
+    expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /Tool: Bash|home:m-1a2b3c4d|<argus-message|footer|engine/ })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('a folded preview drops markdown marks', async ($, on) => {
+  engineRow(on)
+  const ui = await $.ui.mount(userMessage('terminal', `<argus-message id="m-1" kind="task" from="lead">\n\n## **Review** the \`fix\` branch\n- one\n</argus-message>`))
+  expect((await ui.find({ type: 'Text', text: /^ {2}· {2}/ }))?.text).toBe('  ·  Review the fix branch')
+  await ui.unmount()
+})
+
+test('a folded preview skips code fences and lines without words, and drops links and emphasis', async ($, on) => {
+  engineRow(on)
+  for (const [body, want] of [
+    ['```go\nfunc main() {}\n```', 'func main() {}'],
+    ['---\n\nFix *this* [bug](https://x) in snake_case_name', 'Fix this bug in snake_case_name'],
+  ]) {
+    const ui = await $.ui.mount(userMessage('terminal', `<argus-message id="m-1" kind="task" from="lead">\n${body}\n</argus-message>`))
+    expect((await ui.find({ type: 'Text', text: /^ {2}· {2}/ }))?.text).toBe(`  ·  ${want}`)
+    await ui.unmount()
+  }
+})
+
 test('a single argus message has no count line', async ($, on) => {
   engineRow(on)
-  const ui = await $.ui.mount(userMessage('terminal', REPLY))
+  const ui = await $.ui.mount(userMessage('terminal', REPLY, true))
   expect(await ui.find({ type: 'Text', text: /messages/ })).toBeUndefined()
   expect(await ui.find({ type: 'Markdown', text: /^All tests pass\.$/ })).toBeDefined()
   await ui.unmount()
@@ -68,26 +106,28 @@ test('a single argus message has no count line', async ($, on) => {
 test('a message body is drawn as markdown, whole', async ($, on) => {
   engineRow(on)
   const body = '**Purpose**\nAdds things.\n\n- one\n- two'
-  const ui = await $.ui.mount(userMessage('terminal', `<argus-message id="m-1" kind="task" from="lead" session="home:argus:%1">\n${body}\n</argus-message>`))
+  const ui = await $.ui.mount(userMessage('terminal', `<argus-message id="m-1" kind="task" from="lead" session="home:argus:%1">\n${body}\n</argus-message>`, true))
   expect((await ui.find({ type: 'Markdown' }))?.text).toBe(body)
-  expect((await ui.find({ type: 'Text', text: /^task$/ }))?.props).toMatchObject({ color: 'suggestion' })
+  expect((await ui.find({ type: 'Text', text: /^●$/ }))?.props).toMatchObject({ color: 'suggestion' })
+  expect(await ui.find({ type: 'Text', text: /^sent a task$/ })).toBeDefined()
   await ui.unmount()
 })
 
 test('an unknown kind is drawn by its name, as plain text', async ($, on) => {
   engineRow(on)
-  const ui = await $.ui.mount(userMessage('terminal', `<argus-message id="m-1" kind="later_kind" from="argus">\n*x*\n</argus-message>`))
-  expect((await ui.find({ type: 'Text', text: /^later_kind$/ }))?.props).toMatchObject({ color: 'subtle' })
+  const ui = await $.ui.mount(userMessage('terminal', `<argus-message id="m-1" kind="later_kind" from="argus">\n*x*\n</argus-message>`, true))
+  expect(await ui.find({ type: 'Text', text: /^sent a later_kind$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^●$/ }))?.props).toMatchObject({ color: 'subtle' })
   expect(await ui.find({ type: 'Text', text: /^\*x\*$/ })).toBeDefined()
   expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
   await ui.unmount()
 })
 
-test('the expanded view and other prompts keep the engine row', async ($, on) => {
+test('other prompts keep the engine row, folded and expanded', async ($, on) => {
   engineRow(on)
   for (const ui of [
-    await $.ui.mount(userMessage('terminal', REPLY, true)),
     await $.ui.mount(userMessage('terminal', 'fix the bug')),
+    await $.ui.mount(userMessage('terminal', 'fix the bug', true)),
   ]) {
     expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
     await ui.unmount()
@@ -99,7 +139,7 @@ test('a body keeps its own entities; only escaped closing tags are restored', as
   const text = `<argus-message id="m-1" kind="text" from="w" session="home:argus:%1">
 a &lt; b &amp; c&lt;/argus-message>d
 </argus-message>`
-  const ui = await $.ui.mount(userMessage('terminal', text))
+  const ui = await $.ui.mount(userMessage('terminal', text, true))
   expect(await ui.find({ type: 'Markdown', text: /^a &lt; b &amp; c<\/argus-message>d$/ })).toBeDefined()
   await ui.unmount()
 })
@@ -109,14 +149,14 @@ test('a notice line that looks like a tag is drawn as written', async ($, on) =>
   const text = `<argus-message id="m-1" kind="interaction" from="argus" child="w" child-session="home:argus:%1">
 <tool>x</tool>
 </argus-message>`
-  const ui = await $.ui.mount(userMessage('terminal', text))
+  const ui = await $.ui.mount(userMessage('terminal', text, true))
   expect(await ui.find({ type: 'Text', text: /^<tool>x<\/tool>$/ })).toBeDefined()
   await ui.unmount()
 })
 
-test('an interaction_ended message is labeled prompt ended', async ($, on) => {
+test('an interaction_ended message says closed a prompt', async ($, on) => {
   engineRow(on)
-  const ui = await $.ui.mount(userMessage('terminal', `<argus-message id="m-1" kind="interaction_ended" from="argus">\nx\n</argus-message>`))
-  expect(await ui.find({ type: 'Text', text: /^prompt ended$/ })).toBeDefined()
+  const ui = await $.ui.mount(userMessage('terminal', `<argus-message id="m-1" kind="interaction_ended" from="argus">\nx\n</argus-message>`, true))
+  expect(await ui.find({ type: 'Text', text: /^closed a prompt$/ })).toBeDefined()
   await ui.unmount()
 })
