@@ -72,6 +72,10 @@ func (s screenComp) commands(*ctx) []binding   { return nil }
 func (s screenComp) pageStep(c *ctx) int       { return c.m.listPageStep() }
 func (s screenComp) layer() layer              { return screenLayer }
 
+// joinsDivider: the box starts in the left divider's blank cell, or at the
+// terminal edge, so no blank column sits between it and what is beside it.
+func (s screenComp) joinsDivider() {}
+
 func (s screenComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bool) {
 	if isScreenLeave(msg) {
 		c.back()
@@ -194,13 +198,14 @@ func (s screenComp) view(c *ctx, w, h int) string {
 	return box
 }
 
+// paneHeader sits over the box's text, one column past its border.
 func (s screenComp) paneHeader(c *ctx, _ int) (string, int) {
 	if s.terminalID != "" {
-		return headerStyle.Render(s.title) + dimStyle.Render("  "+s.node), 0
+		return headerStyle.Render(s.title) + dimStyle.Render("  "+s.node), screenBodyX
 	}
 	ss := c.m.sessions[s.sessionID]
 	return headerStyle.Render(ss.Tmux.SessionName) +
-		dimStyle.Render(fmt.Sprintf("  [%s] %s", paneTag(ss), statusWord(ss))), 0
+		dimStyle.Render(fmt.Sprintf("  [%s] %s", paneTag(ss), statusWord(ss))), screenBodyX
 }
 
 // cursor is the program's cursor on the frame, with the box at origin and rows

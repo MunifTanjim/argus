@@ -258,12 +258,12 @@ func TestTermDimsMatchTheBase(t *testing.T) {
 		edit       func(m *model)
 		cols, rows int
 	}{
-		{"with the tree", func(*model) {}, 79, 24},
-		{"tree hidden", func(m *model) { m.left.hidden = true }, 116, 24},
+		{"with the tree", func(*model) {}, 81, 24},
+		{"tree hidden", func(m *model) { m.left.hidden = true }, 118, 24},
 		{"with both sidebars", func(m *model) {
 			m.width = 160
 			m.right.hidden = false
-		}, 82, 24},
+		}, 84, 24},
 	}
 	for _, tc := range cases {
 		m := liveScreenModelWith(tc.edit)
