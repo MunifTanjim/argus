@@ -1,5 +1,5 @@
 ╭──────────────────────────────────────────────────────────────────────────╮
-│ prompt worker-db home:argus:%7 m-5e6f7a8b                       00:00:00 │
+│ 󱙺 worker-db needs input home:argus:%7 m-5e6f7a8b              00:00:00 ⌄ │
 │ worker-db asks for permission:                                           │
 │ Input: {                                                                 │
 │   "cmd": "rm -rf build"                                                  │

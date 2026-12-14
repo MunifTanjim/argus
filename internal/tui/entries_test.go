@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	xansi "github.com/charmbracelet/x/ansi"
@@ -402,24 +403,122 @@ func TestFoldMarkerClickOnYouTogglesLongPrompt(t *testing.T) {
 	}
 }
 
-func TestLongAgentMessageFolds(t *testing.T) {
-	long := transcript.Entry{ID: "1.0", Kind: transcript.EntrySubagent, Text: strings.Repeat("- finding\n", 20),
+func TestFoldMarkerClickTogglesArgusBand(t *testing.T) {
+	for _, msgs := range [][]transcript.ArgusMessage{{argusReply}, {argusReply, argusNotice}} {
+		es := []transcript.Entry{argusEntry(msgs...), {ID: "1.0", Kind: transcript.EntryText, Text: "ok"}}
+		m := withFocus(withMouse(liveWith(es)), mainPane)
+		m.height = 60
+		lines := strings.Split(xansi.Strip(m.View().Content), "\n")
+		p, ok := foldZoneCells(m)[0]
+		if !ok {
+			t.Fatalf("%d messages: argus band has no fold zone", len(msgs))
+		}
+		if c := xansi.Cut(lines[p[1]], p[0], p[0]+1); c != "›" {
+			t.Fatalf("%d messages: the fold zone covers %q, want ›", len(msgs), c)
+		}
+		m, _ = click(m, p[0], p[1])
+		if !trOf(m).transcript.expanded["u1"] {
+			t.Fatalf("%d messages: a click on › should expand the band", len(msgs))
+		}
+		m.View()
+		m, _ = click(m, p[0], p[1])
+		if trOf(m).transcript.expanded["u1"] {
+			t.Fatalf("%d messages: a second click on ⌄ should fold the band", len(msgs))
+		}
+	}
+}
+
+func TestAgentMessageFoldsToPreview(t *testing.T) {
+	long := transcript.Entry{ID: "1.0", Kind: transcript.EntrySubagent, Text: "Report\n" + strings.Repeat("- finding\n", 20),
 		Subagents: []transcript.Subagent{{Name: "Explore", IsTeammate: true}}}
 	short := long
 	short.Text = "all good"
-	m := liveWith([]transcript.Entry{long, short})
+	idle := long
+	idle.Subagents = []transcript.Subagent{{Name: "Explore", IsTeammate: true, Idle: true}}
+	m := liveWith([]transcript.Entry{long, short, idle})
 	v := tvOf(&m)
-	if !v.entryExpandable(long) || v.entryExpandable(short) {
-		t.Fatalf("expandable: long=%v short=%v, want true/false", v.entryExpandable(long), v.entryExpandable(short))
+	if !v.entryExpandable(long) || !v.entryExpandable(short) || v.entryExpandable(idle) {
+		t.Fatalf("expandable: long=%v short=%v idle=%v, want true/true/false",
+			v.entryExpandable(long), v.entryExpandable(short), v.entryExpandable(idle))
+	}
+	if !v.entryHasMarker(long) || v.entryHasMarker(idle) {
+		t.Fatalf("marker: long=%v idle=%v, want true/false", v.entryHasMarker(long), v.entryHasMarker(idle))
 	}
 	w := m.transcriptWidth()
-	col := xansi.Strip(v.entryBlock(long, false, false, false, false, w))
-	if !strings.Contains(col, "Explore") || !strings.Contains(col, "lines hidden") || strings.Count(col, "finding") >= 20 {
-		t.Errorf("collapsed agent message:\n%s", col)
+	col := strings.TrimRight(xansi.Strip(v.entryBlock(long, false, false, false, false, w)), "\n")
+	if strings.Contains(col, "\n") || !strings.Contains(col, "Explore") || !strings.Contains(col, "Report") ||
+		strings.Contains(col, "finding") || !strings.HasSuffix(strings.TrimRight(col, " "), "›") {
+		t.Errorf("collapsed agent message, want one line with the name, a preview and ›:\n%s", col)
 	}
 	exp := xansi.Strip(v.entryBlock(long, true, false, false, false, w))
-	if strings.Count(exp, "finding") != 20 || strings.Contains(exp, "lines hidden") {
+	if strings.Count(exp, "finding") != 20 || !strings.Contains(strings.Split(exp, "\n")[0], "⌄") {
 		t.Errorf("expanded agent message:\n%s", exp)
+	}
+}
+
+// A rule or a table border has no words, so the preview skips it.
+func TestMarkdownPreviewSkipsLinesWithoutWords(t *testing.T) {
+	m := liveWith(nil)
+	v := tvOf(&m)
+	for name, md := range map[string]string{
+		"rule":  "---\n\nFix the bug",
+		"table": "| name | state |\n|---|---|\n| a | ok |",
+	} {
+		got := v.mdPreview(md, 60)
+		if strings.IndexFunc(got, func(r rune) bool { return unicode.IsLetter(r) }) < 0 {
+			t.Errorf("%s: preview %q has no words", name, got)
+		}
+	}
+}
+
+func TestAgentMessageHeadNamesWhatHappened(t *testing.T) {
+	text := "## Findings\n\nThe header drops on retry."
+	plain := transcript.Entry{ID: "p", Kind: transcript.EntrySubagent, Text: text,
+		Subagents: []transcript.Subagent{{Name: "researcher", Color: "blue", IsTeammate: true}}}
+	summed := plain
+	summed.ID = "s"
+	summed.Subagents = []transcript.Subagent{{Name: "researcher", Color: "blue", IsTeammate: true, Summary: "Found the retry header bug"}}
+	m := liveWith([]transcript.Entry{plain, summed})
+	v := tvOf(&m)
+	w := m.transcriptWidth()
+	for _, tc := range []struct {
+		name     string
+		e        transcript.Entry
+		expanded bool
+		want     []string
+		not      []string
+	}{
+		{"no summary, folded", plain, false, []string{"researcher sent a message", "·  Findings"}, []string{"##"}},
+		{"no summary, expanded", plain, true, []string{"researcher sent a message", "The header drops on retry."}, []string{"·"}},
+		{"summary, folded", summed, false, []string{"researcher  Found the retry header bug"}, []string{"sent a message", "Findings"}},
+		{"summary, expanded", summed, true, []string{"researcher  Found the retry header bug", "The header drops on retry."}, []string{"sent a message"}},
+	} {
+		head := strings.Split(xansi.Strip(v.entryBlock(tc.e, tc.expanded, false, false, false, w)), "\n")
+		all := strings.Join(head, "\n")
+		for _, s := range tc.want {
+			if !strings.Contains(all, s) {
+				t.Errorf("%s: missing %q:\n%s", tc.name, s, all)
+			}
+		}
+		for _, s := range tc.not {
+			if strings.Contains(head[0], s) {
+				t.Errorf("%s: head has %q: %s", tc.name, s, head[0])
+			}
+		}
+	}
+}
+
+func TestAgentMessageIconTakesTeamColor(t *testing.T) {
+	e := transcript.Entry{ID: "p", Kind: transcript.EntrySubagent, Text: "hi",
+		Subagents: []transcript.Subagent{{Name: "researcher", Color: "green", IsTeammate: true}}}
+	m := liveWith([]transcript.Entry{e})
+	out := tvOf(&m).entryBlock(e, false, false, false, false, m.transcriptWidth())
+	want := Icon.Teammate.WithColor(ColorTeamGreen)
+	if want == Icon.Teammate.Glyph || want == Icon.Teammate.Render() {
+		t.Fatalf("setup: the team color draws the same as the plain icon: %q", want)
+	}
+	if !strings.Contains(out, want) {
+		t.Errorf("the icon is not in the team color:\n%q\nwant %q", out, want)
 	}
 }
 

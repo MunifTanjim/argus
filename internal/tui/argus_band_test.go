@@ -52,7 +52,9 @@ func TestArgusBandGolden(t *testing.T) {
 		"argus-band-two":    argusEntry(argusReply, argusNotice),
 		"argus-band-notice": argusEntry(argusNotice),
 	} {
-		band, _ := m.argusBand(e, false, 76)
+		folded, _ := m.argusBand(e, false, 76)
+		assertGoldenText(t, name+"-folded", folded)
+		band, _ := m.argusBand(e, true, 76)
 		assertGoldenText(t, name, band)
 		plain := xansi.Strip(band)
 		if strings.Contains(plain, "You") || strings.Contains(plain, "<argus-message") {
@@ -77,11 +79,11 @@ func TestArgusBandGolden(t *testing.T) {
 func TestArgusBandHeadingAndCountLine(t *testing.T) {
 	m := bareTv()
 	m.c.m.width = 80
-	plain := xansi.Strip(must(m.argusBand(argusEntry(argusReply, argusNotice), false, 76)))
+	plain := xansi.Strip(must(m.argusBand(argusEntry(argusReply, argusNotice), true, 76)))
 	if !strings.HasPrefix(plain, "argus · 2 messages") {
 		t.Errorf("no count line first:\n%s", plain)
 	}
-	for _, want := range []string{"reply", "worker-api", "home:argus:%5", "m-1a2b3c4d", "prompt", "worker-db", "home:argus:%7", `  "cmd": "rm -rf build"`} {
+	for _, want := range []string{"worker-api sent a reply", "home:argus:%5", "m-1a2b3c4d", "worker-db needs input", "home:argus:%7", `  "cmd": "rm -rf build"`} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("missing %q:\n%s", want, plain)
 		}
@@ -93,31 +95,59 @@ func TestArgusBandHeadingAndCountLine(t *testing.T) {
 
 func must(band string, _ []cardSpan) string { return band }
 
-func TestArgusBandFoldsLongBody(t *testing.T) {
+func TestArgusBandFoldsToPreview(t *testing.T) {
 	m := bareTv()
 	m.c.m.width = 80
 	lines := make([]string, 40)
 	for i := range lines {
 		lines[i] = "line"
 	}
-	e := argusEntry(transcript.ArgusMessage{ID: "m-1", Kind: "turn_ended", From: "argus", Body: strings.Join(lines, "\n")})
+	e := argusEntry(transcript.ArgusMessage{ID: "m-1", Kind: "turn_ended", From: "argus", Session: "home:argus:%5", Body: strings.Join(lines, "\n")})
 	if !m.entryExpandable(e) {
-		t.Fatal("a 40-line body must be expandable")
+		t.Fatal("an argus message must be expandable")
 	}
-	collapsed := xansi.Strip(must(m.argusBand(e, false, 76)))
-	if got := strings.Count(collapsed, "line\n") + strings.Count(collapsed, "line "); got != maxCollapsedLines {
-		t.Errorf("collapsed shows %d body lines, want %d:\n%s", got, maxCollapsedLines, collapsed)
+	collapsed := strings.Split(xansi.Strip(must(m.argusBand(e, false, 76))), "\n")
+	if len(collapsed) != 3 { // top border, heading, bottom border
+		t.Fatalf("collapsed band has %d lines, want 3:\n%s", len(collapsed), strings.Join(collapsed, "\n"))
 	}
-	if !strings.Contains(collapsed, hiddenText(40-maxCollapsedLines)) {
-		t.Errorf("no hidden-lines hint:\n%s", collapsed)
+	head := collapsed[1]
+	for _, want := range []string{"argus finished its turn  ·  line", "00:00:00", "›"} {
+		if !strings.Contains(head, want) {
+			t.Errorf("collapsed heading misses %q: %s", want, head)
+		}
+	}
+	if strings.Contains(head, "home:argus:%5") || strings.Contains(head, "m-1") {
+		t.Errorf("collapsed heading shows the session or ID: %s", head)
 	}
 	expanded := xansi.Strip(must(m.argusBand(e, true, 76)))
 	if got := strings.Count(expanded, "line"); got != 40 {
 		t.Errorf("expanded shows %d body lines, want 40", got)
 	}
-	short := argusEntry(argusReply)
-	if m.entryExpandable(short) {
-		t.Error("a short message must not be expandable")
+	if !strings.Contains(strings.Split(expanded, "\n")[1], "⌄") {
+		t.Errorf("expanded heading has no ⌄:\n%s", expanded)
+	}
+	if !m.entryExpandable(argusEntry(argusReply)) {
+		t.Error("a short message must be expandable")
+	}
+}
+
+// The fold marker sits where argusMarkerCell says, in a one- and a
+// two-message band.
+func TestArgusMarkerCell(t *testing.T) {
+	m := bareTv()
+	m.c.m.width = 80
+	for _, e := range []transcript.Entry{argusEntry(argusReply), argusEntry(argusReply, argusNotice)} {
+		for _, expanded := range []bool{false, true} {
+			lines := strings.Split(xansi.Strip(must(m.argusBand(e, expanded, 76))), "\n")
+			x, y := argusMarkerCell(e, 76)
+			want := "›"
+			if expanded {
+				want = "⌄"
+			}
+			if got := xansi.Cut(lines[y], x, x+1); got != want {
+				t.Errorf("%d messages, expanded=%v: cell (%d,%d) = %q, want %q:\n%s", len(e.ArgusMessages), expanded, x, y, got, want, strings.Join(lines, "\n"))
+			}
+		}
 	}
 }
 
@@ -135,9 +165,17 @@ func TestUserBandWithoutArgusMessagesUnchanged(t *testing.T) {
 func TestArgusBandCopySpansCopyBodies(t *testing.T) {
 	m := bareTv()
 	m.c.m.width = 80
-	band, spans := m.argusBand(argusEntry(argusReply, argusNotice), false, 76)
-	var srcs []string
+	folded, foldedSpans := m.argusBand(argusEntry(argusReply, argusNotice), false, 76)
 	total := 0
+	for _, sp := range foldedSpans {
+		total += sp.lines
+	}
+	if total != strings.Count(folded, "\n")+1 {
+		t.Errorf("folded spans cover %d lines, band has %d", total, strings.Count(folded, "\n")+1)
+	}
+	band, spans := m.argusBand(argusEntry(argusReply, argusNotice), true, 76)
+	var srcs []string
+	total = 0
 	for _, sp := range spans {
 		total += sp.lines
 		if sp.kind == spanText {
@@ -166,8 +204,8 @@ func TestArgusBandSpansMatchLinesWithLongURL(t *testing.T) {
 	if total != lines {
 		t.Errorf("spans cover %d lines, band has %d:\n%s", total, lines, xansi.Strip(band))
 	}
-	if got := m.argusBodyLines(e, 76) + 3; got != lines { // top border, heading, bottom border
-		t.Errorf("argusBodyLines+3 = %d, band has %d lines", got, lines)
+	if got := len(m.argusBody(e.ArgusMessages[0], argusInnerWidth(76))) + 3; got != lines { // top border, heading, bottom border
+		t.Errorf("body lines+3 = %d, band has %d lines", got, lines)
 	}
 }
 
@@ -184,7 +222,7 @@ func TestArgusBandLineCopyLeavesOutFrame(t *testing.T) {
 			t.Errorf("copy holds frame %q:\n%s", frame, got)
 		}
 	}
-	for _, want := range []string{"argus · 2 messages", "reply worker-api home:argus:%5 m-1a2b3c4d", "**Purpose**", `  "cmd": "rm -rf build"`} {
+	for _, want := range []string{"argus · 2 messages", "worker-api sent a reply home:argus:%5 m-1a2b3c4d", "**Purpose**", `  "cmd": "rm -rf build"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("copy lacks %q:\n%s", want, got)
 		}
@@ -194,7 +232,7 @@ func TestArgusBandLineCopyLeavesOutFrame(t *testing.T) {
 func TestArgusEntrySourceIsHeadingAndBody(t *testing.T) {
 	m := bareTv()
 	got, ok, _ := m.entrySource(argusEntry(argusReply))
-	want := "reply worker-api home:argus:%5 m-1a2b3c4d\n" + argusReply.Body
+	want := "worker-api sent a reply home:argus:%5 m-1a2b3c4d\n" + argusReply.Body
 	if !ok || got != want {
 		t.Errorf("entrySource = %q, %v; want %q", got, ok, want)
 	}
@@ -209,7 +247,7 @@ func TestArgusDetailFrameDrawsExpandedBand(t *testing.T) {
 	}
 	e := argusEntry(argusReply, transcript.ArgusMessage{ID: "m-2", Kind: "turn_ended", From: "argus", Body: strings.Join(lines, "\n")})
 	f := m.bodyFrame(e)
-	want, wantSpans := m.argusBand(e, true, m.c.m.transcriptWidth()-detailGutter)
+	want, wantSpans := m.argusFrames(e, true, false, m.c.m.transcriptWidth()-detailGutter)
 	if f.body != want || len(f.bodySpans) != len(wantSpans) {
 		t.Errorf("detail frame is not the expanded band:\n%s", xansi.Strip(f.body))
 	}
@@ -220,14 +258,30 @@ func TestArgusDetailFrameDrawsExpandedBand(t *testing.T) {
 	if strings.Count(plain, "line") != 40 {
 		t.Errorf("detail frame folds the body:\n%s", plain)
 	}
+	if strings.Contains(plain, "⌄") {
+		t.Errorf("detail frame draws a fold marker it cannot fold:\n%s", plain)
+	}
 }
 
-func TestArgusBandInteractionEndedLabel(t *testing.T) {
+func TestArgusBandInteractionEndedVerb(t *testing.T) {
 	m := bareTv()
 	m.c.m.width = 80
 	plain := xansi.Strip(must(m.argusBand(argusEntry(transcript.ArgusMessage{ID: "m-1", Kind: "interaction_ended", From: "argus", Body: "x"}), false, 76)))
-	if !strings.Contains(plain, "prompt ended") {
-		t.Errorf("no prompt ended label:\n%s", plain)
+	if !strings.Contains(plain, "argus closed a prompt") {
+		t.Errorf("no closed a prompt verb:\n%s", plain)
+	}
+}
+
+// A message from the owner takes the user icon; any other, the agent icon.
+func TestArgusBandIcon(t *testing.T) {
+	for from, glyph := range map[string]string{"owner": Icon.User.Glyph, "worker-api": Icon.Teammate.Glyph} {
+		head := xansi.Strip(argusHeading(transcript.ArgusMessage{ID: "m-1", Kind: "text", From: from}, "", "", true, 60))
+		if !strings.HasPrefix(head, glyph+" "+from+" sent a message") {
+			t.Errorf("from %s: heading %q, want the %q icon first", from, head, glyph)
+		}
+	}
+	if got, want := argusIcon(transcript.ArgusMessage{Kind: "interaction"}), fgStyle(ColorContextWarn).Render(Icon.Teammate.Glyph); got != want {
+		t.Errorf("icon = %q, want it in the kind color %q", got, want)
 	}
 }
 

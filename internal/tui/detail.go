@@ -795,13 +795,13 @@ func (m tview) detailBody() string {
 	m.hitCrumbClose(cw - detailGutter)
 	ch, overflow := m.detailBodyHeight(rows, len(lines))
 	if !overflow {
-		m.hitItems(f, first, ends, lines, rows, 0, len(lines))
+		m.hitItems(f, first, ends, rows, 0, len(lines))
 		m.hitDetailText(rows, 0, len(lines))
 		return m.c.m.center(prefix+strings.Join(m.paintVisual(lines), "\n"), m.c.m.containerWidth())
 	}
 	scroll := max(0, min(f.scroll, len(lines)-ch))
 	end := scroll + ch
-	m.hitItems(f, first, ends, lines, rows, scroll, end)
+	m.hitItems(f, first, ends, rows, scroll, end)
 	m.hitDetailText(rows, scroll, end)
 	body := strings.Join(m.paintVisual(lines[scroll:end]), "\n")
 	hint := scrollHint(scroll, len(lines)-end, cw)
@@ -826,13 +826,13 @@ func (m tview) hitCrumbClose(w int) {
 	m.c.hitZone(uv.Rect(x, 0, 1, 1), hitTarget{kind: hitClose})
 }
 
-func (m tview) hitItems(f *detailFrame, first, ends []int, lines []string, rows, scroll, end int) {
+func (m tview) hitItems(f *detailFrame, first, ends []int, rows, scroll, end int) {
 	if f.items == nil || !m.c.recording() {
 		return
 	}
 	c := m.c.below(rows)
 	hitStarts(c, len(first), func(i int) (int, int) { return itemSpan(i, first, ends) }, scroll, end)
-	m.hitFoldZones(c, f.items, lines, m.frameRows(f), first, scroll, end)
+	m.hitFoldZones(c, f.items, m.frameRows(f), first, scroll, end)
 }
 
 // clickFrameFold selects row i of the top frame and toggles it (a click on
@@ -915,7 +915,7 @@ func (m tview) bodyFrame(e transcript.Entry) detailFrame {
 	var body string
 	var spans []cardSpan
 	if e.Kind == transcript.EntryUser && len(e.ArgusMessages) > 0 {
-		body, spans = m.argusBand(e, true, max(m.c.m.transcriptWidth()-detailGutter, 10))
+		body, spans = m.argusFrames(e, true, false, max(m.c.m.transcriptWidth()-detailGutter, 10))
 	} else {
 		body, spans = m.c.m.renderDetail(e)
 	}

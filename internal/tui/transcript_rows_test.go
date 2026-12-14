@@ -1034,8 +1034,8 @@ func TestWorkflowFrameMarkerClicks(t *testing.T) {
 	}
 }
 
-// A long teammate message in a trace folds on its icon, as in the stream.
-func TestFrameTeammateFoldsOnItsIcon(t *testing.T) {
+// A teammate message in a trace folds on its › marker, as in the stream.
+func TestFrameTeammateFoldsOnItsMarker(t *testing.T) {
 	m := withFocus(waitingSession(), mainPane)
 	m.mouse, m.hits = true, &hitMap{}
 	long := transcript.Entry{ID: "ftm", Kind: transcript.EntrySubagent, Text: strings.Repeat("- finding\n", 20),
@@ -1056,11 +1056,11 @@ func TestFrameTeammateFoldsOnItsIcon(t *testing.T) {
 		t.Fatal("the frame's teammate message has no fold zone")
 	}
 	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
-	if c := ansi.Cut(lines[p[1]], p[0], p[0]+1); c != Icon.Teammate.Glyph {
-		t.Fatalf("the fold zone covers %q, want the teammate icon %q", c, Icon.Teammate.Glyph)
+	if c := ansi.Cut(lines[p[1]], p[0], p[0]+1); c != "›" {
+		t.Fatalf("the fold zone covers %q, want the marker ›", c)
 	}
 	m, _ = click(m, p[0], p[1])
 	if f := tvOf(&m).topFrame(); f.cursor != 1 || !f.isExpanded(1) {
-		t.Fatalf("a click on the icon should unfold the message: cursor=%d", f.cursor)
+		t.Fatalf("a click on the marker should unfold the message: cursor=%d", f.cursor)
 	}
 }

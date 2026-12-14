@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"strconv"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/glamour/v2"
@@ -102,8 +103,8 @@ func (m tview) rowHasMarker(es []transcript.Entry, r displayRow) bool {
 }
 
 // entryHasMarker reports whether e's row takes a marker: a row that expands or
-// drills. A workflow agent only drills; a teammate message folds with a
-// hidden-lines hint instead, as a prompt does.
+// drills. A workflow agent only drills. An argus band draws its marker inside
+// its first frame (see argusMarkerCell), so its head line takes none.
 func (m tview) entryHasMarker(e transcript.Entry) bool {
 	switch e.Kind {
 	case transcript.EntryUser, transcript.EntryText, transcript.EntryTurnEnd, transcript.EntryCompact:
@@ -112,7 +113,7 @@ func (m tview) entryHasMarker(e transcript.Entry) bool {
 		return m.entryExpandable(e)
 	}
 	if isTeammate(e) {
-		return false
+		return m.entryExpandable(e)
 	}
 	return drillable(e) || m.entryExpandable(e)
 }
@@ -125,14 +126,14 @@ func (m tview) entryExpandable(e transcript.Entry) bool {
 		return true
 	case transcript.EntrySubagent:
 		if s, ok := soleSubagent(e); ok && s.IsTeammate {
-			// A long agent message (e.g. a subagent's report) folds like a prompt.
-			body := m.c.m.renderMD(e.Text, teammateWrapWidth(m.c.m.transcriptWidth()))
-			return !s.Idle && strings.TrimSpace(e.Text) != "" && strings.Count(body, "\n")+1 > maxCollapsedLines
+			// An agent message (a teammate's, or a subagent's report) folds to
+			// a one-line preview.
+			return !s.Idle && strings.TrimSpace(e.Text) != ""
 		}
 		return !isWorkflowAgent(e) // a workflow agent only drills
 	case transcript.EntryUser:
 		if len(e.ArgusMessages) > 0 {
-			return m.argusBodyLines(e, max(m.c.m.transcriptWidth()-detailGutter, 10)) > maxCollapsedLines
+			return true // folds to a one-line preview per message
 		}
 		return userLineCount(e.Text, m.c.m.transcriptWidth()) > maxUserLines
 	case transcript.EntrySystem:
@@ -686,28 +687,52 @@ func (m tview) shellRow(e transcript.Entry, expanded bool, iw int) (string, []ca
 	return out, spans
 }
 
-// teammateWrapWidth is the markdown wrap width of an agent message's body at a
-// transcript width: the cursor gutter and the body's 2-col indent come off.
-func teammateWrapWidth(width int) int { return max(width-detailGutter-2, 10) }
-
 // teammateRow renders an agent message: a teammate's, or a subagent's report.
+// The icon and the name take the team color. The head names what happened:
+// the sender's own summary when it wrote one, else "sent a message". Folded,
+// a message without a summary adds a dim preview of its first line.
 func (m tview) teammateRow(e transcript.Entry, s transcript.Subagent, expanded bool, iw int) (string, []cardSpan) {
-	head := Icon.Teammate.Render() + " " + lipgloss.NewStyle().Bold(true).Foreground(teamColor(s.Color)).Render(s.Name)
+	tc := teamColor(s.Color)
+	head := Icon.Teammate.WithColor(tc) + " " + lipgloss.NewStyle().Bold(true).Foreground(tc).Render(s.Name)
 	if s.Idle {
 		return head + " " + StyleSecondary.Render("is done"), chromeSpans(1)
 	}
 	if strings.TrimSpace(e.Text) == "" {
 		return head, chromeSpans(1)
 	}
-	body := m.c.m.renderMD(e.Text, max(iw-2, 10))
-	spans := append(chromeSpans(1), textSpan(body, e.Text))
-	if !expanded {
-		if t, hidden := truncateLines(body, maxCollapsedLines); hidden > 0 {
-			body = t + "\n" + hiddenHint(hidden)
-			spans = append(clipSpans(spans, 1+maxCollapsedLines), chromeSpans(1)...)
+	if sum := firstTextLine(s.Summary); sum != "" {
+		head += "  " + StyleSecondary.Render(sum)
+	} else {
+		head += " " + StyleSecondary.Render("sent a message")
+		if !expanded {
+			head += StyleDim.Render("  ·  " + m.mdPreview(e.Text, max(iw-2, 10)))
 		}
 	}
+	head = withMarker(head, rowMarker(expanded), iw)
+	if !expanded {
+		return head, chromeSpans(1)
+	}
+	body := m.c.m.renderMD(e.Text, max(iw-2, 10))
+	spans := append(chromeSpans(1), textSpan(body, e.Text))
 	return head + "\n" + indentBlock(body, "  "), spans
+}
+
+// mdPreview is the first non-blank line of markdown text drawn at width w,
+// without styles or a heading's # marks: a folded message's preview.
+func (m tview) mdPreview(text string, w int) string {
+	var l string
+	// A rule or a table border has no words: the preview is the first line
+	// that has a letter or a digit.
+	for line := range strings.Lines(xansi.Strip(m.c.m.renderMD(text, max(w, 10)))) {
+		if strings.IndexFunc(line, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0 {
+			l = strings.TrimSpace(line)
+			break
+		}
+	}
+	if t := strings.TrimLeft(l, "#"); t != l && strings.HasPrefix(t, " ") {
+		l = strings.TrimSpace(t)
+	}
+	return l
 }
 
 func renderCompact(e transcript.Entry, width int) string {
@@ -1079,7 +1104,7 @@ func (m tview) transcriptBody() string {
 	end := min(len(lines), scroll+h)
 	hitStarts(m.c, len(first), func(i int) (int, int) { return itemSpan(i, first, ends) }, scroll, end)
 	m.c.hitText(0, 0, scroll, end)
-	m.hitFoldMarkers(lines, rows, first, scroll, end)
+	m.hitFoldMarkers(rows, first, scroll, end)
 	m.hitHeader(m.transcript.headerText, scroll, end)
 	b.WriteString(strings.Join(m.paintVisual(lines[scroll:end]), "\n"))
 	return b.String()
@@ -1110,17 +1135,17 @@ func (m tview) hitHeader(n, scroll, end int) {
 }
 
 // hitFoldMarkers records the stream's fold zones (see hitFoldZones).
-func (m tview) hitFoldMarkers(lines []string, rows []displayRow, first []int, scroll, end int) {
+func (m tview) hitFoldMarkers(rows []displayRow, first []int, scroll, end int) {
 	if !m.c.recording() {
 		return
 	}
-	m.hitFoldZones(m.c, m.transcript.entries, lines, rows, first, scroll, end)
+	m.hitFoldZones(m.c, m.transcript.entries, rows, first, scroll, end)
 }
 
-// hitFoldZones records the fold zones of es's rows (see hitFolds), and the
-// "<icon> You" label of a user band. A teammate message, which folds without
-// a marker, folds on its leading icon.
-func (m tview) hitFoldZones(c *ctx, es []transcript.Entry, lines []string, rows []displayRow, first []int, scroll, end int) {
+// hitFoldZones records the fold zones of es's rows (see hitFolds), the
+// "<icon> You" label of a user band, and the marker inside an argus band's
+// first frame.
+func (m tview) hitFoldZones(c *ctx, es []transcript.Entry, rows []displayRow, first []int, scroll, end int) {
 	m.hitFolds(c, es, rows, first, scroll, end)
 	x0 := m.c.m.transcriptTextX()
 	for i, top := range first {
@@ -1128,15 +1153,17 @@ func (m tview) hitFoldZones(c *ctx, es []transcript.Entry, lines []string, rows 
 			continue
 		}
 		e := es[rows[i].entry]
-		if !m.entryExpandable(e) {
+		if e.Kind != transcript.EntryUser || !m.entryExpandable(e) {
 			continue
 		}
-		w, x, y := 1, x0, top
-		if e.Kind == transcript.EntryUser {
-			// The whole "<icon> You" label, on the line under the band's pad row.
-			w, x, y = lipgloss.Width(Icon.User.Glyph)+len(" You"), x0+userBandPadX, top+1
-		} else if cell := []rune(xansi.Cut(xansi.Strip(lines[top]), x0, x0+2)); len(cell) > 0 {
-			w = max(1, xansi.StringWidth(string(cell[0])))
+		// The whole "<icon> You" label, on the line under the band's pad row.
+		w, x, y := lipgloss.Width(Icon.User.Glyph)+len(" You"), x0+userBandPadX, top+1
+		if len(e.ArgusMessages) > 0 {
+			dx, dy := argusMarkerCell(e, m.c.m.textColumnWidth())
+			w, x, y = 1, x0+dx, top+dy
+		}
+		if y >= end {
+			continue
 		}
 		c.hitZone(uv.Rect(x, y-scroll, w, 1), hitTarget{kind: hitFold, index: i})
 	}
