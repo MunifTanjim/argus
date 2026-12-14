@@ -436,9 +436,9 @@ func TestTopBarNamesTheProjectPane(t *testing.T) {
 func TestTopBarNamesTheLiveScreen(t *testing.T) {
 	m := liveScreenModel()
 	_, divider := findBlock(t, m, "│")
-	box := paneCell(t, m, "╭")
-	if dot, header := barHeader(m); dot != divider || header != box || !strings.Contains(topBar(m), "fix-login") {
-		t.Fatalf("dot at %d, header at %d; want %d and %d over the box: %q", dot, header, divider, box, topBar(m))
+	text := paneCell(t, m, "╭") + screenBodyX
+	if dot, header := barHeader(m); dot != divider || header != text || !strings.Contains(topBar(m), "fix-login") {
+		t.Fatalf("dot at %d, header at %d; want %d and %d over the box's text: %q", dot, header, divider, text, topBar(m))
 	}
 }
 

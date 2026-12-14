@@ -439,21 +439,19 @@ func TestLiveScreenForwardsMouseButtons(t *testing.T) {
 	}
 }
 
-func TestLiveScreenBoxHasEvenSideMargins(t *testing.T) {
+// With no sidebars, the box reaches both edges of the terminal.
+func TestLiveScreenBoxFillsTheWidth(t *testing.T) {
 	m := liveScreenModelWith(func(m *model) { m.left.hidden, m.right.hidden = true, true })
 	for _, l := range strings.Split(ansi.Strip(m.View().Content), "\n") {
-		i := strings.Index(l, "╭")
-		if i < 0 {
+		if !strings.HasPrefix(l, "╭") {
 			continue
 		}
-		left := len([]rune(l[:i]))
-		right := m.width - lipgloss.Width(strings.TrimRight(l, " "))
-		if left != right {
-			t.Fatalf("box margins = %d left, %d right, want equal:\n%q", left, right, l)
+		if !strings.HasSuffix(l, "╮") || lipgloss.Width(l) != m.width {
+			t.Fatalf("the box should span all %d columns: %q", m.width, l)
 		}
 		return
 	}
-	t.Fatal("no screen box in the frame")
+	t.Fatal("no screen box at the left edge of the frame")
 }
 
 func TestLiveScreenFollowsTheLayout(t *testing.T) {
@@ -474,16 +472,15 @@ func TestLiveScreenFollowsTheLayout(t *testing.T) {
 	}
 }
 
-func TestLiveScreenBoxHasEvenGapsBetweenSidebars(t *testing.T) {
-	m := liveScreenModelWith(func(m *model) { m.width, m.right.hidden = 160, false })
+// Between the sidebars, the box touches each divider's bar.
+func TestLiveScreenBoxTouchesTheDividers(t *testing.T) {
+	m := screenWithSides(t)
 	for _, ln := range strings.Split(ansi.Strip(m.View().Content), "\n") {
 		if !strings.Contains(ln, "╭") {
 			continue
 		}
-		before := strings.TrimSuffix(ln[:strings.Index(ln, "╭")], " ")
-		after := strings.TrimPrefix(ln[strings.Index(ln, "╮")+len("╮"):], " ")
-		if !strings.HasSuffix(before, "│") || !strings.HasPrefix(after, "│") {
-			t.Fatalf("the box should sit one space from each divider: %q", ln)
+		if !strings.Contains(ln, "│╭") || !strings.Contains(ln, "╮│") {
+			t.Fatalf("the box should touch both dividers: %q", ln)
 		}
 		return
 	}
