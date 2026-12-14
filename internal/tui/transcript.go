@@ -422,22 +422,25 @@ func (m tview) entryContent(es []transcript.Entry, r displayRow, expanded, full 
 		if m.entryHasMarker(e) {
 			head = withMarker(head, rowMarker(expanded), iw)
 		}
+		// Claude ends each thinking block with a blank line. Only blank lines
+		// go: the first line keeps its indent.
+		text := strings.TrimRight(strings.TrimLeft(e.Text, "\n"), " \t\n")
 		var body string
 		if expanded {
-			body = wrapDim(e.Text, iw-2)
+			body = wrapDim(text, iw-2)
 		}
 		if onTimeline && body != "" {
 			// The body's first line takes line 2, so it does not repeat.
-			return timelineBody(head, body, slot), append(chromeSpans(1), textSpan(body, e.Text))
+			return timelineBody(head, body, slot), append(chromeSpans(1), textSpan(body, text))
 		}
 		if onTimeline {
-			return timelineTile(head, firstTextLine(e.Text), "", slot, iw), chromeSpans(2)
+			return timelineTile(head, firstTextLine(text), "", slot, iw), chromeSpans(2)
 		}
 		if !expanded {
 			return head, chromeSpans(1)
 		}
 		body = indentBlock(body, "  ")
-		return head + "\n" + body, append(chromeSpans(1), textSpan(body, e.Text))
+		return head + "\n" + body, append(chromeSpans(1), textSpan(body, text))
 	case transcript.EntryTurnEnd:
 		return turnEndLine(e, turnEndShowsModel(es, i), iw), nil
 	case transcript.EntrySystem:
