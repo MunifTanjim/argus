@@ -122,9 +122,7 @@ func ReadSessionIncrementalWithQueue(path string, offset int64, clearSidechain b
 		if clearSidechain {
 			entry.IsSidechain = false
 		}
-		if msg, ok := Classify(entry); ok {
-			msgs = append(msgs, msg)
-		}
+		msgs = append(msgs, ClassifyAll(entry)...)
 		if agentID, toolUseID, ok := agentLinkFromEntry(entry); ok {
 			links[agentID] = toolUseID
 		}

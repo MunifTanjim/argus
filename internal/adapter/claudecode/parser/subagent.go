@@ -210,11 +210,7 @@ func readSubagentSession(path string) ([]Chunk, string, string, error) {
 
 		// Clear sidechain flag so Classify doesn't filter these out.
 		entry.IsSidechain = false
-		msg, ok := Classify(entry)
-		if !ok {
-			continue
-		}
-		msgs = append(msgs, msg)
+		msgs = append(msgs, ClassifyAll(entry)...)
 	}
 	if err := lr.Err(); err != nil {
 		return nil, "", "", err

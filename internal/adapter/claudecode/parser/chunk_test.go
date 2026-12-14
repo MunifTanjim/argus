@@ -848,6 +848,7 @@ func TestBuildChunks_TeammateMessageFoldsIntoAITurn(t *testing.T) {
 			Timestamp:  t0.Add(1 * time.Second),
 			Text:       "Task #1 is done",
 			TeammateID: "researcher",
+			Summary:    "Task 1 done",
 		},
 		parser.AIMsg{
 			Timestamp: t0.Add(2 * time.Second),
@@ -878,6 +879,9 @@ func TestBuildChunks_TeammateMessageFoldsIntoAITurn(t *testing.T) {
 	}
 	if items[1].TeammateID != "researcher" {
 		t.Errorf("Items[1].TeammateID = %q, want researcher", items[1].TeammateID)
+	}
+	if items[1].TeammateSummary != "Task 1 done" {
+		t.Errorf("Items[1].TeammateSummary = %q, want 'Task 1 done'", items[1].TeammateSummary)
 	}
 	if items[1].Text != "Task #1 is done" {
 		t.Errorf("Items[1].Text = %q, want 'Task #1 is done'", items[1].Text)

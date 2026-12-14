@@ -78,10 +78,11 @@ func TestFoldItem_SubagentCarriesSpawnName(t *testing.T) {
 
 func TestFoldItem_TeammateMessageBecomesTeammateSubagent(t *testing.T) {
 	pit := parser.DisplayItem{
-		Type:          parser.ItemTeammateMessage,
-		Text:          "Task #1 complete.",
-		TeammateID:    "md-docs",
-		TeammateColor: "red",
+		Type:            parser.ItemTeammateMessage,
+		Text:            "Task #1 complete.",
+		TeammateID:      "md-docs",
+		TeammateColor:   "red",
+		TeammateSummary: "Task 1 complete",
 	}
 
 	it, ok := (&folder{}).foldItem(pit, "0")
@@ -92,8 +93,8 @@ func TestFoldItem_TeammateMessageBecomesTeammateSubagent(t *testing.T) {
 		t.Fatalf("Kind=%q Subagents=%+v, want a teammate EntrySubagent", it.Kind, it.Subagents)
 	}
 	s := it.Subagents[0]
-	if s.Name != "md-docs" || s.Color != "red" {
-		t.Errorf("name/color = %q/%q, want md-docs/red", s.Name, s.Color)
+	if s.Name != "md-docs" || s.Color != "red" || s.Summary != "Task 1 complete" {
+		t.Errorf("name/color/summary = %q/%q/%q, want md-docs/red/Task 1 complete", s.Name, s.Color, s.Summary)
 	}
 	if s.Idle {
 		t.Error("Idle = true, want false for a real message")
