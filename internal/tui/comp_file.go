@@ -52,7 +52,9 @@ func (f fileComp) commands(c *ctx) []binding {
 }
 
 func (f fileComp) show(c *ctx) {
-	if _, ok := c.m.openFile(); ok {
+	// Over the live screen, a file opens above it. A file under the screen
+	// stays there.
+	if _, ok := c.m.openFile(); ok && c.m.topScreen() < 0 {
 		c.replaceFile(f)
 		return
 	}
@@ -61,6 +63,10 @@ func (f fileComp) show(c *ctx) {
 
 func (f fileComp) leave(c *ctx) {
 	c.closeFile()
+	// A file opened above the live screen gives the focus back to the screen.
+	if _, onScreen := c.m.main.under().(screenComp); onScreen {
+		return
+	}
 	if c.m.filesVisible() && c.m.currentWorkspace() != "" {
 		c.focusOn(rightSidebar)
 	}
