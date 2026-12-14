@@ -6,17 +6,16 @@ import (
 	"github.com/MunifTanjim/argus/internal/api"
 )
 
-func TestTreeClickSelectsThenOpens(t *testing.T) {
+func TestTreeClickOpens(t *testing.T) {
 	m := withMouse(homeTestModel())
 	m = withFocus(m, mainPane)
 	y, x := findBlock(t, m, "feature")
 	m, _ = click(m, x, y)
-	if m.focused != leftSidebar || m.left.tree.cursorRowID() != "n1:w2" {
-		t.Fatalf("focused=%v row=%q, want the tree on n1:w2", m.focused, m.left.tree.cursorRowID())
+	if m.left.tree.cursorRowID() != "n1:w2" {
+		t.Fatalf("row=%q, want the tree on n1:w2", m.left.tree.cursorRowID())
 	}
-	m, _ = click(m, x, y)
 	if p, ok := m.baseComp().(workspaceComp); !ok || p.ws != "n1:w2" || m.focused != mainPane {
-		t.Errorf("base=%T focused=%v; a second click must open the workspace", m.baseComp(), m.focused)
+		t.Errorf("base=%T focused=%v; one click must open the workspace", m.baseComp(), m.focused)
 	}
 }
 

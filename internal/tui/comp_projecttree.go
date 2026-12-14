@@ -176,19 +176,19 @@ func (t projectTreeComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.
 	return t, cmd, true
 }
 
-func (t projectTreeComp) click(c *ctx, h hitTarget, focused bool) (component, tea.Cmd) {
+// click selects the row. A click on a fold mark also folds the row. A click
+// elsewhere also opens the row if open is true.
+func (t projectTreeComp) click(c *ctx, h hitTarget, open bool) (component, tea.Cmd) {
 	if h.index >= len(t.rows) {
 		return t, nil
 	}
+	t = t.move(h.index)
 	switch {
 	case h.kind == hitFold:
-		t = t.move(h.index)
 		r := t.rows[h.index]
 		t.setFolded(r.id, !t.isFolded(r.id))
-	case focused && h.index == t.cursor:
+	case open:
 		t = t.enter(c)
-	default:
-		t = t.move(h.index)
 	}
 	return t, nil
 }
