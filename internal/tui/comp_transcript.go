@@ -593,6 +593,11 @@ func (t transcriptComp) owner() transcriptOwner {
 	return transcriptOwner{addr: t.history.addr()}
 }
 
+// streamsSession matches a live transcript of sessionID.
+func streamsSession(sessionID string) func(transcriptComp) bool {
+	return func(t transcriptComp) bool { return t.live && t.sessionID == sessionID }
+}
+
 func streams(subID string) func(transcriptComp) bool {
 	return func(t transcriptComp) bool { return t.live && t.activeSub.subID == subID }
 }
@@ -637,6 +642,7 @@ func (m model) updateDelta(msg transcriptDeltaMsg) (tea.Model, tea.Cmd) {
 	key := msg.ref.key()
 	if msg.ref.agentID != "" {
 		m.transcriptCache[key] = cachedTranscript{entries: applyDelta(m.transcriptCache[key].entries, msg.delta)}
+		m.touchTranscript(key)
 		return m.updateTranscript(msg, streams(msg.ref.subID))
 	}
 	prev := m.transcriptCache[key]
@@ -644,6 +650,7 @@ func (m model) updateDelta(msg transcriptDeltaMsg) (tea.Model, tea.Cmd) {
 	res, cmd := m.updateTranscript(msg, streams(msg.ref.subID))
 	m = res.(model)
 	m.transcriptCache[key] = cachedTranscript{entries: m.main[i].(transcriptComp).transcript.entries, queue: queue}
+	m.touchTranscript(key)
 	if len(msg.delta.Entries) == 0 && msg.delta.FromIndex >= len(prev.entries) {
 		return m, cmd // the entries on disk are unchanged
 	}

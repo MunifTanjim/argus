@@ -23,6 +23,8 @@ type cachedTranscript struct {
 	// fromDisk marks entries restored from the disk cache, not yet synced by
 	// the current subscription.
 	fromDisk bool
+	// used orders the cache by recency for touchTranscript; higher is newer.
+	used uint64
 }
 
 // toolBodyEntry caches one tool's on-demand-fetched body (see sessions.toolDetail).
@@ -112,6 +114,7 @@ type model struct {
 	diskGen         map[string]int              // cacheKey -> latest debounced save
 	diskDirty       map[string]diskDirty        // cacheKey -> unsaved transcript
 	syncSince       map[string]time.Time        // subID -> when its catch-up was requested
+	prefetching     map[string]bool             // sessionID -> a transcript prefetch is in flight
 	listScroll      map[string]int              // list key -> first line shown (see itemLines.scroll)
 	render          renderCache
 	palette         termPalette          // the terminal palette the theme was last set from
@@ -211,6 +214,7 @@ func newModel(client Client, logs *logbuf.Buffer) model {
 		diskGen:         make(map[string]int),
 		diskDirty:       make(map[string]diskDirty),
 		syncSince:       make(map[string]time.Time),
+		prefetching:     make(map[string]bool),
 		listScroll:      make(map[string]int),
 		completions:     make(map[string]map[byte][]api.PromptCompletion),
 		render:          newRenderCache(), // applyPalette replaces it at startup
