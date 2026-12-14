@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
@@ -849,8 +850,9 @@ func TestDrillClickInVisualLeavesNoSelection(t *testing.T) {
 	m = typeKeys(m, "v")
 	x, y := itemCell(t, m, regMain, trOf(m).transcript.cursor)
 	m, _ = click(m, x, y)
+	m, _ = click(m, x, y)
 	if trOf(m).historyView != histDetail {
-		t.Fatal("a click on the selected card must open it")
+		t.Fatal("a double click on the selected card must open it")
 	}
 	if trOf(m).visualActive() || !noSelection(m) {
 		t.Error("a click that opens a card must leave no selection anywhere")
@@ -1239,5 +1241,46 @@ func TestVisualCopyGroupSummary(t *testing.T) {
 	w := m.transcriptWidth() - detailGutter
 	if got := charCopy(t, m, "Thought, read 2 files", 0, w-1); got != "Thought, read 2 files" {
 		t.Errorf("summary copy = %q, want the summary exactly", got)
+	}
+}
+
+func TestDoubleClickOpensCard(t *testing.T) {
+	m := withMouse(visualModel())
+	x, y := itemCell(t, m, regMain, trOf(m).transcript.cursor)
+	m, _ = click(m, x, y)
+	if trOf(m).historyView == histDetail {
+		t.Fatal("a single click on the selected card must not open it")
+	}
+	m, _ = click(m, x, y)
+	if trOf(m).historyView != histDetail {
+		t.Fatal("a double click on the selected card must open it")
+	}
+}
+
+func TestSlowSecondClickDoesNotOpenCard(t *testing.T) {
+	now := time.Now()
+	clickNow = func() time.Time { return now }
+	defer func() { clickNow = time.Now }()
+	m := withMouse(visualModel())
+	x, y := itemCell(t, m, regMain, trOf(m).transcript.cursor)
+	m, _ = click(m, x, y)
+	now = now.Add(doubleClickWindow + time.Millisecond)
+	m, _ = click(m, x, y)
+	if trOf(m).historyView == histDetail {
+		t.Fatal("two clicks further apart than the window must not open the card")
+	}
+}
+
+func TestClicksOnTwoCardsDoNotOpen(t *testing.T) {
+	m := withMouse(visualModel())
+	x0, y0 := itemCell(t, m, regMain, 0)
+	x1, y1 := itemCell(t, m, regMain, 1)
+	m, _ = click(m, x0, y0)
+	m, _ = click(m, x1, y1)
+	if trOf(m).historyView == histDetail {
+		t.Fatal("clicks on two cards must not open either")
+	}
+	if trOf(m).transcript.cursor != 1 {
+		t.Fatalf("the second click must select its card, cursor=%d", trOf(m).transcript.cursor)
 	}
 }

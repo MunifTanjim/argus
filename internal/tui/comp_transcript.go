@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -32,6 +33,31 @@ type transcriptComp struct {
 	history       historyState // history only
 	pendingExport bool
 	redact        redactState
+	lastClick     rowClick // the last click on a row, to tell a double click
+}
+
+// rowClick is a click on a row of the stream (depth 0) or of a detail frame.
+type rowClick struct {
+	at         time.Time
+	depth, row int
+}
+
+// doubleClickWindow is the longest gap between the two clicks of a double click.
+const doubleClickWindow = 400 * time.Millisecond
+
+var clickNow = time.Now
+
+// doubleClick records a click on row and reports whether it is the second
+// click of a double click. A double click is not the first of the next one.
+func (t *transcriptComp) doubleClick(row int) bool {
+	cur := rowClick{at: clickNow(), depth: len(t.transcript.detailStack), row: row}
+	prev := t.lastClick
+	t.lastClick = cur
+	if prev.at.IsZero() || prev.depth != cur.depth || prev.row != cur.row || cur.at.Sub(prev.at) > doubleClickWindow {
+		return false
+	}
+	t.lastClick = rowClick{}
+	return true
 }
 
 func newTranscript() transcriptComp {
@@ -151,7 +177,8 @@ func (t transcriptComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.C
 	return t, cmd, true
 }
 
-func (t transcriptComp) click(c *ctx, h hitTarget, focused bool) (component, tea.Cmd) {
+// click opens a row on a double click: a single click only selects it.
+func (t transcriptComp) click(c *ctx, h hitTarget, _ bool) (component, tea.Cmd) {
 	v := t.bind(c)
 	var cmd tea.Cmd
 	switch {
@@ -166,11 +193,11 @@ func (t transcriptComp) click(c *ctx, h hitTarget, focused bool) (component, tea
 	case t.historyView == histDetail && h.kind == hitFold:
 		cmd = v.clickFrameFold(h.index)
 	case t.historyView == histDetail:
-		cmd = v.clickItem(h.index, focused)
+		cmd = v.clickItem(h.index, t.doubleClick(h.index))
 	case h.kind == hitFold:
 		cmd = v.clickFold(h.index)
 	default:
-		cmd = v.clickEntry(h.index, focused)
+		cmd = v.clickEntry(h.index, t.doubleClick(h.index))
 	}
 	v.syncFollow()
 	return t, cmd
