@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show KeepAliveLink;
 
 import '../models/entry.dart';
 import '../util/id.dart';
@@ -64,9 +65,67 @@ class TranscriptState {
       );
 }
 
+/// How many session transcripts stay in memory with no screen on them.
+const transcriptsKeptInMemory = 25;
+
+/// Holds the keep-alive links of the most recently used transcript stores.
+/// When a store falls out, its link closes, and Riverpod disposes the store
+/// once nothing listens to it.
+class TranscriptKeepAlive {
+  TranscriptKeepAlive([this.capacity = transcriptsKeptInMemory]);
+
+  final int capacity;
+  final _links = <String, KeepAliveLink>{}; // oldest first
+
+  /// Marks [key] as the most recently used, with [link] when it has none.
+  void touch(String key, KeepAliveLink Function() link) {
+    _links[key] = _links.remove(key) ?? link();
+    while (_links.length > capacity) {
+      final oldest = _links.keys.first;
+      _links.remove(oldest)!.close();
+    }
+  }
+
+  void forget(String key) => _links.remove(key)?.close();
+}
+
+final transcriptKeepAliveProvider =
+    Provider<TranscriptKeepAlive>((ref) => TranscriptKeepAlive());
+
 class TranscriptNotifier extends Notifier<TranscriptState> {
+  TranscriptNotifier(this.key);
+
+  /// This store's place in [TranscriptKeepAlive].
+  final String key;
+
   @override
-  TranscriptState build() => const TranscriptState();
+  TranscriptState build() {
+    final keepAlive = ref.read(transcriptKeepAliveProvider);
+    ref.onDispose(() => keepAlive.forget(key));
+    keepAlive.touch(key, ref.keepAlive);
+    return const TranscriptState();
+  }
+
+  void _touch() =>
+      ref.read(transcriptKeepAliveProvider).touch(key, ref.keepAlive);
+
+  int _streams = 0;
+
+  /// A screen streams live deltas into this store.
+  bool get streaming => _streams > 0;
+
+  void attach() => _streams++;
+
+  void detach() => _streams--;
+
+  bool _prefetching = false;
+
+  /// A prefetch of this store waits on its catch-up.
+  bool get prefetching => _prefetching;
+
+  void beginPrefetch() => _prefetching = true;
+
+  void endPrefetch() => _prefetching = false;
 
   /// Public reads for the controller, which lives outside the notifier and so
   /// cannot touch the protected [state] directly.
@@ -92,11 +151,15 @@ class TranscriptNotifier extends Notifier<TranscriptState> {
         syncing: state.error == null);
   }
 
-  void setSubId(String id) =>
-      state = state.copyWith(subId: id, clearError: true, syncing: true);
+  /// Each subscribe also marks this store as the most recently used.
+  void setSubId(String id) {
+    _touch();
+    state = state.copyWith(subId: id, clearError: true, syncing: true);
+  }
 
+  /// A reply can arrive after the memory limit disposed this store.
   void applyDelta(TranscriptDelta d) {
-    if (d.subId != state.subId) return;
+    if (!ref.mounted || d.subId != state.subId) return;
     state = state.copyWith(
         entries: applyDelta_(state.entries, d),
         queue: d.queue,
@@ -106,8 +169,11 @@ class TranscriptNotifier extends Notifier<TranscriptState> {
         syncing: false);
   }
 
-  void setError(Object? e) =>
-      state = state.copyWith(error: e, syncing: false);
+  /// Ignores the error of a subscription that a newer subscribe replaced.
+  void setError(String subId, Object? e) {
+    if (!ref.mounted || subId != state.subId) return;
+    state = state.copyWith(error: e, syncing: false);
+  }
 
   void reset() => state = const TranscriptState();
 }

@@ -80,8 +80,7 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
 
   // Agent session id changes on /clear; pre-clear entries must not leak into the
   // post-clear store. Falls back to argus id before a hook sets one.
-  String _keyFor(String? cid) =>
-      (cid != null && cid.isNotEmpty) ? cid : _sid;
+  String _keyFor(String? cid) => transcriptKey(_sid, cid);
   String _cacheKey(Session? s) => _keyFor(s?.agentSessionId);
 
   @override

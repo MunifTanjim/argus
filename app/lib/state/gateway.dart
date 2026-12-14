@@ -7,8 +7,10 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../data/client_identity_store.dart';
 import '../data/trust_chain_store.dart';
-import '../e2e/e2e.dart';
+import '../e2e/e2e.dart' hide Session;
+import '../models/enums.dart';
 import '../models/registry_event.dart';
+import '../models/session.dart';
 import '../pairing/gateway_store.dart';
 import '../pairing/pairing_uri.dart';
 import '../transport/connection.dart';
@@ -26,6 +28,8 @@ import 'projects.dart';
 import 'push.dart';
 import 'sessions.dart';
 import 'terminals.dart';
+import 'transcript.dart';
+import 'transcript_controller.dart';
 
 class TrustAnchorTampered implements FatalConnectError {
   @override
@@ -208,10 +212,44 @@ Future<void> _loadSessions(
   store.replaceAll(parseSessions(await client.call(method)));
 }
 
-void dispatchEvent(RpcMessage m, SessionsNotifier store) {
+/// Applies a session.event. [onAwaiting] gets each session that
+/// [awaitsNewInput] says changed to need the user.
+void dispatchEvent(
+  RpcMessage m,
+  SessionsNotifier store, {
+  void Function(Session)? onAwaiting,
+}) {
   if (m.method != 'session.event') return;
-  store.apply(RegistryEvent.fromJson(m.params as Map<String, dynamic>));
+  final ev = RegistryEvent.fromJson(m.params as Map<String, dynamic>);
+  final prev = store.session(ev.session.id);
+  store.apply(ev);
+  if (ev.type != RegistryEventType.removed && awaitsNewInput(prev, ev.session)) {
+    onAwaiting?.call(ev.session);
+  }
 }
+
+/// Whether [next] waits for the user on something [prev] did not: it changed
+/// to awaiting input, or a new decision replaced the one it waited on. A
+/// session with no [prev] comes from the first list, not from a change.
+bool awaitsNewInput(Session? prev, Session next) {
+  if (prev == null || next.status != SessionStatus.awaitingInput) return false;
+  if (prev.status != SessionStatus.awaitingInput) return true;
+  final was = prev.interaction, now = next.interaction;
+  return was?.kind != now?.kind || was?.requestId != now?.requestId;
+}
+
+/// Prefetches the transcript of [s], which awaits input, into the store that
+/// [storeFor] gives for its transcript key.
+void prefetchAwaitingSession(
+  GatewayClient client,
+  TranscriptNotifier Function(String key) storeFor,
+  Session s,
+) =>
+    unawaited(prefetchTranscript(
+      client,
+      storeFor(transcriptKey(s.id, s.agentSessionId)),
+      sessionId: s.id,
+    ));
 
 final gatewayProvider = Provider<ConnectionManager?>((ref) {
   final creds = ref.watch(credentialsProvider);
@@ -277,7 +315,11 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
       unawaited(projects.load(client));
       unawaited(terminals.load(client));
       client.notifications.listen((m) {
-        dispatchEvent(m, store);
+        dispatchEvent(m, store, onAwaiting: (s) {
+          if (!ref.mounted) return;
+          prefetchAwaitingSession(
+              client, (key) => ref.read(transcriptProvider(key).notifier), s);
+        });
         if (m.method == 'node.event') rosterRevision.state++;
         if (m.method == 'project.changed' || m.method == 'node.event') {
           unawaited(projects.load(client));

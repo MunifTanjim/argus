@@ -7,17 +7,24 @@ import '../transport/jsonrpc.dart';
 import '../transport/gateway_client.dart';
 import 'transcript.dart';
 
-// Keyed by session id. The arg isn't needed inside the notifier — the
-// controller drives subscribe/dispatch externally — so each key just gets its
-// own isolated TranscriptNotifier instance.
-final transcriptProvider =
-    NotifierProvider.family<TranscriptNotifier, TranscriptState, String>(
-        (String _) => TranscriptNotifier());
+// Keyed by transcriptKey. The controller drives subscribe/dispatch externally, so
+// each key gets its own TranscriptNotifier. Only the most recently used ones
+// stay in memory once no screen listens (TranscriptKeepAlive).
+final transcriptProvider = NotifierProvider.autoDispose
+    .family<TranscriptNotifier, TranscriptState, String>(TranscriptNotifier.new);
+
+/// The [transcriptProvider] key of a session: its agent session id, which
+/// changes on /clear, else the argus id.
+String transcriptKey(String sessionId, String? agentSessionId) =>
+    (agentSessionId != null && agentSessionId.isNotEmpty)
+        ? agentSessionId
+        : sessionId;
 
 /// Opens (or re-opens) a subscription and seeds the store with the catch-up
 /// delta. Sends have_entries = current cached length (0 for disk-restored
 /// entries) so the server can send a minimal catch-up after a reconnect.
-Future<void> subscribeTranscript(
+/// Returns the subscription id.
+Future<String> subscribeTranscript(
   GatewayClient client,
   TranscriptNotifier store, {
   required String sessionId,
@@ -34,9 +41,34 @@ Future<void> subscribeTranscript(
     });
     store.applyDelta(TranscriptDelta.fromJson(result as Map<String, dynamic>));
   } catch (e) {
-    store.setError(e);
+    store.setError(sub, e);
+  }
+  return sub;
+}
+
+/// Brings [store] up to date with one catch-up and no live stream, so the
+/// session opens with current entries. Skips a store that a screen streams
+/// into already or that a prefetch waits on.
+Future<void> prefetchTranscript(
+  GatewayClient client,
+  TranscriptNotifier store, {
+  required String sessionId,
+}) async {
+  if (store.streaming || store.prefetching) return;
+  store.beginPrefetch();
+  try {
+    final sub = await subscribeTranscript(client, store, sessionId: sessionId);
+    unsubscribeTranscript(client, sub);
+  } finally {
+    store.endPrefetch();
   }
 }
+
+/// Closes subscription [sub]; best-effort, ignoring failures on a
+/// possibly-dead link.
+void unsubscribeTranscript(GatewayClient client, String sub) => unawaited(
+    client.call('transcript.unsubscribe', {'sub_id': sub}).catchError(
+        (_) => null));
 
 /// Routes a server push to the store. The store filters by sub_id.
 void dispatchDelta(RpcMessage m, TranscriptNotifier store) {
@@ -69,19 +101,16 @@ class TranscriptController implements TranscriptSubscription {
   StreamSubscription<RpcMessage>? _sub;
 
   void start() {
+    store.attach();
     _sub = client.notifications.listen((m) => dispatchDelta(m, store));
     subscribeTranscript(client, store, sessionId: sessionId, agentId: agentId);
   }
 
   @override
   void dispose() {
+    store.detach();
     _sub?.cancel();
     final sub = store.currentSubId;
-    if (sub != null) {
-      // best-effort; ignore failures on a possibly-dead link.
-      client
-          .call('transcript.unsubscribe', {'sub_id': sub}).catchError(
-              (_) => null);
-    }
+    if (sub != null) unsubscribeTranscript(client, sub);
   }
 }
