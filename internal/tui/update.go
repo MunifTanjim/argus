@@ -179,7 +179,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			delete(m.syncSince, msg.subID)
 		}
-		return m.updateTranscript(msg, func(t transcriptComp) bool { return t.live && t.sessionID == msg.id })
+		return m.updateTranscript(msg, streamsSession(msg.id))
 	case histProjectsMsg, histSessionsMsg:
 		return m.updateHistory(msg)
 	case projectsTreeMsg:
@@ -223,6 +223,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 	case transcriptDeltaMsg:
 		return m.updateDelta(msg)
+	case transcriptPrefetchMsg:
+		m.applyPrefetch(msg)
+		return m, nil
 	case diskSaveDueMsg:
 		return m, m.diskSaveCmd(msg)
 	case syncDueMsg:
@@ -546,6 +549,9 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 		}
 		m.sessions[ev.Session.ID] = ev.Session
 		cmd = tea.Batch(cmd, m.refetchWorkflows(prev, ev.Session))
+		if awaitsNewInput(prev, existed, ev.Session) {
+			cmd = tea.Batch(cmd, m.prefetchTranscriptCmd(ev.Session.ID))
+		}
 		// A session in a workspace the tree lacks means a new repo or worktree.
 		if ws := ev.Session.WorkspaceID; ws != "" {
 			cmd = tea.Batch(cmd, m.left.tree.loadMissing(m.client, ws))

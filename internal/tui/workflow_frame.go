@@ -239,7 +239,7 @@ func (m *model) refetchRemovedWorkflows(s session.Session) tea.Cmd {
 func (m *model) editLiveTranscripts(sessionID string, edit func(tview) tea.Cmd) tea.Cmd {
 	var cmds []tea.Cmd
 	for i := range m.main {
-		if t, ok := m.main[i].(transcriptComp); ok && t.live && t.sessionID == sessionID {
+		if t, ok := m.main[i].(transcriptComp); ok && streamsSession(sessionID)(t) {
 			cmds = append(cmds, m.editTranscript(i, edit))
 		}
 	}

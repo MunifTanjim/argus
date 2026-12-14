@@ -157,6 +157,7 @@ func (m tview) bindStream(ref subRef) tea.Cmd {
 		cached.queue = nil
 		m.c.m.transcriptCache[ref.key()] = cached
 	}
+	m.c.m.touchTranscript(ref.key())
 	m.setEntries(cached.entries)
 	m.transcript.cursor = max(0, len(m.displayRows())-1)
 	m.transcript.scroll = m.maxScroll()

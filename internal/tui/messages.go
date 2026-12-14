@@ -244,6 +244,15 @@ type transcriptDeltaMsg struct {
 	initial bool
 }
 
+// transcriptPrefetchMsg carries a session's catch-up fetched with no view open.
+// have is the cached entry count the catch-up was requested against.
+type transcriptPrefetchMsg struct {
+	ref   subRef
+	have  int
+	delta api.TranscriptDelta
+	err   error
+}
+
 // diskSaveDueMsg fires a debounced transcript save; gen drops all but the latest.
 type diskSaveDueMsg struct {
 	ref subRef
