@@ -2,7 +2,6 @@ package claudecode
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -108,19 +107,11 @@ func (a *ccAdapter) Dismiss(ctx context.Context, sess session.Session) error {
 }
 
 // sendMod sends cmd through the session's mod and reports whether it ran, as
-// opposed to being accepted to run later. The mod's refusals map to api errors.
+// opposed to being accepted to run later. Refusals map to api errors (mapModErr).
 func (a *ccAdapter) sendMod(ctx context.Context, sess session.Session, cmd modbridge.Command) (bool, error) {
 	if a.bridge == nil || sess.AgentSessionID == "" {
 		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrNoTerminalControl)
 	}
 	ran, err := a.bridge.Send(ctx, sess.AgentSessionID, cmd)
-	switch {
-	case errors.Is(err, modbridge.ErrUnreachable):
-		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrNoTerminalControl)
-	case errors.Is(err, modbridge.ErrBusy):
-		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrSessionBusy)
-	case errors.Is(err, modbridge.ErrHeld):
-		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrInputHeld)
-	}
-	return ran, err
+	return ran, a.mapModErr(sess, err)
 }

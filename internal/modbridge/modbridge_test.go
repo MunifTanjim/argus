@@ -401,3 +401,47 @@ func TestRequestRefusedByRepollWithoutKind(t *testing.T) {
 		t.Fatalf("nil-kinds poll got %v, want none", cmds)
 	}
 }
+
+func TestRunsReflectsPolledKinds(t *testing.T) {
+	b := New(testGrace, testAckTimeout, nil)
+	go func() { b.Wait(context.Background(), "s1", time.Minute, []string{KindPrompt, KindRead}) }()
+	waitFor(t, func() bool { return b.Reachable("s1") })
+	if !b.Runs("s1", KindRead) {
+		t.Fatal("Runs(read) = false, want true")
+	}
+	if b.Runs("s1", KindHold) {
+		t.Fatal("Runs(hold) = true, want false")
+	}
+	if b.Runs("unknown", KindPrompt) {
+		t.Fatal("Runs on an unknown session = true, want false")
+	}
+}
+
+func TestRunsPollWithoutKindsRunsLegacyKinds(t *testing.T) {
+	b := New(testGrace, testAckTimeout, nil)
+	go func() { b.Wait(context.Background(), "s1", time.Minute, nil) }()
+	waitFor(t, func() bool { return b.Reachable("s1") })
+	if !b.Runs("s1", KindFill) {
+		t.Fatal("Runs(fill) = false, want true")
+	}
+	if b.Runs("s1", KindRead) {
+		t.Fatal("Runs(read) = true, want false")
+	}
+}
+
+func TestAckDraftImagesFailureIsErrDraftImages(t *testing.T) {
+	b := New(time.Second, time.Second, nil)
+	ctx := context.Background()
+	go func() {
+		for _, c := range b.Wait(ctx, "s1", time.Minute, nil) {
+			b.Ack(c.ID, FailDraftImages, false, nil)
+		}
+	}()
+	for !b.Reachable("s1") {
+		time.Sleep(time.Millisecond)
+	}
+	_, err := b.Send(ctx, "s1", Command{Kind: KindFill, Text: "steer"})
+	if !errors.Is(err, ErrDraftImages) {
+		t.Fatalf("err = %v, want ErrDraftImages", err)
+	}
+}
