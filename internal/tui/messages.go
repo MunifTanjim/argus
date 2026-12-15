@@ -196,10 +196,37 @@ type promptCompleteMsg struct {
 	err     error
 }
 
-// inputSentMsg reports a sent input; id and text let a failure restore the draft.
+// inputSentMsg reports a sent input; id, text and images let a failure restore
+// the draft. warning is a send the node could not confirm.
 type inputSentMsg struct {
 	err      error
 	id, text string
+	warning  string
+	images   []draftImage
+}
+
+// clipImageMsg is the clipboard read for image n of session's draft.
+type clipImageMsg struct {
+	session string
+	n       int
+	data    []byte
+	err     error
+	text    string // the clipboard text, when it held no image
+}
+
+// clipTextMsg is a clipboard text read for session's input.
+type clipTextMsg struct {
+	session string
+	text    string
+	err     error
+}
+
+// uploadDoneMsg is the upload of image n of session's draft.
+type uploadDoneMsg struct {
+	session string
+	n       int
+	id      string
+	err     error
 }
 
 type respondResultMsg struct{ err error }

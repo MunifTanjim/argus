@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -150,20 +151,21 @@ func (d *dockComp) resetPromptState() {
 	d.sel, d.chosen, d.toggles, d.text, d.notes = nil, nil, nil, nil, nil
 }
 
-// saveReplyDraft keeps the composer text per session, so it survives a session
-// switch.
+// saveReplyDraft keeps the composer text and its images per session, so they
+// survive a session switch.
 func (d *dockComp) saveReplyDraft(id string) {
 	if id == "" {
 		return
 	}
 	if d.drafts == nil {
-		d.drafts = map[string]string{}
+		d.drafts = map[string]draft{}
 	}
-	if strings.TrimSpace(d.reply.Value()) == "" {
+	// Pending images are kept even without text: their replies must find them.
+	if strings.TrimSpace(d.reply.Value()) == "" && !slices.ContainsFunc(d.imgs, draftImage.pending) {
 		delete(d.drafts, id)
 		return
 	}
-	d.drafts[id] = d.reply.Value()
+	d.drafts[id] = draft{text: d.reply.Value(), images: d.imgs, lastN: d.lastN}
 }
 
 // pruneReplyDrafts drops drafts whose session left the registry, so the map does
@@ -174,27 +176,39 @@ func (d *dockComp) pruneReplyDrafts(sessions map[string]session.Session) {
 			delete(d.drafts, id)
 		}
 	}
+	for id := range d.locks {
+		if _, ok := sessions[id]; !ok {
+			delete(d.locks, id)
+		}
+	}
 }
 
-// restoreDraft puts text back as the session's draft after a failed send,
+// restoreDraft puts a draft back as the session's draft after a failed send,
 // unless a newer draft has been typed meanwhile.
-func (d *dockComp) restoreDraft(id, text string, live bool) {
+func (d *dockComp) restoreDraft(id string, dr draft, live bool) {
 	if live {
 		if strings.TrimSpace(d.reply.Value()) == "" {
-			d.reply.SetValue(text)
+			d.reply.SetValue(dr.text)
+			r := mergeDraft(draft{images: d.imgs}, dr)
+			d.imgs, d.lastN = r.images, r.lastN
 		}
 		return
 	}
-	if d.drafts[id] == "" {
-		d.drafts[id] = text
+	if cur := d.drafts[id]; cur.text == "" {
+		if d.drafts == nil {
+			d.drafts = map[string]draft{}
+		}
+		d.drafts[id] = mergeDraft(cur, dr)
 	}
 }
 
 func (d *dockComp) loadReplyDraft(c *ctx, id string) {
 	d.reply = newIdleReplyArea()
-	if v := d.drafts[id]; v != "" {
-		d.reply.SetValue(v)
+	dr := d.drafts[id]
+	if dr.text != "" {
+		d.reply.SetValue(dr.text)
 	}
+	d.imgs, d.lastN = dr.images, dr.lastN
 	d.reply.Focus()
 	d.sizeIdleReply(c) // fit the composer so its first render is not default-sized
 }
@@ -669,9 +683,26 @@ func (d dockComp) rejectInput(ix *session.Interaction, width int) string {
 // (sizeIdleReply): resizing here would mutate the shared viewport pointer and
 // scroll the next keypress.
 func (d dockComp) idleLines(c *ctx, width int) ([]string, int, int) {
+	lines, _, q := d.idleInput(c, width)
+	return lines, q, q
+}
+
+// idleInput is idleLines' lines, the close buttons of their pills, and the
+// count of queue lines above the input.
+func (d dockComp) idleInput(c *ctx, width int) ([]string, []pillSpot, int) {
 	q := queueLines(c.m.liveQueue(), width)
-	lines := append(q, markLines(strings.Split(d.reply.View(), "\n"))...)
-	return lines, len(q), len(q)
+	in, spots := pillLines(*c.m, strings.Split(d.reply.View(), "\n"), d.imgs)
+	return append(q, markLines(in)...), shiftSpots(spots, len(q)), len(q)
+}
+
+// shiftSpots moves spots down by the rows above the input, and right by the
+// prompt marker.
+func shiftSpots(spots []pillSpot, rows int) []pillSpot {
+	for i := range spots {
+		spots[i].line += rows
+		spots[i].col += lipgloss.Width(promptMarker)
+	}
+	return spots
 }
 
 const queuedMarker = "  ⧗ "
@@ -707,18 +738,28 @@ func markLines(lines []string) []string {
 // composeLines renders the unfocused input: the draft as typed, or a hint to
 // focus it when empty.
 func (d dockComp) composeLines(c *ctx) []string {
+	lines, _ := d.composeInput(c)
+	return lines
+}
+
+// composeInput is composeLines' lines and the close buttons of their pills.
+func (d dockComp) composeInput(c *ctx) ([]string, []pillSpot) {
 	if s := c.m.sessions[c.m.liveSessionID()]; !s.AcceptsInput() {
-		return respondElsewhereLines(s)
+		return respondElsewhereLines(s), nil
 	}
 	width := c.m.inputWidth()
 	q := queueLines(c.m.liveQueue(), width)
 	v := strings.TrimRight(d.reply.Value(), "\n")
 	if strings.TrimSpace(v) == "" {
-		return append(q, spaceBetween(userStyle.Render(promptGlyph), dimStyle.Render("⇥ Tab to type"), width))
+		if p, ok := d.locks[d.session]; ok {
+			return append(q, userStyle.Render(promptMarker)+spinnerLabel(*c.m, p.label())), nil
+		}
+		return append(q, spaceBetween(userStyle.Render(promptGlyph), dimStyle.Render("⇥ Tab to type"), width)), nil
 	}
 	// The text keeps the columns it has when focused.
 	wrapped := lipgloss.NewStyle().Width(max(1, width-lipgloss.Width(promptMarker))).Render(v)
-	return append(q, markLines(strings.Split(wrapped, "\n"))...)
+	in, spots := pillLines(*c.m, strings.Split(wrapped, "\n"), d.imgs)
+	return append(q, markLines(in)...), shiftSpots(spots, len(q))
 }
 
 // respondElsewhereLines stands in for the input when argus cannot send to the

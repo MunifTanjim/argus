@@ -148,6 +148,7 @@ const (
 	GlyphBeadFull         = "\uEABC" // nf-cod-circle (activity indicator bead)
 	GlyphDiff             = "\uF440" // nf-oct-diff (changes chip)
 	GlyphTasks            = "\uF45E" // nf-oct-checklist (tasks chip)
+	GlyphImage            = "\uF03E" // nf-fa-image (ready image pill)
 )
 
 // SpinnerFrames is a 10-frame braille spinner used for ongoing indicators.

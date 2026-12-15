@@ -23,8 +23,11 @@ func sendBlockedReason(s session.Session) string {
 // handleIdleKey composes a free-text prompt, sent on submit once the session is
 // ready for one.
 func (d dockComp) handleIdleKey(c *ctx, msg tea.KeyPressMsg) (dockComp, tea.Cmd) {
-	if s := c.m.sessions[c.m.liveSessionID()]; !s.AcceptsInput() {
+	if s := c.m.sessions[c.m.liveSessionID()]; !s.AcceptsInput() || d.inputLocked(c) {
 		return d, nil
+	}
+	if c.m.matches(msg, promptKeys.AttachImage) {
+		return d.attachImage(c)
 	}
 	if c.m.matches(msg, promptKeys.Submit) {
 		txt := strings.TrimSpace(d.reply.Value())
@@ -36,18 +39,35 @@ func (d dockComp) handleIdleKey(c *ctx, msg tea.KeyPressMsg) (dockComp, tea.Cmd)
 			c.setFlash(sendBlockedReason(s))
 			return d, nil
 		}
+		if used := usedImages(txt, d.imgs); len(used) > 0 {
+			return d.submitImages(c, id, txt, used)
+		}
 		d.reply.SetValue("")
+		d.imgs, d.lastN = leftImages(d.imgs, nil, d.lastN)
 		delete(d.drafts, id)
 		d.menu = promptMenu{}
 		// A command can change what the agent offers.
 		delete(c.m.completions, id)
 		d.completeSeq++
-		return d, c.m.sendInputCmd(id, txt)
+		return d, c.m.sendInputCmd(id, txt, nil)
 	}
 	var cmd tea.Cmd
-	d.reply, cmd = d.reply.Update(msg)
+	// An image marker edits as one unit: a pill is drawn over it.
+	if !d.deleteMarker(msg) {
+		row, col := d.reply.Line(), d.reply.Column()
+		d.reply, cmd = d.reply.Update(msg)
+		d.snapMarker(row, col)
+	}
 	d.sizeIdleReply(c)
-	return d, tea.Batch(cmd, d.syncMenu(c))
+	menu := d.syncMenu(c)
+	return d, tea.Batch(cmd, menu)
+}
+
+// inputLocked reports whether the input waits on a send with images, and so
+// takes no keys.
+func (d dockComp) inputLocked(c *ctx) bool {
+	_, ok := d.locks[c.m.liveSessionID()]
+	return ok
 }
 
 // handleDecisionKey drives the permission/plan allow/deny choice and deny reason.

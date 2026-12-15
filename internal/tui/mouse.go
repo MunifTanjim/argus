@@ -126,6 +126,12 @@ func (m model) mouseClick(ms tea.Mouse) (tea.Model, tea.Cmd) {
 		openChip(c, chipKind(t.index))
 		return m, m.apply(c)
 	}
+	// A pill's close button removes its image from the input.
+	if k == sessionDock && hit && t.kind == hitImageClose && ms.Button == tea.MouseLeft && !m.dock.inputLocked(&ctx{m: &m}) {
+		m.dock.removeImage(t.index)
+		m.dock.sizeIdleReply(&ctx{m: &m})
+		return m, nil
+	}
 	focused := m.focused == k
 	if !focused {
 		m.flash = ""

@@ -29,13 +29,16 @@ type dockComp struct {
 	scroll      int               // dock body scroll offset (lines above the pinned controls)
 	key         string            // identity of the interaction the draft belongs to
 	session     string
-	drafts      map[string]string // unsent idle-reply drafts, keyed by session id
+	drafts      map[string]draft     // unsent idle-reply drafts, keyed by session id
+	imgs        []draftImage         // images of the reply draft
+	lastN       int                  // number of the reply draft's last image
+	locks       map[string]sendPhase // sessions whose input waits on a send with images
 	menu        promptMenu
 	completeSeq int // completion fetches; only the latest one's reply is used
 }
 
 func newDock() dockComp {
-	return dockComp{reason: newTextInput(), reply: newIdleReplyArea(), drafts: map[string]string{}}
+	return dockComp{reason: newTextInput(), reply: newIdleReplyArea(), drafts: map[string]draft{}}
 }
 
 func (d dockComp) section() string { return "session-dock" }
@@ -110,6 +113,9 @@ func (d dockComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 	}
 	var cmd tea.Cmd
 	switch {
+	case c.m.composing() && d.inputLocked(c):
+	case c.m.composing() && p.Content == "":
+		d, cmd = d.attachImage(c)
 	case c.m.composing():
 		d.reply, cmd = d.reply.Update(p)
 		d.sizeIdleReply(c)
@@ -157,6 +163,9 @@ func (d dockComp) view(c *ctx, w, h int) string {
 	}
 	if !c.m.inputShown() {
 		body = indentBlock(body, strings.Repeat(" ", c.m.dockBodyIndent()))
+	} else if c.m.mouse {
+		// The body starts under the margin row, the chip row and the top rule.
+		d.hitPills(c, centerGutter(cw, w), 2+chipH, bodyH, focused)
 	}
 	head := "\n"
 	if chipH > 0 {
@@ -174,6 +183,9 @@ func (d dockComp) footer(c *ctx) []binding {
 		var binds []binding
 		if s := c.m.sessions[c.m.liveSessionID()]; s.CanPrompt {
 			binds = append(binds, promptKeys.Submit)
+		}
+		if s := c.m.sessions[c.m.liveSessionID()]; s.CanAttachImage && s.AcceptsInput() {
+			binds = append(binds, promptKeys.AttachImage)
 		}
 		return append(binds, promptKeys.Read, sessionKeys.Raw)
 	}
@@ -220,24 +232,26 @@ func (m model) composing() bool {
 	return ix == nil || ix.Kind == session.InteractionIdle
 }
 
-// dockRules draws the dock's rules. When the bottom rule is short, the
-// session info drops its parts from the end.
+// dockRules draws the dock's rules. The bottom rule's left label is the
+// input's image status. When the bottom rule is short, the session info drops
+// its parts from the end.
 func (m model) dockRules(w int, c color.Color) (top, bottom string) {
 	s := m.sessions[m.liveSessionID()]
 	top = m.dockTopRule(w, c)
+	left := m.dock.attachLabel(m)
 	info := sessionInfo(s.Summary)
 	for n := len(info); n > 0; n-- {
-		if r := strings.Join(info[:n], dimStyle.Render(" · ")); dockRuleFits("", r, w) {
-			return top, dockRule("", r, w, c)
+		if r := strings.Join(info[:n], dimStyle.Render(" · ")); dockRuleFits(left, r, w) {
+			return top, dockRule(left, r, w, c)
 		}
 	}
-	return top, dockRule("", "", w, c)
+	return top, dockRule(left, "", w, c)
 }
 
 // spins while the session works or syncs: the top rule's spinners and timer
 // advance.
 func (d dockComp) spins(c *ctx) bool {
-	return c.m.sessions[c.m.liveSessionID()].Status == session.StatusWorking || c.m.liveSyncing()
+	return c.m.sessions[c.m.liveSessionID()].Status == session.StatusWorking || c.m.liveSyncing() || d.imagesPending()
 }
 
 func (m model) dockFocused() bool {

@@ -45,6 +45,21 @@ waits until the turn ends. Other agents take a prompt only when they are idle.
 No agent takes a prompt while a permission request, a question, or a plan waits
 for you.
 
+To attach an image to a prompt for a Claude Code session, copy the image to
+the clipboard of the machine that runs the TUI and run `attach image`
+(`<C-v>` by default). An empty paste does the same. The image goes where the
+cursor is, as a pill, and uploads while you keep typing. The pill shows a
+spinner while the image uploads, and ✗ if it failed. When the clipboard holds
+text and no image, `<C-v>` pastes the text instead, as it does in sessions that
+cannot take images. An image over 8 MiB is sent as a JPEG, scaled down until it
+fits. To remove an image,
+press backspace after its pill, or click the pill's close button. Send waits
+for uploads in progress. If Claude Code's own draft already holds images, the send fails and
+your draft stays. Image attachments need a Claude Code session with a tmux
+pane and the Argus plugin connected; other sessions do not offer them. They
+also need a clipboard tool on the TUI's machine: `wl-clipboard` or `xclip` on
+Linux, `osascript` on macOS.
+
 `r` renames a session in the agent too. For Claude Code, rename needs the Argus
 plugin, and the new name applies after the current turn.
 
@@ -269,6 +284,7 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 |---|---|---|---|---|
 | `answer note` |  | session-dock | `n` |  |
 | `answer submit` |  | session-dock | `<CR>` |  |
+| `attach image` |  | session-dock | `<C-v>` |  |
 | `back` |  | add-project, changes, file, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `<Esc>` |  |
 | `copy` |  | transcript, visual | `y` |  |
 | `cursor down` |  | visual | `<Down>` `j` |  |

@@ -63,6 +63,9 @@ const (
 	hitInfo
 	// hitResume resumes the open past session.
 	hitResume
+	// hitImageClose is the close button of an image pill in the input; index
+	// is the image's number.
+	hitImageClose
 )
 
 type hitTarget struct {
