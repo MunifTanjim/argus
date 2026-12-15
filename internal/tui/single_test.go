@@ -21,7 +21,7 @@ func singleModel() model {
 	m := sessionModel(nil)
 	m.single = "s1"
 	m.width, m.height = 160, 30
-	m.left.hidden, m.right.hidden = false, false
+	m.left.hidden, m.right.hidden = true, true // as newSessionModel sets them
 	return m
 }
 
@@ -229,5 +229,21 @@ func TestSingleTitleTruncates(t *testing.T) {
 	title := singleTitle(t, m)
 	if w := lipgloss.Width(title); w > m.width-screenMargin || strings.TrimSpace(title) == "" {
 		t.Fatalf("title %q (%d cells) should fit %d cells and show the pane title", title, w, m.width-screenMargin)
+	}
+}
+
+func TestNewSessionModelOpensTheSession(t *testing.T) {
+	m, cmd := newSessionModel(&recordingClient{}, "s1")
+	if m.single != "s1" || m.liveSessionID() != "s1" || viewOf(m) != viewSession {
+		t.Fatalf("single=%q live=%q view=%v, want s1's session view", m.single, m.liveSessionID(), viewOf(m))
+	}
+	if cmd == nil {
+		t.Fatal("want the stream subscribe cmd")
+	}
+	if !m.left.hidden || !m.right.hidden {
+		t.Fatal("newSessionModel must hide both sidebars")
+	}
+	if m.statePath != "" {
+		t.Fatal("single mode must not save UI state")
 	}
 }

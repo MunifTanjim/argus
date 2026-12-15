@@ -39,21 +39,10 @@ type Client interface {
 // files) are shown in the Logs tab and also receive the TUI's own log output.
 // Run closes client before it returns.
 func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUIConfig, luaPath string, settings Settings) error {
-	// The client library logs warnings (e.g. a node timing out) via the standard
-	// logger; keep them off the alt-screen.
-	if logs != nil {
-		log.SetOutput(logs)
-	} else {
-		log.SetOutput(io.Discard)
-	}
-
+	quietLogs(logs)
 	swap := newSwapClient(client)
-	defer swap.Close()
-	m := newModel(swap, logs).withKeymaps(cfg, luaPath)
-	m.startTheme()
-	m.gatewayURL = gatewayURL
+	m := newModel(swap, logs)
 	m.settings = settings
-	m.disk = newTranscriptDisk()
 	m.statePath = config.GetStatePath("tui.json")
 	g, err := loadGroupBy(m.statePath)
 	if err != nil {
@@ -65,6 +54,47 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 		log.Printf("tui state: %v", err)
 	}
 	m.left.tab = tab
+	return runLive(swap, m, gatewayURL, logs, cfg, luaPath)
+}
+
+// RunSession runs the TUI on the one live session sessionID until the user
+// quits; see Run. It saves no UI state: the full TUI owns that.
+func RunSession(client Client, gatewayURL, sessionID string, cfg config.TUIConfig, luaPath string) error {
+	quietLogs(nil)
+	swap := newSwapClient(client)
+	m, start := newSessionModel(swap, sessionID)
+	m.startCmd = start
+	return runLive(swap, m, gatewayURL, nil, cfg, luaPath)
+}
+
+// quietLogs keeps the standard logger off the alt-screen: the client library
+// logs warnings (e.g. a node timing out) through it. Non-nil logs receive
+// them instead.
+func quietLogs(logs *logbuf.Buffer) {
+	if logs != nil {
+		log.SetOutput(logs)
+	} else {
+		log.SetOutput(io.Discard)
+	}
+}
+
+// newSessionModel builds a model opened on the live session sessionID, which
+// it never leaves. cmd subscribes to the session's streams.
+func newSessionModel(client Client, sessionID string) (model, tea.Cmd) {
+	m := newModel(client, nil)
+	m.single = sessionID
+	m.left.hidden, m.right.hidden = true, true // bare() blocks the toggles
+	return m.enterSession(sessionID)
+}
+
+// runLive runs m over the connected swap until the user quits, and closes
+// swap before it returns.
+func runLive(swap *swapClient, m model, gatewayURL string, logs *logbuf.Buffer, cfg config.TUIConfig, luaPath string) error {
+	defer swap.Close()
+	m = m.withKeymaps(cfg, luaPath)
+	m.startTheme()
+	m.gatewayURL = gatewayURL
+	m.disk = newTranscriptDisk()
 	m.mouse = cfg.Mouse == config.MouseOn
 	m.verboseTranscript = cfg.VerboseTranscript
 	m.groupSummary = cfg.GroupSummary

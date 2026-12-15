@@ -93,11 +93,12 @@ type model struct {
 	hostGen       int
 	width         int
 	height        int
-	reconnecting  bool   // connection dropped; the client is retrying
-	refreshes     int    // sessions.refresh calls in flight; the session lists show a hint
-	viewer        bool   // offline viewer mode: opens directly in transcript view
-	single        string // single-session mode: the one live session shown; "" is the full TUI
-	brand         int    // the title icon, an index into brandGlyphs
+	reconnecting  bool    // connection dropped; the client is retrying
+	refreshes     int     // sessions.refresh calls in flight; the session lists show a hint
+	viewer        bool    // offline viewer mode: opens directly in transcript view
+	single        string  // single-session mode: the one live session shown; "" is the full TUI
+	startCmd      tea.Cmd // run once by Init: opens the single session's streams
+	brand         int     // the title icon, an index into brandGlyphs
 
 	redactMode   bool   // --redact: interactive redaction affordance in the viewer
 	bundlePath   string // source .argus path (for the -redacted output name)

@@ -275,7 +275,7 @@ func (m *model) toggleFiles() {
 }
 
 func (m model) sidebarVisible() bool {
-	return !m.left.hidden && m.single == "" && m.width >= sidebarMinWidth
+	return !m.left.hidden && m.width >= sidebarMinWidth
 }
 
 func projNodeLabel(p api.ProjectNode) string {
@@ -726,7 +726,7 @@ const (
 )
 
 func (m model) filesVisible() bool {
-	return !m.right.hidden && m.single == "" && m.width >= filesMinWidth && m.topFull() < fullFrame
+	return !m.right.hidden && m.width >= filesMinWidth && m.topFull() < fullFrame
 }
 
 func (m model) projectsFilesW() int { return clampWidth(m.rawFilesW(), 20, m.filesMaxW()) }
