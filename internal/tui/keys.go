@@ -320,21 +320,23 @@ var promptKeys = struct {
 	Up, Down, HalfUp, HalfDown, PageUp, PageDown, TabPrev, TabNext, Submit, Next, Select, Read binding
 	Back                                                                                       binding
 	Note                                                                                       binding
+	AttachImage                                                                                binding
 }{
-	Up:       nb("prev", "<Up>", "select"),
-	Down:     nb("next", "<Down>", ""),
-	HalfUp:   nb("scroll half-page-up", "<C-u>", "scroll"),
-	HalfDown: nb("scroll half-page-down", "<C-d>", ""),
-	PageUp:   nb("scroll page-up", "<PageUp>", ""),
-	PageDown: nb("scroll page-down", "<PageDown>", ""),
-	TabPrev:  nb("tab prev", "<Left>", "tabs"),
-	TabNext:  nb("tab next", "<Right>", ""),
-	Submit:   nb("answer submit", "<CR>", "submit"),
-	Next:     nb("answer submit", "<CR>", "next"), // footer label for multi-question advance
-	Select:   nb("toggle selection", "<Space>", "toggle"),
-	Read:     nb("focus transcript", "<Tab>", "read"),
-	Back:     nb("back", "<Esc>", "back"),
-	Note:     nb("answer note", "n", "note"),
+	Up:          nb("prev", "<Up>", "select"),
+	Down:        nb("next", "<Down>", ""),
+	HalfUp:      nb("scroll half-page-up", "<C-u>", "scroll"),
+	HalfDown:    nb("scroll half-page-down", "<C-d>", ""),
+	PageUp:      nb("scroll page-up", "<PageUp>", ""),
+	PageDown:    nb("scroll page-down", "<PageDown>", ""),
+	TabPrev:     nb("tab prev", "<Left>", "tabs"),
+	TabNext:     nb("tab next", "<Right>", ""),
+	Submit:      nb("answer submit", "<CR>", "submit"),
+	Next:        nb("answer submit", "<CR>", "next"), // footer label for multi-question advance
+	Select:      nb("toggle selection", "<Space>", "toggle"),
+	Read:        nb("focus transcript", "<Tab>", "read"),
+	Back:        nb("back", "<Esc>", "back"),
+	Note:        nb("answer note", "n", "note"),
+	AttachImage: nb("attach image", "<C-v>", "image"),
 }
 
 var historyProjectsKeys = struct {

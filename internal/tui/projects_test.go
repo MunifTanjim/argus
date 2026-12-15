@@ -293,7 +293,7 @@ func TestEnterSessionRecordsOrigin(t *testing.T) {
 
 	// From the flat list, exit should return to the list.
 	l := testModel()
-	l.dock.drafts = map[string]string{}
+	l.dock.drafts = map[string]draft{}
 	l = withView(l, viewHome)
 	l.sessions = map[string]session.Session{"s1": {ID: "s1"}}
 	ll, _ := l.enterSession("s1")

@@ -129,7 +129,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.mouseRelease(msg.Mouse())
 	case tea.PasteMsg:
 		switch {
-		case msg.Content == "":
+		case msg.Content == "" && (len(m.popups) > 0 || m.redactTyping() || m.topScreen() >= 0 || m.topFlow() >= 0):
+			// Only the input takes an empty paste: it attaches a clipboard image.
 		case len(m.popups) > 0:
 			return m.updatePopup(msg)
 		case m.redactTyping():
@@ -272,7 +273,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		default:
 			return m, nil
 		}
-		return m, tea.Batch(cmd, m.apply(c))
+		cmd = tea.Batch(cmd, m.apply(c))
+		return m, cmd
 	case hostInfoMsg, hostTickMsg, hostWakelockMsg:
 		return m.updateHost(msg)
 	case upgradeCheckMsg, upgradeDoneMsg:
@@ -288,11 +290,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case promptCompleteMsg:
 		return m.updatePromptComplete(msg)
 	case inputSentMsg:
-		if msg.err != nil {
-			m.flash = "send failed: " + msg.err.Error()
-			m.dock.restoreDraft(msg.id, msg.text, m.liveSessionID() == msg.id)
-		}
-		return m, nil
+		return m.inputSent(msg)
+	case clipImageMsg:
+		return m.updateClipImage(msg)
+	case clipTextMsg:
+		return m.updateClipText(msg)
+	case uploadDoneMsg:
+		return m.updateUploadDone(msg)
 	case respondResultMsg:
 		if msg.err != nil {
 			m.flash = "respond failed: " + msg.err.Error()
@@ -393,11 +397,20 @@ func (m *model) maybeSpin() tea.Cmd {
 	return spinTickCmd()
 }
 
-func (m model) sendInputCmd(id, text string) tea.Cmd {
+// sendInputCmd sends text with the images it uses. The reply carries text and
+// imgs as typed, so a failure restores the draft as it was; the image bytes
+// let a lost upload be redone.
+func (m model) sendInputCmd(id, text string, imgs []draftImage) tea.Cmd {
 	client := m.client
 	return func() tea.Msg {
-		err := client.Call(api.MethodSessionInput, api.InputParams{SessionID: id, Text: text, Submit: true, Prepare: true}, nil)
-		return inputSentMsg{err: err, id: id, text: text}
+		p := api.InputParams{SessionID: id, Text: text, Submit: true, Prepare: true}
+		if len(imgs) == 0 {
+			err := client.Call(api.MethodSessionInput, p, nil)
+			return inputSentMsg{err: err, id: id, text: text}
+		}
+		p.Text, p.Attachments = buildInput(text, imgs), uploadIDs(imgs)
+		res, imgs, err := sendWithImages(client, p, imgs)
+		return inputSentMsg{err: err, id: id, text: text, warning: res.Warning, images: imgs}
 	}
 }
 

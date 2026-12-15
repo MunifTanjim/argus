@@ -698,7 +698,7 @@ func TestSubmitIdleReplyClearsPerSessionDraft(t *testing.T) {
 
 func TestReplyDraftPrunedOnRemove(t *testing.T) {
 	m := promptModel(&session.Interaction{Kind: session.InteractionIdle})
-	m.dock.drafts["s1"] = "unsent"
+	m.dock.drafts["s1"] = draft{text: "unsent"}
 
 	params, _ := json.Marshal(registry.Event{
 		Type:    registry.EventRemoved,
@@ -713,14 +713,14 @@ func TestReplyDraftPrunedOnRemove(t *testing.T) {
 
 func TestReplyDraftPrunedOnSnapshotReplace(t *testing.T) {
 	m := promptModel(&session.Interaction{Kind: session.InteractionIdle})
-	m.dock.drafts["s1"] = "keep"
-	m.dock.drafts["gone"] = "drop"
+	m.dock.drafts["s1"] = draft{text: "keep"}
+	m.dock.drafts["gone"] = draft{text: "drop"}
 
 	res, _ := m.Update(sessionsReplacedMsg([]session.Session{{ID: "s1"}}))
 	m = res.(model)
 
-	if m.dock.drafts["s1"] != "keep" {
-		t.Errorf("draft for a live session should survive a snapshot, got %q", m.dock.drafts["s1"])
+	if m.dock.drafts["s1"].text != "keep" {
+		t.Errorf("draft for a live session should survive a snapshot, got %q", m.dock.drafts["s1"].text)
 	}
 	if _, ok := m.dock.drafts["gone"]; ok {
 		t.Errorf("draft for an absent session should be pruned, drafts=%v", m.dock.drafts)
