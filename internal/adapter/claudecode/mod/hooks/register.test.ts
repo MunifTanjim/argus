@@ -241,7 +241,7 @@ test('poll sends the kinds it runs', OPTIONS, async ($, on) => {
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
   await clock.settle()
   const poll = sent.find(s => s.path === '/claude/poll')
-  expect(poll?.body.kinds).toEqual(['prompt', 'exit', 'fill', 'shell', 'commands'])
+  expect(poll?.body.kinds).toEqual(['prompt', 'exit', 'fill', 'shell', 'commands', 'read', 'hold', 'release', 'submitted'])
 })
 
 test('commands kind acks the command list', OPTIONS, async ($, on) => {
@@ -1193,6 +1193,181 @@ test('a fill that lands after its accepted ack gives the draft back', OPTIONS, a
   expect(sent.filter(s => s.path === '/claude/ack').map(s => s.body)).toEqual([{ id: '1' }])
   expect(fills).toEqual(['steer', 'my draft'])
 })
+
+// Runs the commands in order, one poll, and returns the acks.
+async function runCommands(
+  $: EngineInterface,
+  on: On,
+  clock: ReturnType<typeof mock.clock>,
+  commands: { kind: string; text?: string }[],
+) {
+  const queue = [{ commands: commands.map((c, i) => ({ id: String(i + 1), text: '', ...c })) }]
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  return sent.filter(s => s.path === '/claude/ack').map(s => s.body)
+}
+
+test('read acks the input box', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  inputBox(on, 'my draft')
+  const acks = await runCommands($, on, clock, [{ kind: 'read' }])
+  expect(acks).toEqual([{ id: '1', ran: true, data: { text: 'my draft', cursor: 8 } }])
+})
+
+test('hold clears the box and fill puts the held draft back after submit', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const fills = boxState(on, 'my draft')
+  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+  const acks = await runCommands($, on, clock, [{ kind: 'hold' }, { kind: 'fill', text: 'final text' }])
+  expect(acks).toEqual([{ id: '1', ran: true }, { id: '2', ran: true }])
+  await $.prompt.submit({ text: 'final text' } as never)
+  expect(fills).toEqual(['', 'final text', 'my draft'])
+})
+
+test('hold refuses a draft with images', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const fills = inputBox(on, 'look [Image #1]')
+  const acks = await runCommands($, on, clock, [{ kind: 'hold' }])
+  expect(acks).toEqual([{ id: '1', error: 'draft-images' }])
+  expect(fills).toEqual([])
+})
+
+test('fill refuses a draft with images', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const fills = inputBox(on, 'look [Image #1]')
+  const acks = await runCommands($, on, clock, [{ kind: 'fill', text: 'steer' }])
+  expect(acks).toEqual([{ id: '1', error: 'draft-images' }])
+  expect(fills).toEqual([])
+})
+
+test('a hold that lands after its accepted ack gives the draft back', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const fills: string[] = []
+  on('prompt.read', () => ({ value: { text: 'my draft', cursor: 8 } }) as never)
+  on('prompt.fill', async ($, e) => {
+    if (fills.length === 0) await clock.sleep(1500) // past the ack window
+    fills.push(e.text)
+    return { isFilled: true } as never
+  })
+  const queue = [{ commands: [{ id: '1', kind: 'hold', text: '' }] }]
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  await clock.advance(1500)
+  await clock.settle()
+  expect(sent.filter(s => s.path === '/claude/ack').map(s => s.body)).toEqual([{ id: '1' }])
+  expect(fills).toEqual(['', 'my draft'])
+})
+
+test('release puts the held draft back', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const fills = boxState(on, 'my draft')
+  const acks = await runCommands($, on, clock, [{ kind: 'hold' }, { kind: 'release' }])
+  expect(acks).toEqual([{ id: '1', ran: true }, { id: '2', ran: true }])
+  expect(fills).toEqual(['', 'my draft'])
+})
+
+test('hold keeps an already-held draft', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const fills: string[] = []
+  const reads = ['my draft', 'leftover', '']
+  on('prompt.read', () => ({ value: { text: reads.shift() ?? '', cursor: 0 } }) as never)
+  on('prompt.fill', ($, e) => (fills.push(e.text), { isFilled: true } as never))
+  const acks = await runCommands($, on, clock, [{ kind: 'hold' }, { kind: 'hold' }, { kind: 'release' }])
+  expect(acks).toEqual([{ id: '1', ran: true }, { id: '2', ran: true }, { id: '3', ran: true }])
+  expect(fills).toEqual(['', '', 'my draft'])
+})
+
+test('release after a fill puts the saved draft back', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const fills = boxState(on, 'my draft')
+  await runCommands($, on, clock, [{ kind: 'hold' }, { kind: 'fill', text: 'final' }, { kind: 'release' }])
+  expect(fills).toEqual(['', 'final', 'my draft'])
+})
+
+test('release with nothing held clears the box', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const fills = inputBox(on, 'typed since')
+  const acks = await runCommands($, on, clock, [{ kind: 'release' }])
+  expect(acks).toEqual([{ id: '1', ran: true }])
+  expect(fills).toEqual([''])
+})
+
+// Runs a fill then a submitted check for text, one poll, after before ran;
+// acks() reads the acks so far.
+async function runSubmitted(
+  $: EngineInterface,
+  on: On,
+  clock: ReturnType<typeof mock.clock>,
+  text: string,
+  before = async () => {},
+) {
+  const queue = [{ commands: [{ id: '1', kind: 'fill', text }, { id: '2', kind: 'submitted', text }] }]
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await before()
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  return () => sent.filter(s => s.path === '/claude/ack').map(s => s.body)
+}
+
+test('submitted acks the image count of the matching submit', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  inputBox(on, '')
+  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+  const acks = await runSubmitted($, on, clock, 'look')
+  await $.prompt.submit({
+    text: 'look',
+    attachments: [{ type: 'image' }, { type: 'image' }, { type: 'document' }],
+  } as never)
+  await clock.advance(25)
+  await clock.settle()
+  expect(acks()).toEqual([{ id: '1', ran: true }, { id: '2', ran: true, data: { images: 2 } }])
+})
+
+test('submitted ignores an identical submit from before the fill', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  inputBox(on, '')
+  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+  const acks = await runSubmitted($, on, clock, 'look', async () => {
+    await $.prompt.submit({ text: 'look', attachments: [{ type: 'image' }] } as never)
+    await clock.advance(10)
+  })
+  expect(acks()).toEqual([{ id: '1', ran: true }])
+  await clock.advance(3000)
+  await clock.settle()
+  expect(acks()).toEqual([{ id: '1', ran: true }, { id: '2', ran: true, data: { images: -1 } }])
+})
+
+test('submitted acks -1 when no matching submit arrives', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const queue = [{ commands: [{ id: '1', kind: 'submitted', text: 'look' }] }]
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  const acks = () => sent.filter(s => s.path === '/claude/ack').map(s => s.body)
+  expect(acks()).toEqual([])
+  await clock.advance(3000)
+  await clock.settle()
+  expect(acks()).toEqual([{ id: '1', ran: true, data: { images: -1 } }])
+})
+
+// An input box whose text follows its fills, so a hold leaves it empty.
+function boxState(on: On, draft: string) {
+  const fills: string[] = []
+  let text = draft
+  on('prompt.read', () => ({ value: { text, cursor: text.length } }) as never)
+  on('prompt.fill', ($, e) => {
+    fills.push(e.text)
+    text = e.text
+    return { isFilled: true } as never
+  })
+  return fills
+}
 
 // Claude's input box under tmux keys: a typed "!" on an empty box turns bash
 // mode on, Enter submits, and a replacing fill leaves bash mode.

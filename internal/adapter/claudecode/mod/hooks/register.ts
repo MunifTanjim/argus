@@ -25,6 +25,8 @@ const BANG_MS = 300
 // How long a bash mode command's Enter may take to submit it.
 const SUBMIT_WAIT_MS = 2000
 const SUBMIT_POLL_MS = 25
+// How long a submitted command waits for the submit it asks about.
+const SUBMITTED_WAIT_MS = 3000
 // A shell command's ack window: it outlasts both waits, so a failure is acked.
 const SHELL_ACK_WINDOW_MS = 4000
 // The statuses a task notification reports for a task that ended.
@@ -38,9 +40,13 @@ const FAIL_BUSY = 'busy'
 const FAIL_HELD = 'held'
 // The drop reason Claude gives for that refusal.
 const DROP_STOPPED = 'the session was stopped and nobody has sent input since'
+// The failure a hold or fill acks when the draft has pasted images
+// (modbridge.FailDraftImages): putting the draft back would drop them.
+const FAIL_DRAFT_IMAGES = 'draft-images'
+const IMAGE_MARKER = /\[Image #\d+\]/
 
 // The command kinds run handles, sent on each poll so argusd sends no other.
-const KINDS = ['prompt', 'exit', 'fill', 'shell', 'commands'] as const
+const KINDS = ['prompt', 'exit', 'fill', 'shell', 'commands', 'read', 'hold', 'release', 'submitted'] as const
 
 export type Command = { id: string; kind: (typeof KINDS)[number]; text: string }
 
@@ -102,7 +108,14 @@ let lastCost: number | undefined
 // The text a fill put in Claude's input box and the draft it replaced, until
 // argus's Enter submits the text.
 let filled: { text: string; draft: string; at: number } | undefined
-// Fills acked as accepted, not filled: argus sends no Enter for them.
+// The draft a hold took out of the input box, until a fill or release puts it back.
+let held: string | undefined
+// The last prompt submitted and how many images it carried.
+let lastSubmit: { text: string; images: number; at: number } | undefined
+// When the last fill started: only a later submit can carry its text.
+let fillAt: number | undefined
+// Fills and holds acked as accepted, not run: argus sends no Enter after such a
+// fill and no release after such a hold.
 const abandoned = new Set<string>()
 // The main loop's running background shells, by task id, in start order.
 const shells = new Map<string, Shell>()
@@ -116,6 +129,9 @@ export const register: Register = (on, options) => {
   lastEffort = undefined
   lastCost = undefined
   filled = undefined
+  held = undefined
+  lastSubmit = undefined
+  fillAt = undefined
   abandoned.clear()
   shells.clear()
   calls.clear()
@@ -137,6 +153,11 @@ export const register: Register = (on, options) => {
   // the settings hooks beneath run, so a slow hook cannot expire it.
   on('prompt.submit', async ($, e, next) => {
     void endDialogs($)
+    lastSubmit = {
+      text: e.text,
+      images: e.attachments?.filter(a => a.type === 'image').length ?? 0,
+      at: await $.clock.now(),
+    }
     const draft = await takeDraft($, e.text)
     const result = await next(e)
     if (draft !== undefined) await $.prompt.fill({ text: draft, mode: 'replace' }).catch(() => undefined)
@@ -786,10 +807,12 @@ function schedulePoll($: EngineInterface, delayMs: number, retryMs: number, gen:
 export async function run($: EngineInterface, c: Command): Promise<void> {
   if (c.kind === 'exit') return exit($, c)
   if (c.kind === 'commands') return listCommands($, c)
+  if (c.kind === 'read') return readBox($, c)
+  if (c.kind === 'submitted') return submittedImages($, c)
   const window = c.kind === 'shell' ? SHELL_ACK_WINDOW_MS : ACK_WINDOW_MS
   const failure = await Promise.race([execute($, c), $.clock.sleep(window).then(() => PENDING)])
   if (failure === PENDING) {
-    if (c.kind === 'fill') abandoned.add(c.id)
+    if (c.kind === 'fill' || c.kind === 'hold') abandoned.add(c.id)
     await ack($, { id: c.id })
     return
   }
@@ -819,6 +842,32 @@ async function listCommands($: EngineInterface, c: Command): Promise<void> {
   await ack($, body)
 }
 
+async function readBox($: EngineInterface, c: Command): Promise<void> {
+  let body: Record<string, unknown>
+  try {
+    const { text, cursor } = await $.prompt.read()
+    body = { id: c.id, ran: true, data: { text, cursor } }
+  } catch (err) {
+    body = { id: c.id, error: String(err) }
+  }
+  await ack($, body)
+}
+
+// Acks the image count of the submit that carried c.text, or -1 when none
+// arrives in time. A submit from before the last fill carried an older prompt.
+async function submittedImages($: EngineInterface, c: Command): Promise<void> {
+  let images = -1
+  for (let waited = 0; ; waited += SUBMIT_POLL_MS) {
+    if (lastSubmit && fillAt !== undefined && lastSubmit.at >= fillAt && lastSubmit.text.trim() === c.text.trim()) {
+      images = lastSubmit.images
+      break
+    }
+    if (waited >= SUBMITTED_WAIT_MS) break
+    await $.clock.sleep(SUBMIT_POLL_MS)
+  }
+  await ack($, { id: c.id, ran: true, data: { images } })
+}
+
 // argusd fails the send in argus when no ack comes, so a failed ack is dropped.
 function ack($: EngineInterface, body: Record<string, unknown>): Promise<string> {
   return post($, '/claude/ack', body).catch(() => '')
@@ -832,6 +881,10 @@ async function execute($: EngineInterface, c: Command): Promise<string> {
     const slash = /^\/(\S+)\s*([\s\S]*)$/.exec(c.text)
     if (c.kind === 'fill') {
       failure = await fill($, c)
+    } else if (c.kind === 'hold') {
+      failure = await hold($, c)
+    } else if (c.kind === 'release') {
+      failure = await release($)
     } else if (c.kind === 'shell') {
       failure = await shell($, c)
     } else if (slash?.[1].includes('/')) {
@@ -861,15 +914,49 @@ async function execute($: EngineInterface, c: Command): Promise<string> {
 
 // Resolves with the failure, or '' once filled.
 async function fill($: EngineInterface, c: Command): Promise<string> {
+  const at = await $.clock.now()
   const box = await $.prompt.read()
+  if (held === undefined && IMAGE_MARKER.test(box.text)) return FAIL_DRAFT_IMAGES
+  const draft = held ?? box.text
   const r = await $.prompt.fill({ text: c.text, mode: 'replace' })
   if (!r.isFilled) return refused(r)
+  held = undefined
   // Acked as accepted while this ran: no Enter follows, so give the draft back.
+  if (abandoned.delete(c.id)) {
+    await $.prompt.fill({ text: draft, mode: 'replace' })
+    return ''
+  }
+  filled = { text: c.text, draft, at: await $.clock.now() }
+  fillAt = at
+  return ''
+}
+
+// Takes the draft out of the input box so a later fill finds it empty. A draft
+// with images cannot be put back as text.
+async function hold($: EngineInterface, c: Command): Promise<string> {
+  const box = await $.prompt.read()
+  // A held draft outlives an interrupted sequence; the box then holds leftovers.
+  if (held === undefined && IMAGE_MARKER.test(box.text)) return FAIL_DRAFT_IMAGES
+  const r = await $.prompt.fill({ text: '', mode: 'replace' })
+  if (!r.isFilled) return refused(r)
+  // Acked as accepted while this ran: no release follows, so give the box back.
   if (abandoned.delete(c.id)) {
     await $.prompt.fill({ text: box.text, mode: 'replace' })
     return ''
   }
-  filled = { text: c.text, draft: box.text, at: await $.clock.now() }
+  held ??= box.text
+  return ''
+}
+
+// Puts back the held draft, else the draft a fill saved; with neither, clears
+// the box. A failure path after a fill sends only a release, so the draft must
+// come back from here.
+async function release($: EngineInterface): Promise<string> {
+  const draft = held ?? filled?.draft ?? ''
+  const r = await $.prompt.fill({ text: draft, mode: 'replace' })
+  if (!r.isFilled) return refused(r)
+  held = undefined
+  filled = undefined
   return ''
 }
 

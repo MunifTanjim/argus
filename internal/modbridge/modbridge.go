@@ -15,11 +15,15 @@ import (
 
 // Command kinds the mod runs.
 const (
-	KindPrompt   = "prompt"   // a prompt, or a slash command when it starts with "/"
-	KindExit     = "exit"     // end the session
-	KindFill     = "fill"     // put text in Claude's input box in place of the draft
-	KindShell    = "shell"    // run "!" bash mode input in Claude's pane, keeping the draft
-	KindCommands = "commands" // list Claude's slash commands; the ack carries them
+	KindPrompt    = "prompt"    // a prompt, or a slash command when it starts with "/"
+	KindExit      = "exit"      // end the session
+	KindFill      = "fill"      // put text in Claude's input box in place of the draft
+	KindShell     = "shell"     // run "!" bash mode input in Claude's pane, keeping the draft
+	KindCommands  = "commands"  // list Claude's slash commands; the ack carries them
+	KindRead      = "read"      // read Claude's draft; the ack carries {"text","cursor"}
+	KindHold      = "hold"      // set the draft aside and clear the input box
+	KindRelease   = "release"   // put the held draft back
+	KindSubmitted = "submitted" // report the images in the last submitted prompt; the ack carries {"images": n}, n = -1 when no matching submit came
 )
 
 // legacyKinds are what a mod that lists no kinds on its poll runs.
@@ -32,6 +36,10 @@ const FailBusy = "busy"
 // FailHeld is the failure the mod acks for a prompt Claude refused because the
 // user stopped the session and has sent no input since.
 const FailHeld = "held"
+
+// FailDraftImages is the failure the mod acks for a fill refused because
+// Claude's draft holds images, which a text fill would lose.
+const FailDraftImages = "draft-images"
 
 // Command is one instruction for the mod. The mod acks it by ID once run, or
 // once accepted when it is still waiting (e.g. on a running turn).
@@ -55,8 +63,11 @@ var ErrBusy = errors.New("claude's input is held by a dialog")
 // input from the mod until someone types in it.
 var ErrHeld = errors.New("claude holds the mod's input since the session was stopped")
 
+// ErrDraftImages reports a command the mod refused with FailDraftImages.
+var ErrDraftImages = errors.New("claude's draft has images")
+
 // failErrs maps the failure codes the mod acks to the errors Send returns.
-var failErrs = map[string]error{FailBusy: ErrBusy, FailHeld: ErrHeld}
+var failErrs = map[string]error{FailBusy: ErrBusy, FailHeld: ErrHeld, FailDraftImages: ErrDraftImages}
 
 // ErrUnsupported reports a command kind the session's mod does not run.
 var ErrUnsupported = errors.New("claude's mod does not run this command")
@@ -165,6 +176,14 @@ type ack struct {
 	err  error
 	ran  bool
 	data json.RawMessage
+}
+
+// Runs reports whether the last poll of sessionID listed kind.
+func (b *Bridge) Runs(sessionID, kind string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c := b.conns[sessionID]
+	return c != nil && slices.Contains(c.kinds, kind)
 }
 
 // Send hands cmd to sessionID's open poll and waits for the mod's ack. Between
