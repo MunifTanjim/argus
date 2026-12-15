@@ -1130,3 +1130,155 @@ func TestUnfilledInputErrors(t *testing.T) {
 		})
 	}
 }
+
+type fakeImagePrompter struct {
+	adapter.Adapter
+	canAttach bool
+	warning   string
+	err       error
+	called    bool
+	gotText   string
+	gotPaths  []string
+}
+
+func (f *fakeImagePrompter) CanAttachImage(session.Session) bool { return f.canAttach }
+
+func (f *fakeImagePrompter) SendImagePrompt(_ context.Context, _ adapter.ImagePane, _ session.Session, text string, paths []string) (string, error) {
+	f.called, f.gotText, f.gotPaths = true, text, paths
+	return f.warning, f.err
+}
+
+func imageNode(t *testing.T, fi *fakeImagePrompter) (*Node, session.Session) {
+	t.Helper()
+	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: tmux.New("argus-image-test")})
+	d.adapters["claude"] = fi
+	d.uploads = newUploadStore(filepath.Join(t.TempDir(), "uploads"), 1<<20, time.Hour, time.Now)
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "claude", Server: session.TmuxServerArgus, PaneID: "%1",
+		AgentSessionID: "ses_1", Status: session.StatusIdle, Input: session.InputAPI})
+	return d, s
+}
+
+func TestWithCapsStampsCanAttachImage(t *testing.T) {
+	fi := &fakeImagePrompter{}
+	d, s := imageNode(t, fi)
+	if d.withCaps(s).CanAttachImage {
+		t.Fatal("CanAttachImage set while the adapter says no")
+	}
+	fi.canAttach = true
+	if !d.withCaps(s).CanAttachImage {
+		t.Fatal("CanAttachImage not set while the adapter says yes")
+	}
+	if d.withCaps(session.Session{Agent: "opencode"}).CanAttachImage {
+		t.Fatal("CanAttachImage set for an adapter that is no ImagePrompter")
+	}
+}
+
+func TestSessionInputWithAttachmentsDelivers(t *testing.T) {
+	fi := &fakeImagePrompter{canAttach: true, warning: "heads up"}
+	d, s := imageNode(t, fi)
+	id1, err := d.uploads.Put(s.ID, pngData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, _ := d.uploads.Put(s.ID, pngData)
+	p1, _ := d.uploads.Path(s.ID, id1)
+	p2, _ := d.uploads.Path(s.ID, id2)
+
+	params, _ := json.Marshal(api.InputParams{SessionID: s.ID, Text: "see [Image #1] and [Image #2]", Submit: true, Attachments: []string{id1, id2}})
+	res, err := d.handleSessionInput(context.Background(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := res.(api.InputResult); !ok || r.Warning != "heads up" {
+		t.Fatalf("result = %#v", res)
+	}
+	if !fi.called || fi.gotText != "see [Image #1] and [Image #2]" || !slices.Equal(fi.gotPaths, []string{p1, p2}) {
+		t.Fatalf("called=%v text=%q paths=%v", fi.called, fi.gotText, fi.gotPaths)
+	}
+	for _, id := range []string{id1, id2} {
+		if _, ok := d.uploads.Path(s.ID, id); ok {
+			t.Fatalf("upload %s kept after delivery", id)
+		}
+	}
+	for _, p := range []string{p1, p2} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("file %s kept after delivery: %v", p, err)
+		}
+	}
+}
+
+func TestSessionInputAttachmentsRemovedWhenSendFails(t *testing.T) {
+	fi := &fakeImagePrompter{canAttach: true, err: errors.New("boom")}
+	d, s := imageNode(t, fi)
+	id, _ := d.uploads.Put(s.ID, pngData)
+	params, _ := json.Marshal(api.InputParams{SessionID: s.ID, Text: "[Image #1]", Submit: true, Attachments: []string{id}})
+	if _, err := d.handleSessionInput(context.Background(), params); err == nil || err.Error() != "boom" {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok := d.uploads.Path(s.ID, id); ok {
+		t.Fatal("upload kept after a failed send")
+	}
+}
+
+func TestSessionInputUnknownUploadFails(t *testing.T) {
+	fi := &fakeImagePrompter{canAttach: true}
+	d, s := imageNode(t, fi)
+	id, _ := d.uploads.Put(s.ID, pngData)
+	params, _ := json.Marshal(api.InputParams{SessionID: s.ID, Text: "x", Submit: true, Attachments: []string{id, "nope"}})
+	_, err := d.handleSessionInput(context.Background(), params)
+	if re, ok := errors.AsType[*api.RPCError](err); !ok || re.Code != api.CodeUnknownUpload {
+		t.Fatalf("err = %v", err)
+	}
+	if fi.called {
+		t.Fatal("adapter called with an unknown upload")
+	}
+	if _, ok := d.uploads.Path(s.ID, id); !ok {
+		t.Fatal("known upload removed on refusal")
+	}
+}
+
+func TestSessionInputCannotAttachFails(t *testing.T) {
+	fi := &fakeImagePrompter{canAttach: false}
+	d, s := imageNode(t, fi)
+	id, _ := d.uploads.Put(s.ID, pngData)
+	params, _ := json.Marshal(api.InputParams{SessionID: s.ID, Text: "x", Submit: true, Attachments: []string{id}})
+	if _, err := d.handleSessionInput(context.Background(), params); !errors.Is(err, api.ErrCannotAttachImage) {
+		t.Fatalf("err = %v", err)
+	}
+	if fi.called {
+		t.Fatal("adapter called though it cannot attach")
+	}
+	if _, ok := d.uploads.Path(s.ID, id); !ok {
+		t.Fatal("upload removed on refusal")
+	}
+}
+
+func TestSessionInputAttachmentsRequireSubmit(t *testing.T) {
+	fi := &fakeImagePrompter{canAttach: true}
+	d, s := imageNode(t, fi)
+	id, _ := d.uploads.Put(s.ID, pngData)
+	params, _ := json.Marshal(api.InputParams{SessionID: s.ID, Text: "[Image #1]", Prepare: true, Attachments: []string{id}})
+	_, err := d.handleSessionInput(context.Background(), params)
+	if re, ok := errors.AsType[*api.RPCError](err); !ok || re.Code != api.CodeInvalidRequest {
+		t.Fatalf("err = %v", err)
+	}
+	if fi.called {
+		t.Fatal("adapter called without submit")
+	}
+	if _, ok := d.uploads.Path(s.ID, id); !ok {
+		t.Fatal("upload removed on refusal")
+	}
+}
+
+func TestFileUploadCannotAttachFails(t *testing.T) {
+	fi := &fakeImagePrompter{canAttach: false}
+	d, s := imageNode(t, fi)
+	params, _ := json.Marshal(api.FileUploadParams{SessionID: s.ID, Data: pngData})
+	if _, err := d.handleFileUpload(context.Background(), params); !errors.Is(err, api.ErrCannotAttachImage) {
+		t.Fatalf("err = %v", err)
+	}
+	fi.canAttach = true
+	if _, err := d.handleFileUpload(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+}

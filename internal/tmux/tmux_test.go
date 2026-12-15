@@ -770,3 +770,32 @@ func TestNewWindowConcurrentFirstCreates(t *testing.T) {
 		t.Fatalf("windows = %d, want 4", len(ws))
 	}
 }
+
+func TestPasteBufferSendsBracketedPasteWithLF(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
+
+	pane, err := c.NewSession(ctx, NewSessionOpts{
+		Name: "work", Width: 120, Height: 40,
+		Command: "sh", Args: []string{"-c", "printf '\\033[?2004h'; echo ready; cat -v"},
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+
+	capture := func() string {
+		out, _ := c.CapturePane(ctx, pane, CaptureOpts{})
+		return out
+	}
+	if !waitFor(func() bool { return contains(capture(), "ready") }) {
+		t.Fatalf("pane not ready; capture:\n%s", capture())
+	}
+
+	if err := c.PasteBuffer(ctx, pane, "a b\nc"); err != nil {
+		t.Fatalf("PasteBuffer: %v", err)
+	}
+
+	if !waitFor(func() bool { return contains(capture(), "^[[200~a b\nc^[[201~") }) {
+		t.Fatalf("paste not delivered; capture:\n%s", capture())
+	}
+}

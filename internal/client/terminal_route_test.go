@@ -433,3 +433,40 @@ func TestHandleTermIDSkipsMarshalForTypedInput(t *testing.T) {
 		t.Errorf("handleTermID allocs = %v, want 0 (no JSON marshal)", n)
 	}
 }
+
+func TestE2EFileUploadRoutesBySessionAsCBOR(t *testing.T) {
+	k, _ := e2e.GenerateKeyPair()
+	var got []api.FileUploadParams
+	n := &fakeNode{id: "n1", key: k, cbor: true, handle: func(method string, params json.RawMessage) (json.RawMessage, *api.RPCError, *fakeNote) {
+		if method == api.MethodFileUpload {
+			var p api.FileUploadParams
+			_ = json.Unmarshal(params, &p)
+			got = append(got, p)
+			return json.RawMessage(`{"id":"u1"}`), nil, nil
+		}
+		return json.RawMessage(`null`), nil, nil
+	}}
+	g, conn := newFakeMultiGateway(t, n)
+	g.cbor = true
+	defer g.peer.Close()
+	c, _ := NewE2EClient(conn)
+	defer c.Close()
+	if err := c.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	var res api.FileUploadResult
+	data := []byte{0x89, 'P', 'N', 'G'}
+	err := c.Call(api.MethodFileUpload, api.FileUploadParams{SessionID: session.CompositeID("n1", "s1"), Data: data}, &res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ID != "u1" {
+		t.Errorf("result = %+v", res)
+	}
+	if encs := g.requestEncs(n, api.MethodFileUpload); len(encs) != 1 || encs[0] != api.EncodingCBOR {
+		t.Fatalf("file.upload encodings = %v, want [CBOR]", encs)
+	}
+	if len(got) != 1 || got[0].SessionID != "s1" || !bytes.Equal(got[0].Data, data) {
+		t.Errorf("node got %+v, want session s1 with data", got)
+	}
+}

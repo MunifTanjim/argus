@@ -28,6 +28,31 @@ var ErrInputHeld = errors.New("the agent takes no prompt from argus until someon
 // tmux pane, for an agent that takes it only as typed keys.
 var ErrShellNeedsPane = errors.New("bash mode (!) needs a tmux session")
 
+// ErrCannotAttachImage is returned for image attachments to a session that
+// can't take them.
+var ErrCannotAttachImage = errors.New("session can't take images")
+
+// ErrDraftHasImages is returned when claude's own prompt draft already holds
+// images, so attaching more would mix them up.
+var ErrDraftHasImages = errors.New("claude's draft has images: send or clear it there first")
+
+// ErrUnknownUpload is returned for an attachment id that is not a pending upload.
+var ErrUnknownUpload = errors.New("unknown upload")
+
+// ErrImageNotAttached is returned when claude did not attach a pasted image.
+var ErrImageNotAttached = errors.New("claude did not attach the image")
+
+// MaxUploadSize is the largest file.upload payload, in bytes.
+const MaxUploadSize = 8 << 20
+
+// ImageExts maps each image media type file.upload accepts to its extension.
+var ImageExts = map[string]string{
+	"image/png":  ".png",
+	"image/jpeg": ".jpg",
+	"image/gif":  ".gif",
+	"image/webp": ".webp",
+}
+
 const jsonrpcVersion = "2.0"
 
 // Method names exchanged over the wire.
@@ -39,7 +64,8 @@ const (
 	MethodSessionTranscriptView = "sessions.transcriptView" // request: TranscriptParams; result: transcript.TranscriptView
 	MethodSessionToolDetail     = "sessions.toolDetail"     // request: ToolDetailParams; result: ToolDetail
 	MethodSessionCapture        = "sessions.capture"        // request: SessionRef; result: CaptureResult
-	MethodSessionInput          = "sessions.input"          // request: InputParams; result: nil
+	MethodSessionInput          = "sessions.input"          // request: InputParams; result: InputResult (nil-result callers still work)
+	MethodFileUpload            = "file.upload"             // request: FileUploadParams; result: FileUploadResult
 	MethodSessionKey            = "sessions.key"            // request: KeyParams; result: nil
 	MethodSessionRespond        = "sessions.respond"        // request: RespondParams; result: nil
 	MethodSessionSpawn          = "sessions.spawn"          // request: SpawnParams; result: SpawnResult
@@ -687,7 +713,7 @@ type CBORNegotiator interface {
 }
 
 // CBORMethods are the methods whose messages travel as CBOR frames once negotiated.
-var CBORMethods = map[string]bool{MethodTerminalOutput: true, MethodTerminalInput: true}
+var CBORMethods = map[string]bool{MethodTerminalOutput: true, MethodTerminalInput: true, MethodFileUpload: true}
 
 // ServerInfo carries server-wide metadata for a connected client: server version
 // and connected nodes. Served by the gateway.
@@ -976,6 +1002,24 @@ type InputParams struct {
 	Text      string `json:"text"`
 	Submit    bool   `json:"submit"`
 	Prepare   bool   `json:"prepare"`
+	// Attachments are ids from file.upload, attached to the prompt in order.
+	Attachments []string `json:"attachments,omitempty"`
+}
+
+// InputResult is the result of sessions.input.
+type InputResult struct {
+	Warning string `json:"warning,omitempty"`
+}
+
+// FileUploadParams uploads a file for a session, to attach to a later prompt.
+type FileUploadParams struct {
+	SessionID string `json:"session_id" cbor:"session_id"`
+	Data      []byte `json:"data"`
+}
+
+// FileUploadResult identifies an uploaded file in InputParams.Attachments.
+type FileUploadResult struct {
+	ID string `json:"id"`
 }
 
 // KeyParams sends one or more named keys (e.g. "Escape", "C-c", "Enter").
@@ -1106,6 +1150,9 @@ const (
 	// for good, for example a bad sender or a malformed message. The sender
 	// drops it. Every other error reply is transient, and the sender retries.
 	CodePushRejected = 4422
+	// CodeUnknownUpload marks a sessions.input whose attachment id is not a
+	// pending upload. The client can upload the images again and retry.
+	CodeUnknownUpload = 4040
 )
 
 // TranscriptSubscribeParams opens a subscription. AgentID selects a subagent

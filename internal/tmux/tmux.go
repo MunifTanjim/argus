@@ -9,6 +9,8 @@ package tmux
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -399,6 +401,22 @@ func bracketedPaste(text string) string {
 // single-line so interactive triggers (slash menus, @-mentions) still fire as typed.
 func (c *Client) PasteText(ctx context.Context, paneID, text string) error {
 	_, err := c.run(ctx, "send-keys", "-t", paneID, "-l", "--", bracketedPaste(text))
+	return err
+}
+
+// PasteBuffer pastes text through a named tmux buffer as a bracketed paste when
+// the app enabled bracketed paste (-p). Unlike PasteText, LFs are kept as-is,
+// and the buffer is deleted after pasting (-d). Does NOT submit.
+func (c *Client) PasteBuffer(ctx context.Context, paneID, text string) error {
+	var rnd [8]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return err
+	}
+	name := "argus-paste-" + hex.EncodeToString(rnd[:])
+	if _, err := c.run(ctx, "set-buffer", "-b", name, "--", text); err != nil {
+		return err
+	}
+	_, err := c.run(ctx, "paste-buffer", "-p", "-r", "-d", "-b", name, "-t", paneID)
 	return err
 }
 

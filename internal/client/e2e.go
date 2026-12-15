@@ -555,6 +555,14 @@ func (m *E2EClient) Call(method string, params, out any) error {
 		}
 		return m.routeByHandle(m.termNode, id, method, params, out)
 	}
+	if p, ok := params.(api.FileUploadParams); ok && method == api.MethodFileUpload {
+		nodeID, localID, ok := session.SplitCompositeID(p.SessionID)
+		if !ok {
+			return &api.RPCError{Code: api.CodeInvalidRequest, Message: "session id is not gateway-qualified: " + p.SessionID}
+		}
+		p.SessionID = localID
+		return m.callNode(nodeID, method, p, out)
+	}
 	raw, err := toRaw(params)
 	if err != nil {
 		return err

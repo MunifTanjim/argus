@@ -251,6 +251,11 @@ type Session struct {
 	// allow sending.
 	CanPrompt bool `json:"can_prompt,omitempty"`
 
+	// CanAttachImage reports that argus can attach pasted images to a prompt for
+	// this session. Node-computed on emit: the single signal clients use to offer
+	// image paste.
+	CanAttachImage bool `json:"can_attach_image,omitempty"`
+
 	// Repo is the basename of the session directory's git repository, when known
 	// (path-derived, not from the transcript).
 	Repo string `json:"repo,omitempty"`

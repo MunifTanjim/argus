@@ -54,6 +54,7 @@ type cborParamsKey struct{}
 // cborParamDecoders decode the params of the CBORMethods requests.
 var cborParamDecoders = map[string]func([]byte) (any, error){
 	MethodTerminalInput: decodeCBORParams[TerminalInputParams],
+	MethodFileUpload:    decodeCBORParams[FileUploadParams],
 }
 
 func decodeCBORParams[T any](b []byte) (any, error) {

@@ -231,6 +231,20 @@ type PaneFiller interface {
 	FillPrompt(ctx context.Context, sess session.Session, text string) (filled bool, err error)
 }
 
+// ImagePane is a pane controller that can also paste text through a tmux buffer.
+type ImagePane interface {
+	PaneController
+	PasteBuffer(ctx context.Context, paneID, text string) error
+}
+
+// ImagePrompter delivers a prompt with images, given as node file paths, to a
+// session. text marks each image as "[Image #k]", k counting from 1 into paths.
+// warning is a non-fatal note about a prompt that was sent.
+type ImagePrompter interface {
+	CanAttachImage(s session.Session) bool
+	SendImagePrompt(ctx context.Context, pane ImagePane, sess session.Session, text string, paths []string) (warning string, err error)
+}
+
 // ShellInput runs input the agent's prompt API would send to the model as text:
 // "!" bash mode, and commands only the agent's editor runs. submit is true when
 // the input waits in the session's input box for the node to submit with Enter

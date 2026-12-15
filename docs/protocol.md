@@ -97,7 +97,7 @@ per WebSocket message.
   `127.0.0.1:N` on the gateway host and speaks WebSocket through that tunnel.
   `port` is `8443` by default. This form takes no path.
 
-The Flutter app accepts only `ws://` and `wss://` URLs without a path.
+The mobile app accepts only `ws://` and `wss://` URLs without a path.
 
 ### Framing
 
@@ -173,10 +173,11 @@ frame, `body` is `seal(CBOR(params))`. The sealed value of a CBOR response is a
 CBOR map with exactly one of `result` or `error`. The gateway sees the same
 cleartext fields as for a JSON relay frame. `e2e.handshake` always uses JSON.
 
-Only these methods use CBOR frames: `terminal.output` and `terminal.input`.
-`terminal.input` is still a request. Its response has `result: null` or an
-error. A receiver accepts JSON and CBOR frames for these methods at any time.
-All other methods use JSON.
+Only these methods use CBOR frames: `terminal.output`, `terminal.input`, and
+`file.upload`. `terminal.input` and `file.upload` are still requests. The
+response of `terminal.input` has `result: null` or an error, and the response
+of `file.upload` has `{ id }` or an error. A receiver accepts JSON and CBOR
+frames for these methods at any time. All other methods use JSON.
 
 #### The `cbor` capability
 
@@ -208,7 +209,7 @@ The sending rules:
 ### Request ids
 
 Each side picks its own request ids. Use integers. A server echoes the `id`
-exactly as it received it, but the Go peer matches responses only as integers.
+exactly as it received it, but Argus peers match responses only by integer id.
 On relay frames, use one counter for all channels of a connection, so that
 each id is unique on the connection.
 
@@ -217,29 +218,29 @@ each id is unique on the connection.
 | Code     | Name             | Use                                                        |
 | -------- | ---------------- | ---------------------------------------------------------- |
 | `-32700` | parse error      | The line is not valid JSON.                                |
-| `-32600` | invalid request  | A refused operation. Some handlers also use it for bad params. |
+| `-32600` | invalid request  | A refused operation. Some methods also use it for bad params. |
 | `-32601` | method not found | The receiver does not serve the method on this connection. |
-| `-32603` | internal error   | Any other handler failure.                                 |
+| `-32603` | internal error   | Any other failure.                                         |
 | `410`    | push target gone | `push.test` hit a dead push subscription.                  |
+| `4040`   | unknown upload   | A `sessions.input` attachment id is not a pending upload.  |
 
-A handler error that is not a JSON-RPC error becomes `-32603` with the error
-text as `message`. Many handlers return plain errors, so bad params and a
-missing field often arrive as `-32603`. The code and the text also differ
-between handlers. For example, `sessions.capture` returns
+Most methods return `-32603` with the error text as `message`. Bad params
+and a missing field often arrive as `-32603`. The code and the text also
+differ between methods. For example, `sessions.capture` returns
 `-32603 unknown session: <id>`, but `sessions.kill` returns
 `-32600 unknown session <id>`. A client must not depend on the code to tell
 these errors apart. The `message` text is the only detail.
 
 Three exceptions exist:
 
-- The `orch.*` methods return code `4404` (`CodeUnknownSession`) and the
+- The `orch.*` methods return code `4404` and the
   text `unknown session: <id>` when the target session does not exist on the
   node. A node uses this code to tell a missing session from a transport
   failure.
 - Before the node finishes its startup discovery, a missing target returns
-  code `4503` (`CodeNotReady`) instead, because the session can still appear.
+  code `4503` instead, because the session can still appear.
   The caller retries later.
-- The peer-only methods return code `4422` (`CodePushRejected`) for a push
+- The peer-only methods return code `4422` for a push
   that a retry cannot fix. The sending node drops the item from its outbox.
   See [Outbox](#outbox).
 
@@ -683,7 +684,7 @@ The client picks the node for each call:
 | ---- | ------- |
 | All nodes; merge results | `sessions.list`, `sessions.refresh`, `sessions.historyProjects`, `project.list`, `terminal.list` |
 | All nodes; success if one node succeeds | `push.register`, `push.unregister`, `push.test`, `push.setPause` |
-| Node from composite `session_id` | `sessions.transcriptView`, `sessions.toolDetail`, `sessions.capture`, `sessions.input`, `sessions.key`, `sessions.respond`, `sessions.kill`, `session.descendant.count`, `sessions.focus`, `session.rename`, `session.prompt.complete`, `sessions.tasks`, `sessions.workflow`, `sessions.changedFiles`, `sessions.fileDiff`, `sessions.commits`, `sessions.commitFiles`, `transcript.subscribe`, `terminal.open` with `session_id` |
+| Node from composite `session_id` | `sessions.transcriptView`, `sessions.toolDetail`, `sessions.capture`, `sessions.input`, `file.upload`, `sessions.key`, `sessions.respond`, `sessions.kill`, `session.descendant.count`, `sessions.focus`, `session.rename`, `session.prompt.complete`, `sessions.tasks`, `sessions.workflow`, `sessions.changedFiles`, `sessions.fileDiff`, `sessions.commits`, `sessions.commitFiles`, `transcript.subscribe`, `terminal.open` with `session_id` |
 | Node from composite `terminal_id` | `terminal.kill`, `terminal.rename`, `terminal.open` with `terminal_id` |
 | Node from composite `workspace_id` | `workspace.changedFiles`, `workspace.diff`, `workspace.listDir`, `workspace.readFile`, `workspace.commits`, `workspace.commitFiles`, `workspace.remove`, `workspace.setTarget`, `workspace.runSetup`, `workspace.setupLog` |
 | Node from composite `project_id` | `workspace.create`, `project.rename`, `project.setHidden`, `project.setPinned`, `project.forget`, `project.branches`, `project.prs`, `project.issues` |
@@ -1049,7 +1050,7 @@ call `project.list` again.
   project containing the path, regardless of `auto-adopt-dirs`, and unhides a
   project that is already known. It fails with `-32600` for a missing path, a
   path that is not a directory, a bare repository, and a path inside a git
-  directory. It fails with `-32603` for a store error. It sends
+  directory. It fails with `-32603` if the node cannot save the project. It sends
   `project.changed`.
 - `project.forget` forgets the project and keeps its files. It fails if the
   project has live sessions.
@@ -1419,7 +1420,8 @@ unix socket and on relay channels.
 | `sessions.refresh`         | request      | none                             | `Session[]` (after a rescan)    |
 | `session.event`            | notification | `{ type, session: Session }`     | —                               |
 | `sessions.capture`         | request      | `SessionRef`                     | `{ screen: string }`            |
-| `sessions.input`           | request      | `InputParams`                    | `null`                          |
+| `sessions.input`           | request      | `InputParams`                    | `null`, or `InputResult` for an image send |
+| `file.upload`              | request      | `FileUploadParams`               | `{ id }`                        |
 | `sessions.key`             | request      | `{ session_id, keys: string[] }` | `null`                          |
 | `sessions.respond`         | request      | `RespondParams`                  | `null`                          |
 | `sessions.spawn`           | request      | `SpawnParams`                    | `{ session_id, pane_id }`       |
@@ -1487,6 +1489,14 @@ InputParams {
   text:       string
   submit:     boolean   // send Enter after the text
   prepare:    boolean   // leave copy mode and vim normal mode first
+  attachments?: string[] // ids from file.upload, see below
+}
+
+InputResult { warning?: string }
+
+FileUploadParams {
+  session_id: string    // composite
+  data:       bytes     // base64 in JSON, a byte string in CBOR
 }
 ```
 
@@ -1501,10 +1511,41 @@ agent fails the call with `session is busy` while a permission, question, or
 plan is pending.
 For Claude Code, text that starts with `/` runs as a slash command. Claude Code
 takes no prompt that starts with `/`, so other such text fails.
+
 Codex and opencode run a prompt that is only `/compact` as a compaction.
 opencode runs `/name args` as its command `name` when `name` is in its command
 list. Codex attaches a skill input item for each `$skill` word, and opencode a
 skill part for each `@skill` word, that names a listed skill.
+
+**Image attachments.** A session with `can_attach_image` takes images with a
+prompt. This is Claude Code with a tmux pane and a connected Argus plugin. The
+client uploads each image with `file.upload`, which returns an `id`, then calls
+`sessions.input` with the ids in `attachments`. `file.upload` is routed by its
+composite `session_id`, like `sessions.input`. It accepts PNG, JPEG, GIF, and
+WebP images of at most 8 MiB. The node checks the content of the data. An
+upload that is empty, too large, or of another type fails. An upload for a
+session that can't take images fails with `session can't take images`.
+
+In `text`, `[Image #k]` marks where the k-th attachment goes, for k from 1 to
+the number of attachments. A marker may appear more than once. Every
+attachment needs a marker, or the call fails. Other `[Image #N]` text is
+passed through as plain text. The node discards the uploads once it has tried
+the send, whether the send succeeded or failed, so the client uploads again to
+retry. A send refused before that, for an unknown upload id, a session that
+can't take images, or a session that can't be reached, leaves them. An upload
+also expires after a while. The node deletes expired uploads as it runs, and
+the files of an earlier run when it starts.
+
+A send with `attachments` needs `submit: true`, also for an `api` session.
+The node always submits the prompt, so with `submit: false` the call fails with
+code `-32600` before any upload is used. `prepare` is ignored: the node leaves
+vim normal mode itself.
+
+A send with `attachments` returns `InputResult`. Its `warning` is set when
+Claude Code confirmed fewer images than were sent. The call fails if the
+session can't take images, if an id is not a pending upload (error `4040`), if
+a permission, question, or plan is pending, or if Claude Code's own draft
+already holds images. In the last case Claude Code keeps its draft.
 
 ```ts
 RespondParams {
@@ -1641,8 +1682,8 @@ at depth 2 or 3 gets the reply hint and a line that says to reply only when an
 answer is necessary. A reply at depth 4 gets no reply hint.
 
 Delivery is at least once. The node types a message into the prompt, then
-marks it `delivered`. If the node fails between the two steps, for example on
-a database error, it types the message again on its next pass.
+marks it `delivered`. If the node fails between the two steps, it types the
+message again later.
 
 A parent answers only the questions of its children, with
 `orch.interaction.respond`: `answers`, or `behavior: "deny"` to decline. A
@@ -2028,6 +2069,7 @@ Session {
   input_mode?:        "pane" | "api"
   can_open_terminal?: boolean
   can_prompt?:        boolean         // takes a prompt now; see sessions.input
+  can_attach_image?:  boolean         // takes image attachments; see file.upload
   repo?:              string
   branch?:            string          // short sha for a detached HEAD
   workspace_id?:      string
