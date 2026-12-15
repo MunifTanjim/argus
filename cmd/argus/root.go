@@ -40,85 +40,46 @@ func newRootCmd(version string) *cobra.Command {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			running, perr := localNodeRunning(cfg.Socket)
-			if perr != nil {
-				shell.StdErrF("argus: cannot reach argusd at %s: %v\n", cfg.Socket, perr)
-				return errSilent
-			}
-			st, err := loadLaunchState(cfg.Socket)
+			running, st, head, err := probeServers(cmd, cfg)
 			if err != nil {
-				return fail(cmd, fmt.Errorf("%w; run 'argus stop' first", err))
-			}
-			var gatewayRunning bool
-			if st != nil && st.needsGateway() {
-				gwSocket := gatewaySocketPath(cfg.Socket)
-				if gatewayRunning, perr = localNodeRunning(gwSocket); perr != nil {
-					shell.StdErrF("argus: cannot reach the gateway at %s: %v\n", gwSocket, perr)
-					return errSilent
-				}
-			}
-			action := decideAttach(st, running, gatewayRunning)
-			if action == attachPartial {
-				shell.StdErrF("argus: some servers that the TUI started are not running; run 'argus stop' first\n")
-				return errSilent
-			}
-			if st != nil && action == attachNone {
-				if err := removeLaunchState(cfg.Socket); err != nil {
-					return fail(cmd, err)
-				}
-				st = nil
-			}
-
-			head, perr := clientHead(cfg)
-			if perr != nil {
-				return fail(cmd, fmt.Errorf("refusing to connect open: %w", perr))
+				return err
 			}
 
 			spec := tuiSpec(cmd, cfg)
-			var client tui.Client
-			var gatewayURL, gatewayToken string // empty URL: the TUI drives a local socket
-			switch {
-			case action == attachState:
-				var attachHead []byte
-				if gatewayURL, gatewayToken, attachHead, err = attachTarget(cfg, st, head); err != nil {
-					return fail(cmd, err)
-				}
-				client, err = connect(ctx, cfg, gatewayURL, gatewayToken, cfg.Socket, attachHead)
-			case cfg.Gateway.URL != "":
-				// The TUI drives the gateway to see the whole fleet. With no local node,
-				// start one enrolled on the same gateway so this machine joins too;
-				// otherwise the running node enrolls itself.
-				gatewayURL, gatewayToken = cfg.Gateway.URL, cfg.Token
-				if running {
-					client, err = connect(ctx, cfg, cfg.Gateway.URL, cfg.Token, cfg.Socket, head)
-				} else {
-					client, err = connectLocalSpawnWithGateway(ctx, cfg, spec, cfg.Gateway.URL, cfg.Token, head)
-				}
-			case running:
-				client, err = connect(ctx, cfg, "", cfg.Token, cfg.Socket, nil)
-			default:
-				choice, lerr := runLauncher(cfg.Token)
-				if lerr != nil {
-					return fail(cmd, lerr)
-				}
-				switch choice.kind {
-				case launchQuit:
-					return nil
-				case launchSpawnIsolated:
-					client, err = connectLocalSpawn(ctx, cfg, spec)
-				case launchSpawnGateway:
-					client, gatewayURL, err = connectLocalGateway(ctx, cfg, spec)
-					gatewayToken = cfg.Token
-				case launchSpawnConnected:
-					gatewayURL, gatewayToken = choice.gatewayURL, choice.token
-					client, err = connectLocalSpawnWithGateway(ctx, cfg, spec, choice.gatewayURL, choice.token, head)
-				case launchGateway:
-					gatewayURL, gatewayToken = choice.gatewayURL, choice.token
-					client, err = connect(ctx, cfg, choice.gatewayURL, choice.token, cfg.Socket, head)
-				}
-			}
+			client, gatewayURL, gatewayToken, err := connectExisting(ctx, cmd, cfg, running, st, head)
 			if err != nil {
-				return errSilent // connect/connectLocalSpawn already printed the diagnostic
+				return err
+			}
+			if client == nil {
+				if cfg.Gateway.URL != "" {
+					// The TUI drives the gateway to see the whole fleet. With no local node,
+					// start one enrolled on the same gateway so this machine joins too.
+					gatewayURL, gatewayToken = cfg.Gateway.URL, cfg.Token
+					client, err = connectLocalSpawnWithGateway(ctx, cfg, spec, cfg.Gateway.URL, cfg.Token, head)
+				} else {
+					choice, lerr := runLauncher(cfg.Token)
+					if lerr != nil {
+						return fail(cmd, lerr)
+					}
+					switch choice.kind {
+					case launchQuit:
+						return nil
+					case launchSpawnIsolated:
+						client, err = connectLocalSpawn(ctx, cfg, spec)
+					case launchSpawnGateway:
+						client, gatewayURL, err = connectLocalGateway(ctx, cfg, spec)
+						gatewayToken = cfg.Token
+					case launchSpawnConnected:
+						gatewayURL, gatewayToken = choice.gatewayURL, choice.token
+						client, err = connectLocalSpawnWithGateway(ctx, cfg, spec, choice.gatewayURL, choice.token, head)
+					case launchGateway:
+						gatewayURL, gatewayToken = choice.gatewayURL, choice.token
+						client, err = connect(ctx, cfg, choice.gatewayURL, choice.token, cfg.Socket, head)
+					}
+				}
+				if err != nil {
+					return errSilent // connectLocalSpawn/connect already printed the diagnostic
+				}
 			}
 			if st == nil {
 				// A spawn above saved the state of what it started.
@@ -164,6 +125,71 @@ func newRootCmd(version string) *cobra.Command {
 	}
 
 	return cmd
+}
+
+// probeServers finds which argus servers run for the TUI: whether the local
+// node runs, the launch state of servers a TUI started (nil when none or
+// stale; non-nil means attach from it), and the trust head to connect with.
+// A returned error is already reported.
+func probeServers(cmd *cobra.Command, cfg *config.Config) (running bool, st *launchState, head []byte, err error) {
+	running, perr := localNodeRunning(cfg.Socket)
+	if perr != nil {
+		shell.StdErrF("argus: cannot reach argusd at %s: %v\n", cfg.Socket, perr)
+		return false, nil, nil, errSilent
+	}
+	if st, err = loadLaunchState(cfg.Socket); err != nil {
+		return false, nil, nil, fail(cmd, fmt.Errorf("%w; run 'argus stop' first", err))
+	}
+	var gatewayRunning bool
+	if st != nil && st.needsGateway() {
+		gwSocket := gatewaySocketPath(cfg.Socket)
+		if gatewayRunning, perr = localNodeRunning(gwSocket); perr != nil {
+			shell.StdErrF("argus: cannot reach the gateway at %s: %v\n", gwSocket, perr)
+			return false, nil, nil, errSilent
+		}
+	}
+	action := decideAttach(st, running, gatewayRunning)
+	if action == attachPartial {
+		shell.StdErrF("argus: some servers that the TUI started are not running; run 'argus stop' first\n")
+		return false, nil, nil, errSilent
+	}
+	if st != nil && action == attachNone {
+		if err := removeLaunchState(cfg.Socket); err != nil {
+			return false, nil, nil, fail(cmd, err)
+		}
+		st = nil
+	}
+	if head, perr = clientHead(cfg); perr != nil {
+		return false, nil, nil, fail(cmd, fmt.Errorf("refusing to connect open: %w", perr))
+	}
+	return running, st, head, nil
+}
+
+// connectExisting connects to the servers that already run: those of the
+// launch state st, else the configured gateway, else the local node. client
+// is nil when none runs. gatewayURL is empty for a local socket. A returned
+// error is already reported.
+func connectExisting(ctx context.Context, cmd *cobra.Command, cfg *config.Config, running bool, st *launchState, head []byte) (client tui.Client, gatewayURL, token string, err error) {
+	switch {
+	case st != nil:
+		var attachHead []byte
+		if gatewayURL, token, attachHead, err = attachTarget(cfg, st, head); err != nil {
+			return nil, "", "", fail(cmd, err)
+		}
+		client, err = connect(ctx, cfg, gatewayURL, token, cfg.Socket, attachHead)
+	case running && cfg.Gateway.URL != "":
+		// The running node enrolls itself on the gateway.
+		gatewayURL, token = cfg.Gateway.URL, cfg.Token
+		client, err = connect(ctx, cfg, gatewayURL, token, cfg.Socket, head)
+	case running:
+		client, err = connect(ctx, cfg, "", cfg.Token, cfg.Socket, nil)
+	default:
+		return nil, "", "", nil
+	}
+	if err != nil {
+		return nil, "", "", errSilent // connect already printed the diagnostic
+	}
+	return client, gatewayURL, token, nil
 }
 
 // errSilent is returned by RunE when a command already printed its diagnostics; main()

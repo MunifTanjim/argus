@@ -81,6 +81,7 @@ func sessionCmd(dial callerFor) *cobra.Command {
 		Use:   "session",
 		Short: "List, spawn, message and control agent sessions",
 		Long: `List, spawn, message and control agent sessions from inside an agent session.
+open is the exception: it opens one session in the TUI, from a terminal.
 
 Session IDs have the form <node>:<agent>:<agent session id>, for example
 home:claude:5f1c0e2a-... or home:opencode:ses_01J..., and are printed by list,
@@ -107,6 +108,7 @@ and the result arrives in the parent as a new prompt.`,
 		sessionWhoami(dial), sessionList(dial), sessionShow(dial), sessionSpawn(dial),
 		sessionSend(dial), sessionReply(dial), sessionRespond(dial),
 		sessionOutput(dial), sessionTranscript(dial), sessionKill(dial), sessionRename(dial),
+		newSessionOpenCmd(),
 	)
 	return cmd
 }

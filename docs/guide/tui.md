@@ -399,6 +399,24 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `workspace rerun-setup` |  | project-tree |  | `S` |
 <!-- keymap-commands:end -->
 
+## Open One Session
+
+Open the TUI on a single live session, in any terminal, next to the full TUI or
+on its own:
+
+```sh
+argus session open feat-space-38
+```
+
+The argument is a session ID from `argus session list` or a session name. The
+TUI stays on that session while it is resumed under the same agent session ID.
+argus must already be running on this machine, as the local node or as servers
+that `argus` started. The session's node must be online. Without a local node, the
+command does not connect to a gateway, even with `--gateway` or `gateway.url`.
+
+This TUI has no sidebars and cannot open other sessions. `<Esc>` (`back`) on the
+session quits it, where the full TUI goes back to the session list.
+
 ## Export & View
 
 You can export any past session to a self-contained `.argus` bundle. Open it
