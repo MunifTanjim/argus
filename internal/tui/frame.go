@@ -230,6 +230,9 @@ func (m model) framedBody(c *ctx, l frameLayout, pane string) string {
 
 // frameTitle is the status bar.
 func (m model) frameTitle() string {
+	if m.single != "" {
+		return m.singleTitle()
+	}
 	left := strings.Repeat(" ", screenMargin) + m.brandIcon() + " " + headerStyle.Render("Argus")
 	var parts []string
 	nBlocked, nWaiting := m.attentionCounts()
@@ -239,13 +242,7 @@ func (m model) frameTitle() string {
 	if nWaiting > 0 {
 		parts = append(parts, awaitingBadge(false, strconv.Itoa(nWaiting)+" waiting"))
 	}
-	if m.reconnecting {
-		parts = append(parts, dimStyle.Render("reconnecting…"))
-	}
-	if m.quarantined() {
-		parts = append(parts, StyleErrorBold.Render("⚠ QUARANTINED")+dimStyle.Render(" · argus lock pin"))
-	}
-	right := strings.Join(parts, dimStyle.Render(" · "))
+	right := strings.Join(append(parts, m.linkStatus()...), dimStyle.Render(" · "))
 	if !m.bare() && m.width >= sidebarMinWidth {
 		right += m.sidebarIcons()
 	}
@@ -264,6 +261,43 @@ func (m model) frameTitle() string {
 		m.hitPaneTitle(headX, headW)
 	}
 	return truncateLeft(title, max(1, m.width-screenMargin))
+}
+
+// linkStatus is the top bar's word on this TUI's own connection.
+func (m model) linkStatus() []string {
+	var parts []string
+	if m.reconnecting {
+		parts = append(parts, dimStyle.Render("reconnecting…"))
+	}
+	if m.quarantined() {
+		parts = append(parts, StyleErrorBold.Render("⚠ QUARANTINED")+dimStyle.Render(" · argus lock pin"))
+	}
+	return parts
+}
+
+// singleTitle is the status bar of a single session: the pane title over the
+// transcript text, and the connection status.
+func (m model) singleTitle() string {
+	room := max(1, m.width-screenMargin)
+	right := strings.Join(m.linkStatus(), dimStyle.Render(" · "))
+	rightW := lipgloss.Width(right)
+	left := strings.Repeat(" ", screenMargin)
+	if header, col, detail := m.paneTitle(); header != "" {
+		avail := room - rightW - 1
+		x := max(screenMargin, col)
+		if x+lipgloss.Width(header) > avail {
+			x = screenMargin
+		}
+		if w := avail - x; w > 0 {
+			header = fitHeader(header, detail, w)
+			left = strings.Repeat(" ", x) + header
+			m.hitPaneTitle(x, lipgloss.Width(header))
+		}
+	}
+	if right == "" {
+		return left
+	}
+	return truncateLeft(spaceBetween(left, right, room), room)
 }
 
 // hitPaneTitle records the w cells of the pane header at column x as a zone
@@ -341,6 +375,11 @@ func withDetail(header string, detail []string, w int) string {
 	return header
 }
 
+// fitHeader is withDetail clipped to w cells.
+func fitHeader(header string, detail []string, w int) string {
+	return truncateLine(withDetail(header, detail, w), w)
+}
+
 // paneCovered is true while the spawn flow covers the pane and its chrome.
 func (m model) paneCovered() bool {
 	top := m.main.top()
@@ -365,7 +404,7 @@ func (m model) titlePaneAt(brand, header string, detail []string, headX, rightW 
 	}
 	prefix := brand + " " + dot + " "
 	if avail := room - lipgloss.Width(prefix); avail > 0 {
-		header = truncateLine(withDetail(header, detail, avail), avail)
+		header = fitHeader(header, detail, avail)
 		return prefix + header, lipgloss.Width(prefix), lipgloss.Width(header)
 	}
 	return brand, 0, 0
