@@ -90,15 +90,6 @@ func (d *Node) SetOrchStore(s *orch.Store) {
 	d.outboxEvery = outboxRetryEvery
 }
 
-// actorKey is "" until the agent session id is known: a pane id is only a
-// delivery address and never names an actor.
-func actorKey(s session.Session) string {
-	if s.AgentSessionID == "" {
-		return ""
-	}
-	return registry.AgentSessionKey(s.Agent, s.AgentSessionID)
-}
-
 func notStarted(id string) error {
 	return &api.RPCError{Code: api.CodeNotReady, Message: id + " has not started yet"}
 }
@@ -108,7 +99,7 @@ func notReady(id string) error {
 }
 
 func (d *Node) actor(s session.Session) api.Actor {
-	return api.Actor{Node: d.id, Key: actorKey(s)}
+	return api.Actor{Node: d.id, Key: registry.SessionAgentKey(s)}
 }
 
 func (d *Node) sessionForKey(key string) (session.Session, bool) {
@@ -210,7 +201,7 @@ func (d *Node) killRemoteChild(ctx context.Context, l api.Link) (api.OrchKillRes
 // each after its own descendants, and the links to the children on other nodes
 // that have not ended. A remote child's own subtree is its node's to walk.
 func (d *Node) descendants(ctx context.Context, root session.Session) ([]localTarget, []api.Link, error) {
-	key := actorKey(root)
+	key := registry.SessionAgentKey(root)
 	if d.orch == nil || key == "" {
 		return nil, nil, nil
 	}
@@ -264,7 +255,7 @@ func (d *Node) orchEnded(ctx context.Context, s session.Session, by string) {
 	if d.orch == nil {
 		return
 	}
-	key := actorKey(s)
+	key := registry.SessionAgentKey(s)
 	if key == "" {
 		return
 	}
@@ -366,7 +357,7 @@ func (d *Node) orchPass(ctx context.Context) {
 func (d *Node) orchFailGone(ctx context.Context, snap []session.Session) {
 	live := make(map[string]bool, len(snap))
 	for _, s := range snap {
-		if key := actorKey(s); key != "" {
+		if key := registry.SessionAgentKey(s); key != "" {
 			live[key] = true
 		}
 	}
@@ -551,7 +542,7 @@ func (d *Node) orchRepublishParents(snap []session.Session) {
 func (d *Node) orchDeliver(ctx context.Context, snap []session.Session) {
 	now := time.Now()
 	for _, s := range snap {
-		if key := actorKey(s); key != "" && (s.Status == session.StatusWorking || d.orchWorked[s.ID]) {
+		if key := registry.SessionAgentKey(s); key != "" && (s.Status == session.StatusWorking || d.orchWorked[s.ID]) {
 			delete(d.orchHeld, key)
 		}
 	}

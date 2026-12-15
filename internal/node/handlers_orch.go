@@ -277,7 +277,7 @@ func (d *Node) getSession(ctx context.Context, id string) (api.OrchGetResult, er
 		return api.OrchGetResult{}, err
 	}
 	queued := []api.Message{}
-	if key := actorKey(s); key != "" {
+	if key := registry.SessionAgentKey(s); key != "" {
 		if queued, err = d.orch.Queued(ctx, d.actor(s)); err != nil {
 			return api.OrchGetResult{}, err
 		}

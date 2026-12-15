@@ -10,6 +10,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/orch"
+	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
@@ -115,7 +116,7 @@ func (d *Node) orchNotices(ctx context.Context, snap []session.Session) {
 	d.orchSigs = make(map[string]string, len(sigs))
 	for _, s := range snap {
 		d.orchPrev[s.ID] = s.Status
-		key := actorKey(s)
+		key := registry.SessionAgentKey(s)
 		if key == "" {
 			continue
 		}
@@ -134,7 +135,7 @@ func (d *Node) orchNotices(ctx context.Context, snap []session.Session) {
 // the parent answered that has not cleared yet. The copy stored here is the
 // one a respond claims, also when the parent is on another node.
 func (d *Node) interactionMessages(ctx context.Context, s session.Session, link api.Link, seen string) string {
-	key := actorKey(s)
+	key := registry.SessionAgentKey(s)
 	cur := pendingSig(s)
 	open, err := d.orch.OpenInteractions(ctx, api.Actor{Node: d.id, Key: key})
 	if err != nil {
@@ -228,7 +229,7 @@ func (d *Node) withdrawRemote(ctx context.Context, n api.Message, ended string) 
 }
 
 func (d *Node) turnEnded(ctx context.Context, s session.Session, link api.Link) {
-	key := actorKey(s)
+	key := registry.SessionAgentKey(s)
 	task, ok, err := d.orch.UnrepliedTask(ctx, api.Actor{Node: d.id, Key: key})
 	if err != nil {
 		d.log.Warn("orch: unreplied task failed", "child", key, "err", err)

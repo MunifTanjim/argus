@@ -123,6 +123,15 @@ func AgentSessionKey(agent, agentSessionID string) string {
 	return agent + ":" + agentSessionID
 }
 
+// SessionAgentKey is s's AgentSessionKey, or "" until the agent session id is
+// known: a pane id is only a delivery address and never names the session.
+func SessionAgentKey(s session.Session) string {
+	if s.AgentSessionID == "" {
+		return ""
+	}
+	return AgentSessionKey(s.Agent, s.AgentSessionID)
+}
+
 // FindByAgentSession returns the session of agent whose agent session id is agentSessionID.
 func (r *Registry) FindByAgentSession(agent, agentSessionID string) (session.Session, bool) {
 	r.mu.Lock()

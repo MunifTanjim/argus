@@ -21,7 +21,7 @@ func singleModel() model {
 	m := sessionModel(nil)
 	m.single = "s1"
 	m.width, m.height = 160, 30
-	m.left.hidden, m.right.hidden = true, true // as newSessionModel sets them
+	m.left.hidden, m.right.hidden = true, true // as openSingle sets them
 	return m
 }
 
@@ -232,8 +232,11 @@ func TestSingleTitleTruncates(t *testing.T) {
 	}
 }
 
-func TestNewSessionModelOpensTheSession(t *testing.T) {
-	m, cmd := newSessionModel(&recordingClient{}, "s1")
+func TestOpenSingleOpensTheSession(t *testing.T) {
+	s := session.Session{ID: "s1", Agent: "claude", AgentSessionID: "u1"}
+	m := newModel(&recordingClient{}, nil)
+	m.disk = newTranscriptDisk() // as setupLive sets it up before openSingle
+	m, cmd := m.openSingle(s)
 	if m.single != "s1" || m.liveSessionID() != "s1" || viewOf(m) != viewSession {
 		t.Fatalf("single=%q live=%q view=%v, want s1's session view", m.single, m.liveSessionID(), viewOf(m))
 	}
@@ -241,9 +244,114 @@ func TestNewSessionModelOpensTheSession(t *testing.T) {
 		t.Fatal("want the stream subscribe cmd")
 	}
 	if !m.left.hidden || !m.right.hidden {
-		t.Fatal("newSessionModel must hide both sidebars")
+		t.Fatal("openSingle must hide both sidebars")
 	}
 	if m.statePath != "" {
 		t.Fatal("single mode must not save UI state")
+	}
+	if got := trOf(m).activeSub.key(); got != "u1" {
+		t.Fatalf("stream key = %q, want the agent session id u1", got)
+	}
+	if m.singleKey != agentSessionKey(s) {
+		t.Fatalf("singleKey = %q, want the session's key", m.singleKey)
+	}
+}
+
+func TestSingleFollowsResumeIntoNewPane(t *testing.T) {
+	m := singleModel()
+	s := m.sessions["s1"]
+	s.Agent, s.AgentSessionID = "claude", "u1"
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventUpdated, s)))
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventRemoved, session.Session{ID: "s1"})))
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventAdded, session.Session{ID: "s9", Agent: "claude", AgentSessionID: "u1"})))
+	if m.single != "s9" || m.liveSessionID() != "s9" || viewOf(m) != viewSession {
+		t.Fatalf("single=%q live=%q view=%v, want the resumed s9", m.single, m.liveSessionID(), viewOf(m))
+	}
+}
+
+func TestSingleIgnoresOtherAgentSessions(t *testing.T) {
+	m := singleModel()
+	s := m.sessions["s1"]
+	s.Agent, s.AgentSessionID = "claude", "u1"
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventUpdated, s)))
+	for _, o := range []session.Session{
+		{ID: "s8", Agent: "claude", AgentSessionID: "u2"},
+		{ID: "s7", Agent: "codex", AgentSessionID: "u1"},
+		{ID: "s6", Agent: "claude"},
+	} {
+		m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventAdded, o)))
+	}
+	if m.single != "s1" || m.liveSessionID() != "s1" {
+		t.Fatalf("single=%q live=%q, want s1", m.single, m.liveSessionID())
+	}
+}
+
+// keyedSingle is singleModel with s1 known as claude session u1.
+func keyedSingle() model {
+	m := singleModel()
+	s := m.sessions["s1"]
+	s.Agent, s.AgentSessionID = "claude", "u1"
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventUpdated, s)))
+	return m
+}
+
+func TestSingleStaysWhileItsSessionIsLive(t *testing.T) {
+	m := keyedSingle()
+	for _, ev := range []notificationMsg{
+		notificationMsg(sessionEventNote(registry.EventAdded, session.Session{ID: "s2", Agent: "claude", AgentSessionID: "u1"})),
+		notificationMsg(sessionEventNote(registry.EventUpdated, m.sessions["s1"])),
+	} {
+		m, _ = upd(m, ev)
+		if m.single != "s1" || m.liveSessionID() != "s1" {
+			t.Fatalf("single=%q live=%q, want s1 while it runs", m.single, m.liveSessionID())
+		}
+	}
+}
+
+func TestSingleFollowsWhenAddedBeforeRemoved(t *testing.T) {
+	m := keyedSingle()
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventAdded, session.Session{ID: "s2", Agent: "claude", AgentSessionID: "u1"})))
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventRemoved, session.Session{ID: "s1"})))
+	if m.single != "s2" || m.liveSessionID() != "s2" {
+		t.Fatalf("single=%q live=%q, want s2 once s1 is gone", m.single, m.liveSessionID())
+	}
+}
+
+func TestSingleFollowsAfterResync(t *testing.T) {
+	m := keyedSingle()
+	m, _ = upd(m, sessionsReplacedMsg{{ID: "s9", Agent: "claude", AgentSessionID: "u1"}})
+	if m.single != "s9" || m.liveSessionID() != "s9" {
+		t.Fatalf("single=%q live=%q, want s9", m.single, m.liveSessionID())
+	}
+}
+
+func TestSingleFollowKeepsTheDraft(t *testing.T) {
+	m := keyedSingle()
+	m.dock.reply.SetValue("half a thought")
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventRemoved, session.Session{ID: "s1"})))
+	m, _ = upd(m, notificationMsg(sessionEventNote(registry.EventAdded, session.Session{ID: "s9", Agent: "claude", AgentSessionID: "u1"})))
+	if m.liveSessionID() != "s9" || m.dock.reply.Value() != "half a thought" {
+		t.Fatalf("live=%q draft=%q, want s9 with the draft", m.liveSessionID(), m.dock.reply.Value())
+	}
+}
+
+func TestSingleShowsOnlyItsSession(t *testing.T) {
+	m := keyedSingle()
+	for _, c := range []struct {
+		s    session.Session
+		want bool
+	}{
+		{session.Session{ID: "s1"}, true},
+		{session.Session{ID: "s9", Agent: "claude", AgentSessionID: "u1"}, true}, // a resume of s1
+		{session.Session{ID: "s8", Agent: "claude", AgentSessionID: "u2"}, false},
+		{session.Session{ID: "s7"}, false},
+	} {
+		if got := m.showsSession(c.s); got != c.want {
+			t.Errorf("showsSession(%s) = %v, want %v", c.s.ID, got, c.want)
+		}
+	}
+	m.single = ""
+	if !m.showsSession(session.Session{ID: "s7"}) {
+		t.Error("the full TUI shows every session")
 	}
 }
