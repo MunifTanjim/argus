@@ -348,6 +348,9 @@ func (m tview) liveKey(msg tea.KeyPressMsg) tea.Cmd {
 		if m.historyView == histDetail {
 			return m.detailBack()
 		}
+		if m.c.m.single != "" {
+			return tea.Quit
+		}
 		if s, ok := m.c.m.sessions[m.sessionID]; ok {
 			m.c.leaveSession(s.WorkspaceID)
 		} else {

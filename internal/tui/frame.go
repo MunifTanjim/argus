@@ -246,7 +246,7 @@ func (m model) frameTitle() string {
 		parts = append(parts, StyleErrorBold.Render("⚠ QUARANTINED")+dimStyle.Render(" · argus lock pin"))
 	}
 	right := strings.Join(parts, dimStyle.Render(" · "))
-	if !m.viewer && m.width >= sidebarMinWidth {
+	if !m.bare() && m.width >= sidebarMinWidth {
 		right += m.sidebarIcons()
 	}
 	headX, headW := 0, 0

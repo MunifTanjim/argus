@@ -127,8 +127,12 @@ func (m model) workspaceListed(ws string) bool {
 	return ws != "" && (listed == nil || listed[ws])
 }
 
-// sessionWorkspace is the workspace of session id, if the tree lists it.
+// sessionWorkspace is the workspace of session id, if the tree lists it. A
+// single-session TUI cannot open a workspace, so it has none.
 func (m model) sessionWorkspace(id string) (string, bool) {
+	if m.single != "" {
+		return "", false
+	}
 	ws := m.sessions[id].WorkspaceID
 	return ws, m.workspaceListed(ws)
 }
