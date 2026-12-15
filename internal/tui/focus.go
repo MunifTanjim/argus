@@ -115,7 +115,7 @@ func (m model) focusKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	case m.matches(msg, projectsKeys.Palette):
 		mm, cmd := m.openPalette()
 		return mm, cmd, true
-	case !m.viewer && m.matches(msg, upgradeKeys.Node):
+	case !m.bare() && m.matches(msg, upgradeKeys.Node):
 		t, ok := m.upgradeNodeTarget()
 		if !ok {
 			m.flash = "select a node to upgrade"
@@ -123,14 +123,14 @@ func (m model) focusKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		}
 		m.flash = "checking " + t.label + " for an upgrade"
 		return m, m.upgradeCheckCmd(t), true
-	case !m.viewer && m.matches(msg, upgradeKeys.Gateway):
+	case !m.bare() && m.matches(msg, upgradeKeys.Gateway):
 		if m.gatewayURL == "" {
 			m.flash = "not connected to a gateway"
 			return m, nil, true
 		}
 		m.flash = "checking " + gatewayTarget.label + " for an upgrade"
 		return m, m.upgradeCheckCmd(gatewayTarget), true
-	case !m.viewer && m.matches(msg, settingsKeys.Open):
+	case !m.bare() && m.matches(msg, settingsKeys.Open):
 		if m.settings == nil {
 			m.flash = "settings unavailable"
 			return m, nil, true
@@ -161,7 +161,7 @@ func offersKey(bs []binding, b binding) bool {
 
 // The sidebar toggles act the same from every container.
 func (m model) handleSidebarToggle(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
-	if m.viewer {
+	if m.bare() {
 		return m, nil, false
 	}
 	switch {
@@ -265,7 +265,7 @@ func (m model) repairFocus() model {
 }
 
 func (m model) treeReachable() bool {
-	return !m.viewer && m.sidebarVisible() && m.topFull() != fullFrame
+	return !m.bare() && m.sidebarVisible() && m.topFull() != fullFrame
 }
 
 func (m model) paneLeft() (tea.Model, tea.Cmd) {
@@ -344,11 +344,11 @@ func (m model) focusCommands() []binding {
 	if len(m.paneOrder()) > 1 {
 		out = append(out, pk.Next, pk.Prev)
 	}
-	if !m.viewer {
+	if !m.bare() {
 		out = append(out, k.ToggleSidebar, k.ToggleFiles)
 	}
 	out = append(out, k.Palette, k.ToggleMouse, k.ToggleVerbose)
-	if !m.viewer {
+	if !m.bare() {
 		out = append(out, upgradeKeys.Node, upgradeKeys.Gateway, settingsKeys.Open)
 	}
 	return slices.DeleteFunc(out, func(b binding) bool { return !screenHas(m.screen(), b.name) })

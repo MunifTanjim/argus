@@ -88,6 +88,8 @@ type paletteMode struct {
 	scoped      bool
 }
 
+// modeFor finds the mode whose prefix typed starts with, and the query after
+// it. Else it is the mode with no prefix, or the first mode if none has one.
 func modeFor(modes []paletteMode, typed string) (int, string) {
 	def := 0
 	for i, md := range modes {

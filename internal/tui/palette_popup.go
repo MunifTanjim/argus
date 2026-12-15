@@ -18,18 +18,21 @@ const (
 	paletteChrome = 9
 )
 
-// The mode with no prefix is the default.
-func paletteModes() []paletteMode {
+// The mode with no prefix is the default. A single session has nowhere to
+// go, so its palette holds only the commands. That mode keeps its ">" prefix
+// as optional, so a ">" typed from habit still matches.
+func paletteModes(single bool) []paletteMode {
+	commands := paletteMode{prefix: ">", title: "Commands", sources: []paletteSource{commandsSource{}}}
+	if single {
+		commands.placeholder = "Search commands"
+		return []paletteMode{commands}
+	}
 	return []paletteMode{{
 		title:       "Go to",
 		placeholder: "Search sessions, workspaces, projects · > for commands",
 		sources:     []paletteSource{sessionsSource{}, placesSource{}},
 		scoped:      true,
-	}, {
-		prefix:  ">",
-		title:   "Commands",
-		sources: []paletteSource{commandsSource{}},
-	}}
+	}, commands}
 }
 
 // underPalette is m as the sources read it: without the open palette, so
@@ -60,7 +63,7 @@ func (palettePopup) spins(*ctx) bool    { return false }
 
 func (m model) openPalette() (model, tea.Cmd) {
 	in := newTextInput()
-	p := palettePopup{input: in, modes: paletteModes(), snaps: map[int]paletteSnapshot{}}
+	p := palettePopup{input: in, modes: paletteModes(m.single != ""), snaps: map[int]paletteSnapshot{}}
 	p.mode, _ = modeFor(p.modes, "")
 	p.input.Placeholder = p.modes[p.mode].placeholder
 	p.refresh(m)

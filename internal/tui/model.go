@@ -93,10 +93,11 @@ type model struct {
 	hostGen       int
 	width         int
 	height        int
-	reconnecting  bool // connection dropped; the client is retrying
-	refreshes     int  // sessions.refresh calls in flight; the session lists show a hint
-	viewer        bool // offline viewer mode: opens directly in transcript view
-	brand         int  // the title icon, an index into brandGlyphs
+	reconnecting  bool   // connection dropped; the client is retrying
+	refreshes     int    // sessions.refresh calls in flight; the session lists show a hint
+	viewer        bool   // offline viewer mode: opens directly in transcript view
+	single        string // single-session mode: the one live session shown; "" is the full TUI
+	brand         int    // the title icon, an index into brandGlyphs
 
 	redactMode   bool   // --redact: interactive redaction affordance in the viewer
 	bundlePath   string // source .argus path (for the -redacted output name)
@@ -222,6 +223,10 @@ func newModel(client Client, logs *logbuf.Buffer) model {
 		left:            leftSidebarState{tree: newProjectTree()},
 	}
 }
+
+// bare reports a TUI with no navigation around its one transcript: the
+// offline viewer, or a single live session.
+func (m model) bare() bool { return m.viewer || m.single != "" }
 
 func (m model) sessionInteraction() *session.Interaction {
 	return m.sessions[m.liveSessionID()].Interaction

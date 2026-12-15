@@ -329,7 +329,7 @@ func sessionAction(c *ctx, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		openRunning(c, runningSubagents)
 	case c.m.matches(msg, sessionKeys.Shells):
 		openRunning(c, runningShells)
-	case c.m.matches(msg, sessionKeys.Workspace):
+	case c.m.matches(msg, sessionKeys.Workspace) && c.m.single == "":
 		openSessionWorkspace(c)
 	case c.m.matches(msg, sessionKeys.Workflows):
 		openRunning(c, runningWorkflows)
@@ -405,9 +405,27 @@ func (s backStack) replaceAt(i int, c component) backStack {
 	return out
 }
 
+// leavesSingle reports whether a would take a single-session TUI off its
+// session. Such actions are dropped, whichever key or click asked for them.
+func (m model) leavesSingle(a action) bool {
+	if m.single == "" {
+		return false
+	}
+	switch a.kind {
+	case actHome, actOpenRow, actGoToRow, actLeaveSession, actFocusTree:
+		return true
+	case actOpenSession:
+		return a.id != m.single
+	}
+	return false
+}
+
 func (m *model) apply(c *ctx) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, a := range c.actions {
+		if m.leavesSingle(a) {
+			continue
+		}
 		switch a.kind {
 		case actOpen:
 			m.main = m.main.push(a.comp)
