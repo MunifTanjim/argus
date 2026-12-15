@@ -50,7 +50,14 @@ func (d *Node) withCaps(s session.Session) session.Session {
 	q, ok := d.adapterFor(s.Agent).(adapter.PromptQueuer)
 	s.CanPrompt = s.TakesPrompt(ok && q.QueuesPrompts(s))
 	s.Parent = d.parentRef(s)
+	_, s.CanAttachImage = d.imagePrompter(s)
 	return s
+}
+
+// imagePrompter returns s's agent as an ImagePrompter when s can take images.
+func (d *Node) imagePrompter(s session.Session) (adapter.ImagePrompter, bool) {
+	ip, ok := d.adapterFor(s.Agent).(adapter.ImagePrompter)
+	return ip, ok && ip.CanAttachImage(s)
 }
 
 func (d *Node) parentRef(s session.Session) *session.ParentRef {
@@ -249,6 +256,9 @@ func (d *Node) handleSessionInput(ctx context.Context, params json.RawMessage) (
 	if !ok {
 		return nil, fmt.Errorf("unknown session: %s", p.SessionID)
 	}
+	if len(p.Attachments) > 0 {
+		return d.sendImageInput(ctx, s, p)
+	}
 	res, err := d.sendInput(ctx, s, p)
 	// The agent holds argus's prompts until someone types in its pane: fill the
 	// owner's prompt in place of the draft and press Enter there, which lifts the
@@ -281,6 +291,39 @@ func (d *Node) sendInput(ctx context.Context, s session.Session, p api.InputPara
 func (d *Node) deliverPrompt(ctx context.Context, s session.Session, text string) error {
 	_, err := d.sendInput(ctx, s, api.InputParams{SessionID: s.ID, Text: text, Submit: true, Prepare: true})
 	return err
+}
+
+// sendImageInput delivers a prompt with uploaded images. Once the adapter was
+// called the uploads are removed whatever it returned: on success the agent has
+// read them, on failure the client re-uploads from its own copy.
+func (d *Node) sendImageInput(ctx context.Context, s session.Session, p api.InputParams) (any, error) {
+	if !p.Submit {
+		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "attachments require submit"}
+	}
+	paths := make([]string, len(p.Attachments))
+	for i, id := range p.Attachments {
+		path, ok := d.uploads.Path(s.ID, id)
+		if !ok {
+			return nil, &api.RPCError{Code: api.CodeUnknownUpload, Message: api.ErrUnknownUpload.Error() + ": " + id}
+		}
+		paths[i] = path
+	}
+	ip, ok := d.imagePrompter(s)
+	if !ok {
+		return nil, fmt.Errorf("%s: %w", s.ID, api.ErrCannotAttachImage)
+	}
+	_, c, err := d.resolve(s.ID)
+	if err != nil {
+		return nil, err
+	}
+	warning, err := ip.SendImagePrompt(ctx, c, s, p.Text, paths)
+	for _, id := range p.Attachments {
+		d.uploads.Remove(id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return api.InputResult{Warning: warning}, nil
 }
 
 // sendPaneInput sends text (and optionally Enter) to a session's pane, after

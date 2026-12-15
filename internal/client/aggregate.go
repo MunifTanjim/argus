@@ -15,6 +15,7 @@ var sessionAddressed = map[string]bool{
 	api.MethodSessionToolDetail:      true,
 	api.MethodSessionCapture:         true,
 	api.MethodSessionInput:           true,
+	api.MethodFileUpload:             true,
 	api.MethodSessionKey:             true,
 	api.MethodSessionRespond:         true,
 	api.MethodSessionKill:            true,

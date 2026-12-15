@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"reflect"
@@ -94,5 +95,24 @@ func TestCBORToJSONBytesAreBase64(t *testing.T) {
 	want := map[string]any{"term_id": "t1", "data": "aGk="}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func TestFileUploadParamsCBORRoundTrip(t *testing.T) {
+	data := []byte{0x89, 'P', 'N', 'G'}
+	b, err := CBORMarshal(FileUploadParams{SessionID: "s1", Data: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, rerr := WithCBORParams(context.Background(), MethodFileUpload, b)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	got, ok := CBORParams[FileUploadParams](ctx)
+	if !ok {
+		t.Fatal("no typed params")
+	}
+	if got.SessionID != "s1" || !bytes.Equal(got.Data, data) {
+		t.Errorf("decoded %+v", got)
 	}
 }

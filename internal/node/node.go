@@ -20,6 +20,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/adapters"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/e2e"
 	"github.com/MunifTanjim/argus/internal/forge"
 	"github.com/MunifTanjim/argus/internal/host"
@@ -40,6 +41,7 @@ import (
 // Node holds the wired-up core.
 type Node struct {
 	reg         *registry.Registry
+	uploads     *uploadStore
 	mcpListener net.Listener
 	mcpToken    string
 	// adapterList holds agent adapters in priority order; [0] is the default.
@@ -530,7 +532,8 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 	caps.CrossNodeOrch = crossNodeOrchVersion
 
 	d := &Node{
-		reg: reg, clients: clients, id: hostname, label: hostname,
+		reg: reg, uploads: newUploadStore(uploadDir(config.RuntimeDir, os.TempDir()), uploadMaxTotal, uploadTTL, time.Now),
+		clients: clients, id: hostname, label: hostname,
 		adapterList:  adapterList,
 		procTable:    procwalk.Snapshot,
 		agentPanes:   map[int]paneRef{},
@@ -684,6 +687,7 @@ func (d *Node) Run(ctx context.Context, socketPath string) error {
 	defer stopWorkspaceEvents()
 	go d.watchSessionWorkspacesLoop(ctx, workspaceEvents)
 	go d.watchWorkflowsLoop(ctx, workflowPollInterval)
+	go d.uploads.run(ctx, uploadSweepInterval)
 
 	// Subsequent scans are on demand (client refresh, hook events, spawn/kill).
 	go func() {

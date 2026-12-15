@@ -48,6 +48,7 @@ func (d *Node) registerHandlers(srv *api.Server) {
 	srv.Handle(api.MethodTranscriptUnsubscribe, d.handleTranscriptUnsubscribe)
 	srv.Handle(api.MethodTerminalOpen, d.handleTerminalOpen)
 	srv.Handle(api.MethodTerminalInput, d.handleTerminalInput)
+	srv.Handle(api.MethodFileUpload, d.handleFileUpload)
 	srv.Handle(api.MethodTerminalResize, d.handleTerminalResize)
 	srv.Handle(api.MethodTerminalClose, d.handleTerminalClose)
 	srv.Handle(api.MethodTerminalList, d.handleTerminalList)
