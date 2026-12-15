@@ -2,12 +2,18 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
+
+	lipgloss "charm.land/lipgloss/v2"
+	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
 // singleModel is a single-session TUI on s1, wide enough for both sidebars.
@@ -157,5 +163,71 @@ func TestSingleHidesSettingsAndUpgradeKeys(t *testing.T) {
 		if slices.ContainsFunc(cmds, func(o binding) bool { return o.name == b.name }) {
 			t.Errorf("single mode offers %s", b.name)
 		}
+	}
+}
+
+// scrolledSingle has the transcript's own header scrolled out, so the top bar
+// names the session.
+func scrolledSingle() model {
+	var es []transcript.Entry
+	for i := range 40 {
+		es = append(es, transcript.Entry{ID: fmt.Sprintf("u%d", i), Kind: transcript.EntryUser, Text: "x"})
+	}
+	m := withEntries(singleModel(), es)
+	return withTr(m, func(t *transcriptComp) { t.transcript.scroll = 10 })
+}
+
+func singleTitle(t *testing.T, m model) string {
+	t.Helper()
+	return xansi.Strip(m.frameTitle())
+}
+
+func TestSingleTitleHasNoBranding(t *testing.T) {
+	m := scrolledSingle()
+	title := singleTitle(t, m)
+	if strings.Contains(title, "Argus") || strings.Contains(title, xansi.Strip(m.brandIcon())) {
+		t.Fatalf("title %q has the argus branding", title)
+	}
+}
+
+func TestSingleTitleShowsPaneTitle(t *testing.T) {
+	m := scrolledSingle()
+	header, _, _ := m.paneTitle()
+	if header == "" {
+		t.Fatal("the live session should have a pane title")
+	}
+	if title := singleTitle(t, m); !strings.Contains(title, xansi.Strip(header)) {
+		t.Fatalf("title %q lacks the pane title %q", title, xansi.Strip(header))
+	}
+}
+
+func TestSingleTitleDropsAttentionCounts(t *testing.T) {
+	m := singleModel()
+	m.sessions["s2"] = session.Session{ID: "s2", Status: session.StatusAwaitingInput,
+		Interaction: &session.Interaction{Kind: session.InteractionPermission}}
+	m.sessions["s3"] = session.Session{ID: "s3", Status: session.StatusAwaitingInput,
+		Interaction: &session.Interaction{Kind: session.InteractionIdle}}
+	if b, w := m.attentionCounts(); b+w == 0 {
+		t.Fatal("the fixture should count sessions that need you")
+	}
+	if title := singleTitle(t, m); strings.Contains(title, "blocked") || strings.Contains(title, "waiting") {
+		t.Fatalf("title %q has the fleet counts", title)
+	}
+}
+
+func TestSingleTitleKeepsReconnecting(t *testing.T) {
+	m := singleModel()
+	m.reconnecting = true
+	if title := singleTitle(t, m); !strings.Contains(title, "reconnecting…") {
+		t.Fatalf("title %q lacks reconnecting…", title)
+	}
+}
+
+func TestSingleTitleTruncates(t *testing.T) {
+	m := scrolledSingle()
+	m.width = 40
+	title := singleTitle(t, m)
+	if w := lipgloss.Width(title); w > m.width-screenMargin || strings.TrimSpace(title) == "" {
+		t.Fatalf("title %q (%d cells) should fit %d cells and show the pane title", title, w, m.width-screenMargin)
 	}
 }
