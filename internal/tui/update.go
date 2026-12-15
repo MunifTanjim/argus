@@ -172,6 +172,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for _, s := range msg {
 			m.sessions[s.ID] = s
 		}
+		follow := m.followSingle()
 		m.dock.pruneReplyDrafts(m.sessions)
 		maps.DeleteFunc(m.completions, func(id string, _ map[byte][]api.PromptCompletion) bool {
 			_, ok := m.sessions[id]
@@ -181,7 +182,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncTasks()
 		m.syncInfo()
 		m.refilter(sel)
-		return m, nil
+		return m, follow
 	case transcriptMsg:
 		if msg.err != nil {
 			delete(m.syncSince, msg.subID)
@@ -562,17 +563,19 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 	case registry.EventAdded, registry.EventUpdated:
 		// Ring the terminal bell once on the edge into awaiting-input.
 		prev, existed := m.sessions[ev.Session.ID]
-		if ev.Session.Status == session.StatusAwaitingInput &&
+		// A single-session TUI rings and prefetches for its own session only.
+		shown := m.showsSession(ev.Session)
+		if shown && ev.Session.Status == session.StatusAwaitingInput &&
 			(!existed || prev.Status != session.StatusAwaitingInput) {
 			cmd = bellCmd()
 		}
 		m.sessions[ev.Session.ID] = ev.Session
 		cmd = tea.Batch(cmd, m.refetchWorkflows(prev, ev.Session))
-		if awaitsNewInput(prev, existed, ev.Session) {
+		if shown && awaitsNewInput(prev, existed, ev.Session) {
 			cmd = tea.Batch(cmd, m.prefetchTranscriptCmd(ev.Session.ID))
 		}
 		// A session in a workspace the tree lacks means a new repo or worktree.
-		if ws := ev.Session.WorkspaceID; ws != "" {
+		if ws := ev.Session.WorkspaceID; ws != "" && shown {
 			cmd = tea.Batch(cmd, m.left.tree.loadMissing(m.client, ws))
 		}
 		// An agent that stops working has likely changed files in its workspace.
@@ -613,6 +616,7 @@ func (m *model) applyEvent(n api.Notification) tea.Cmd {
 		delete(m.tasks, ev.Session.ID)
 		delete(m.taskGens, ev.Session.ID) // a late reply's gen no longer matches
 	}
+	cmd = tea.Batch(cmd, m.followSingle())
 	m.syncPromptDraft() // reset a stale draft if the open session's prompt changed
 	m.syncRunning()
 	m.syncTasks()
@@ -750,6 +754,65 @@ func (m model) rootSessionID() string {
 		return ids[cursor]
 	}
 	return ""
+}
+
+// agentSessionKey identifies s's agent session across the panes it runs in:
+// a resume starts it in a new pane, under a new session id. "" until the
+// agent reports its session id.
+func agentSessionKey(s session.Session) string {
+	key := registry.SessionAgentKey(s)
+	if key == "" {
+		return ""
+	}
+	return session.CompositeID(s.NodeID, key)
+}
+
+// showsSession reports whether m can show s: always, unless m is a
+// single-session TUI, which shows only its session and the panes it resumes in.
+func (m model) showsSession(s session.Session) bool {
+	if m.single == "" || s.ID == m.single {
+		return true
+	}
+	return m.singleKey != "" && agentSessionKey(s) == m.singleKey
+}
+
+// followSingle keeps a single-session TUI on its agent session. While its
+// session runs it stays, and learns the session's agent session key. Once the
+// session is gone or offline, a live session with the same key under another
+// id (a resume starts one in a new pane) replaces it, with the draft.
+func (m *model) followSingle() tea.Cmd {
+	if m.single == "" {
+		return nil
+	}
+	if cur, ok := m.sessions[m.single]; ok {
+		if k := agentSessionKey(cur); k != "" {
+			m.singleKey = k
+		}
+		if !cur.Offline {
+			return nil
+		}
+	}
+	if m.singleKey == "" {
+		return nil
+	}
+	var next string
+	for id, s := range m.sessions {
+		if id != m.single && !s.Offline && agentSessionKey(s) == m.singleKey && (next == "" || id < next) {
+			next = id
+		}
+	}
+	if next == "" {
+		return nil
+	}
+	old := m.dock.session
+	m.dock.saveReplyDraft(old)
+	if d, ok := m.dock.drafts[old]; ok {
+		m.dock.drafts[next] = d
+	}
+	m.single = next
+	res, cmd := m.enterSession(next)
+	*m = res
+	return cmd
 }
 
 // enterSession opens a session's transcript view. It subscribes by session id, so

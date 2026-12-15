@@ -98,6 +98,7 @@ type model struct {
 	viewer        bool    // offline viewer mode: opens directly in transcript view
 	single        string  // single-session mode: the one live session shown; "" is the full TUI
 	startCmd      tea.Cmd // run once by Init: opens the single session's streams
+	singleKey     string  // the single session's agent session key, once known (see followSingle)
 	brand         int     // the title icon, an index into brandGlyphs
 
 	redactMode   bool   // --redact: interactive redaction affordance in the viewer

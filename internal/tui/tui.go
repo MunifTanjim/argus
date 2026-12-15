@@ -18,6 +18,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/bundle"
 	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/logbuf"
+	"github.com/MunifTanjim/argus/internal/session"
 )
 
 // Client is the connection the TUI drives. *api.ReconnectingClient also satisfies
@@ -54,17 +55,17 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 		log.Printf("tui state: %v", err)
 	}
 	m.left.tab = tab
-	return runLive(swap, m, gatewayURL, logs, cfg, luaPath)
+	return runLive(swap, setupLive(m, gatewayURL, cfg, luaPath), logs)
 }
 
-// RunSession runs the TUI on the one live session sessionID until the user
-// quits; see Run. It saves no UI state: the full TUI owns that.
-func RunSession(client Client, gatewayURL, sessionID string, cfg config.TUIConfig, luaPath string) error {
+// RunSession runs the TUI on the one live session s until the user quits;
+// see Run. It saves no UI state: the full TUI owns that.
+func RunSession(client Client, gatewayURL string, s session.Session, cfg config.TUIConfig, luaPath string) error {
 	quietLogs(nil)
 	swap := newSwapClient(client)
-	m, start := newSessionModel(swap, sessionID)
-	m.startCmd = start
-	return runLive(swap, m, gatewayURL, nil, cfg, luaPath)
+	m := setupLive(newModel(swap, nil), gatewayURL, cfg, luaPath)
+	m, m.startCmd = m.openSingle(s)
+	return runLive(swap, m, nil)
 }
 
 // quietLogs keeps the standard logger off the alt-screen: the client library
@@ -78,19 +79,21 @@ func quietLogs(logs *logbuf.Buffer) {
 	}
 }
 
-// newSessionModel builds a model opened on the live session sessionID, which
-// it never leaves. cmd subscribes to the session's streams.
-func newSessionModel(client Client, sessionID string) (model, tea.Cmd) {
-	m := newModel(client, nil)
-	m.single = sessionID
+// openSingle opens the live session s, which m then never leaves. s is known
+// before its stream binds, so the stream is keyed by its agent session id and
+// starts from the disk cache. That renders entries, so the theme and the disk
+// cache must be set up first, as setupLive does. cmd subscribes to the session's
+// streams.
+func (m model) openSingle(s session.Session) (model, tea.Cmd) {
+	m.single = s.ID
+	m.singleKey = agentSessionKey(s)
 	m.left.hidden, m.right.hidden = true, true // bare() blocks the toggles
-	return m.enterSession(sessionID)
+	m.sessions[s.ID] = s
+	return m.enterSession(s.ID)
 }
 
-// runLive runs m over the connected swap until the user quits, and closes
-// swap before it returns.
-func runLive(swap *swapClient, m model, gatewayURL string, logs *logbuf.Buffer, cfg config.TUIConfig, luaPath string) error {
-	defer swap.Close()
+// setupLive applies cfg to m and sets up its theme and transcript disk cache.
+func setupLive(m model, gatewayURL string, cfg config.TUIConfig, luaPath string) model {
 	m = m.withKeymaps(cfg, luaPath)
 	m.startTheme()
 	m.gatewayURL = gatewayURL
@@ -98,6 +101,13 @@ func runLive(swap *swapClient, m model, gatewayURL string, logs *logbuf.Buffer, 
 	m.mouse = cfg.Mouse == config.MouseOn
 	m.verboseTranscript = cfg.VerboseTranscript
 	m.groupSummary = cfg.GroupSummary
+	return m
+}
+
+// runLive runs m over the connected swap until the user quits, and closes
+// swap before it returns.
+func runLive(swap *swapClient, m model, logs *logbuf.Buffer) error {
+	defer swap.Close()
 	go sendTermKeyLoop(swap, m.termKeyCh) // single ordered sender for live-terminal input
 	f := newInputFilter()
 	p := tea.NewProgram(m, tea.WithFilter(f.filter))

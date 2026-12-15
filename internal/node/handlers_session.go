@@ -61,7 +61,7 @@ func (d *Node) imagePrompter(s session.Session) (adapter.ImagePrompter, bool) {
 }
 
 func (d *Node) parentRef(s session.Session) *session.ParentRef {
-	key := actorKey(s)
+	key := registry.SessionAgentKey(s)
 	if d.orch == nil || key == "" {
 		return nil
 	}
