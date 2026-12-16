@@ -9,8 +9,10 @@ import 'package:argus/data/session_repository.dart';
 import 'package:argus/models/history.dart';
 import 'package:argus/state/grouping.dart';
 import 'package:argus/state/history_view_model.dart';
+import 'package:argus/state/voice.dart';
 import 'package:argus/ui/spawn_dialog.dart';
 import '../support/fake_session_repository.dart';
+import '../support/voice_fakes.dart';
 
 class _FakeProjects extends HistoryProjectsViewModel {
   _FakeProjects(this._items);
@@ -147,6 +149,30 @@ class _SlowModelsRepo extends _RecordingSpawnRepo {
 }
 
 void main() {
+  testWidgets('with voice on, the prompt has the mic under it', (tester) async {
+    final store = VoiceStore(MemKv());
+    await store.setProvider(VoiceProvider.system);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        historyProjectsProvider.overrideWith(() => _FakeProjects(const [])),
+        voiceStoreProvider.overrideWithValue(store),
+        dictationEngineProvider.overrideWithValue(SilentEngine.new),
+      ],
+      child: const MaterialApp(home: Scaffold(body: SpawnDialogBody())),
+    ));
+    await tester.pumpAndSettle();
+
+    final mic = find.byKey(const Key('voice-input'));
+    expect(mic, findsOneWidget);
+    expect(tester.getRect(mic).top,
+        greaterThanOrEqualTo(tester.getRect(find.byKey(const Key('spawn-prompt'))).bottom));
+    await tester.tap(mic);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('voice-toolbar-status')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('voice-cancel')));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('Spawn is disabled until a prompt is entered', (tester) async {
     await tester.pumpWidget(_app(const []));
     await tester.pumpAndSettle();

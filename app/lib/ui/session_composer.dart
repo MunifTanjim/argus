@@ -107,9 +107,6 @@ TextSpan modelLine(List<(String, Color)> parts, int n, ArgusTokens t) =>
 /// its place in a history transcript.
 const dockPadding = EdgeInsets.fromLTRB(10, 6, 10, 10);
 
-/// One IconButton slot: the toolbar's height and the width of Send and the
-/// mic.
-const _slot = 48.0;
 const _toolbarEdge = 6.0;
 const _chipPad = 8.0;
 const _chipPadV = 2.0;
@@ -468,13 +465,16 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
       );
     } else {
       // Always expanded: the input, then the toolbar with the model and
-      // Send, even while the field is empty.
+      // Send, even while the field is empty. With voice on, the mic shares
+      // Send's slot and the recorder takes the model's place.
       body = VoiceInputField(
         controller: _text,
         onChanged: _onChanged,
-        // In the toolbar, left of Send.
-        micInset: const EdgeInsets.only(right: _toolbarEdge + _slot),
-        field: (micSlot) => AnimatedSize(
+        send: VoiceSend(
+          onSend: _canSend ? _send : null,
+          blockedTooltip: _blockedReason(s),
+        ),
+        builder: (status, slot) => AnimatedSize(
           duration: const Duration(milliseconds: 150),
           curve: Curves.easeOut,
           alignment: Alignment.topCenter,
@@ -483,7 +483,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _input(),
-              _toolbar(s, micSlot),
+              _toolbar(s, status, slot),
             ],
           ),
         ),
@@ -575,10 +575,10 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
 
   static final _chipStyle = mono.copyWith(fontSize: 11);
 
-  /// The model chip at the left; the mic slot and Send at the right. The
-  /// chip is centered in the row, and as far from the box's left edge as
-  /// from the row's top and bottom.
-  Widget _toolbar(Session s, Widget? micSlot) {
+  /// The model chip, or the recorder's [status], at the left; the [slot] with
+  /// Send, or the mic, at the right. The chip is centered in the row, and as far
+  /// from the box's left edge as from the row's top and bottom.
+  Widget _toolbar(Session s, Widget? status, Widget? slot) {
     final chipHeight = _chipHeight ??=
         measureText(context, const TextSpan(text: ' '), _chipStyle).height +
         2 * _chipPadV +
@@ -586,21 +586,24 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     return Padding(
       padding: const EdgeInsets.only(right: _toolbarEdge),
       child: SizedBox(
-        height: _slot,
+        height: toolbarSlot,
         child: Row(
           children: [
             Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(left: (_slot - chipHeight) / 2),
-                child: Align(
-                  key: const Key('model-chip-slot'),
-                  alignment: Alignment.centerLeft,
-                  child: _modelChip(s),
-                ),
-              ),
+              child:
+                  status ??
+                  Padding(
+                    padding: EdgeInsets.only(
+                      left: (toolbarSlot - chipHeight) / 2,
+                    ),
+                    child: Align(
+                      key: const Key('model-chip-slot'),
+                      alignment: Alignment.centerLeft,
+                      child: _modelChip(s),
+                    ),
+                  ),
             ),
-            ?micSlot,
-            _sendButton(s),
+            ?slot,
           ],
         ),
       ),
@@ -669,25 +672,9 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     );
   }
 
-  // While sending is blocked, a tap on the disabled button says why.
-  Widget _sendButton(Session s) => SizedBox(
-    width: _slot,
-    child: Center(
-      child: Tooltip(
-        message: s.canPrompt ? 'Send' : 'Wait for idle to send',
-        triggerMode: s.canPrompt
-            ? TooltipTriggerMode.longPress
-            : TooltipTriggerMode.tap,
-        child: IconButton.filled(
-          iconSize: 18,
-          padding: EdgeInsets.zero,
-          constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-          icon: const Icon(Icons.send),
-          onPressed: _canSend ? _send : null,
-        ),
-      ),
-    ),
-  );
+  /// Why Send is blocked, or null while it is not.
+  String? _blockedReason(Session s) =>
+      s.canPrompt ? null : 'Wait for idle to send';
 
   // Over the transcript, above the composer box, so nothing resizes.
   Widget _menuOverlay(BuildContext context, OverlayChildLayoutInfo info) {

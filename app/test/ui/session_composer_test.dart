@@ -10,7 +10,6 @@ import 'package:argus/core/result.dart';
 import 'package:argus/data/session_repository.dart';
 import 'package:argus/models/enums.dart';
 import 'package:argus/models/session.dart';
-import 'package:argus/pairing/gateway_store.dart';
 import 'package:argus/state/appearance.dart';
 import 'package:argus/state/grouping.dart';
 import 'package:argus/state/voice.dart';
@@ -19,16 +18,7 @@ import 'package:argus/ui/prompt_completion.dart';
 import 'package:argus/ui/session_composer.dart';
 import 'package:argus/ui/theme.dart';
 import '../support/fake_session_repository.dart';
-
-class _MemKv implements SecureKv {
-  final _m = <String, String>{};
-  @override
-  Future<String?> read(String key) async => _m[key];
-  @override
-  Future<void> write(String key, String value) async => _m[key] = value;
-  @override
-  Future<void> delete(String key) async => _m.remove(key);
-}
+import '../support/voice_fakes.dart';
 
 class _Recording extends FakeSessionRepository {
   final inputs = <List<String>>[];
@@ -1003,8 +993,89 @@ void main() {
     }
   });
 
+  group('with voice on', () {
+    final s = _s(summary: {
+      'model_name': 'Opus 5.5',
+      'effort': 'high',
+      'has_context': true,
+      'context_pct': 42,
+      'tokens': 84000,
+      'has_cost': true,
+      'cost_usd': 1.234,
+    });
+
+    Future<ProviderContainer> voiceOn(WidgetTester t, _Recording repo,
+        {Session? session}) async {
+      final store = VoiceStore(MemKv());
+      await store.setProvider(VoiceProvider.system);
+      final container = ProviderContainer(overrides: [
+        sessionRepositoryProvider.overrideWithValue(repo),
+        voiceStoreProvider.overrideWithValue(store),
+        dictationEngineProvider.overrideWithValue(SilentEngine.new),
+      ]);
+      addTearDown(container.dispose);
+      await _pump(t, session ?? s, repo, container: container);
+      await t.pumpAndSettle();
+      return container;
+    }
+
+    testWidgets('the chip has the same room as with voice off', (t) async {
+      await _pump(t, s, _Recording());
+      await t.pumpAndSettle();
+      final off = t.getSize(find.byKey(const Key('model-chip-slot'))).width;
+      await voiceOn(t, _Recording());
+      expect(find.byKey(const Key('voice-input')), findsOneWidget);
+      expect(t.getSize(find.byKey(const Key('model-chip-slot'))).width, off);
+    });
+
+    testWidgets('the slot sends typed text', (t) async {
+      final repo = _Recording();
+      await voiceOn(t, repo);
+      await t.enterText(find.byType(TextField), 'hi');
+      await t.pump();
+      await t.tap(find.byKey(const Key('voice-input')));
+      await t.pumpAndSettle();
+      expect(repo.inputs, [
+        ['n:%1', 'hi'],
+      ]);
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+    });
+
+    testWidgets('a tap on Send while not idle says to wait', (t) async {
+      final repo = _Recording();
+      await voiceOn(t, repo, session: _s(status: 'working'));
+      await t.enterText(find.byType(TextField), 'hi');
+      await t.pump();
+      await t.tap(find.byKey(const Key('voice-input')));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(find.text('Wait for idle to send'), findsOneWidget);
+      await t.pump(const Duration(seconds: 2));
+      await t.pumpAndSettle();
+      expect(find.text('Wait for idle to send'), findsNothing);
+      expect(repo.inputs, isEmpty);
+    });
+
+    testWidgets('a recording replaces the chip', (t) async {
+      await voiceOn(t, _Recording());
+      final hold =
+          await t.startGesture(t.getCenter(find.byKey(const Key('voice-input'))));
+      await t.pump();
+      expect(find.byKey(const Key('model-chip')), findsNothing);
+      expect(find.byKey(const Key('voice-toolbar-status')), findsOneWidget);
+      await t.pump(const Duration(milliseconds: 1100));
+      await hold.up();
+      await t.pumpAndSettle();
+      // No speech in the hold: the run goes on hands-free, chip still hidden.
+      expect(find.byKey(const Key('model-chip')), findsNothing);
+      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
+      await t.tap(find.byKey(const Key('voice-cancel')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const Key('model-chip')), findsOneWidget);
+    });
+  });
+
   testWidgets('a pending prompt hides the toolbar and the mic', (t) async {
-    final store = VoiceStore(_MemKv());
+    final store = VoiceStore(MemKv());
     await store.setProvider(VoiceProvider.system);
     final container = ProviderContainer(overrides: [
       sessionRepositoryProvider.overrideWithValue(_Recording()),

@@ -286,16 +286,16 @@ class _VoiceScreenState extends ConsumerState<VoiceScreen> {
         ),
         VoiceInputField(
           controller: _tryIt,
-          statusBelow: true,
-          field: (suffixIcon) => TextField(
-            key: const Key('voice-try-field'),
-            controller: _tryIt,
-            minLines: 3,
-            maxLines: 6,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              hintText: 'Hold the mic and speak',
-              suffixIcon: suffixIcon,
+          builder: voiceFieldWithToolbar(
+            TextField(
+              key: const Key('voice-try-field'),
+              controller: _tryIt,
+              minLines: 3,
+              maxLines: 6,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                hintText: 'Tap or hold the mic to speak',
+              ),
             ),
           ),
         ),
