@@ -674,7 +674,7 @@ func TestSubagentLeafBackDoesNotTearDownSubscription(t *testing.T) {
 	}
 }
 
-func TestScreenViewHasBorderAndFits(t *testing.T) {
+func TestScreenViewFitsWithoutBorder(t *testing.T) {
 	m := testModel()
 	m.sessions = map[string]session.Session{
 		"s1": {ID: "s1", Status: session.StatusWorking, Tmux: session.TmuxLocation{PaneID: "%0", SessionName: "demo"}},
@@ -683,8 +683,8 @@ func TestScreenViewHasBorderAndFits(t *testing.T) {
 	m.width, m.height = 80, 24
 	cols, rows := m.termDims()
 	m = withTerm(m, "s1", vt.NewEmulator(cols, rows))
-	// Fill every row to the full interior width; if the box interior is narrower
-	// than the emulator, rows wrap and the output overflows the viewport height.
+	// Fill every row to the full width; if the screen is narrower than the
+	// emulator, rows wrap and the output overflows the viewport height.
 	fullRow := strings.Repeat("X", cols)
 	var content strings.Builder
 	for i := 0; i < rows; i++ {
@@ -696,8 +696,8 @@ func TestScreenViewHasBorderAndFits(t *testing.T) {
 	scr(m).term.Write([]byte(content.String()))
 
 	out := screenView(m)
-	if !strings.Contains(out, "╮") || !strings.Contains(out, "╰") {
-		t.Errorf("screen view should be framed by a rounded border:\n%s", out)
+	if strings.ContainsAny(out, "╭╮╰╯") || !strings.Contains(out, fullRow) {
+		t.Errorf("screen view should show full rows with no border:\n%s", out)
 	}
 	if got := strings.Count(out, "\n") + 1; got > m.height {
 		t.Errorf("screen view rendered %d lines > height %d (full-width rows wrapped)", got, m.height)

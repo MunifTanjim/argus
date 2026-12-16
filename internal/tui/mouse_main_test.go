@@ -365,16 +365,27 @@ func nestedDetail(mouse bool) model {
 
 func closeCell(t *testing.T, m model) (x, y int) {
 	t.Helper()
+	return zoneCell(t, m, regMain, hitTarget{kind: hitClose})
+}
+
+// zoneCell is the screen cell of the first zone with target in region r.
+func zoneCell(t *testing.T, m model, r region, target hitTarget) (x, y int) {
+	t.Helper()
 	m.View()
 	for _, a := range m.hits.areas {
 		for _, z := range a.zones {
-			if a.region == regMain && z.target.kind == hitClose {
+			if a.region == r && z.target == target {
 				return a.rect.Min.X + z.rect.Min.X, a.rect.Min.Y + z.rect.Min.Y
 			}
 		}
 	}
-	t.Fatal("no close button in the detail")
+	t.Fatalf("no %+v zone in region %v", target, r)
 	return 0, 0
+}
+
+// isFrameRule reports a border row of the frame.
+func isFrameRule(line string) bool {
+	return strings.Contains(line, GlyphHRule) && strings.Trim(line, " ─┬┴") == ""
 }
 
 func TestDetailCloseButtonShowsOnlyWithTheMouse(t *testing.T) {

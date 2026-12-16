@@ -258,12 +258,12 @@ func TestTermDimsMatchTheBase(t *testing.T) {
 		edit       func(m *model)
 		cols, rows int
 	}{
-		{"with the tree", func(*model) {}, 81, 24},
-		{"tree hidden", func(m *model) { m.left.hidden = true }, 118, 24},
+		{"with the tree", func(*model) {}, 83, 26},
+		{"tree hidden", func(m *model) { m.left.hidden = true }, 120, 26},
 		{"with both sidebars", func(m *model) {
 			m.width = 160
 			m.right.hidden = false
-		}, 84, 24},
+		}, 86, 26},
 	}
 	for _, tc := range cases {
 		m := liveScreenModelWith(tc.edit)
@@ -527,7 +527,7 @@ func TestSidebarTogglesDoNothingOverAFullFrame(t *testing.T) {
 			t.Fatalf("%q changed state: left.hidden=%v right.hidden=%v focus=%v", keys, m.left.hidden, m.right.hidden, m.focused)
 		}
 	}
-	m = m.titleClick(&hitArea{zones: []hitZone{{rect: uv.Rect(0, 0, 1, 1), target: hitTarget{kind: hitTab, index: treeIcon}}}}, tea.Mouse{X: 0, Y: 0, Button: tea.MouseLeft})
+	m, _ = m.titleClick(&hitArea{zones: []hitZone{{rect: uv.Rect(0, 0, 1, 1), target: hitTarget{kind: hitTab, index: treeIcon}}}}, tea.Mouse{X: 0, Y: 0, Button: tea.MouseLeft})
 	if m.left.hidden || m.focused != mainPane {
 		t.Errorf("the title icon changed state: left.hidden=%v focus=%v", m.left.hidden, m.focused)
 	}

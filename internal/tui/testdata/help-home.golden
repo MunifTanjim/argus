@@ -1,5 +1,5 @@
  󰚩 Argus                                                                                                             
-
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  Tree                                             Pane
  ↑ k/↓ j            move · prev                   ↑ k/↓ j    move / scroll · prev
  gg/G shift+g       top / bottom · goto bottom    enter      open session · open
@@ -26,5 +26,5 @@
  D shift+d  force remove · workspace force-remove            ^w</^w>    resize focused sidebar · sidebar wider
  r          rename project · project rename                  ␣e         toggle right sidebar · toggle right-sidebar
  A shift+a  add project by path · project add                ␣o         toggle sidebar · toggle left-sidebar
-
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
                                                ↑/↓ scroll · any key close

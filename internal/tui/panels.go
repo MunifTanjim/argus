@@ -69,3 +69,16 @@ func drawVDivider(scr uv.ScreenBuffer, rect uv.Rectangle) {
 	rect.Min.X++
 	uv.NewStyledString(content).Draw(scr, rect)
 }
+
+// frameRule is a border row between the frame's margins. At each column of
+// cols, a vertical divider meets it with junction: '┬' under the top bar, '┴'
+// over the footer. A column of 0 or less has no divider.
+func frameRule(width int, junction rune, cols ...int) string {
+	cells := []rune(strings.Repeat(GlyphHRule, max(0, width-2*screenMargin)))
+	for _, x := range cols {
+		if i := x - screenMargin; x > 0 && i >= 0 && i < len(cells) {
+			cells[i] = junction
+		}
+	}
+	return strings.Repeat(" ", screenMargin) + lipgloss.NewStyle().Foreground(ColorBorder).Render(string(cells))
+}

@@ -110,7 +110,7 @@ func (m model) mouseClick(ms tea.Mouse) (tea.Model, tea.Cmd) {
 	}
 	switch a.region {
 	case regTitle:
-		return m.titleClick(a, ms), nil
+		return m.titleClick(a, ms)
 	}
 	k, ok := a.region.container()
 	if !ok {
@@ -366,7 +366,7 @@ func (m model) popupMouse(f func(*ctx, popup) (popup, tea.Cmd, bool)) (tea.Model
 	return m, tea.Batch(cmd, m.apply(c))
 }
 
-func (m model) titleClick(a *hitArea, ms tea.Mouse) model {
+func (m model) titleClick(a *hitArea, ms tea.Mouse) (model, tea.Cmd) {
 	t, hit := a.target(ms.X, ms.Y)
 	switch {
 	case !hit || ms.Button != tea.MouseLeft:
@@ -383,9 +383,13 @@ func (m model) titleClick(a *hitArea, ms tea.Mouse) model {
 		} else {
 			openInfo(c)
 		}
-		m.apply(c)
+		return m, m.apply(c)
+	case t.index == screenCloseIcon:
+		c := &ctx{m: &m}
+		c.back()
+		return m, m.apply(c)
 	}
-	return m
+	return m, nil
 }
 
 // besideScreen is the sidebar or divider under ms while the live screen shows,
@@ -485,18 +489,10 @@ func (m model) sideTabClick(k container, t hitTarget) (model, bool) {
 func (m model) screenMouse(ms tea.Mouse, kind screenMouseKind) (tea.Model, tea.Cmd) {
 	a, ok := m.hits.at(ms.X, ms.Y)
 	if ok && a.region == regTitle && kind == mousePress && m.mouse {
-		return m.titleClick(a, ms), nil
+		return m.titleClick(a, ms)
 	}
 	if !ok || a.region != regMain || ms.Button == tea.MouseNone {
 		return m, nil
-	}
-	if t, hit := a.target(ms.X, ms.Y); hit && t.kind == hitClose {
-		if kind != mousePress || ms.Button != tea.MouseLeft || !m.mouse {
-			return m, nil
-		}
-		c := &ctx{m: &m}
-		c.back()
-		return m, m.apply(c)
 	}
 	return m.updateScreen(m.topScreen(), screenMouseMsg{x: ms.X - a.rect.Min.X, y: ms.Y - a.rect.Min.Y, button: ms.Button, kind: kind})
 }

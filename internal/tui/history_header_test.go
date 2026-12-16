@@ -175,8 +175,8 @@ func TestPastViewportHeight(t *testing.T) {
 			if len(lines) != m.height {
 				t.Fatalf("lines = %d, want %d", len(lines), m.height)
 			}
-			// The last rows: the viewport's last, the bar, a blank row, the
-			// footer. The selected prompt's band ends the viewport: its text,
+			// The last rows: the viewport's last, the bar, the border row (a
+			// blank row in the bare viewer), the footer. The selected prompt's band ends the viewport: its text,
 			// then its padding row.
 			last := len(lines) - 1 - footerRows - tc.bar
 			if !strings.Contains(lines[last-1], "prompt 39") || !strings.HasSuffix(strings.TrimRight(lines[last], " "), "▌") {
@@ -188,8 +188,12 @@ func TestPastViewportHeight(t *testing.T) {
 					t.Fatalf("bar rows = %q, want a blank row, rule, resume line, rule", bar)
 				}
 			}
-			if blank := last + 1 + tc.bar; strings.TrimSpace(lines[blank]) != "" {
-				t.Fatalf("row %d = %q, want the blank row above the footer", blank, lines[blank])
+			row := lines[last+1+tc.bar]
+			if tc.viewer && strings.TrimSpace(row) != "" {
+				t.Fatalf("row %d = %q, want the blank row above the footer", last+1+tc.bar, row)
+			}
+			if !tc.viewer && !isFrameRule(row) {
+				t.Fatalf("row %d = %q, want the border row above the footer", last+1+tc.bar, row)
 			}
 		})
 	}

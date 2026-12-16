@@ -6,18 +6,16 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	lipgloss "charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
 
 	"github.com/MunifTanjim/argus/internal/api"
 )
 
-// The interior of the screen box is inside its 1-cell border.
-const (
-	screenBodyX = 1
-	screenBodyY = 1
-)
+// screenHeaderCol is the pane column of the screen's header in the top bar.
+// It is one past the text, so the header keeps a blank cell after the dot
+// over the tree divider (see titlePaneAt).
+const screenHeaderCol = 1
 
 // screenWheelMsg is the wheel at (x, y) in the main pane.
 type screenWheelMsg struct{ x, y, delta int }
@@ -56,7 +54,7 @@ type screenComp struct {
 	frame       *screenFrame  // nil without an attach
 	termID      string        // unique per attach; the gateway and node key on it
 	stop        chan struct{} // closed to stop the emulator drain goroutine
-	err         error         // terminal.open failure, shown in the box
+	err         error         // terminal.open failure, shown in the screen
 	// gone marks an attach that already ended on the node, so close does not
 	// ask the node to close it.
 	gone bool
@@ -72,7 +70,7 @@ func (s screenComp) commands(*ctx) []binding   { return nil }
 func (s screenComp) pageStep(c *ctx) int       { return c.m.listPageStep() }
 func (s screenComp) layer() layer              { return screenLayer }
 
-// joinsDivider: the box starts in the left divider's blank cell, or at the
+// joinsDivider: the screen starts in the left divider's blank cell, or at the
 // terminal edge, so no blank column sits between it and what is beside it.
 func (s screenComp) joinsDivider() {}
 
@@ -95,16 +93,15 @@ func (s screenComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 		if s.term == nil {
 			break
 		}
-		x, y := msg.x-screenBodyX, msg.y-screenBodyY
-		if x < 0 || y < 0 || x >= s.term.Width() || y >= s.term.Height() {
+		if msg.x < 0 || msg.y < 0 || msg.x >= s.term.Width() || msg.y >= s.term.Height() {
 			break
 		}
-		c.m.sendTermKey(s.termID, ptyMouseBytes(msg.button, msg.kind, x, y))
+		c.m.sendTermKey(s.termID, ptyMouseBytes(msg.button, msg.kind, msg.x, msg.y))
 	case screenWheelMsg:
 		if s.term == nil {
 			break
 		}
-		b := ptyWheelBytes(msg.delta < 0, msg.x-screenBodyX, msg.y-screenBodyY, s.term.Width(), s.term.Height())
+		b := ptyWheelBytes(msg.delta < 0, msg.x, msg.y, s.term.Width(), s.term.Height())
 		for range max(msg.delta, -msg.delta) {
 			c.m.sendTermKey(s.termID, b)
 		}
@@ -153,8 +150,7 @@ func (s screenComp) close(c *ctx) tea.Cmd {
 	return c.m.termCloseCmd(s.termID)
 }
 
-func (s screenComp) view(c *ctx, w, h int) string {
-	m := c.m
+func (s screenComp) view(_ *ctx, w, h int) string {
 	cols, visible := termDimsFor(w, h)
 	var body string
 	switch {
@@ -169,11 +165,12 @@ func (s screenComp) view(c *ctx, w, h int) string {
 	if len(lines) > visible {
 		lines = lines[len(lines)-visible:]
 	}
-	// The box keeps its full size while the program has drawn only a few rows.
+	// The screen keeps its full height while the program has drawn only a
+	// few rows.
 	for len(lines) < visible {
 		lines = append(lines, "")
 	}
-	// Lines carry SGR escapes; clip to the interior width and reset so colors
+	// Lines carry SGR escapes; clip to the screen width and reset so colors
 	// don't bleed.
 	for i, line := range lines {
 		line = truncateLine(line, cols)
@@ -182,34 +179,21 @@ func (s screenComp) view(c *ctx, w, h int) string {
 		}
 		lines[i] = line
 	}
-	// lipgloss Width counts the border, so pass cols+2 to keep the interior at cols
-	// (Width(cols) would give a cols-2 interior and wrap every row).
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(ColorBorder).
-		Width(cols + 2).
-		Render(strings.Join(lines, "\n"))
-	if m.mouse {
-		border := lipgloss.NewStyle().Foreground(ColorBorder)
-		_, rest, _ := strings.Cut(box, "\n")
-		box = border.Render("╭"+strings.Repeat("─", cols-1)) + StyleDim.Render(glyphClose) + border.Render("╮") + "\n" + rest
-		c.hitZone(uv.Rect(cols, 0, 1, 1), hitTarget{kind: hitClose})
-	}
-	return box
+	return strings.Join(lines, "\n")
 }
 
-// paneHeader sits over the box's text, one column past its border.
+// paneHeader sits over the screen's text (see screenHeaderCol).
 func (s screenComp) paneHeader(c *ctx, _ int) (string, int) {
 	if s.terminalID != "" {
-		return headerStyle.Render(s.title) + dimStyle.Render("  "+s.node), screenBodyX
+		return headerStyle.Render(s.title) + dimStyle.Render("  "+s.node), screenHeaderCol
 	}
 	ss := c.m.sessions[s.sessionID]
 	return headerStyle.Render(ss.Tmux.SessionName) +
-		dimStyle.Render(fmt.Sprintf("  [%s] %s", paneTag(ss), statusWord(ss))), screenBodyX
+		dimStyle.Render(fmt.Sprintf("  [%s] %s", paneTag(ss), statusWord(ss))), screenHeaderCol
 }
 
-// cursor is the program's cursor on the frame, with the box at origin and rows
-// visible rows, or nil when the program hides it or it is off the box.
+// cursor is the program's cursor on the frame, with the screen at origin and
+// rows visible rows, or nil when the program hides it or it is off the screen.
 func (s screenComp) cursor(origin uv.Position, rows int) *tea.Cursor {
 	if s.term == nil || s.err != nil || s.cursorState == nil {
 		return nil
@@ -225,7 +209,7 @@ func (s screenComp) cursor(origin uv.Position, rows int) *tea.Cursor {
 	if y < 0 || y >= rows || p.X >= s.term.Width() {
 		return nil
 	}
-	c := tea.NewCursor(origin.X+screenBodyX+p.X, origin.Y+screenBodyY+y)
+	c := tea.NewCursor(origin.X+p.X, origin.Y+y)
 	c.Shape, c.Blink = s.cursorState.shape(), !s.cursorState.steady.Load()
 	return c
 }

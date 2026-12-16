@@ -168,12 +168,12 @@ func (m model) termDims() (cols, rows int) {
 	return termDimsFor(l.w, l.h)
 }
 
-// termDimsFor sizes the screen box's interior for a w×h pane: the border takes
-// 2 columns and 2 rows, and the footer 2 rows. The box draws one column past
-// the pane, into the right divider's blank cell or the frame's right margin,
-// as it starts in the left one (see screenComp.joinsDivider).
+// termDimsFor sizes the screen for a w×h pane: the footer takes 2 rows. The
+// screen draws one column past the pane, into the right divider's blank cell
+// or the frame's right margin, as it starts in the left one (see
+// screenComp.joinsDivider).
 func termDimsFor(w, h int) (cols, rows int) {
-	return max(10, w-1), max(1, h-2-footerRows)
+	return max(10, w+1), max(1, h-footerRows)
 }
 
 func attachScreen(c *ctx, id string) tea.Cmd {

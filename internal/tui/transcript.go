@@ -305,13 +305,30 @@ func centerLine(line string, width int) string {
 // height-tall viewport. A footer wider than the terminal wraps onto multiple lines
 // (rather than clipping) and the gap shrinks to keep them all on-screen.
 func pinFooter(body, footer string, width, height int) string {
+	return pinFooterUnder(body, footer, "", width, height)
+}
+
+// pinFooterUnder is pinFooter with row in the last row of the gap over the
+// footer. If a wrapped footer leaves no row to spare, row covers the body's
+// last rows.
+func pinFooterUnder(body, footer, row string, width, height int) string {
 	footer = xansi.Wrap(footer, max(1, width), "")
 	fLines := strings.Split(footer, "\n")
 	for i, l := range fLines {
 		fLines[i] = centerLine(l, width)
 	}
+	if row != "" {
+		if keep := height - 1 - len(fLines); keep > 0 {
+			if lines := strings.Split(body, "\n"); len(lines) > keep {
+				body = strings.Join(lines[:keep], "\n")
+			}
+		}
+	}
 	// Reserve fH rows for the footer: total = bodyH + gap + (fH-1) == height.
 	gap := max(1, height-lipgloss.Height(body)-(len(fLines)-1))
+	if row != "" && gap > 1 {
+		return body + strings.Repeat("\n", gap-1) + row + "\n" + strings.Join(fLines, "\n")
+	}
 	return body + strings.Repeat("\n", gap) + strings.Join(fLines, "\n")
 }
 
