@@ -195,7 +195,7 @@ func TestSidebarSelectedBothLines(t *testing.T) {
 		i := sidebarLineWith(t, lines, "alpha")
 		for _, l := range lines[i : i+2] {
 			buf := rowCells(l, screenMargin+w)
-			if c := buf.CellAt(0, 0); c.Content != "▌" || !sameColor(c.Style.Fg, ColorFocus) {
+			if c := buf.CellAt(0, 0); c.Content != GlyphAccentBarFocused || !sameColor(c.Style.Fg, ColorFocus) {
 				t.Errorf("open=%q: col 0 = %q, want the focused bar", open, c.Content)
 			}
 			for x := 1; x < screenMargin+w; x++ {

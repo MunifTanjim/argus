@@ -414,7 +414,7 @@ func TestVisualSurvivesResize(t *testing.T) {
 func noChrome(t *testing.T, text string) {
 	t.Helper()
 	for _, r := range text {
-		if r == '▌' || unicode.In(r, unicode.Co) {
+		if strings.ContainsRune(GlyphAccentBarFocused, r) || unicode.In(r, unicode.Co) {
 			t.Errorf("copy %q holds chrome rune %q", text, r)
 		}
 	}

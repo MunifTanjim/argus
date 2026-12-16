@@ -538,7 +538,8 @@ func TestDockPromptHasBlockedTopRule(t *testing.T) {
 	blockedRule := lipgloss.NewStyle().Foreground(ColorBlocked).Render(strings.Repeat("─", dockRuleEdge))
 	m := waitingSession()
 	view := m.dock.view(&ctx{m: &m}, m.width, m.dockRows())
-	blockedTop := m.dockTopRule(containerWidthOf(m.width), ColorBlocked)
+	ruleW := containerWidthOf(m.width)
+	blockedTop := m.dockTopRule(ruleW, ColorBlocked)
 	if !strings.Contains(blockedTop, blockedRule) || !strings.Contains(blockedTop, StyleBlockedBold.Render("Permission")) {
 		t.Fatalf("blocked top rule = %q", blockedTop)
 	}
@@ -553,7 +554,7 @@ func TestDockPromptHasBlockedTopRule(t *testing.T) {
 	if !strings.Contains(view, blockedTop) {
 		t.Errorf("expanded dock lacks the blocked top rule:\n%q", view)
 	}
-	_, blockedBottom := m.dockRules(containerWidthOf(m.width), ColorBlocked)
+	_, blockedBottom := m.dockRules(ruleW, ColorBlocked)
 	if !strings.Contains(view, blockedBottom) {
 		t.Errorf("expanded dock lacks the blocked bottom rule:\n%q", view)
 	}

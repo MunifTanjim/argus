@@ -60,6 +60,33 @@ func composeH(width, height int, panels ...hpanel) string {
 	return scr.Render()
 }
 
+// joinRules turns each cell of the bar at column x that a horizontal rule
+// touches into a junction, so the rule joins the bar. This includes rules a
+// program draws to the live screen's edge, as they join the bar the same way.
+func joinRules(scr uv.ScreenBuffer, x, height int) {
+	isRule := func(c *uv.Cell) bool { return c != nil && c.Content == GlyphHRule }
+	for y := range height {
+		bar := scr.CellAt(x, y)
+		if bar == nil {
+			continue
+		}
+		var j string
+		switch l, r := isRule(scr.CellAt(x-1, y)), isRule(scr.CellAt(x+1, y)); {
+		case l && r:
+			j = "┼"
+		case l:
+			j = "┤"
+		case r:
+			j = "├"
+		default:
+			continue
+		}
+		c := *bar
+		c.Content = j
+		scr.SetCell(x, y, &c)
+	}
+}
+
 // drawVDivider draws the bar in the divider's second cell and blanks the cells
 // after it; the first cell is the panel before it's to draw.
 func drawVDivider(scr uv.ScreenBuffer, rect uv.Rectangle) {
@@ -68,17 +95,18 @@ func drawVDivider(scr uv.ScreenBuffer, rect uv.Rectangle) {
 	content := strings.TrimRight(strings.Repeat(line+"\n", rect.Dy()), "\n")
 	rect.Min.X++
 	uv.NewStyledString(content).Draw(scr, rect)
+	joinRules(scr, rect.Min.X, rect.Dy())
 }
 
-// frameRule is a border row between the frame's margins. At each column of
-// cols, a vertical divider meets it with junction: '┬' under the top bar, '┴'
-// over the footer. A column of 0 or less has no divider.
+// frameRule is a border row across the terminal. At each column of cols, a
+// vertical divider meets it with junction: '┬' under the top bar, '┴' over
+// the footer. A column of 0 or less has no divider.
 func frameRule(width int, junction rune, cols ...int) string {
-	cells := []rune(strings.Repeat(GlyphHRule, max(0, width-2*screenMargin)))
+	cells := []rune(strings.Repeat(GlyphHRule, max(0, width)))
 	for _, x := range cols {
-		if i := x - screenMargin; x > 0 && i >= 0 && i < len(cells) {
-			cells[i] = junction
+		if x > 0 && x < len(cells) {
+			cells[x] = junction
 		}
 	}
-	return strings.Repeat(" ", screenMargin) + lipgloss.NewStyle().Foreground(ColorBorder).Render(string(cells))
+	return lipgloss.NewStyle().Foreground(ColorBorder).Render(string(cells))
 }

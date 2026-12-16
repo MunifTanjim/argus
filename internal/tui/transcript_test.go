@@ -446,16 +446,16 @@ func frameLineWith(t *testing.T, m model, s string) string {
 	return ""
 }
 
-// The transcript's text sits two blank cells from the divider on the left (the
-// bar's cell and the gutter's blank) and two from the frame edge on the right
-// (textPadRight and the cell past the column).
+// The transcript's text sits one blank cell from the divider on the left (the
+// bar's cell) and one from the frame edge on the right (the cell past the
+// column).
 func TestTranscriptPaddingSymmetric(t *testing.T) {
 	m := withTr(idleSession(), func(t *transcriptComp) { t.transcript.cursor = 0 })
 	ln := xansi.Strip(frameLineWith(t, m, "Ran go test"))
 	div := dividerColumns(ln)[0]
 	left := colOf(ln, "Ran") - div - 1
 	right := m.width - 1 - colOf(ln, "›")
-	if left != detailGutter || right != textPadRight+1 {
+	if left != detailGutter || right != 1 {
 		t.Errorf("blank cells left %d, right %d, want %d each:\n%q", left, right, detailGutter, ln)
 	}
 }
@@ -584,9 +584,9 @@ func TestSelectedEditKeepsDiffColor(t *testing.T) {
 	}
 }
 
-// The dock prompt glyph sits at column 1, on the rules' left edge, and the
-// dock body starts on the transcript text column: past the divider and the
-// gutter.
+// The dock prompt glyph sits at the pane's column 0, on the rules' left edge,
+// and the dock body starts on the transcript text column: past the divider
+// and the gutter.
 func TestDockColumns(t *testing.T) {
 	m := sessionModel(nil)
 	m.height = 30
@@ -597,8 +597,8 @@ func TestDockColumns(t *testing.T) {
 			col = c
 		}
 	}
-	if col != 1 {
-		t.Errorf("the dock's %s is at %d, want 1", promptGlyph, col)
+	if col != 0 {
+		t.Errorf("the dock's %s is at %d, want 0", promptGlyph, col)
 	}
 	ask := xansi.Strip(frameLineWith(t, withFocus(waitingSession(), sessionDock), "Allow Bash?"))
 	if c, div := colOf(ask, "Allow Bash?"), dividerColumns(ask)[0]; c != div+1+detailGutter {
@@ -668,8 +668,8 @@ func TestUserBandEdges(t *testing.T) {
 		}
 	}
 	div := dividerColumns(xansi.Strip(frameLineWith(t, m, " You")))[0]
-	check(m, ColorSurfaceRaised, div+1, m.width-1)                                                                                 // selected: bar cell to the edge cell
-	check(withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 }), ColorUserBg, div+1+detailGutter, m.width-2-textPadRight) // unselected
+	check(m, ColorSurfaceRaised, div+1, m.width-1)                                                                    // selected: bar cell to the edge cell
+	check(withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 }), ColorUserBg, div+1+detailGutter, m.width-2) // unselected
 }
 
 // fgIs reports whether the cell at x of a rendered line has foreground c.

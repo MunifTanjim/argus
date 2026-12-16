@@ -132,10 +132,9 @@ func (m model) dockSummaryLine(width int) string {
 
 func (m model) dockWidth() int { return containerWidthOf(m.layout().dockW) }
 
-// inputWidth is the input's width: the dock's, less the cells that keep it
-// off the right edge as far as the transcript's text (see textPadRight). Its
-// marker sits on the rules' left edge.
-func (m model) inputWidth() int { return max(1, m.dockWidth()-textPadRight) }
+// inputWidth is the input's width: the dock's, less a blank cell at the right
+// edge. Its marker sits on the rules' left edge.
+func (m model) inputWidth() int { return max(1, m.dockWidth()-1) }
 
 // dockBodyIndent is where the dock body starts: on the transcript text column,
 // past the transcript's gutter.

@@ -179,7 +179,7 @@ func TestPastViewportHeight(t *testing.T) {
 			// blank row in the bare viewer), the footer. The selected prompt's band ends the viewport: its text,
 			// then its padding row.
 			last := len(lines) - 1 - footerRows - tc.bar
-			if !strings.Contains(lines[last-1], "prompt 39") || !strings.HasSuffix(strings.TrimRight(lines[last], " "), "▌") {
+			if !strings.Contains(lines[last-1], "prompt 39") || !strings.HasSuffix(strings.TrimRight(lines[last], " "), GlyphAccentBarFocused) {
 				t.Fatalf("rows %d-%d = %q, want prompt 39's band:\n%s", last-1, last, lines[last-1:last+1], strings.Join(lines, "\n"))
 			}
 			if tc.bar > 0 {
