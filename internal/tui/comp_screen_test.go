@@ -627,6 +627,18 @@ func TestScreenSideClicksThatOpenNothingKeepTheScreen(t *testing.T) {
 				t.Errorf("folded = %v: the header click should fold IDLE", m.left.sessions.folded)
 			}
 		}},
+		{"refused fold", "IDLE", func(m *model) {
+			m.left.tab = leftSessions
+			for _, ss := range m.sessions {
+				if sec, _ := sidebarSectionOf(ss); sec == sideIdle {
+					m.left.sessions.query = sessionLabel(ss)
+				}
+			}
+		}, click, func(t *testing.T, m model) {
+			if m.flash != "a filter shows every section" || len(m.left.sessions.folded) > 0 {
+				t.Errorf("flash=%q folded=%v: a filter refuses the fold with a flash", m.flash, m.left.sessions.folded)
+			}
+		}},
 		{"left tab", "Sessions", nil, click, func(t *testing.T, m model) {
 			if m.left.tab != leftSessions {
 				t.Errorf("tab = %v, want Sessions", m.left.tab)

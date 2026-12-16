@@ -497,7 +497,7 @@ func TestSidebarSessionsFold(t *testing.T) {
 		t.Fatalf("enter on an open header folds it: listed=%v", got)
 	}
 	c := &ctx{m: &m}
-	comp, _ := m.left.sessions.click(c, hitTarget{kind: hitFold, index: 2}, true)
+	comp, _ := m.left.sessions.click(c, hitTarget{kind: hitRow, index: 2}, true)
 	m.left.sessions = comp.(sidebarSessionsComp)
 	if got := sidebarListed(m); len(got) != 3 || len(c.actions) != 0 {
 		t.Fatalf("a header click unfolds and opens nothing: listed=%v actions=%v", got, actionKinds(c))

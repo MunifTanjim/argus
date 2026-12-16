@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"slices"
+
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 )
@@ -431,21 +433,27 @@ func (m model) clickBesideScreen(ms tea.Mouse, a *hitArea) (tea.Model, tea.Cmd) 
 		if !ok {
 			return comp, nil, false
 		}
+		// A right sidebar pane opens only its selected row, so the row is
+		// selected first. A fold mark only folds.
+		if k != leftSidebar && t.kind != hitFold {
+			comp, _ = cl.click(c, t, false)
+			cl = comp.(clicker)
+		}
+		n := len(c.actions)
+		comp, cmd := cl.click(c, t, true)
 		// A left sidebar row opens in place of the screen, so the screen closes
 		// first, as ^] closes it; its terminal must not stay attached under the
-		// row. A right sidebar pane opens only its selected row, so the row is
-		// selected first. A fold mark only folds.
-		if t.kind != hitFold {
-			if k == leftSidebar {
-				c.back()
-			} else {
-				comp, _ = cl.click(c, t, false)
-				cl = comp.(clicker)
-			}
+		// row. A click that opens nothing keeps the screen.
+		if k == leftSidebar && opensSomething(c.actions[n:]) {
+			c.actions = slices.Insert(c.actions, n, action{kind: actBack})
 		}
-		comp, cmd := cl.click(c, t, true)
 		return comp, cmd, true
 	})
+}
+
+// opensSomething reports whether actions open a tree row or a session.
+func opensSomething(actions []action) bool {
+	return slices.ContainsFunc(actions, func(a action) bool { return a.kind == actOpenRow || a.kind == actOpenSession })
 }
 
 // dividerDrag is the drag that a press on divider region r starts.

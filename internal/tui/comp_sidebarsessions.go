@@ -385,9 +385,7 @@ func (s sidebarSessionsComp) view(c *ctx, w, h int) string {
 		if folded {
 			badge = m.sessionsBadge(l.members(r.group))
 		}
-		// A click on a header only folds, so over the live screen it keeps
-		// the screen open.
-		lines.addFold(i, leftRow(foldHeader("", r.group, folded, -1, badge, w), i == cur, focused, w))
+		lines.add(i, leftRow(foldHeader("", r.group, folded, -1, badge, w), i == cur, focused, w))
 	}
 	return strings.Join(lines.window(c, cur, max(1, h)), "\n")
 }
