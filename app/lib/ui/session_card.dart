@@ -260,9 +260,7 @@ List<(String, Color)> sessionMetaParts(
     if (agent) (agentLabel(s.agent), t.textDim),
     if (sum?.modelName != null)
       (sum!.modelName!, modelColor(sum.modelColor, t)),
-    if (sum?.hasContext ?? false)
-      (fmtContextPct(sum!.contextPct), contextColor(sum.contextPct, t)),
-    if ((sum?.tokens ?? 0) > 0) ('${fmtTokens(sum!.tokens)} tok', t.textDim),
+    ...usageParts(sum, t),
   ];
 }
 

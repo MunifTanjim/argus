@@ -13,6 +13,7 @@ typedef CommandAction1<T, A> = Future<Result<T>> Function(A arg);
 /// See https://docs.flutter.dev/app-architecture/design-patterns/command.
 abstract class Command<T> extends ChangeNotifier {
   bool _running = false;
+  bool _disposed = false;
   Result<T>? _result;
 
   bool get running => _running;
@@ -34,6 +35,18 @@ abstract class Command<T> extends ChangeNotifier {
       _running = false;
       notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  // An action may finish after its owner is disposed: no one is left to tell.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
   }
 
   /// Clears the captured result (e.g. after showing an error once).

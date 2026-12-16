@@ -60,4 +60,18 @@ void main() {
     cmd.clearResult();
     expect(cmd.result, isNull);
   });
+
+  test('an action that finishes after dispose tells no one', () async {
+    final done = Completer<Result<void>>();
+    final c = Command0<void>(() => done.future);
+    var told = 0;
+    c.addListener(() => told++);
+    final run = c.execute();
+    expect(told, 1);
+    c.dispose();
+    done.complete(const Result.ok(null));
+    await run; // would throw "used after being disposed"
+    expect(told, 1);
+  });
 }
+
