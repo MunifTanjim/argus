@@ -212,9 +212,9 @@ func (t fileTree) view(c *ctx, w, h int, focused bool) string {
 func sideMarker(sel, focused bool) string {
 	switch {
 	case sel && focused:
-		return lipgloss.NewStyle().Foreground(ColorFocus).Render("▌")
+		return lipgloss.NewStyle().Foreground(ColorFocus).Render(GlyphAccentBarFocused)
 	case sel:
-		return StyleDim.Render("▌")
+		return StyleDim.Render(GlyphAccentBarFocused)
 	}
 	return strings.Repeat(" ", markerCells)
 }

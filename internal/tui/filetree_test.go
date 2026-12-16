@@ -103,7 +103,7 @@ func TestFileTreeViewFitsAndMarksCursor(t *testing.T) {
 			t.Errorf("row wider than the sidebar (%d): %q", w, ln)
 		}
 	}
-	if !strings.Contains(ansi.Strip(out), "▌") {
+	if !strings.Contains(ansi.Strip(out), GlyphAccentBarFocused) {
 		t.Errorf("view should mark the cursor:\n%s", ansi.Strip(out))
 	}
 }

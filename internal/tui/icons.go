@@ -144,7 +144,7 @@ var Icon iconSet
 // Plain glyphs -- used as raw strings (never styled via StyledIcon).
 const (
 	GlyphHRule            = "─"      // box drawing horizontal (compact separators)
-	GlyphAccentBarFocused = "▌"      // cursor gutter
+	GlyphAccentBarFocused = "▎"      // cursor gutter
 	GlyphBeadFull         = "\uEABC" // nf-cod-circle (activity indicator bead)
 	GlyphDiff             = "\uF440" // nf-oct-diff (changes chip)
 	GlyphTasks            = "\uF45E" // nf-oct-checklist (tasks chip)

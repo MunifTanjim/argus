@@ -51,7 +51,7 @@ func historyLines(m model) []string {
 // foldRow is a group header as the history list draws it, w cells wide after
 // the gutter: the label, then the count and the chevron at the right edge.
 func foldRow(label string, count int, glyph string, w int) string {
-	head, tail := "  "+label, strconv.Itoa(count)+" "+glyph
+	head, tail := " "+label, strconv.Itoa(count)+" "+glyph
 	return head + strings.Repeat(" ", w-lipgloss.Width(head)-lipgloss.Width(tail)) + tail
 }
 
@@ -63,10 +63,10 @@ func TestHistoryProjectRows(t *testing.T) {
 	got := historyLines(m)
 	rw := historyRowWidth(m)
 	want := []string{
-		"▌ argus", "▌ 12 sessions · ~/Dev/…/argus", "",
-		"  gone missing", "  1 session · /tmp/gone", "",
+		GlyphAccentBarFocused + "argus", GlyphAccentBarFocused + "12 sessions · ~/Dev/…/argus", "",
+		" gone missing", " 1 session · /tmp/gone", "",
 		foldRow("MINI", 1, "⌄", rw), "",
-		"  web", "  3 sessions · /srv/web",
+		" web", " 3 sessions · /srv/web",
 	}
 	if len(got) != len(want)+2 {
 		t.Fatalf("lines = %q", got)
@@ -112,7 +112,7 @@ func TestHistoryProjectFold(t *testing.T) {
 	if !h.projFolded[""] || h.projCursor != 0 || len(h.projRows()) != 3 {
 		t.Fatalf("h on an item should fold its group and move to the header: folded=%v cursor=%d rows=%v", h.projFolded, h.projCursor, h.projRows())
 	}
-	if out := ansi.Strip(mainView(m)); !strings.Contains(out, strings.TrimPrefix(foldRow("THIS MACHINE", 2, "›", historyRowWidth(m)), "  ")) || strings.Contains(out, "argus") {
+	if out := ansi.Strip(mainView(m)); !strings.Contains(out, strings.TrimPrefix(foldRow("THIS MACHINE", 2, "›", historyRowWidth(m)), " ")) || strings.Contains(out, "argus") {
 		t.Errorf("a folded group shows › and hides its rows:\n%s", out)
 	}
 	m = typeKeys(m, "l")
@@ -295,10 +295,10 @@ func TestHistorySessionRows(t *testing.T) {
 	rw := historyRowWidth(m)
 	want := []string{
 		foldRow("TODAY", 2, "⌄", rw), "",
-		"▌ fix login", "▌ 14 turns · 1h 12m", "",
-		"  “add a filter", "  1 turn · 24m", "",
+		GlyphAccentBarFocused + "fix login", GlyphAccentBarFocused + "14 turns · 1h 12m", "",
+		" “add a filter", " 1 turn · 24m", "",
 		foldRow("YESTERDAY", 1, "⌄", rw), "",
-		"  old", "  2 turns",
+		" old", " 2 turns",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("lines = %q", got)
@@ -316,7 +316,7 @@ func TestHistorySessionRows(t *testing.T) {
 	if w := lipgloss.Width(got[2]); w != historyWidth(m.bodyWidth())-detailGutter {
 		t.Errorf("the time should end the row a gutter short of the fill: width %d", w)
 	}
-	if got[3] != "▌ 14 turns · 1h 12m" {
+	if got[3] != GlyphAccentBarFocused+"14 turns · 1h 12m" {
 		t.Errorf("one agent: line 2 = %q, want no agent", got[3])
 	}
 	out := strings.Join(got, "\n")
@@ -333,7 +333,7 @@ func TestHistorySessionRows(t *testing.T) {
 	ss := daySessions()
 	ss[2].Agent = "codex"
 	got = listLines(sessionsWith(ss), 1)
-	if got[3] != "▌ 14 turns · 1h 12m · Claude" || !strings.HasPrefix(got[11], "  2 turns · Codex") {
+	if got[3] != GlyphAccentBarFocused+"14 turns · 1h 12m · Claude" || !strings.HasPrefix(got[11], " 2 turns · Codex") {
 		t.Errorf("two agents: line 2 = %q / %q", got[3], got[11])
 	}
 }
@@ -396,7 +396,7 @@ func TestHistorySessionPagingKeepsFold(t *testing.T) {
 	if !h.sessFolded["2026-03-10"] {
 		t.Fatal("a new page should keep Today folded")
 	}
-	if out := ansi.Strip(mainView(m)); !strings.Contains(out, strings.TrimPrefix(foldRow("TODAY", 3, "›", historyRowWidth(m)), "  ")) || strings.Contains(out, "early") {
+	if out := ansi.Strip(mainView(m)); !strings.Contains(out, strings.TrimPrefix(foldRow("TODAY", 3, "›", historyRowWidth(m)), " ")) || strings.Contains(out, "early") {
 		t.Errorf("Today should stay folded with its count updated:\n%s", out)
 	}
 }

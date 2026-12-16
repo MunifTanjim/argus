@@ -42,25 +42,20 @@ func containerWidthOf(w int) int {
 }
 
 // transcriptWidth is the content column width, gutter included: the
-// container, less the blank cells right of the text (see textPadRight), and
-// less the one blank cell a bare frame keeps off the terminal's edge.
+// container, less the one blank cell a bare frame keeps off the terminal's
+// edge. In a frame, the right divider's blank cell keeps the text off the bar.
 func (m model) transcriptWidth() int {
-	pad := textPadRight
+	w := m.containerWidth()
 	if m.layout().bare {
-		pad++
+		w--
 	}
-	return max(20, m.containerWidth()-pad)
+	return max(20, w)
 }
 
-// textPadRight is the blank cells between the text and the column's right
-// edge, as the gutter's blank cell keeps the text off the bar on the left.
-const textPadRight = 1
-
 // selectedFill is the cells a selected block of a width-wide entry fills: the
-// raised fill takes the blank cells at the right of the rows (textPadRight,
-// and the one past the column), as the cursor bar and its blank cell take
-// the gutter at their left.
-func selectedFill(width int) int { return width + textPadRight + 1 }
+// raised fill also takes the blank cell past the column, as the cursor bar
+// takes the gutter at the left.
+func selectedFill(width int) int { return width + 1 }
 
 // renderMD renders markdown at a wrap width. Caches both the per-width renderer
 // and the output (keyed by width+content) so the refresh re-renders only changes.
@@ -357,13 +352,11 @@ func gutterBlock(block string, selected, focused bool, w int) string {
 }
 
 // selectedBlock draws every line of block as the sidebar's selected row: the
-// bar, then the gutter's blank cell and the line on the raised fill out to w
-// cells.
+// bar in the gutter, then the line on the raised fill out to w cells.
 func selectedBlock(block string, focused bool, w int) string {
-	pad := strings.Repeat(" ", detailGutter-1)
 	lines := strings.Split(block, "\n")
 	for i, l := range lines {
-		lines[i] = selectedRow(pad+l, focused, w)
+		lines[i] = selectedRow(l, focused, w)
 	}
 	return strings.Join(lines, "\n")
 }

@@ -19,7 +19,7 @@ const dockRuleEdge = 2
 // fit whole.
 func dockRule(left, right string, w int, c color.Color) string {
 	dash := func(n int) string {
-		return lipgloss.NewStyle().Foreground(c).Render(strings.Repeat("─", max(0, n)))
+		return lipgloss.NewStyle().Foreground(c).Render(strings.Repeat(GlyphHRule, max(0, n)))
 	}
 	if w < 2*dockRuleEdge {
 		return dash(w)

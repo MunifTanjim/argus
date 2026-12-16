@@ -583,8 +583,8 @@ func TestCommandLineListKeepsTheRightEdge(t *testing.T) {
 	}
 	widest := 0
 	for _, ln := range frameLines(m) {
-		if strings.ContainsAny(ln, "╭╰") {
-			widest = max(widest, lipgloss.Width(strings.TrimRight(ln, " ")))
+		if i := strings.IndexAny(ln, "╮╯"); i >= 0 {
+			widest = max(widest, lipgloss.Width(ln[:i])+1)
 		}
 	}
 	if widest == 0 {

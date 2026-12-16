@@ -492,9 +492,9 @@ func cursorLine(text string, sel, focused bool) string {
 	case !sel:
 		return "  " + text
 	case focused:
-		return lipgloss.NewStyle().Foreground(ColorFocus).Render("▌") + " " + cursorStyle.Render(text)
+		return lipgloss.NewStyle().Foreground(ColorFocus).Render(GlyphAccentBarFocused) + " " + cursorStyle.Render(text)
 	}
-	return StyleDim.Render("▌") + " " + text
+	return StyleDim.Render(GlyphAccentBarFocused) + " " + text
 }
 
 // indent is the row's drawn level. The node row is a section header, so its
@@ -699,8 +699,8 @@ func selectedRow(text string, focused bool, w int) string {
 	}
 	fallback := fallbackDim(ColorSurfaceRaised)
 	if !fallback {
-		// The half block leaves the right half of its cell in the background
-		// color; the raised fill there joins the bar to the row.
+		// The bar leaves the rest of its cell in the background color; the
+		// raised fill there joins the bar to the row.
 		barStyle = barStyle.Background(ColorSurfaceRaised)
 	}
 	bar := barStyle.Render(GlyphAccentBarFocused)

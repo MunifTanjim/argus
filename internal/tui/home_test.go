@@ -636,7 +636,7 @@ func TestFooterSpansTheFrameInEveryState(t *testing.T) {
 		if last := lines[len(lines)-1]; strings.Contains(last, "│") || strings.TrimSpace(last) == "" {
 			t.Errorf("%s: the last row should be a footer across the frame: %q", name, last)
 		}
-		if above := lines[len(lines)-3]; !strings.Contains(above, "│") {
+		if above := lines[len(lines)-3]; !strings.ContainsAny(above, "│├┤┼") {
 			t.Errorf("%s: the tree should reach the row above the footer gap: %q", name, above)
 		}
 	}
@@ -684,8 +684,8 @@ func TestFramedScreenHasLeftMargin(t *testing.T) {
 		t.Helper()
 		out := m.View().Content
 		for i, ln := range strings.Split(ansi.Strip(out), "\n") {
-			if strings.TrimSpace(ln) != "" && !strings.HasPrefix(ln, " ") && !strings.HasPrefix(ln, "▌") {
-				t.Errorf("%s: line %d has no left margin (blank or the cursor bar): %q", name, i, ln)
+			if strings.TrimSpace(ln) != "" && !strings.HasPrefix(ln, " ") && !strings.HasPrefix(ln, GlyphAccentBarFocused) && !strings.HasPrefix(ln, GlyphHRule) {
+				t.Errorf("%s: line %d has no left margin (blank, the cursor bar, or a rule to the edge): %q", name, i, ln)
 				return
 			}
 		}
@@ -777,7 +777,7 @@ func TestDividersKeepOneBlankCellEachSide(t *testing.T) {
 			if c := cellAt(ln, d-1); c != " " {
 				t.Errorf("row %d: cell before the divider at %d is %q, want blank: %q", i+2, d, c, ln)
 			}
-			if c := cellAt(ln, d+1); c != " " && c != "▌" {
+			if c := cellAt(ln, d+1); c != " " && c != GlyphAccentBarFocused {
 				t.Errorf("row %d: cell after the divider at %d is %q, want blank or the bar: %q", i+2, d, c, ln)
 			}
 			before = before || cellAt(ln, d-2) != " "
@@ -816,7 +816,7 @@ func TestTreeRowsAlignWithTitle(t *testing.T) {
 	if row := columnOf(out, "⌄ argus"); row != title {
 		t.Errorf("project row starts at column %d, want the Projects title's column %d", row, title)
 	}
-	if bar := columnOf(out, "▌"); bar != 0 {
+	if bar := columnOf(out, GlyphAccentBarFocused); bar != 0 {
 		t.Errorf("cursor bar at column %d, want it in the margin at 0", bar)
 	}
 }

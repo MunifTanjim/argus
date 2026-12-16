@@ -63,10 +63,12 @@ func (m model) layout() frameLayout {
 		l.w += l.x - x
 		l.x = x
 	}
-	// The dock keeps a cell off what a joined pane draws against.
+	// In a frame, the dock also takes the cell past the pane, so its rules
+	// reach the divider bar or the terminal edge on both sides (see
+	// joinRules). A joined pane already reaches them on the left.
 	l.dockX, l.dockW = l.x, l.w
-	if l.joined {
-		l.dockX, l.dockW = l.x+1, max(1, l.w-1)
+	if !l.full {
+		l.dockW++
 	}
 	// Each bar is the second cell of its divider (see composeH).
 	if l.left > 0 {

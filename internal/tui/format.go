@@ -252,9 +252,9 @@ func cardBottom(ch cardChrome, bs lipgloss.Style, cardW int, label string, label
 }
 
 // detailGutter is the width of the cursor gutter every entry block starts
-// with: the bar's cell and a blank cell before the text. It aligns detail
-// lines (breadcrumb, header) with entry text.
-const detailGutter = 2
+// with: the bar's cell, blank when the block is not selected. It aligns
+// detail lines (breadcrumb, header) with entry text.
+const detailGutter = 1
 
 func teamColor(name string) color.Color {
 	switch name {

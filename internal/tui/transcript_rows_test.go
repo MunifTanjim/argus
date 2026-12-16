@@ -252,7 +252,7 @@ func TestGroupRowsCarryTheCursorGutter(t *testing.T) {
 	m := groupModel(false)
 	m = withTr(m, func(t *transcriptComp) { t.transcript.cursor = 1 })
 	lines, first, _ := tvOf(&m).layoutEntries()
-	if got := ansi.Strip(lines[first[1]]); !strings.HasPrefix(got, GlyphAccentBarFocused+" Thought, read 2 files") {
+	if got := ansi.Strip(lines[first[1]]); !strings.HasPrefix(got, GlyphAccentBarFocused+"Thought, read 2 files") {
 		t.Errorf("selected summary row = %q, want the accent gutter then the summary", got)
 	}
 }

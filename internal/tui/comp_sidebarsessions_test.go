@@ -479,7 +479,7 @@ func TestSidebarSessionsFold(t *testing.T) {
 		t.Fatalf("h moved the cursor to %q, want the WORKING header", got)
 	}
 	lines := strings.Split(ansi.Strip(m.left.sessions.view(&ctx{m: &m}, 34, 20)), "\n")
-	head := strings.Fields(strings.TrimPrefix(lines[sidebarLineWith(t, lines, "WORKING")], "▌"))
+	head := strings.Fields(strings.TrimPrefix(lines[sidebarLineWith(t, lines, "WORKING")], GlyphAccentBarFocused))
 	if !slices.Equal(head, []string{"WORKING", "1", collapseGlyph(true)}) || slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "beta") }) {
 		t.Fatalf("a folded section shows its header with its activity:\n%s", strings.Join(lines, "\n"))
 	}

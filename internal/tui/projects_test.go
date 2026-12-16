@@ -501,7 +501,7 @@ func TestUnfocusedTreeKeepsCursorBar(t *testing.T) {
 			sel = ln
 		}
 	}
-	if !strings.HasPrefix(sel, "▌") {
+	if !strings.HasPrefix(sel, GlyphAccentBarFocused) {
 		t.Errorf("selected row lost its bar when unfocused: %q", sel)
 	}
 }
@@ -1727,7 +1727,7 @@ func rowCells(line string, w int) *uv.ScreenBuffer {
 func selectedTreeLine(t *testing.T, m model, label string) (string, int) {
 	t.Helper()
 	for _, l := range strings.Split(m.View().Content, "\n") {
-		if strings.Contains(ansi.Strip(l), "▌") && strings.Contains(ansi.Strip(l), label) {
+		if strings.Contains(ansi.Strip(l), GlyphAccentBarFocused) && strings.Contains(ansi.Strip(l), label) {
 			return l, leftRowWidth(m.layout().left)
 		}
 	}
@@ -1748,7 +1748,7 @@ func TestSelectedTreeRowFill(t *testing.T) {
 		line, w := selectedTreeLine(t, m, "argus")
 		buf := rowCells(line, m.width)
 		bar := buf.CellAt(0, 0)
-		if bar.Content != "▌" {
+		if bar.Content != GlyphAccentBarFocused {
 			t.Fatalf("focused=%v: col 0 = %q, want the bar", focused, bar.Content)
 		}
 		wantBar := ColorFocus
