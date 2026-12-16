@@ -565,37 +565,73 @@ func userLineCount(text string, width int) int {
 	return strings.Count(xansi.Wrap(strings.TrimRight(strings.ReplaceAll(text, "\r", ""), "\n"), userTextWidth(width), ""), "\n") + 1
 }
 
-// userBandOn renders a prompt as a full-width band on the surface c, without
-// its leading pad cell (the entry's gutter cell): the head (icon, You, the
-// clock at the right), then the body, both from the text column; one pad cell
-// ends each line. Every piece carries the background so inner style resets
-// don't punch holes in the band.
+// userBandOn renders a prompt as a full-width band on the surface c (see
+// youBand), with the clock at the right of its head.
 func userBandOn(e transcript.Entry, expanded bool, iw int, c color.Color) (string, []cardSpan) {
-	bg := lipgloss.NewStyle().Background(c)
+	return youBand(bandLook{
+		bg:        lipgloss.NewStyle().Background(c),
+		icon:      Icon.User.Glyph,
+		iconColor: ColorAccent,
+		textColor: ColorTextPrimary,
+		trailing:  clockTime(e.Timestamp),
+	}, e.Text, expanded, iw)
+}
+
+// queuedBand renders a prompt that waits for the session's turn to end: laid
+// out as a user band, but unfilled, dim, and without the pad rows, which are
+// blank with no fill.
+func queuedBand(p transcript.QueuedPrompt, iw int) string {
+	band, _ := youBand(bandLook{
+		bg:        lipgloss.NewStyle(),
+		icon:      Icon.Queued.Glyph,
+		iconColor: Icon.Queued.Color,
+		textColor: ColorTextSecondary,
+		trailing:  "Queued",
+	}, p.Text, false, iw)
+	lines := strings.Split(band, "\n")
+	return strings.Join(lines[1:len(lines)-1], "\n")
+}
+
+// bandLook is what tells a user band from a queued one.
+type bandLook struct {
+	bg                   lipgloss.Style // the fill, on every piece of the band
+	icon                 string
+	iconColor, textColor color.Color
+	trailing             string // at the right of the head
+}
+
+// youBand renders a prompt as a full-width band, without its leading pad cell
+// (the entry's gutter cell): the head (icon, You, the trailing text at the
+// right), then the body, both from the text column; one pad cell ends each
+// line. Every piece carries the background so inner style resets don't punch
+// holes in the band.
+func youBand(look bandLook, text string, expanded bool, iw int) (string, []cardSpan) {
+	bg := look.bg
+	dim := StyleDim.Inherit(bg)
 	lead := bg.Render(strings.Repeat(" ", userBandPadX))
 	right := userBandPadX
 	textW := max(iw-right-userBandPadX, 10)
 	blank := bg.Render(strings.Repeat(" ", textW+right+userBandPadX))
-	head := bg.Foreground(ColorAccent).Render(Icon.User.Glyph) +
-		bg.Bold(true).Foreground(ColorTextPrimary).Render(" You")
-	clock := StyleDim.Background(c).Render(clockTime(e.Timestamp))
-	gap := max(1, textW-lipgloss.Width(head)-lipgloss.Width(clock))
-	headLine := lead + head + bg.Render(strings.Repeat(" ", gap)) + clock + bg.Render(strings.Repeat(" ", right))
+	head := bg.Foreground(look.iconColor).Render(look.icon) +
+		bg.Bold(true).Foreground(look.textColor).Render(" You")
+	trailing := dim.Render(look.trailing)
+	gap := max(1, textW-lipgloss.Width(head)-lipgloss.Width(trailing))
+	headLine := lead + head + bg.Render(strings.Repeat(" ", gap)) + trailing + bg.Render(strings.Repeat(" ", right))
 
-	body := xansi.Wrap(strings.TrimRight(strings.ReplaceAll(e.Text, "\r", ""), "\n"), textW, "")
-	spans := append(chromeSpans(2), textSpan(body, e.Text)) // the top pad row and the head
+	body := xansi.Wrap(strings.TrimRight(strings.ReplaceAll(text, "\r", ""), "\n"), textW, "")
+	spans := append(chromeSpans(2), textSpan(body, text)) // the top pad row and the head
 	if !expanded {
 		if t, hidden := truncateLines(body, maxUserLines); hidden > 0 {
-			body = t + "\n" + StyleDim.Background(c).Render(hiddenText(hidden))
+			body = t + "\n" + dim.Render(hiddenText(hidden))
 			spans = append(clipSpans(spans, 2+maxUserLines), chromeSpans(1)...)
 		}
 	}
 	spans = append(spans, chromeSpans(1)...) // the bottom pad row
-	text := bg.Foreground(ColorTextPrimary)
+	fg := bg.Foreground(look.textColor)
 	lines := []string{blank, headLine}
 	for _, l := range strings.Split(body, "\n") {
 		if !strings.Contains(l, "\x1b[") {
-			l = text.Render(l)
+			l = fg.Render(l)
 		}
 		pad := max(0, textW-lipgloss.Width(l))
 		lines = append(lines, lead+l+bg.Render(strings.Repeat(" ", pad+right)))
@@ -952,7 +988,23 @@ func (m tview) layoutRows() (lines []string, first, ends []int, rows []displayRo
 		ends[i] = len(lines)
 		gap = gapAfter(m.transcript.entries, dr, len(r.lines))
 	}
-	return lines, first, ends, rows
+	return append(lines, m.queuedLines()...), first, ends, rows
+}
+
+// queuedLines draws the live session's queued prompts below the last row,
+// apart from the rows: the cursor never lands on them. A drilled subagent's
+// stream has no queue. The bands are few and short, so they are not cached.
+func (m tview) queuedLines() []string {
+	if !m.live || m.sessionSub.subID != "" {
+		return nil
+	}
+	var lines []string
+	for _, p := range m.c.m.liveQueue() {
+		band := m.c.m.transcriptText(queuedBand(p, m.c.m.textColumnWidth()))
+		lines = append(lines, "")
+		lines = append(lines, strings.Split(band, "\n")...)
+	}
+	return lines
 }
 
 // viewportHeight is the layout's history height for a live transcript, and
@@ -1105,6 +1157,9 @@ func (m tview) transcriptBody() string {
 			empty = "loading transcript…"
 		}
 		b.WriteString(m.headerAbove(m.c.m.transcriptText(dimStyle.Render(empty))))
+		for _, l := range m.queuedLines() {
+			b.WriteString("\n" + l)
+		}
 		return b.String()
 	}
 

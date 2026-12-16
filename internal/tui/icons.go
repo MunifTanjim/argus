@@ -116,6 +116,7 @@ type iconSet struct {
 	Home         StyledIcon
 	Phone        StyledIcon
 	Pin          StyledIcon
+	Queued       StyledIcon
 	Repo         StyledIcon
 	Hidden       StyledIcon
 	Output       StyledIcon
@@ -175,6 +176,7 @@ func initIcons() {
 		Home:         StyledIcon{Glyph: "\U000F02DC", Color: ColorAccent},    // nf-md-home
 		Phone:        StyledIcon{Glyph: "\U000F011C", Color: ColorAccent},    // nf-md-cellphone
 		Pin:          StyledIcon{Glyph: "\U000F0403", Color: ColorAccent},    // nf-md-pin
+		Queued:       markIcon("\U000F0150", ColorTextMuted),                 // nf-md-clock_outline
 		Repo:         StyledIcon{Glyph: "\uF401", Color: ColorTextSecondary}, // nf-oct-repo
 		Hidden:       markIcon("\U000F0209", ColorTextMuted),                 // nf-md-eye_off
 		Session:      markIcon("\U000F0237", ColorTextDim),                   // nf-md-fingerprint

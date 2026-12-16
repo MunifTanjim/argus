@@ -78,6 +78,57 @@ func TestDeltaFollowsWhenAtBottom(t *testing.T) {
 	}
 }
 
+// A delta with only a new queue, while at the bottom, tails to the queued
+// prompts below the last row.
+func TestQueueDeltaFollowsWhenAtBottom(t *testing.T) {
+	m := deltaModel()
+	m = withTr(m, func(t *transcriptComp) { t.transcript.scroll = tvOf(&m).maxScroll() })
+	before := tvOf(&m).maxScroll()
+
+	q := []transcript.QueuedPrompt{{Text: "queued next"}}
+	res, _ := m.Update(transcriptDeltaMsg{
+		ref:   subRef{subID: "x", sessionID: "s1"},
+		delta: api.TranscriptDelta{FromIndex: 20, Queue: &q},
+	})
+	m = res.(model)
+
+	if tvOf(&m).maxScroll() <= before {
+		t.Fatalf("the queue added no lines: maxScroll %d, was %d", tvOf(&m).maxScroll(), before)
+	}
+	if trOf(m).transcript.scroll != tvOf(&m).maxScroll() {
+		t.Errorf("should tail to the queue: scroll=%d, maxScroll=%d", trOf(m).transcript.scroll, tvOf(&m).maxScroll())
+	}
+}
+
+// A delta that delivers a queued prompt shows it once, as a user row.
+func TestQueueDeliveryShowsThePromptOnce(t *testing.T) {
+	m := deltaModel()
+	q := []transcript.QueuedPrompt{{Text: "queued next"}}
+	res, _ := m.Update(transcriptDeltaMsg{
+		ref:   subRef{subID: "x", sessionID: "s1"},
+		delta: api.TranscriptDelta{FromIndex: 20, Queue: &q},
+	})
+	m = res.(model)
+
+	empty := []transcript.QueuedPrompt{}
+	res, _ = m.Update(transcriptDeltaMsg{
+		ref: subRef{subID: "x", sessionID: "s1"},
+		delta: api.TranscriptDelta{FromIndex: 20, Queue: &empty, Entries: []transcript.Entry{
+			{ID: "c20", Kind: transcript.EntryUser, Text: "queued next"},
+		}},
+	})
+	m = res.(model)
+
+	lines, _, _ := tvOf(&m).layoutEntries()
+	got := ansi.Strip(strings.Join(lines, "\n"))
+	if n := strings.Count(got, "queued next"); n != 1 {
+		t.Errorf("the delivered prompt shows %d times, want 1:\n%s", n, got)
+	}
+	if strings.Contains(got, "Queued") {
+		t.Errorf("the delivered prompt still shows as queued:\n%s", got)
+	}
+}
+
 // A delta arriving while scrolled up must not yank the viewport to the bottom.
 func TestDeltaDoesNotFollowWhenScrolledUp(t *testing.T) {
 	m := deltaModel()

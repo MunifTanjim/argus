@@ -917,3 +917,50 @@ func TestTraceTurnEndShowsModelByItsOwnList(t *testing.T) {
 		t.Errorf("the trace's first turn end hides its model:\n%s", got)
 	}
 }
+
+// withQueue sets the live session's queued prompts.
+func withQueue(m model, texts ...string) model {
+	q := make([]transcript.QueuedPrompt, len(texts))
+	for i, t := range texts {
+		q[i] = transcript.QueuedPrompt{Text: t}
+	}
+	m.transcriptCache = map[string]cachedTranscript{m.cacheKeyFor("s1"): {queue: q}}
+	return m
+}
+
+func TestQueuedPromptsShowBelowTheLastRow(t *testing.T) {
+	m := withQueue(sessionModel(nil), "first queued", "second queued")
+	lines, first, ends := tvOf(&m).layoutEntries()
+	if len(first) != len(tvOf(&m).displayRows()) {
+		t.Fatalf("queued prompts became rows: %d rows, %d spans", len(tvOf(&m).displayRows()), len(first))
+	}
+	tail := xansi.Strip(strings.Join(lines[ends[len(ends)-1]:], "\n"))
+	for _, want := range []string{"first queued", "second queued", "Queued"} {
+		if !strings.Contains(tail, want) {
+			t.Fatalf("below the last row, want %q:\n%s", want, tail)
+		}
+	}
+	if strings.Index(tail, "first queued") > strings.Index(tail, "second queued") {
+		t.Fatalf("queued prompts out of order:\n%s", tail)
+	}
+}
+
+func TestQueuedPromptsShowWithAnEmptyTranscript(t *testing.T) {
+	m := withQueue(sessionModel(nil), "first queued")
+	m = withTr(m, func(t *transcriptComp) { t.transcript.entries = nil })
+	got := xansi.Strip(tvOf(&m).transcriptBody())
+	for _, want := range []string{"no transcript yet", "first queued", "Queued"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("an empty transcript, want %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestQueuedPromptsHideInASubagentStream(t *testing.T) {
+	m := withQueue(sessionModel(nil), "first queued")
+	m = withTr(m, func(t *transcriptComp) { t.sessionSub = subRef{subID: "sub-1"} })
+	lines, _, _ := tvOf(&m).layoutEntries()
+	if strings.Contains(xansi.Strip(strings.Join(lines, "\n")), "first queued") {
+		t.Fatal("a subagent stream shows the session's queue")
+	}
+}
