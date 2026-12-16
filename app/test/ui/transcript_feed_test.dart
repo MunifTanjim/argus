@@ -359,4 +359,71 @@ void main() {
     final feed = FocusScope.of(tester.element(find.byType(CustomScrollView)));
     expect(feed.hasFocus, isTrue);
   });
+
+  group('queued prompts', () {
+    Widget feed(List<Entry> entries, List<QueuedPrompt> queue,
+            {bool stickToBottom = false}) =>
+        ProviderScope(
+            child: MaterialApp(
+                home: Scaffold(
+                    body: TranscriptFeed(
+                        key: const ValueKey('feed'),
+                        detailRef: const ToolDetailRef.live('s'),
+                        stickToBottom: stickToBottom,
+                        entries: entries,
+                        queue: queue))));
+
+    testWidgets('show below the last entry, each one', (tester) async {
+      final queue =
+          ['q1', 'q2', 'q3', 'q4'].map((s) => QueuedPrompt(text: s)).toList();
+      await tester.pumpWidget(feed(const [
+        Entry(id: 'u', kind: EntryKind.user, text: 'sent'),
+        Entry(id: 't', kind: EntryKind.text, text: 'reply'),
+      ], queue));
+      await tester.pumpAndSettle();
+      final bands = find.byKey(const ValueKey('queued-band'));
+      expect(bands, findsNWidgets(4));
+      expect(find.text('Queued'), findsNWidgets(4));
+      final reply = tester.getBottomLeft(find.text('reply')).dy;
+      expect(tester.getTopLeft(find.text('q1')).dy, greaterThan(reply));
+      expect(tester.getTopLeft(find.text('q4')).dy,
+          greaterThan(tester.getTopLeft(find.text('q1')).dy));
+    });
+
+    testWidgets('show with an empty transcript', (tester) async {
+      await tester
+          .pumpWidget(feed(const [], const [QueuedPrompt(text: 'first')]));
+      expect(find.textContaining('No transcript'), findsOneWidget);
+      expect(find.text('first'), findsOneWidget);
+      expect(find.byKey(const ValueKey('queued-band')), findsOneWidget);
+    });
+
+    testWidgets('a delivered prompt shows once, as a user message',
+        (tester) async {
+      await tester
+          .pumpWidget(feed(const [], const [QueuedPrompt(text: 'next')]));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(feed(const [
+        Entry(id: 'u', kind: EntryKind.user, text: 'next'),
+      ], const []));
+      await tester.pumpAndSettle();
+      expect(find.text('next'), findsOneWidget);
+      expect(find.byKey(const ValueKey('queued-band')), findsNothing);
+      expect(find.text('Queued'), findsNothing);
+    });
+
+    testWidgets('a following feed tails a new queued prompt', (tester) async {
+      final entries = _chunks(50);
+      Widget live(List<QueuedPrompt> queue) =>
+          feed(entries, queue, stickToBottom: true);
+      await tester.pumpWidget(live(const []));
+      await tester.pumpAndSettle();
+      final before = _controller(tester).position.maxScrollExtent;
+      await tester.pumpWidget(live(const [QueuedPrompt(text: 'later')]));
+      await tester.pumpAndSettle();
+      final c = _controller(tester);
+      expect(c.position.maxScrollExtent, greaterThan(before));
+      expect(c.offset, closeTo(c.position.maxScrollExtent, 1));
+    });
+  });
 }

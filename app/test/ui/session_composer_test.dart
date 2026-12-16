@@ -8,7 +8,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:argus/core/result.dart';
 import 'package:argus/data/session_repository.dart';
-import 'package:argus/models/entry.dart';
 import 'package:argus/models/enums.dart';
 import 'package:argus/models/session.dart';
 import 'package:argus/pairing/gateway_store.dart';
@@ -127,7 +126,6 @@ Session _s({
 Future<void> _pump(WidgetTester t, Session s, SessionRepository repo,
         {ProviderContainer? container,
         String? notice,
-        List<QueuedPrompt> queue = const [],
         VoidCallback? onSent}) =>
     t.pumpWidget(UncontrolledProviderScope(
       container: container ??
@@ -138,7 +136,7 @@ Future<void> _pump(WidgetTester t, Session s, SessionRepository repo,
           body: Align(
             alignment: Alignment.bottomCenter,
             child: SessionComposer(
-                session: s, inputNotice: notice, queue: queue, onSent: onSent),
+                session: s, inputNotice: notice, onSent: onSent),
           ),
         ),
       ),
@@ -679,16 +677,6 @@ void main() {
     ]);
   });
 
-  testWidgets('queued prompts list above the input, at most three', (t) async {
-    final q = ['a', 'b', 'c', 'd', 'e'].map((s) => QueuedPrompt(text: s)).toList();
-    await _pump(t, _s(status: 'working', canPrompt: true), _Recording(),
-        queue: q);
-    expect(find.text('a'), findsOneWidget);
-    expect(find.text('c'), findsOneWidget);
-    expect(find.text('d'), findsNothing);
-    expect(find.text('+2 more'), findsOneWidget);
-  });
-
   group('prompt menu', () {
     testWidgets('a tapped row completes the prompt without sending',
         (t) async {
@@ -943,17 +931,9 @@ void main() {
       expect(t.state(find.byType(EditableText)), same(before));
     });
 
-    testWidgets('the status strip and the queue show with the toolbar', (
-      t,
-    ) async {
-      await _pump(
-        t,
-        _s(status: 'working', canPrompt: true),
-        _Recording(),
-        queue: [const QueuedPrompt(text: 'queued one')],
-      );
+    testWidgets('the status strip shows with the toolbar', (t) async {
+      await _pump(t, _s(status: 'working', canPrompt: true), _Recording());
       expect(find.byKey(const Key('composer-status')), findsOneWidget);
-      expect(find.text('queued one'), findsOneWidget);
       expect(find.byIcon(Icons.send), findsOneWidget);
       await t.pumpWidget(const SizedBox()); // stop the timer
     });

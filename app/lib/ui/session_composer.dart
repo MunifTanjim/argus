@@ -9,7 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/result.dart';
 import '../data/session_repository.dart';
-import '../models/entry.dart';
 import '../models/enums.dart';
 import '../models/session.dart';
 import '../state/grouping.dart';
@@ -114,9 +113,6 @@ const _slot = 48.0;
 const _toolbarEdge = 6.0;
 const _chipPad = 8.0;
 const _chipPadV = 2.0;
-const _maxQueued = 3;
-
-final _whitespace = RegExp(r'\s+');
 
 // The completion menu's least distance from the top of the screen.
 const _menuMargin = 8.0;
@@ -132,22 +128,19 @@ class _Menu {
   List<PromptMatch> matches = const [];
 }
 
-/// The composer box: a status strip, then the queue, the input, and the
-/// toolbar, or the pending prompt or a notice in their place.
+/// The composer box: a status strip, then the input and the toolbar, or the
+/// pending prompt or a notice in their place.
 class SessionComposer extends ConsumerStatefulWidget {
   const SessionComposer({
     super.key,
     required this.session,
     this.inputNotice,
-    this.queue = const [],
     this.onSent,
   });
 
   final Session session;
 
   final VoidCallback? onSent;
-
-  final List<QueuedPrompt> queue;
 
   /// Shown in place of the input when argus cannot send to the session.
   final String? inputNotice;
@@ -489,13 +482,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (widget.queue.isNotEmpty) _queueList(widget.queue),
-              // Keyed, so the field keeps its state (focus, keyboard) as the
-              // rows around it come and go.
-              KeyedSubtree(
-                key: const ValueKey('composer-input-row'),
-                child: _input(),
-              ),
+              _input(),
               _toolbar(s, micSlot),
             ],
           ),
@@ -567,25 +554,6 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
       ],
     ),
   );
-
-  Widget _queueList(List<QueuedPrompt> q) {
-    final style = Theme.of(
-      context,
-    ).textTheme.bodySmall?.copyWith(color: context.tokens.textDim);
-    Widget line(String text) =>
-        Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final p in q.take(_maxQueued))
-            line(p.text.replaceAll(_whitespace, ' ').trim()),
-          if (q.length > _maxQueued) line('+${q.length - _maxQueued} more'),
-        ],
-      ),
-    );
-  }
 
   // The toolbar's row starts right below the text.
   Widget _input() => TextField(

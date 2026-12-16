@@ -446,6 +446,7 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
                                 entries: st.entries,
                                 bottomInset: _chipsHeight,
                                 live: live.status == SessionStatus.working,
+                                queue: st.queue,
                                 header: SessionViewHeader(
                                   session: live,
                                   compact: true,
@@ -482,7 +483,6 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
                         child: SessionComposer(
                             session: live,
                             inputNotice: inputNotice,
-                            queue: st.queue,
                             onSent: () => _feedKey.currentState?.follow()),
                       ),
                   ],
