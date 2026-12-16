@@ -371,7 +371,7 @@ func (a *wsActivity) count(s session.Session) {
 func (m model) workspaceActivity() map[string]wsActivity {
 	out := map[string]wsActivity{}
 	for _, s := range m.sessions {
-		if s.WorkspaceID == "" || s.Offline || s.Status == session.StatusDead {
+		if s.WorkspaceID == "" || !countsActive(s) {
 			continue
 		}
 		a := out[s.WorkspaceID]
@@ -389,14 +389,28 @@ func (m model) activityBadge(act map[string]wsActivity, ws []string) string {
 	return m.badgeFor(a)
 }
 
+// sessionsBadge counts the live sessions among ids, as homeBadge does.
+func (m model) sessionsBadge(ids []string) string {
+	var a wsActivity
+	for _, id := range ids {
+		if s := m.sessions[id]; countsActive(s) {
+			a.count(s)
+		}
+	}
+	return m.badgeFor(a)
+}
+
+// countsActive reports whether s counts toward an activity badge: online and
+// not dead.
+func countsActive(s session.Session) bool { return !s.Offline && s.Status != session.StatusDead }
+
 // homeBadge counts every live session, with or without a workspace.
 func (m model) homeBadge() string {
 	var a wsActivity
 	for _, s := range m.sessions {
-		if s.Offline || s.Status == session.StatusDead {
-			continue
+		if countsActive(s) {
+			a.count(s)
 		}
-		a.count(s)
 	}
 	return m.badgeFor(a)
 }
@@ -668,6 +682,15 @@ func collapseGlyph(collapsed bool) string {
 // w cells wide: the margin, the text, and the divider's blank cell, so the
 // fill reaches the bar as the right sidebar's does.
 func leftRowWidth(w int) int { return screenMargin + w + 1 }
+
+// leftRow draws a left sidebar row of text w cells wide: selected, or after
+// the margin.
+func leftRow(text string, sel, focused bool, w int) string {
+	if sel {
+		return selectedRow(text, focused, leftRowWidth(w))
+	}
+	return strings.Repeat(" ", screenMargin) + text
+}
 
 func selectedRow(text string, focused bool, w int) string {
 	barStyle := StyleDim

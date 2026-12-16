@@ -31,12 +31,16 @@ func TestSidebarSessionsKeys(t *testing.T) {
 	c := sidebarSessionsCtx()
 	var comp component = sidebarSessionsComp{}
 	comp, _, ok := comp.handleKey(c, keyMsg("j"))
-	if s := comp.(sidebarSessionsComp); !ok || s.sel != "n1:b" {
-		t.Fatalf("j moves to the second session: ok=%v sel=%q", ok, s.sel)
+	if s := comp.(sidebarSessionsComp); !ok || selName(s.sel) != "WORKING" {
+		t.Fatalf("j moves to the next section's header: ok=%v sel=%q", ok, selName(s.sel))
+	}
+	comp, _, _ = comp.handleKey(c, keyMsg("j"))
+	if s := comp.(sidebarSessionsComp); selName(s.sel) != "n1:b" {
+		t.Fatalf("j moves to the second session: sel=%q", selName(s.sel))
 	}
 	comp, _, _ = comp.handleKey(c, keyMsg("G"))
-	if s := comp.(sidebarSessionsComp); s.sel != "n1:c" {
-		t.Fatalf("G moves to the last live session, got %q", s.sel)
+	if s := comp.(sidebarSessionsComp); selName(s.sel) != "n1:c" {
+		t.Fatalf("G moves to the last live session, got %q", selName(s.sel))
 	}
 	comp, _, _ = comp.handleKey(c, keyMsg("enter"))
 	if len(c.actions) != 1 || c.actions[0].kind != actOpenSession || c.actions[0].id != "n1:c" {
@@ -53,25 +57,46 @@ func TestSidebarSessionsKeys(t *testing.T) {
 
 func TestSidebarSessionsCursorFollowsSession(t *testing.T) {
 	c := sidebarSessionsCtx()
-	s := sidebarSessionsComp{sel: "n1:c", at: 2}
+	s := sidebarSessionsComp{sel: sideRowKey{id: "n1:c"}, at: 4}
 	// beta finishes and leaves Working; gamma moves up but stays selected.
 	b := c.m.sessions["n1:b"]
 	b.Status = session.StatusDead
 	c.m.sessions["n1:b"] = b
-	ids := sidebarSessionIDs(sidebarSessionGroups(c.m.sessions))
-	if i := s.index(ids); ids[i] != "n1:c" {
-		t.Fatalf("cursor on %q, want gamma", ids[i])
+	l := s.list(c)
+	if i := s.index(l); l.key(i) != (sideRowKey{id: "n1:c"}) {
+		t.Fatalf("cursor on %+v, want gamma", l.key(i))
 	}
 	// gamma dies: the cursor keeps its place, clamped to the list.
 	g := c.m.sessions["n1:c"]
 	g.Status = session.StatusDead
 	c.m.sessions["n1:c"] = g
-	ids = sidebarSessionIDs(sidebarSessionGroups(c.m.sessions))
-	if i := s.index(ids); i != len(ids)-1 {
-		t.Fatalf("index = %d, want the last row %d", i, len(ids)-1)
+	l = s.list(c)
+	if i := s.index(l); i != len(l.rows)-1 {
+		t.Fatalf("index = %d, want the last row %d", i, len(l.rows)-1)
 	}
-	if i := s.index(nil); i != 0 {
+	if i := s.index(sidebarList{}); i != 0 {
 		t.Fatalf("empty list index = %d, want 0", i)
+	}
+}
+
+// A selected session that moves into a folded section puts the cursor on that
+// section's header, not on the row that takes its old place.
+func TestSidebarSessionsCursorFollowsSessionIntoFoldedSection(t *testing.T) {
+	c := sidebarSessionsCtx()
+	c.m.sessions["n1:e"] = session.Session{ID: "n1:e", Name: "epsilon", Status: session.StatusWorking}
+	// Rows: WAITING, alpha, WORKING, beta, epsilon, IDLE; beta's place is row 3.
+	s := sidebarSessionsComp{sel: sideRowKey{id: "n1:b"}, at: 3, folded: map[string]bool{"IDLE": true}}
+	b := c.m.sessions["n1:b"]
+	b.Status = session.StatusIdle
+	c.m.sessions["n1:b"] = b
+	l := s.list(c)
+	if i := s.index(l); l.key(i) != (sideRowKey{group: "IDLE"}) {
+		t.Fatalf("cursor on %+v, want the IDLE header", l.key(i))
+	}
+	s.folded = nil
+	l = s.list(c)
+	if i := s.index(l); l.key(i) != (sideRowKey{id: "n1:b"}) {
+		t.Fatalf("unfolded, cursor on %+v, want beta", l.key(i))
 	}
 }
 
@@ -99,14 +124,15 @@ func TestSidebarSessionsView(t *testing.T) {
 
 func TestSidebarSessionsClick(t *testing.T) {
 	c := sidebarSessionsCtx()
-	comp, _ := sidebarSessionsComp{}.click(c, hitTarget{kind: hitRow, index: 1}, false)
-	if s := comp.(sidebarSessionsComp); s.sel != "n1:b" || len(c.actions) != 0 {
-		t.Fatalf("a click that does not open selects the row: sel=%q actions=%v", s.sel, actionKinds(c))
+	// Rows: WAITING, alpha, WORKING, beta, IDLE, gamma.
+	comp, _ := sidebarSessionsComp{}.click(c, hitTarget{kind: hitRow, index: 3}, false)
+	if s := comp.(sidebarSessionsComp); selName(s.sel) != "n1:b" || len(c.actions) != 0 {
+		t.Fatalf("a click that does not open selects the row: sel=%q actions=%v", selName(s.sel), actionKinds(c))
 	}
 	c = sidebarSessionsCtx()
-	comp, _ = sidebarSessionsComp{}.click(c, hitTarget{kind: hitRow, index: 2}, true)
-	if s := comp.(sidebarSessionsComp); s.sel != "n1:c" {
-		t.Fatalf("a click that opens selects the row: sel=%q", s.sel)
+	comp, _ = sidebarSessionsComp{}.click(c, hitTarget{kind: hitRow, index: 5}, true)
+	if s := comp.(sidebarSessionsComp); selName(s.sel) != "n1:c" {
+		t.Fatalf("a click that opens selects the row: sel=%q", selName(s.sel))
 	}
 	if len(c.actions) != 1 || c.actions[0].kind != actOpenSession || c.actions[0].id != "n1:c" {
 		t.Fatalf("a click that opens opens the row: %v", actionKinds(c))
@@ -181,8 +207,30 @@ func sidebarFilterModel() model {
 	return m
 }
 
+// sidebarListed are the sessions the Sessions tab shows, folded ones left out.
 func sidebarListed(m model) []string {
-	return m.left.sessions.ids(&ctx{m: &m})
+	l := m.left.sessions.list(&ctx{m: &m})
+	var ids []string
+	for _, r := range l.rows {
+		if r.kind == histItem {
+			ids = append(ids, l.ids[r.item])
+		}
+	}
+	return ids
+}
+
+// selName names a cursor key: the session ID, or the header's section title.
+func selName(k sideRowKey) string {
+	if k.id != "" {
+		return k.id
+	}
+	return k.group
+}
+
+// sidebarCursor names the row under the Sessions tab's cursor (see selName).
+func sidebarCursor(m model) string {
+	l := m.left.sessions.list(&ctx{m: &m})
+	return selName(l.key(m.left.sessions.index(l)))
 }
 
 func TestSidebarSessionsFilter(t *testing.T) {
@@ -245,13 +293,12 @@ func TestSidebarSessionsFilterNoMatch(t *testing.T) {
 
 func TestSidebarSessionsFilterClampsCursor(t *testing.T) {
 	m := typeKeys(sidebarFilterModel(), "G")
-	if m.left.sessions.sel != "n1:c" {
-		t.Fatalf("G selects gamma, got %q", m.left.sessions.sel)
+	if selName(m.left.sessions.sel) != "n1:c" {
+		t.Fatalf("G selects gamma, got %q", selName(m.left.sessions.sel))
 	}
 	m, _ = upd(typeKeys(m, "/be"), keyMsg("enter"))
-	ids := sidebarListed(m)
-	if i := m.left.sessions.index(ids); ids[i] != "n1:b" {
-		t.Fatalf("cursor on %q, want the only match beta", ids[i])
+	if got := sidebarCursor(m); got != "n1:b" {
+		t.Fatalf("cursor on %q, want the only match beta", got)
 	}
 }
 
@@ -366,14 +413,14 @@ func TestSidebarSessionsCursorReturnsToOpenSession(t *testing.T) {
 	m := openLive(sidebarFilterModel(), "n1:b")
 	m = withFocus(m, leftSidebar)
 	m = typeKeys(m, "k")
-	if got := m.left.sessions.sel; got != "n1:a" {
-		t.Fatalf("k moved the cursor to %q, want alpha", got)
+	if got := selName(m.left.sessions.sel); got != "WAITING" {
+		t.Fatalf("k moved the cursor to %q, want the WAITING header", got)
 	}
 	m, _ = upd(m, keyMsg("esc"))
 	if m.focused != mainPane {
 		t.Fatalf("esc focused %v, want the main pane", m.focused)
 	}
-	if got := sidebarListed(m)[m.left.sessions.index(sidebarListed(m))]; got != "n1:b" {
+	if got := sidebarCursor(m); got != "n1:b" {
 		t.Errorf("cursor on %q after leaving, want the open session", got)
 	}
 }
@@ -381,9 +428,9 @@ func TestSidebarSessionsCursorReturnsToOpenSession(t *testing.T) {
 // Entering the sidebar also puts the cursor on the open session.
 func TestSidebarSessionsCursorFollowsOpenSessionOnEnter(t *testing.T) {
 	m := openLive(sidebarFilterModel(), "n1:b")
-	m.left.sessions.sel = "n1:a"
+	m.left.sessions.sel = sideRowKey{id: "n1:a"}
 	m.focusTree()
-	if got := m.left.sessions.sel; got != "n1:b" {
+	if got := selName(m.left.sessions.sel); got != "n1:b" {
 		t.Errorf("cursor on %q after entering, want the open session", got)
 	}
 }
@@ -396,7 +443,7 @@ func TestSidebarSessionsCursorStaysWhenOpenSessionIsHidden(t *testing.T) {
 	m, _ = upd(m, keyMsg("enter"))
 	m.focused = mainPane
 	m = m.leaveTree(leftSidebar)
-	if got := sidebarListed(m)[m.left.sessions.index(sidebarListed(m))]; got != "n1:c" {
+	if got := sidebarCursor(m); got != "n1:c" {
 		t.Errorf("cursor on %q after leaving, want it kept on gamma", got)
 	}
 }
@@ -416,5 +463,163 @@ func TestSidebarSessionsSpawn(t *testing.T) {
 	assertSpawnClosed(t, "esc", m, n, leftSidebar)
 	if m.left.tab != leftSessions {
 		t.Errorf("esc: tab %v, want the Sessions tab", m.left.tab)
+	}
+}
+
+// h folds the cursor's section and moves the cursor to its header; l, enter
+// and a header click unfold it again.
+func TestSidebarSessionsFold(t *testing.T) {
+	m := withFocus(sidebarFilterModel(), leftSidebar)
+	m = typeKeys(m, "jj") // beta, under WORKING
+	m = typeKeys(m, "h")
+	if got := sidebarListed(m); !slices.Equal(got, []string{"n1:a", "n1:c"}) {
+		t.Fatalf("h lists %v, want WORKING folded", got)
+	}
+	if got := selName(m.left.sessions.sel); got != "WORKING" {
+		t.Fatalf("h moved the cursor to %q, want the WORKING header", got)
+	}
+	lines := strings.Split(ansi.Strip(m.left.sessions.view(&ctx{m: &m}, 34, 20)), "\n")
+	head := strings.Fields(strings.TrimPrefix(lines[sidebarLineWith(t, lines, "WORKING")], "▌"))
+	if !slices.Equal(head, []string{"WORKING", "1", collapseGlyph(true)}) || slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "beta") }) {
+		t.Fatalf("a folded section shows its header with its activity:\n%s", strings.Join(lines, "\n"))
+	}
+	m = typeKeys(m, "l")
+	if got := sidebarListed(m); len(got) != 3 {
+		t.Fatalf("l lists %v, want every session", got)
+	}
+	m = typeKeys(m, "zc")
+	m, _ = upd(m, keyMsg("enter"))
+	if got := sidebarListed(m); len(got) != 3 || m.liveSessionID() != "" {
+		t.Fatalf("enter on a folded header unfolds it and opens nothing: listed=%v live=%q", got, m.liveSessionID())
+	}
+	m, _ = upd(m, keyMsg("enter"))
+	if got := sidebarListed(m); len(got) != 2 {
+		t.Fatalf("enter on an open header folds it: listed=%v", got)
+	}
+	c := &ctx{m: &m}
+	comp, _ := m.left.sessions.click(c, hitTarget{kind: hitFold, index: 2}, true)
+	m.left.sessions = comp.(sidebarSessionsComp)
+	if got := sidebarListed(m); len(got) != 3 || len(c.actions) != 0 {
+		t.Fatalf("a header click unfolds and opens nothing: listed=%v actions=%v", got, actionKinds(c))
+	}
+}
+
+// Kill, rename and hover act on sessions only, not on a header.
+func TestSidebarSessionsHeaderHasNoSessionActions(t *testing.T) {
+	c := sidebarSessionsCtx()
+	s := sidebarSessionsComp{sel: sideRowKey{group: "WAITING"}}
+	if menu := s.menu(c); menu != nil {
+		t.Errorf("menu on a header = %v, want none", menu)
+	}
+	if _, ok := s.hoverItem(c); ok {
+		t.Error("a header has no hover")
+	}
+	comp, _, _ := s.handleKey(c, keyMsg("r"))
+	if comp.(sidebarSessionsComp).rename.on() {
+		t.Error("r on a header opens a rename")
+	}
+}
+
+// A filter shows every section open and does not fold; clearing it brings
+// the folds back.
+func TestSidebarSessionsFilterShowsFolded(t *testing.T) {
+	m := withFocus(sidebarFilterModel(), leftSidebar)
+	m = typeKeys(m, "h") // folds WAITING
+	if got := sidebarListed(m); slices.Contains(got, "n1:a") {
+		t.Fatalf("h did not fold WAITING: %v", got)
+	}
+	m, _ = upd(typeKeys(m, "/al"), keyMsg("enter"))
+	if got := sidebarListed(m); !slices.Equal(got, []string{"n1:a"}) {
+		t.Fatalf("the filter lists %v, want alpha from the folded section", got)
+	}
+	m = typeKeys(m, "h")
+	if got := sidebarListed(m); !slices.Equal(got, []string{"n1:a"}) || m.flash == "" {
+		t.Fatalf("h under a filter folded: listed=%v flash=%q", got, m.flash)
+	}
+	m, _ = upd(m, keyMsg("esc"))
+	if got := sidebarListed(m); slices.Contains(got, "n1:a") {
+		t.Fatalf("clearing the filter lists %v, want WAITING folded again", got)
+	}
+}
+
+// A session's view that takes focus unfolds the session's section in the
+// Sessions tab and puts the cursor on it.
+func TestSidebarSessionsRevealFocusedSession(t *testing.T) {
+	m := openLive(sidebarFilterModel(), "n1:b")
+	m = withFocus(m, leftSidebar)
+	m = typeKeys(m, "j") // the WORKING header
+	m = typeKeys(m, "h")
+	if slices.Contains(sidebarListed(m), "n1:b") {
+		t.Fatalf("h did not fold WORKING: %v", sidebarListed(m))
+	}
+	m, _ = upd(m, keyMsg("esc"))
+	if m.focused != mainPane {
+		t.Fatalf("esc focused %v, want the main pane", m.focused)
+	}
+	if !slices.Contains(sidebarListed(m), "n1:b") || selName(m.left.sessions.sel) != "n1:b" {
+		t.Fatalf("focusing the transcript: listed=%v sel=%q, want beta shown and selected", sidebarListed(m), selName(m.left.sessions.sel))
+	}
+
+	// Opening a session while the main pane has focus reveals it too.
+	prev := sidebarFilterModel()
+	prev.left.sessions.folded = map[string]bool{"WORKING": true, "IDLE": true}
+	next := openLive(prev, "n1:b").followFocused(prev)
+	if got := next.left.sessions; selName(got.sel) != "n1:b" || got.folded["WORKING"] || !got.folded["IDLE"] {
+		t.Fatalf("opening beta: sel=%q folded=%v, want WORKING open, IDLE still folded", selName(got.sel), got.folded)
+	}
+	// Focus that stays on the same session changes nothing.
+	next.left.sessions.folded = map[string]bool{"WORKING": true}
+	if again := next.followFocused(next); !again.left.sessions.folded["WORKING"] {
+		t.Error("focus that did not move unfolded WORKING")
+	}
+	// The Projects tab leaves the Sessions tab's folds alone.
+	prev.left.tab = leftProjects
+	if next := openLive(prev, "n1:b").followFocused(prev); !next.left.sessions.folded["WORKING"] {
+		t.Error("the Projects tab is shown, but WORKING unfolded")
+	}
+}
+
+// A session's live screen counts as its view: when it shows, the session's
+// section unfolds and the cursor moves to it.
+func TestSidebarSessionsRevealLiveScreen(t *testing.T) {
+	var title string
+	edit := func(m *model) {
+		m.width = 160
+		m.left.tab = leftSessions
+		sec, _ := sidebarSectionOf(m.sessions["n1:s1"])
+		title = sidebarSectionTitles[sec]
+		m.left.sessions.folded = map[string]bool{title: true}
+	}
+	prev := homeTestModel()
+	edit(&prev)
+	next := liveScreenModelWith(edit).followFocused(prev)
+	if got := next.left.sessions; selName(got.sel) != "n1:s1" || got.folded[title] {
+		t.Fatalf("the screen shows: sel=%q folded=%v, want n1:s1 selected and unfolded", selName(got.sel), got.folded)
+	}
+}
+
+// Showing the Sessions tab puts the cursor on the open session and unfolds
+// its section, each time.
+func TestSidebarSessionsTabFollowsOpenSession(t *testing.T) {
+	m := openLive(sidebarFilterModel(), "n1:c")
+	m.left.tab = leftProjects
+	m.focused = leftSidebar
+	m = typeKeys(m, "gt")
+	if m.left.tab != leftSessions || selName(m.left.sessions.sel) != "n1:c" {
+		t.Fatalf("first gt: tab=%v sel=%q, want Sessions on gamma", m.left.tab, selName(m.left.sessions.sel))
+	}
+	m = typeKeys(m, "h") // folds IDLE, gamma's section
+	m = typeKeys(m, "gT")
+	m = typeKeys(m, "gt")
+	if got := selName(m.left.sessions.sel); got != "n1:c" || m.left.sessions.folded["IDLE"] {
+		t.Errorf("second gt: sel=%q folded=%v, want gamma selected, IDLE unfolded", got, m.left.sessions.folded)
+	}
+
+	// The screen over Home names the open session too.
+	s := liveScreenModelWith(func(m *model) { m.width = 160 })
+	s.focused = leftSidebar
+	s.left = s.left.setTab(&ctx{m: &s}, leftSessions)
+	if got := selName(s.left.sessions.sel); got != "n1:s1" {
+		t.Errorf("first Sessions tab over the screen: sel=%q, want n1:s1", got)
 	}
 }

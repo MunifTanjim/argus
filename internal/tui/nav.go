@@ -45,6 +45,13 @@ func (l *itemLines) add(item int, block string) {
 	l.spans = append(l.spans, rowSpan{index: item, top: start, bottom: len(l.lines)})
 }
 
+// addFold adds item as a fold header: a click on it hits a fold mark, so it
+// only folds.
+func (l *itemLines) addFold(item int, block string) {
+	l.add(item, block)
+	l.spans[len(l.spans)-1].kind = hitFold
+}
+
 // addLazy adds item as n blank lines that window fills with paint's lines
 // only when it shows them; with n < 1 it paints the item now. paint must
 // return n lines.
@@ -122,7 +129,8 @@ func (l itemLines) window(c *ctx, cursor, avail int) []string {
 func (l itemLines) hitVisible(c *ctx, scroll, end int) {
 	for _, s := range l.spans {
 		if top, bottom := max(s.top, scroll), min(s.bottom, end); top < bottom {
-			c.hitRows(rowSpan{index: s.index, top: top - scroll, bottom: bottom - scroll})
+			s.top, s.bottom = top-scroll, bottom-scroll
+			c.hitRows(s)
 		}
 	}
 }

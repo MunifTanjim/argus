@@ -504,17 +504,12 @@ func (h historyComp) sessAt() (session.HistorySession, bool) {
 func (h historyComp) sessRowOf(id, group string) int {
 	shown := h.shownSessions()
 	rows := h.sessRowsOf(shown)
+	item := -1
 	if id != "" {
-		if i := slices.IndexFunc(shown, func(s session.HistorySession) bool { return s.SessionID == id }); i >= 0 {
-			if r := histItemAt(rows, i); r >= 0 {
-				return r
-			}
-		}
+		item = slices.IndexFunc(shown, func(s session.HistorySession) bool { return s.SessionID == id })
 	}
-	if group != "" {
-		if r := histHeaderAt(rows, group); r >= 0 {
-			return r
-		}
+	if r := histRowOf(rows, item, group); r >= 0 {
+		return r
 	}
 	return histFirstItem(rows)
 }

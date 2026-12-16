@@ -259,9 +259,49 @@ func (m model) leaveTree(was container) model {
 	return m
 }
 
+// followFocused puts the Sessions tab's cursor on the session whose view just
+// took focus, as leaveTree does when focus leaves the sidebar. prev is the
+// model before the update.
+func (m model) followFocused(prev model) model {
+	if m.left.tab != leftSessions || !m.treeReachable() {
+		return m
+	}
+	id := m.focusedSessionID()
+	if id == "" || id == prev.focusedSessionID() {
+		return m
+	}
+	m.left.sessions = m.left.sessions.follow(&ctx{m: &m}, id)
+	return m
+}
+
+// focusedSessionID is the open session (see openSessionID) when its live
+// screen, live transcript or dock has focus, else "".
+func (m model) focusedSessionID() string {
+	switch t := m.focusedComp().(type) {
+	case screenComp:
+		return t.sessionID
+	case transcriptComp:
+		if t.live {
+			return t.sessionID
+		}
+	case dockComp:
+		return m.openSessionID()
+	}
+	return ""
+}
+
 func (m *model) followOpen() {
 	m.left.tree.follow(m.mainRow())
-	m.left.sessions = m.left.sessions.follow(&ctx{m: m}, m.liveSessionID())
+	m.left.sessions = m.left.sessions.follow(&ctx{m: m}, m.openSessionID())
+}
+
+// openSessionID is the session the main pane shows: its live screen's, else
+// the live transcript's.
+func (m model) openSessionID() string {
+	if s, ok := m.liveScreen(); ok && s.sessionID != "" {
+		return s.sessionID
+	}
+	return m.liveSessionID()
 }
 
 func (m model) homePane() homeComp {

@@ -75,9 +75,13 @@ func (l leftSidebarState) handleKey(c *ctx, msg tea.KeyPressMsg) (leftSidebarSta
 	return l, false
 }
 
-// setTab shows tab t and saves the choice.
+// setTab shows tab t and saves the choice. The Sessions tab shows with its
+// cursor on the session open in the main pane, its section unfolded.
 func (l leftSidebarState) setTab(c *ctx, t leftTab) leftSidebarState {
 	l.tab = t
+	if t == leftSessions {
+		l.sessions = l.sessions.follow(c, c.m.openSessionID())
+	}
 	if path := c.m.statePath; path != "" {
 		if err := saveLeftTab(path, t); err != nil {
 			log.Printf("tui state: %v", err)

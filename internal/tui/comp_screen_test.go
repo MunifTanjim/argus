@@ -592,8 +592,9 @@ func TestScreenSessionsRowClickLeavesAndOpens(t *testing.T) {
 	m = withMouse(openScreen(t, m))
 	m.width, m.right.hidden = 160, false
 	m.left.tab = leftSessions
-	x, y := itemCell(t, m, regTree, 1)
-	ids := m.left.sessions.ids(&ctx{m: &m})
+	l := m.left.sessions.list(&ctx{m: &m})
+	ids := l.ids
+	x, y := itemCell(t, m, regTree, histItemAt(l.rows, 1))
 	m, cmd := click(m, x, y)
 	runCmd(cmd)
 	for _, comp := range m.main {
@@ -619,6 +620,11 @@ func TestScreenSideClicksThatOpenNothingKeepTheScreen(t *testing.T) {
 		{"fold", "⌄ argus", nil, click, func(t *testing.T, m model) {
 			if !m.left.tree.isFolded("n1:p1") {
 				t.Error("the fold click should fold the project")
+			}
+		}},
+		{"section header", "IDLE", func(m *model) { m.left.tab = leftSessions }, click, func(t *testing.T, m model) {
+			if !m.left.sessions.folded["IDLE"] {
+				t.Errorf("folded = %v: the header click should fold IDLE", m.left.sessions.folded)
 			}
 		}},
 		{"left tab", "Sessions", nil, click, func(t *testing.T, m model) {

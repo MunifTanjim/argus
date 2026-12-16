@@ -72,6 +72,22 @@ func histItemAt(rows []histRow, item int) int {
 	return slices.IndexFunc(rows, func(r histRow) bool { return r.kind == histItem && r.item == item })
 }
 
+// histRowOf is the row of item, else of group's header, else -1.
+func histRowOf(rows []histRow, item int, group string) int {
+	if r := histItemAt(rows, item); r >= 0 {
+		return r
+	}
+	if group == "" {
+		return -1
+	}
+	return histHeaderAt(rows, group)
+}
+
+// histOpen reports whether group shows its rows: a filter opens every group.
+func histOpen(group string, folded map[string]bool, filtering bool) bool {
+	return filtering || !folded[group]
+}
+
 // histFirstItem is the index of the first item row, else 0.
 func histFirstItem(rows []histRow) int {
 	return max(slices.IndexFunc(rows, func(r histRow) bool { return r.kind == histItem }), 0)
@@ -122,8 +138,7 @@ func historyRow(left, right, sub string, sel, focused bool, w int) string {
 
 // historyHeaderRow draws header row r w cells wide, gutter included.
 func historyHeaderRow(r histRow, folded map[string]bool, filtering, sel, focused bool, w int) string {
-	open := filtering || !folded[r.group]
-	return gutterBlock(foldHeader("", r.label, !open, r.count, "", max(w-2*detailGutter, 1)), sel, focused, w)
+	return gutterBlock(foldHeader("", r.label, !histOpen(r.group, folded, filtering), r.count, "", max(w-2*detailGutter, 1)), sel, focused, w)
 }
 
 // historyProjectRow draws project p as a history row: the label, " missing"

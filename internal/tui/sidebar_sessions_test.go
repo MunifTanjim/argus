@@ -44,9 +44,6 @@ func TestSidebarSessionGroups(t *testing.T) {
 			t.Errorf("group %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
-	if ids := sidebarSessionIDs(got); !slices.Equal(ids, []string{"wait", "start", "work", "idle-old", "idle-new", "bad-time", "disc", "off-wait"}) {
-		t.Errorf("ids = %v", ids)
-	}
 }
 
 func TestSidebarSessionGroupsHidesEmptySections(t *testing.T) {
@@ -135,8 +132,8 @@ func TestSidebarSectionTitlesUpper(t *testing.T) {
 	lines := sidebarViewLines(c, 34)
 	for _, title := range []string{"BLOCKED", "WAITING", "WORKING", "IDLE", "OFFLINE"} {
 		l := lines[sidebarLineWith(t, lines, title)]
-		if strings.TrimSpace(ansi.Strip(l)) != title {
-			t.Errorf("title line = %q, want only %q", ansi.Strip(l), title)
+		if f := strings.Fields(ansi.Strip(l)); !slices.Equal(f, []string{title, collapseGlyph(false)}) {
+			t.Errorf("title line = %q, want only %q and the fold mark", ansi.Strip(l), title)
 		}
 		buf := rowCells(l, screenMargin+34)
 		if c := buf.CellAt(screenMargin, 0); !sameColor(c.Style.Fg, ColorTextDim) {
