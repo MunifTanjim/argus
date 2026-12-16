@@ -12,7 +12,6 @@ import (
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
 // withInteraction delivers the open session's interaction as the registry
@@ -258,7 +257,7 @@ func TestInputHasNoLineHighlight(t *testing.T) {
 	if strings.Contains(ansi.Strip(m.dock.reply.View()), "❯") {
 		t.Fatalf("the marker should not be inside the textarea: %q", ansi.Strip(m.dock.reply.View()))
 	}
-	lines, _, _ := m.dock.idleLines(&ctx{m: &m}, m.inputWidth())
+	lines, _ := m.dock.idleInput(&ctx{m: &m})
 	if got := ansi.Strip(lines[0]); !strings.HasPrefix(got, promptMarker+"hi") {
 		t.Fatalf("first input line = %q, want it to start with %q", got, promptMarker+"hi")
 	}
@@ -446,37 +445,11 @@ func TestEnterWhileWorkingSendsWhenTheSessionQueues(t *testing.T) {
 	}
 }
 
-func TestQueuedPromptsShowAboveTheInput(t *testing.T) {
-	m := sessionModel(nil)
-	m.transcriptCache = map[string]cachedTranscript{}
-	m.transcriptCache[m.cacheKeyFor("s1")] = cachedTranscript{queue: []transcript.QueuedPrompt{
-		{Text: "one"}, {Text: "two\n  lines"},
-	}}
+func TestQueuedPromptsStayOutOfTheDock(t *testing.T) {
+	m := withQueue(sessionModel(nil), "one")
 	lines := m.dock.composeLines(&ctx{m: &m})
-	if len(lines) != 3 {
-		t.Fatalf("got %d lines, want 2 queued + the input:\n%s", len(lines), strings.Join(lines, "\n"))
-	}
-	if got := ansi.Strip(lines[0]); !strings.Contains(got, "one") {
-		t.Fatalf("line 0 = %q", got)
-	}
-	if got := ansi.Strip(lines[1]); !strings.Contains(got, "two lines") {
-		t.Fatalf("line 1 = %q, want the text on one line", got)
-	}
-	if got := ansi.Strip(lines[2]); !strings.Contains(got, "Tab to type") {
-		t.Fatalf("line 2 = %q, want the input", got)
-	}
-}
-
-func TestQueueListsAtMostThreePrompts(t *testing.T) {
-	q := []transcript.QueuedPrompt{{Text: "a"}, {Text: "b"}, {Text: "c"}, {Text: "d"}, {Text: "e"}}
-	lines := queueLines(q, 40)
-	if len(lines) != 4 || !strings.Contains(ansi.Strip(lines[3]), "+2 more") {
-		t.Fatalf("lines = %q", lines)
-	}
-	for _, l := range lines {
-		if lipgloss.Width(l) > 40 {
-			t.Fatalf("line wider than 40: %q", ansi.Strip(l))
-		}
+	if len(lines) != 1 || !strings.Contains(ansi.Strip(lines[0]), "Tab to type") {
+		t.Fatalf("lines = %q, want the input alone", lines)
 	}
 }
 

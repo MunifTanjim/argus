@@ -522,7 +522,7 @@ func TestPendingImageKeepsDockHeight(t *testing.T) {
 	if _, during := m.sessionLayout(); during != before {
 		t.Fatalf("dock height = %d while the image uploads, want %d", during, before)
 	}
-	lines, _, _ := m.dock.idleInput(&ctx{m: &m}, 80)
+	lines, _ := m.dock.idleInput(&ctx{m: &m})
 	if in := xansi.Strip(strings.Join(lines, "\n")); strings.Contains(in, "[Image#1]") || !strings.Contains(in, "#1") {
 		t.Fatalf("input = %q, want a pill in place of the marker", in)
 	}

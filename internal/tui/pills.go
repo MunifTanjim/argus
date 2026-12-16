@@ -204,8 +204,7 @@ func (d dockComp) hitPills(c *ctx, x, y, rows int, focused bool) {
 	var lines []string
 	var spots []pillSpot
 	if focused {
-		w, _, _ := d.dockWidths(c)
-		lines, spots, _ = d.idleInput(c, w)
+		lines, spots = d.idleInput(c)
 	} else {
 		lines, spots = d.composeInput(c)
 	}

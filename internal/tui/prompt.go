@@ -11,8 +11,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	lipgloss "charm.land/lipgloss/v2"
 
-	xansi "github.com/charmbracelet/x/ansi"
-
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
@@ -455,7 +453,8 @@ func (d dockComp) promptLinesWidth(c *ctx, width int) ([]string, int, int) {
 		if s := c.m.sessions[c.m.liveSessionID()]; !s.AcceptsInput() {
 			return respondElsewhereLines(s), 0, 0
 		}
-		return d.idleLines(c, width)
+		lines, _ := d.idleInput(c)
+		return lines, 0, 0
 	}
 	ix := c.m.interaction()
 
@@ -678,48 +677,20 @@ func (d dockComp) rejectInput(ix *session.Interaction, width int) string {
 	return userStyle.Render(promptMarker) + ti.View()
 }
 
-// idleLines renders the focused input, the anchor and the pinned control
-// block. It is sized in the update path
-// (sizeIdleReply): resizing here would mutate the shared viewport pointer and
-// scroll the next keypress.
-func (d dockComp) idleLines(c *ctx, width int) ([]string, int, int) {
-	lines, _, q := d.idleInput(c, width)
-	return lines, q, q
-}
-
-// idleInput is idleLines' lines, the close buttons of their pills, and the
-// count of queue lines above the input.
-func (d dockComp) idleInput(c *ctx, width int) ([]string, []pillSpot, int) {
-	q := queueLines(c.m.liveQueue(), width)
+// idleInput renders the focused input and the close buttons of its pills. It
+// is sized in the update path (sizeIdleReply): resizing here would mutate the
+// shared viewport pointer and scroll the next keypress.
+func (d dockComp) idleInput(c *ctx) ([]string, []pillSpot) {
 	in, spots := pillLines(*c.m, strings.Split(d.reply.View(), "\n"), d.imgs)
-	return append(q, markLines(in)...), shiftSpots(spots, len(q)), len(q)
+	return markLines(in), shiftSpots(spots)
 }
 
-// shiftSpots moves spots down by the rows above the input, and right by the
-// prompt marker.
-func shiftSpots(spots []pillSpot, rows int) []pillSpot {
+// shiftSpots moves spots right by the prompt marker.
+func shiftSpots(spots []pillSpot) []pillSpot {
 	for i := range spots {
-		spots[i].line += rows
 		spots[i].col += lipgloss.Width(promptMarker)
 	}
 	return spots
-}
-
-const queuedMarker = "  ⧗ "
-
-const maxQueueLines = 3
-
-func queueLines(q []transcript.QueuedPrompt, width int) []string {
-	var lines []string
-	for i, p := range q {
-		if i == maxQueueLines {
-			lines = append(lines, dimStyle.Render(fmt.Sprintf("%s+%d more", strings.Repeat(" ", lipgloss.Width(queuedMarker)), len(q)-i)))
-			break
-		}
-		text := strings.Join(strings.Fields(p.Text), " ")
-		lines = append(lines, dimStyle.Render(xansi.Truncate(queuedMarker+text, width, "…")))
-	}
-	return lines
 }
 
 // markLines leads the first input line with the marker and indents the rest
@@ -748,18 +719,17 @@ func (d dockComp) composeInput(c *ctx) ([]string, []pillSpot) {
 		return respondElsewhereLines(s), nil
 	}
 	width := c.m.inputWidth()
-	q := queueLines(c.m.liveQueue(), width)
 	v := strings.TrimRight(d.reply.Value(), "\n")
 	if strings.TrimSpace(v) == "" {
 		if p, ok := d.locks[d.session]; ok {
-			return append(q, userStyle.Render(promptMarker)+spinnerLabel(*c.m, p.label())), nil
+			return []string{userStyle.Render(promptMarker) + spinnerLabel(*c.m, p.label())}, nil
 		}
-		return append(q, spaceBetween(userStyle.Render(promptGlyph), dimStyle.Render("⇥ Tab to type"), width)), nil
+		return []string{spaceBetween(userStyle.Render(promptGlyph), dimStyle.Render("⇥ Tab to type"), width)}, nil
 	}
 	// The text keeps the columns it has when focused.
 	wrapped := lipgloss.NewStyle().Width(max(1, width-lipgloss.Width(promptMarker))).Render(v)
 	in, spots := pillLines(*c.m, strings.Split(wrapped, "\n"), d.imgs)
-	return append(q, markLines(in)...), shiftSpots(spots, len(q))
+	return markLines(in), shiftSpots(spots)
 }
 
 // respondElsewhereLines stands in for the input when argus cannot send to the
