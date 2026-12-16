@@ -303,4 +303,48 @@ void main() {
     expect(tester.getCenter(find.text('mac')).dy,
         closeTo(tester.getCenter(find.text('argus')).dy, 1));
   });
+
+  for (final style in [StatusStyle.stripe, StatusStyle.dot]) {
+    testWidgets('${style.name}: time by the mark, label and node at the right',
+        (tester) async {
+      final ago = DateTime.now()
+          .subtract(const Duration(minutes: 5))
+          .toUtc()
+          .toIso8601String();
+      final s = _session('{"id":"mac:%1","status":"working",$base,'
+          '"name":"auth-refactor","node_label":"mac",'
+          '"summary":{"task":"fix it","last_activity":"$ago"}}');
+      await tester.pumpWidget(MaterialApp(
+        theme: buildArgusTheme(prefs: AppearancePrefs(statusStyle: style)),
+        home: Scaffold(body: SessionCard(session: s, showNode: true)),
+      ));
+      final time = find.text('5m ago');
+      final repo = find.text('argus');
+      final node = find.text('mac');
+      expect(time, findsOneWidget);
+      // The time follows the mark; the label and node are to its right, with
+      // the node last and no node icon.
+      expect(tester.getTopLeft(time).dx,
+          greaterThan(tester.getTopRight(find.text('●')).dx));
+      // The label's box starts where the time ends and its text is right-aligned.
+      expect(tester.getTopRight(time).dx,
+          lessThanOrEqualTo(tester.getTopLeft(repo).dx));
+      expect(tester.getTopRight(repo).dx,
+          lessThan(tester.getTopLeft(node).dx));
+      expect(find.byIcon(Icons.dns_outlined), findsNothing);
+      expect(find.text('·'), findsOneWidget);
+    });
+  }
+
+  testWidgets('filled: keeps the node icon', (tester) async {
+    final s = _session('{"id":"mac:%1","status":"working",$base,'
+        '"node_label":"mac"}');
+    await tester.pumpWidget(MaterialApp(
+      theme: buildArgusTheme(
+        prefs: const AppearancePrefs(statusStyle: StatusStyle.filled),
+      ),
+      home: Scaffold(body: SessionCard(session: s, showNode: true)),
+    ));
+    expect(find.byIcon(Icons.dns_outlined), findsOneWidget);
+  });
 }
