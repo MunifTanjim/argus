@@ -450,7 +450,7 @@ func (p createPicker) footer(*ctx) []binding {
 	case p.creating:
 		return []binding{hint("esc", "hide")}
 	case p.picking:
-		return []binding{hint("↑/↓", "move"), hint("enter", "select"), hint("esc", "back")}
+		return []binding{hint("enter", "select"), hint("esc", "back")}
 	}
 	b := []binding{hint("enter", "create"), hint("tab", "next tab")}
 	if p.tab != ctPRs {

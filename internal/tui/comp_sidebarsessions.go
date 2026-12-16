@@ -47,7 +47,7 @@ func (s sidebarSessionsComp) spins(c *ctx) bool {
 }
 
 func (s sidebarSessionsComp) footer(*ctx) []binding {
-	return []binding{projectsKeys.SideTabNext, projectsKeys.Enter, projectsKeys.Left, projectsKeys.Spawn, listKeys.Kill, listKeys.Filter, listKeys.WorkspaceOnly,
+	return []binding{projectsKeys.Spawn, listKeys.Rename, listKeys.Kill, listKeys.Filter,
 		clearFilterKey(projectsKeys.Back, s.query != ""), projectsKeys.Refresh}
 }
 

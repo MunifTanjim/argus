@@ -276,15 +276,15 @@ func (h homeComp) welcome(c *ctx, title string, chrome, w, ht int) string {
 func (h homeComp) footer(c *ctx) []binding {
 	k := listKeys
 	if len(c.m.sessions) == 0 {
-		return []binding{k.TabNext, k.New, k.Refresh, c.m.listBackKey()}
+		return []binding{k.New, k.Refresh}
 	}
 	clear := clearFilterKey(k.Back, c.m.sessionFilter != "")
 	if len(c.m.order) == 0 {
 		out := c.m.statusFooter(homeStatusScope)
-		return append(out, k.Filter, clear, k.TabNext, k.New, k.Refresh, c.m.quitKey(), projectsKeys.Help)
+		return append(out, k.Filter, clear, k.New, k.Refresh, projectsKeys.Help)
 	}
-	out := append([]binding{k.Jump, k.TabNext, k.New, k.Kill}, c.m.statusFooter(homeStatusScope)...)
-	return append(out, k.Filter, clear, k.Refresh, c.m.quitKey(), projectsKeys.Help)
+	out := append([]binding{k.Jump, k.New, k.Kill}, c.m.statusFooter(homeStatusScope)...)
+	return append(out, k.Filter, clear, k.Refresh, projectsKeys.Help)
 }
 
 func (h homeComp) footerPrompt(c *ctx) string {

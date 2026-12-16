@@ -312,9 +312,9 @@ func (t terminalsComp) menu(c *ctx) []binding {
 func (t terminalsComp) footer(c *ctx) []binding {
 	k := listKeys
 	if len(t.shown(*c.m)) == 0 {
-		return []binding{k.TabNext, terminalKeys.Spawn, k.Refresh, projectsKeys.Help}
+		return []binding{terminalKeys.Spawn, k.Refresh, projectsKeys.Help}
 	}
-	return []binding{k.TabNext, terminalKeys.Spawn, terminalKeys.Rename, terminalKeys.Kill, k.Refresh, projectsKeys.Help}
+	return []binding{terminalKeys.Spawn, terminalKeys.Rename, terminalKeys.Kill, k.Refresh, projectsKeys.Help}
 }
 
 func (t terminalsComp) footerPrompt(c *ctx) string {

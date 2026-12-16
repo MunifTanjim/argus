@@ -267,7 +267,7 @@ func (p workspaceComp) footer(c *ctx) []binding {
 		out = append(out, c.m.statusFooter(p.ws)...)
 	}
 	out = append(out, listKeys.Filter, clearFilterKey(k.Back, c.m.sessionFilter != ""))
-	return append(out, listKeys.TabNext, k.Help)
+	return append(out, k.Help)
 }
 
 // disarmRoot drops a kill confirmation on the root pane before a component

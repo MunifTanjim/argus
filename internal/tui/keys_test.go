@@ -144,7 +144,7 @@ func TestFooterDerivesFromBindings(t *testing.T) {
 		}
 	}
 	// An empty-help binding (dispatch-only) contributes nothing to the footer.
-	if got := ansi.Strip(m.footer(listKeys.Down)); strings.TrimSpace(got) != "" {
+	if got := ansi.Strip(m.plainFooter(listKeys.Down)); strings.TrimSpace(got) != "" {
 		t.Errorf("empty-help binding should render no footer text, got %q", got)
 	}
 }

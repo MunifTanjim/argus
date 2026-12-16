@@ -88,7 +88,7 @@ func (p tasksPopup) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
 	area := c.m.mainRect()
 	tasks := c.m.liveTasks()
 	f := popupFrame{width: min(area.Dx(), maxCardWidth), title: "Tasks"}
-	f.help = c.m.hints(f.innerWidth(), hint("↑/↓", "move"), hint("esc", "close"))
+	f.help = c.m.hints(f.innerWidth(), hint("esc", "close"))
 	iw := f.innerWidth()
 	cursor := min(p.cursor, len(tasks)-1)
 	l := itemLines{key: p.id()}

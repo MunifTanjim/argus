@@ -345,25 +345,31 @@ func (t projectTreeComp) footerPrompt(c *ctx) string {
 func (t projectTreeComp) footer(c *ctx) []binding {
 	k := projectsKeys
 	bindings := append(t.rowBindings(c), clearFilterKey(k.Back, t.filter != ""))
-	return append(bindings, listKeys.Quit, c.m.sideKey(k.ToggleFiles), k.Help)
+	return append(bindings, k.Help)
 }
 
 func (t projectTreeComp) rowBindings(c *ctx) []binding {
 	k := projectsKeys
+	spawn, newWS := helpAs(k.Spawn, "spawn session"), helpAs(k.New, "new workspace")
 	r, _ := t.cursorRow()
 	switch r.kind {
 	case rowNode:
 		if c.m.nodeHasWakelock(r.id) {
-			return []binding{k.Left, nodeKeys.Wakelock, k.Filter}
+			return []binding{nodeKeys.Wakelock, k.AddProject, k.Filter}
 		}
+		return []binding{k.AddProject, k.Filter}
 	case rowHome:
-		return []binding{k.Spawn, k.Filter}
+		return []binding{k.Filter}
 	case rowWorkspace:
-		return []binding{k.Left, k.Spawn, k.New, k.Remove, k.Filter}
+		return []binding{spawn, k.Remove, k.Filter}
 	case rowProject:
-		return []binding{k.Left, k.Spawn, k.New, k.Filter}
+		pin := k.TogglePin
+		if r.pinned {
+			pin = helpAs(pin, "unpin")
+		}
+		return []binding{newWS, pin, k.Forget, k.Filter}
 	}
-	return []binding{k.Left, k.Filter}
+	return []binding{k.Filter}
 }
 
 // titleSuffix follows the Projects tab: the tree's view toggles, its filter,

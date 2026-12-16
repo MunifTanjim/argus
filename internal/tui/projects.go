@@ -472,17 +472,12 @@ func pillStyleFor(c color.Color) lipgloss.Style {
 	return st.Foreground(c).Reverse(true)
 }
 
-// Any key but a scroll key closes the help screen.
 func (m model) helpScreen() string {
-	lines := strings.Split(m.projectsHelpView(), "\n")
+	lines := strings.Split(m.helpView(), "\n")
 	rows := m.helpRows()
 	top := min(m.helpScroll, max(0, len(lines)-rows))
 	help := indentBlock(strings.Join(lines[top:min(len(lines), top+rows)], "\n"), strings.Repeat(" ", screenMargin))
-	keys := []binding{hint("any key", "close")}
-	if len(lines) > rows {
-		keys = append([]binding{hint("↑/↓", "scroll")}, keys...)
-	}
-	return m.pinFramed(composeH(m.width, rows, flexPanel(help)), m.plainFooter(keys...))
+	return m.pinFramed(composeH(m.width, rows, flexPanel(help)), m.helpFooter(len(lines)))
 }
 
 // The bar dims without focus instead of hiding, so the selection stays visible

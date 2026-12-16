@@ -27,4 +27,4 @@
                                     │
                                     │
 ────────────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────
-         O jump · gT/gt tabs · s spawn · dd kill · 1 status · 0 clear status · / filter · gr refresh · g? help
+           O tmux pane · s spawn · dd kill · 1/2/3 status · 0 clear status · / filter · gr refresh · g? help

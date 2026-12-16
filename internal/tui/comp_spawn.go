@@ -431,9 +431,9 @@ func (s spawnComp) footerText(c *ctx) string {
 		if s.query != "" {
 			esc = "esc clear filter"
 		}
-		return dimStyle.Render("↑/↓ move · " + c.m.keyTextOn(s.section(), spawnKeys.Filter) + " filter · enter select · " + esc)
+		return dimStyle.Render("" + c.m.keyTextOn(s.section(), spawnKeys.Filter) + " filter · enter select · " + esc)
 	}
-	return dimStyle.Render("↑/↓ move · enter select · esc cancel")
+	return dimStyle.Render("enter select · esc cancel")
 }
 
 // nodeChoiceCards renders one card per node. sub, when set, gives a node's

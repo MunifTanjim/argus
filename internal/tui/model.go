@@ -134,8 +134,11 @@ type model struct {
 	spin     int  // animation frame for the list's working-session spinner
 	spinning bool // whether a spin tick is currently scheduled (avoids double-arming)
 
-	showHelp   bool       // the key help covers the screen
-	helpScroll int        // the help's top row, when it is taller than the screen
+	showHelp   bool // the key help covers the screen
+	helpScroll int  // the help's top row, when it is taller than the screen
+	// helpFilter keeps the help rows that have it; helpInput edits it.
+	helpFilter string
+	helpInput  filterPrompt
 	cmdHistory []string   // the command line's history for this run
 	popups     popupStack // the open popups; the last one takes the keys
 	hovered    string     // the key of the item the hover shows; "" when closed

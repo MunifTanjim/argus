@@ -165,7 +165,7 @@ func TestEveryComponentAnswersTheContract(t *testing.T) {
 		})
 		call("offers", func(c *ctx) {
 			for _, b := range comp.offers(c) {
-				if !offersKey(sectionOffers[comp.section()].keys, b) {
+				if !offersKey(sectionOffers[comp.section()].all(), b) {
 					t.Errorf("%s offers %s, which section %q does not list", name, b.name, comp.section())
 				}
 			}

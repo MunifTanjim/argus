@@ -149,7 +149,7 @@ func (m tview) historyTranscriptView() string {
 }
 
 func (m tview) historyTranscriptBinds() []binding {
-	binds := []binding{transcriptKeys.PromptNext, transcriptKeys.Collapse, transcriptKeys.Detail, transcriptKeys.Bottom}
+	binds := []binding{transcriptKeys.PromptPrev}
 	if m.c.m.viewer {
 		return append(binds, helpAs(transcriptKeys.Back, "quit"))
 	}

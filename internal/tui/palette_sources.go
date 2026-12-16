@@ -168,10 +168,7 @@ func (commandsSource) items(m model) []paletteItem {
 	sk := m.keymap().screenKeys(m.screen())
 	out := make([]paletteItem, 0, len(set))
 	for _, b := range set {
-		var keys []string
-		for _, id := range sk.listedKeys(b) {
-			keys = append(keys, keyLabel(id))
-		}
+		keys := listedLabels(sk, b)
 		name := b.name
 		out = append(out, paletteItem{
 			id:      "command:" + name,

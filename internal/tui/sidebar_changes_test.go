@@ -200,17 +200,17 @@ func TestSetTargetReloadsChanges(t *testing.T) {
 	}
 }
 
-func TestSidebarFootersListTabKeys(t *testing.T) {
+func TestSidebarFootersFollowTheTab(t *testing.T) {
 	m := withTarget(changesFocused(api.ChangedFile{Path: "a.go"}), "main")
 	m.width = 200
 	f := ansi.Strip(m.currentFooter())
-	for _, want := range []string{"gT/gt tabs", "enter diff", "t vs main", "␣e changes"} {
+	for _, want := range []string{"enter diff", "t vs main"} {
 		if !strings.Contains(f, want) {
 			t.Errorf("Changes footer missing %q: %q", want, f)
 		}
 	}
 	m = typeKeys(m, "gT")
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "gT/gt tabs") || strings.Contains(f, "vs target") {
+	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "help") || strings.Contains(f, "vs ") {
 		t.Errorf("Files footer = %q", f)
 	}
 }

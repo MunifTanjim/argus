@@ -88,7 +88,7 @@ func (r retargetPicker) wheel(_ *ctx, d int) (popup, tea.Cmd) {
 }
 
 func (r retargetPicker) footer() []binding {
-	return []binding{hint("↑/↓", "move"), hint("enter", "select"), hint("esc", "cancel")}
+	return []binding{hint("enter", "select"), hint("esc", "cancel")}
 }
 
 func (m model) frontCreate() (createPicker, bool) {

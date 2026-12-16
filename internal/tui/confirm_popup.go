@@ -57,7 +57,7 @@ func (p confirmPopup) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
 	area := c.m.mainRect()
 	f := pickerFrame(area)
 	f.title = p.title
-	f.help = c.m.hints(f.innerWidth(), hint("↑/↓", "move"), hint("enter", "select"), hint("esc", "cancel"))
+	f.help = c.m.hints(f.innerWidth(), hint("enter", "select"), hint("esc", "cancel"))
 	var head []string
 	for _, b := range p.body {
 		head = append(head, strings.Split(xansi.Wrap(b, f.innerWidth(), ""), "\n")...)

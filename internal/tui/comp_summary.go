@@ -127,9 +127,6 @@ func (s summaryComp) footer(c *ctx) []binding {
 	if s.kind == rowNode && c.m.nodeHasWakelock(s.id) {
 		return []binding{nodeKeys.Wakelock, projectsKeys.Help}
 	}
-	if s.kind == rowProject {
-		return []binding{listKeys.TabNext, projectsKeys.Help}
-	}
 	return []binding{projectsKeys.Help}
 }
 

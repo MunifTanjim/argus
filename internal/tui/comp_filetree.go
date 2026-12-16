@@ -109,10 +109,7 @@ func (t fileTreeComp) view(c *ctx, w, h int) string {
 
 func (t fileTreeComp) footerText(c *ctx) string { return c.m.right.footerText(c) }
 
-func (t fileTreeComp) footer(c *ctx) []binding {
-	k := projectsKeys
-	return []binding{k.SideTabNext, helpAs(k.Left, "fold")}
-}
+func (t fileTreeComp) footer(*ctx) []binding { return nil }
 
 func (t fileTreeComp) hoverItem(*ctx) (hoverItem, bool) {
 	rows := t.rows()

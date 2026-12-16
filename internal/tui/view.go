@@ -192,21 +192,6 @@ func truncate(s string, n int) string {
 	return s[:n-1] + "…"
 }
 
-// listBackKey is the splash hint for leaving Home: the splash hides the tree.
-func (m model) listBackKey() binding {
-	if m.sidebarVisible() {
-		return listKeys.Back
-	}
-	return listKeys.Quit
-}
-
-// quitKey is the Home hint for quit, shown only when no tree offers a way out.
-func (m model) quitKey() binding {
-	b := listKeys.Quit
-	b.SetEnabled(!m.sidebarVisible())
-	return b
-}
-
 // clearFilterKey is the hint for back, shown only while a filter is on.
 func clearFilterKey(back binding, on bool) binding {
 	b := helpAs(back, "clear filter")

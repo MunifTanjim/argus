@@ -21,10 +21,10 @@
 │ focus right                ^wl       │                                                                                   │
 │ fold close                 h ← zc    │                                                                                   │
 │ fold open                  l → zo    │                                                                                   │
-│ goto bottom                G shift+g │                                                                                   │
-│ goto top                   gg        │                                                                                   │
+│ goto bottom                G ^end    │                                                                                   │
+│ goto top                   gg ^home  │                                                                                   │
 │ help                       g?        │                                                                                   │
-│ hover                      K shift+k │                                                                                   │
+│ hover                      K         │                                                                                   │
 │ next                       ↓ j       │                                                                                   │
 ╰──────────────────────────────────────╯───────────────────────────────────────────────────────────────────────────────────┴────────────────────────────────────
  :next 

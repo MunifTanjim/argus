@@ -1,30 +1,30 @@
  󰚩 Argus                                                                                                             
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Tree                                             Pane
- ↑ k/↓ j            move · prev                   ↑ k/↓ j    move / scroll · prev
- gg/G shift+g       top / bottom · goto bottom    enter      open session · open
- ^u/^d              half · scroll half-page-down  O shift+o  jump to its tmux pane · open tmux-pane
- ^b pgup/^f pgdown  page · scroll page-down       esc        close / tree · back
- h ← zc/l → zo      fold / unfold · fold close    r          rename session · session rename
- enter              open; l opens Home/workspace  dd         kill session · session kill
- ^ww/^wW            cycle focus · focus next      zg         home: group sessions by · cycle group-by
- /                  filter · filter-projects      1/2/3      filter by status; 0 clears · filter status-blocked
-                                                  /          filter sessions · filter-sessions
-                                                  L shift+l  workspace setup log · open setup-log
-                                                  ^wh/^wl    focus left / right pane · focus left
-                                                  ^wj        session: focus the prompt · focus down
-                                                  gT/gt      right sidebar: Files / Changes · tab next
-                                                  gT/gt      left sidebar: Projects / Sessions · tab next
-                                                  t          changes: uncommitted / vs target · toggle diff-vs-target
-                                                  esc h      changes: back from a commit · back
-                                                  ]f/[f      diff: next / previous file · next diff-file
-                                                  yow        open file: wrap long lines · toggle line-wrap
+ Move                        Home                            Panes                      General
+ ↑, k        move up         enter  open session             ^wh  go to left pane       ^k  open palette
+ ↓, j        move down       esc    cancel or go back        ^ww  go to next pane       g,  settings
+ gg, ^home   go to top       /      filter sessions          ^wW  go to previous pane   g?  show this help
+ G, ^end     go to bottom    1      toggle blocked sessions  ␣o   toggle left sidebar   Q   quit
+ ^u          half page up    2      toggle waiting sessions  ␣e   toggle right sidebar  :   run command by name
+ ^d          half page down  3      toggle working sessions
+ ^b, pgup    page up         0      show all sessions
+ ^f, pgdown  page down       zg     change session grouping
+ gT          previous tab    s      spawn session
+ gt          next tab        O      go to tmux pane
+                             r      rename session
+                             dd     kill session
+                             gr     refresh
 
- Manage (tree)                                               Screen
- a          new workspace (branch/PR/issue) · workspace new  ^k         go to a session or a place · open palette
- dd         remove workspace · workspace remove              s          spawn in the selected workspace · session spawn
- D shift+d  force remove · workspace force-remove            ^w</^w>    resize focused sidebar · sidebar wider
- r          rename project · project rename                  ␣e         toggle right sidebar · toggle right-sidebar
- A shift+a  add project by path · project add                ␣o         toggle sidebar · toggle left-sidebar
+
+
+
+
+
+
+
+
+
+
+
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-                                               ↑/↓ scroll · any key close
+                                                  / filter · esc close

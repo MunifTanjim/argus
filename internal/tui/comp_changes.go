@@ -271,9 +271,9 @@ func (ch changesComp) footer(c *ctx) []binding {
 	case ch.commit != nil:
 		return []binding{helpAs(k.Enter, "diff")}
 	case ch.cursor >= len(ch.files) && ch.cursor < len(ch.files)+len(ch.commits):
-		return []binding{k.SideTabNext, helpAs(k.Enter, "files"), ch.diffModeKey(c)}
+		return []binding{helpAs(k.Enter, "files"), ch.diffModeKey(c)}
 	}
-	return []binding{k.SideTabNext, helpAs(k.Enter, "diff"), ch.diffModeKey(c)}
+	return []binding{helpAs(k.Enter, "diff"), ch.diffModeKey(c)}
 }
 
 // diffModeKey labels the diff-mode key with the mode it switches to; with no

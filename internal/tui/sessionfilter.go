@@ -34,7 +34,7 @@ func (m *model) setSessionFilter(q string) {
 	m.refilter(sel)
 }
 
-// filterPrompt edits a session list's text filter.
+// filterPrompt edits a list's text filter: a session list's, or the help's.
 type filterPrompt struct {
 	input textinput.Model
 	on    bool

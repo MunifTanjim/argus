@@ -286,15 +286,20 @@ func TestFocusRightFromSessionOpensFileInPlaceOfTranscript(t *testing.T) {
 func TestFooterAndHelpListFileKeys(t *testing.T) {
 	m := wideWorkspace()
 	m.width = 200
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "␣e files") {
-		t.Errorf("tree footer should list ␣e files: %q", f)
+	// The footer leaves the sidebar toggles to the help.
+	if f := ansi.Strip(m.currentFooter()); strings.Contains(f, "␣e") {
+		t.Errorf("tree footer should not list ␣e: %q", f)
 	}
 	m.showHelp = true
-	h := ansi.Strip(m.projectsHelpView())
-	for _, want := range []string{"toggle right sidebar", "^wh/^wl", "^wW", "gT/gt"} {
+	h := ansi.Strip(m.helpView())
+	for _, want := range []string{"toggle right sidebar", "^wl", "^wW", "next sidebar tab"} {
 		if !strings.Contains(h, want) {
 			t.Errorf("help missing %q", want)
 		}
+	}
+	// The tree is the leftmost pane.
+	if strings.Contains(h, "^wh") {
+		t.Error("help lists ^wh, which goes nowhere from the tree")
 	}
 }
 
@@ -431,7 +436,7 @@ func TestOpenFileSwallowsKeysForHiddenContent(t *testing.T) {
 func TestViewerAndSessionFilesFooters(t *testing.T) {
 	m := openedFile(wideWorkspace())
 	m = withFocus(m, mainPane)
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "scroll") || !strings.Contains(f, "close") {
+	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "wrap") {
 		t.Errorf("pane footer with a file open = %q", f)
 	}
 
@@ -441,11 +446,11 @@ func TestViewerAndSessionFilesFooters(t *testing.T) {
 	s, _ = ss.syncSidebar()
 	s = withTreeLoaded(s, "n1:w1")
 	s = pressKeys(s, cw('l')...)
-	if f := ansi.Strip(s.currentFooter()); !strings.Contains(f, "h/l fold") {
+	if f := ansi.Strip(s.currentFooter()); strings.Contains(f, "fold") || !strings.Contains(f, "help") {
 		t.Errorf("session footer with the file tree focused = %q", f)
 	}
 	s, _ = upd(s, tea.KeyPressMsg{Code: tea.KeyEnter}) // focus moves to the file
-	if f := ansi.Strip(s.currentFooter()); !strings.Contains(f, "close") {
+	if f := ansi.Strip(s.currentFooter()); !strings.Contains(f, "wrap") {
 		t.Errorf("session footer with a file open = %q", f)
 	}
 }
