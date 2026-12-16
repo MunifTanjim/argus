@@ -4,12 +4,14 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
@@ -468,6 +470,30 @@ func TestParseAnsweredAnswers(t *testing.T) {
 	}
 }
 
+func TestSplitAnswerPicks(t *testing.T) {
+	labels := []string{"Red, warm", "Blue", "Green"}
+	cases := []struct {
+		name   string
+		answer string
+		multi  bool
+		want   []string
+	}{
+		{"empty", "", true, nil},
+		{"single custom with comma", "Yes, but later", false, []string{"Yes, but later"}},
+		{"single label with comma", "Red, warm", false, []string{"Red, warm"}},
+		{"multi labels", "Blue, Green", true, []string{"Blue", "Green"}},
+		{"multi label with comma", "Red, warm, Blue", true, []string{"Red, warm", "Blue"}},
+		{"multi exact label", "Red, warm", true, []string{"Red, warm"}},
+		{"multi custom with comma", "Blue, my own, choice", true, []string{"Blue", "my own, choice"}},
+		{"multi custom between labels", "Blue, a, b, Green", true, []string{"Blue", "a, b", "Green"}},
+	}
+	for _, c := range cases {
+		if got := splitAnswerPicks(c.answer, labels, c.multi); !slices.Equal(got, c.want) {
+			t.Errorf("%s: splitAnswerPicks(%q) = %q, want %q", c.name, c.answer, got, c.want)
+		}
+	}
+}
+
 func TestAskUserQuestionDetailSingle(t *testing.T) {
 	m := bareTv()
 	it := transcript.Entry{
@@ -490,6 +516,23 @@ func TestAskUserQuestionDetailSingle(t *testing.T) {
 	}
 	if !strings.Contains(out, "◉") {
 		t.Errorf("chosen single-select option should show a filled radio:\n%s", out)
+	}
+}
+
+func TestAskUserQuestionDetailSingleWithComma(t *testing.T) {
+	m := bareTv()
+	it := transcript.Entry{
+		Kind: transcript.EntryTool, ToolName: "AskUserQuestion",
+		ToolInput: `{"questions":[{"question":"Ship now?","multiSelect":false,
+			"options":[{"label":"Yes, but later"},{"label":"No"}]}]}`,
+		Result: `Your questions have been answered: "Ship now?"="Yes, but later". You can now continue.`,
+	}
+	out := ansi.Strip(m.toolBody(it, 60))
+	if !strings.Contains(out, "◉ Yes, but later") {
+		t.Errorf("label with a comma should be marked chosen:\n%s", out)
+	}
+	if strings.Contains(out, "Answer:") {
+		t.Errorf("label with a comma should not show as custom answers:\n%s", out)
 	}
 }
 
@@ -548,6 +591,23 @@ func TestQuestionDetailOpenCode(t *testing.T) {
 	}
 	if !strings.Contains(out, "◉") {
 		t.Errorf("chosen option should show a filled radio:\n%s", out)
+	}
+}
+
+func TestQuestionDetailOpenCodeMultiple(t *testing.T) {
+	m := bareTv()
+	it := transcript.Entry{
+		Kind: transcript.EntryTool, ToolName: "question",
+		ToolInput: `{"questions":[{"header":"Areas","question":"Which areas?","multiple":true,
+			"options":[{"label":"Docs"},{"label":"Tests"},{"label":"CI"}]}]}`,
+		Result: `User has answered your questions: "Which areas?"="Docs, CI". You can now continue.`,
+	}
+	out := ansi.Strip(m.toolBody(it, 60))
+	if !strings.Contains(out, "[x] Docs") || !strings.Contains(out, "[ ] Tests") || !strings.Contains(out, "[x] CI") {
+		t.Errorf("multiple answer should check Docs and CI:\n%s", out)
+	}
+	if strings.Contains(out, "Answer:") {
+		t.Errorf("multiple answer should not show a custom answer:\n%s", out)
 	}
 }
 
