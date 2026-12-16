@@ -257,6 +257,29 @@ void main() {
     expect(a.containsKey('Absent'), isFalse);
   });
 
+  test('answerPicks keeps commas inside labels and custom answers', () {
+    const labels = ['Red, warm', 'Blue', 'Green'];
+    expect(answerPicks('', labels, multi: true), isEmpty);
+    expect(answerPicks('Yes, but later', labels, multi: false),
+        ['Yes, but later']);
+    expect(answerPicks('Red, warm', labels, multi: false), ['Red, warm']);
+    expect(answerPicks('Blue, Green', labels, multi: true), ['Blue', 'Green']);
+    expect(answerPicks('Red, warm, Blue', labels, multi: true),
+        ['Red, warm', 'Blue']);
+    expect(answerPicks('Red, warm', labels, multi: true), ['Red, warm']);
+    expect(answerPicks('Blue, my own, choice', labels, multi: true),
+        ['Blue', 'my own, choice']);
+    expect(answerPicks('Blue, a, b, Green', labels, multi: true),
+        ['Blue', 'a, b', 'Green']);
+  });
+
+  test('questionIsMulti reads Claude multiSelect and OpenCode multiple', () {
+    expect(questionIsMulti({'multiSelect': true}), isTrue);
+    expect(questionIsMulti({'multiple': true}), isTrue);
+    expect(questionIsMulti({'multiSelect': false}), isFalse);
+    expect(questionIsMulti({}), isFalse);
+  });
+
   test('answeredAnswers handles quotes inside questions and answers', () {
     const r = 'Your questions have been answered: '
         '"What should "chat" do?"="Interrupt (Recommended)", '
