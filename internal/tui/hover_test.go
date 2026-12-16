@@ -165,6 +165,8 @@ func TestHoverShowsSidebarSession(t *testing.T) {
 	if m.hovered != "" {
 		t.Fatalf("moving off the session closes the hover, got %q", m.hovered)
 	}
+	// Past the OFFLINE header.
+	m = typeKeys(m, "j")
 	m = typeKeys(m, "K")
 	assertHover(t, m, "fix-login", "Status: needs input, offline", "Agent: Claude", "Task: fix the login bug",
 		"Dir: /repo", "Branch: main", "Node: home", "Tmux: work · %3 · default", "ID: n1:a")

@@ -13,11 +13,12 @@ import (
 
 // sidebarSessionsComp is the left sidebar's Sessions tab. It reads the
 // sessions each time, so it holds only the cursor (sel, and its index at for
-// when sel leaves the list) and its own text filter, apart from the home
-// list's. killID awaits a kill confirmation.
+// when sel leaves the list), the folded sections by title, and its own text
+// filter, apart from the home list's. killID awaits a kill confirmation.
 type sidebarSessionsComp struct {
-	sel    string
+	sel    sideRowKey
 	at     int
+	folded map[string]bool
 	query  string
 	filter filterPrompt
 	wsOnly bool
@@ -46,7 +47,7 @@ func (s sidebarSessionsComp) spins(c *ctx) bool {
 }
 
 func (s sidebarSessionsComp) footer(*ctx) []binding {
-	return []binding{projectsKeys.SideTabNext, projectsKeys.Enter, projectsKeys.Spawn, listKeys.Kill, listKeys.Filter, listKeys.WorkspaceOnly,
+	return []binding{projectsKeys.SideTabNext, projectsKeys.Enter, projectsKeys.Left, projectsKeys.Spawn, listKeys.Kill, listKeys.Filter, listKeys.WorkspaceOnly,
 		clearFilterKey(projectsKeys.Back, s.query != ""), projectsKeys.Refresh}
 }
 
@@ -63,7 +64,7 @@ func (s sidebarSessionsComp) footerPrompt(c *ctx) string {
 }
 
 func (s sidebarSessionsComp) menu(c *ctx) []binding {
-	if len(s.ids(c)) == 0 {
+	if _, _, _, ok := s.cursor(c); !ok {
 		return nil
 	}
 	return []binding{listKeys.Rename, listKeys.Kill}
@@ -92,7 +93,67 @@ func (s sidebarSessionsComp) workspace(c *ctx) string {
 
 func openWorkspace(c *ctx) string { return c.m.sessions[c.m.liveSessionID()].WorkspaceID }
 
-func (s sidebarSessionsComp) ids(c *ctx) []string { return sidebarSessionIDs(s.groups(c)) }
+// sideRowKey names the cursor's row: a section header by its group, or a
+// session by its ID. The zero key is no selection.
+type sideRowKey struct{ group, id string }
+
+// sidebarList is the tab's sessions laid out as fold rows. A row's item
+// indexes ids. titles holds the section title of each of ids.
+type sidebarList struct {
+	ids    []string
+	titles []string
+	rows   []histRow
+}
+
+func (l sidebarList) key(i int) sideRowKey {
+	r := l.rows[i]
+	if r.kind == histItem {
+		return sideRowKey{id: l.ids[r.item]}
+	}
+	return sideRowKey{group: r.group}
+}
+
+// members is the sessions of the section titled title.
+func (l sidebarList) members(title string) []string {
+	var ids []string
+	for k, t := range l.titles {
+		if t == title {
+			ids = append(ids, l.ids[k])
+		}
+	}
+	return ids
+}
+
+// cursor is the list, the cursor's row, and the session on it (ok false on a
+// header).
+func (s sidebarSessionsComp) cursor(c *ctx) (l sidebarList, i int, id string, ok bool) {
+	l = s.list(c)
+	i = s.index(l)
+	if i < len(l.rows) && l.rows[i].kind == histItem {
+		id, ok = l.ids[l.rows[i].item], true
+	}
+	return l, i, id, ok
+}
+
+// list lays out the shown sessions. A filter shows every section unfolded.
+func (s sidebarSessionsComp) list(c *ctx) sidebarList {
+	groups := s.groups(c)
+	var l sidebarList
+	hg := make([]histGroup, len(groups))
+	for i, g := range groups {
+		title := sidebarSectionTitles[g.section]
+		hg[i] = histGroup{key: title, label: title, items: make([]int, len(g.ids))}
+		for j := range g.ids {
+			hg[i].items[j] = len(l.ids) + j
+		}
+		l.ids = append(l.ids, g.ids...)
+		for range g.ids {
+			l.titles = append(l.titles, title)
+		}
+	}
+	l.rows = histRows(hg, s.folded, s.query != "")
+	return l
+}
 
 // sidebarSessionMatches matches what a row shows, besides what the home list's
 // filter matches.
@@ -113,35 +174,71 @@ func (s sidebarSessionsComp) titleSuffix(c *ctx) string {
 	return StyleDim.Render(t) + c.m.refreshTitle()
 }
 
-// index is the cursor's row: the selected session's, or its last place,
-// clamped, once it has left.
-func (s sidebarSessionsComp) index(ids []string) int {
-	if i := slices.Index(ids, s.sel); i >= 0 {
+// index is the cursor's row: the selected row's, its section's header while
+// its section is folded, or its last place, clamped, once it has left. With no
+// selection yet, it is the first session's.
+func (s sidebarSessionsComp) index(l sidebarList) int {
+	if s.sel == (sideRowKey{}) {
+		return histFirstItem(l.rows)
+	}
+	item, group := -1, s.sel.group
+	if s.sel.id != "" {
+		item, group = slices.Index(l.ids, s.sel.id), ""
+		if item >= 0 {
+			group = l.titles[item]
+		}
+	}
+	if i := histRowOf(l.rows, item, group); i >= 0 {
 		return i
 	}
-	return max(0, min(s.at, len(ids)-1))
+	return max(0, min(s.at, len(l.rows)-1))
 }
 
-func (s sidebarSessionsComp) moveTo(ids []string, i int) sidebarSessionsComp {
-	if len(ids) == 0 {
+func (s sidebarSessionsComp) moveTo(l sidebarList, i int) sidebarSessionsComp {
+	if len(l.rows) == 0 {
 		return s
 	}
-	s.sel, s.at = ids[i], i
+	s.sel, s.at = l.key(i), i
 	return s
 }
 
+// follow puts the cursor on session id and unfolds its section, as the tree
+// unfolds a row's parents. A filter or the workspace limit can still hide it.
 func (s sidebarSessionsComp) follow(c *ctx, id string) sidebarSessionsComp {
-	ids := s.ids(c)
-	if i := slices.Index(ids, id); i >= 0 {
-		return s.moveTo(ids, i)
+	l := s.list(c)
+	i := slices.Index(l.ids, id)
+	if i < 0 {
+		return s
 	}
-	return s
+	if t := l.titles[i]; s.folded[t] {
+		s.folded = withFold(s.folded, t, false)
+		l = s.list(c)
+	}
+	return s.moveTo(l, histItemAt(l.rows, i))
+}
+
+// fold folds or unfolds the section of row i; folding moves the cursor to the
+// section's header. A filter keeps every section open.
+func (s sidebarSessionsComp) fold(c *ctx, l sidebarList, i int, fold bool) sidebarSessionsComp {
+	if s.query != "" {
+		c.setFlash("a filter shows every section")
+		return s
+	}
+	s.folded, i = histFold(l.rows, i, s.folded, fold)
+	return s.moveTo(l, i)
+}
+
+func (s sidebarSessionsComp) toggle(c *ctx, l sidebarList, i int) sidebarSessionsComp {
+	if i >= len(l.rows) {
+		return s
+	}
+	return s.fold(c, l, i, !s.folded[l.rows[i].group])
 }
 
 func (s sidebarSessionsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bool) {
 	k, m := projectsKeys, c.m
-	ids := s.ids(c)
-	i, n := s.index(ids), len(ids)
+	l, i, id, onSession := s.cursor(c)
+	n := len(l.rows)
 	if id := s.killID; id != "" {
 		if msg.String() == "y" && !m.killReady(id) {
 			return s, nil, true
@@ -191,33 +288,39 @@ func (s sidebarSessionsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, 
 			c.setFlash("showing the open session's workspace")
 		}
 	case m.matches(msg, k.Up):
-		s = s.moveTo(ids, cursorUp(i))
+		s = s.moveTo(l, cursorUp(i))
 	case m.matches(msg, k.Down):
-		s = s.moveTo(ids, cursorDown(i, n))
+		s = s.moveTo(l, cursorDown(i, n))
 	case m.matches(msg, k.Top):
-		s = s.moveTo(ids, 0)
+		s = s.moveTo(l, 0)
 	case m.matches(msg, k.Bottom):
-		s = s.moveTo(ids, cursorBottom(n))
+		s = s.moveTo(l, cursorBottom(n))
 	case m.matches(msg, k.HalfUp):
-		s = s.moveTo(ids, cursorBy(i, -s.pageStep(c), n))
+		s = s.moveTo(l, cursorBy(i, -s.pageStep(c), n))
 	case m.matches(msg, k.HalfDown):
-		s = s.moveTo(ids, cursorBy(i, s.pageStep(c), n))
+		s = s.moveTo(l, cursorBy(i, s.pageStep(c), n))
+	case m.matches(msg, k.Left):
+		s = s.fold(c, l, i, true)
+	case m.matches(msg, k.Right):
+		s = s.fold(c, l, i, false)
 	case m.matches(msg, k.Enter):
-		if n > 0 {
-			c.openSession(ids[i])
+		if onSession {
+			c.openSession(id)
+		} else {
+			s = s.toggle(c, l, i)
 		}
 	case m.matches(msg, listKeys.Kill):
-		if n > 0 {
-			if refusal := killRefusal(m.sessions[ids[i]]); refusal != "" {
+		if onSession {
+			if refusal := killRefusal(m.sessions[id]); refusal != "" {
 				c.setFlash(refusal)
 			} else {
-				s.killID = ids[i]
+				s.killID = id
 				return s, m.armKill(s.killID), true
 			}
 		}
 	case m.matches(msg, listKeys.Rename):
-		if n > 0 {
-			ss := m.sessions[ids[i]]
+		if onSession {
+			ss := m.sessions[id]
 			var cmd tea.Cmd
 			s.rename, cmd = s.rename.start(ss.ID, ss.Name)
 			return s, cmd, true
@@ -230,53 +333,63 @@ func (s sidebarSessionsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, 
 	return s, nil, true
 }
 
-// click selects the row and, if open is true, opens its session.
+// click selects the row. A click on a header also folds or unfolds its
+// section. A click on a session also opens it if open is true.
 func (s sidebarSessionsComp) click(c *ctx, h hitTarget, open bool) (component, tea.Cmd) {
-	ids := s.ids(c)
-	if h.index >= len(ids) {
+	l := s.list(c)
+	if h.index >= len(l.rows) {
 		return s, nil
 	}
-	s = s.moveTo(ids, h.index)
-	if open {
-		c.openSession(ids[h.index])
+	s = s.moveTo(l, h.index)
+	switch r := l.rows[h.index]; {
+	case r.kind == histHeader:
+		s = s.toggle(c, l, h.index)
+	case open:
+		c.openSession(l.ids[r.item])
 	}
 	return s, nil
 }
 
 func (s sidebarSessionsComp) wheel(c *ctx, d int) (component, tea.Cmd) {
-	ids := s.ids(c)
-	return s.moveTo(ids, cursorBy(s.index(ids), d, len(ids))), nil
+	l := s.list(c)
+	return s.moveTo(l, cursorBy(s.index(l), d, len(l.rows))), nil
 }
 
 // view draws the list under the tab strip.
 func (s sidebarSessionsComp) view(c *ctx, w, h int) string {
 	m := c.m
 	margin := strings.Repeat(" ", screenMargin)
-	groups := s.groups(c)
-	ids := sidebarSessionIDs(groups)
+	l := s.list(c)
 	switch {
-	case len(ids) == 0 && s.query != "":
+	case len(l.ids) == 0 && s.query != "":
 		return margin + StyleDim.Render("no sessions match /"+s.query+" · "+m.keyTextOn(s.section(), projectsKeys.Back)+" clears")
-	case len(ids) == 0 && s.workspace(c) != "":
+	case len(l.ids) == 0 && s.workspace(c) != "":
 		return margin + StyleDim.Render("no live sessions in this workspace · "+m.keyTextOn(s.section(), listKeys.WorkspaceOnly)+" shows all")
-	case len(ids) == 0:
+	case len(l.ids) == 0:
 		return margin + StyleDim.Render("no live sessions")
 	}
 	focused := m.focused == leftSidebar && len(m.popups) == 0
-	cur, showAgent := s.index(ids), m.listedMultiAgent(ids)
-	l := itemLines{key: "sidebar-sessions"}
-	i := 0
-	for gi, g := range groups {
-		if gi > 0 {
-			l.text("")
+	cur, showAgent := s.index(l), m.listedMultiAgent(l.ids)
+	lines := itemLines{key: "sidebar-sessions"}
+	for i, r := range l.rows {
+		if r.kind == histItem {
+			lines.add(i, m.sidebarSessionRow(m.sessions[l.ids[r.item]], i == cur, focused, showAgent, w))
+			continue
 		}
-		l.text(margin + StyleDim.Render(sidebarSectionTitles[g.section]))
-		for _, id := range g.ids {
-			l.add(i, m.sidebarSessionRow(m.sessions[id], i == cur, focused, showAgent, w))
-			i++
+		if i > 0 {
+			lines.text("")
 		}
+		// Folded, a header shows the activity of its section's live sessions.
+		folded := !histOpen(r.group, s.folded, s.query != "")
+		var badge string
+		if folded {
+			badge = m.sessionsBadge(l.members(r.group))
+		}
+		// A click on a header only folds, so over the live screen it keeps
+		// the screen open.
+		lines.addFold(i, leftRow(foldHeader("", r.group, folded, -1, badge, w), i == cur, focused, w))
 	}
-	return strings.Join(l.window(c, cur, max(1, h)), "\n")
+	return strings.Join(lines.window(c, cur, max(1, h)), "\n")
 }
 
 // listedMultiAgent reports whether the listed sessions run more than one agent kind.
@@ -348,12 +461,11 @@ func (m model) sidebarSessionPlace(s session.Session, showAgent bool) string {
 }
 
 func (s sidebarSessionsComp) hoverItem(c *ctx) (hoverItem, bool) {
-	ids := s.ids(c)
-	if len(ids) == 0 {
+	_, i, id, ok := s.cursor(c)
+	if !ok {
 		return hoverItem{}, false
 	}
-	i := s.index(ids)
-	ss := c.m.sessions[ids[i]]
+	ss := c.m.sessions[id]
 	it := hoverItem{key: "session:" + ss.ID, index: i, title: sessionLabel(ss)}
 	status := ss.StatusLabel
 	if status == "" {

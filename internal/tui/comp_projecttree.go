@@ -392,13 +392,7 @@ func (t projectTreeComp) view(c *ctx, w, h int) string {
 	act := m.workspaceActivity()
 	l := itemLines{key: "project-tree"}
 	for i, r := range t.rows {
-		line := m.projRowLine(r, act, w)
-		if i == t.cursor {
-			line = selectedRow(line, focused, leftRowWidth(w))
-		} else {
-			line = margin + line
-		}
-		l.add(i, line)
+		l.add(i, leftRow(m.projRowLine(r, act, w), i == t.cursor, focused, w))
 	}
 	switch {
 	case t.err != nil:

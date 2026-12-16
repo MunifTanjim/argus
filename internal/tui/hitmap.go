@@ -74,8 +74,12 @@ type hitTarget struct {
 	scope string // a status tile's filter scope
 }
 
-// rowSpan is the lines [top, bottom) of item index.
-type rowSpan struct{ index, top, bottom int }
+// rowSpan is the lines [top, bottom) of item index. A click on them hits
+// kind, hitRow by default.
+type rowSpan struct {
+	index, top, bottom int
+	kind               hitKind
+}
 
 type hitZone struct {
 	rect   uv.Rectangle
@@ -113,7 +117,7 @@ func (a *hitArea) target(x, y int) (hitTarget, bool) {
 	}
 	for _, s := range a.rows {
 		if p.Y >= s.top && p.Y < s.bottom {
-			return hitTarget{kind: hitRow, index: s.index}, true
+			return hitTarget{kind: s.kind, index: s.index}, true
 		}
 	}
 	return hitTarget{}, false
@@ -180,7 +184,8 @@ func (c *ctx) hitRows(spans ...rowSpan) {
 		return
 	}
 	for _, s := range spans {
-		c.area.rows = append(c.area.rows, rowSpan{index: s.index, top: s.top + c.dy, bottom: s.bottom + c.dy})
+		s.top, s.bottom = s.top+c.dy, s.bottom+c.dy
+		c.area.rows = append(c.area.rows, s)
 	}
 }
 

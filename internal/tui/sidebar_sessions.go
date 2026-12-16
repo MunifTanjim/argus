@@ -68,14 +68,6 @@ func sidebarSessionGroups(sessions map[string]session.Session) []sidebarSessionG
 	return out
 }
 
-func sidebarSessionIDs(groups []sidebarSessionGroup) []string {
-	var ids []string
-	for _, g := range groups {
-		ids = append(ids, g.ids...)
-	}
-	return ids
-}
-
 // byActivity puts the newest activity first; sessions without one go last.
 func byActivity(a, b session.Session) int {
 	if c := lastActivity(b).Compare(lastActivity(a)); c != 0 {

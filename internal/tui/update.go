@@ -66,6 +66,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, mem := next.syncMemory()
 	next = next.repairFocus()
 	next = next.leaveTree(m.focused)
+	next = next.followFocused(m)
 	next = next.syncDock()
 	next, sync := next.syncSidebar()
 	next.pinFollowing()

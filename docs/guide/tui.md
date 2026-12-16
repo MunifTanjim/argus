@@ -23,7 +23,12 @@ See [Single Machine](/guide/single-machine) for the node it connects to,
   and filter.
 - **Left sidebar**: your projects and workspaces, or every live session with
   the ones that need you first. Open a session from either. You can limit the
-  sessions to the workspace of the session you have open.
+  sessions to the workspace of the session you have open. The sessions are
+  grouped by status; `h` and `l` fold and unfold a group, and a folded group
+  shows the activity of its live sessions. A filter shows every group unfolded.
+  When a session's view or live screen gets focus, its group unfolds and the
+  session is selected. When you show the Sessions tab, it selects the
+  session open in the main pane.
 - **Transcript**: the full conversation, with foldable sections and tool-call details.
 - **Live screen**: a session's terminal. You can type into it. With the mouse
   on, a click on a row in the left sidebar leaves the screen and opens the
@@ -313,8 +318,8 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `focus right` | `client.pane.focus.right` | changes, file, file-tree, history, home, logs, node, project, project-tree, session-dock, sidebar-sessions, terminals, transcript, visual, workspace | `<C-w><Right>` `<C-w>l` |  |
 | `focus transcript` |  | session-dock | `<Tab>` | `<Tab>` |
 | `focus up` | `client.pane.focus.up` | changes, file, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, terminals, transcript, visual, workspace | `<C-w><Up>` `<C-w>k` |  |
-| `fold close` |  | changes, file-tree, history, project-tree, transcript | `<Left>` `h` `zc` |  |
-| `fold open` |  | changes, file-tree, history, project-tree, transcript | `<Right>` `l` `zo` |  |
+| `fold close` |  | changes, file-tree, history, project-tree, sidebar-sessions, transcript | `<Left>` `h` `zc` |  |
+| `fold open` |  | changes, file-tree, history, project-tree, sidebar-sessions, transcript | `<Right>` `l` `zo` |  |
 | `goto bottom` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `G` |  |
 | `goto top` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `gg` |  |
 | `help` |  | changes (over the workspace pane), file (over the workspace pane), file-tree (over the workspace pane), history (project list), home, logs, node, project, project-tree, settings, sidebar-sessions, terminals, workspace |  | `g?` |
