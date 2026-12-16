@@ -201,6 +201,7 @@ class TranscriptFeed extends ConsumerStatefulWidget {
     this.onHeaderVisible,
     this.bottomInset = 0,
     this.live = false,
+    this.queue = const [],
   });
 
   /// Addresses the transcript so tool rows can fetch their bodies on demand.
@@ -220,6 +221,9 @@ class TranscriptFeed extends ConsumerStatefulWidget {
 
   /// The session is working: the newest tool stays out of its fold.
   final bool live;
+
+  /// Prompts waiting for the session, shown below the last row.
+  final List<QueuedPrompt> queue;
 
   @override
   ConsumerState<TranscriptFeed> createState() => TranscriptFeedState();
@@ -398,14 +402,15 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
         widget.bottomInset != oldWidget.bottomInset) {
       _syncHeaderLater();
     }
-    // New transcript data arrived, the room below the last row changed, or the
-    // live row came or went. Tail to the bottom only if the user was already
-    // there.
+    // New transcript data arrived, the room below the last row changed, the
+    // live row came or went, or the queue changed. Tail to the bottom only if
+    // the user was already there.
     if (widget.stickToBottom &&
         _following &&
         (newEntries ||
             widget.bottomInset != oldWidget.bottomInset ||
-            widget.live != oldWidget.live)) {
+            widget.live != oldWidget.live ||
+            !identical(widget.queue, oldWidget.queue))) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _jumpToBottom());
     }
   }
@@ -438,6 +443,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
           Center(
             child: Text(widget.emptyText, style: TextStyle(color: t.textDim)),
           ),
+          if (widget.queue.isNotEmpty) ...[_queued(), _bottomRoom()],
         ],
       );
     }
@@ -478,12 +484,7 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                 ),
               ),
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                _pad,
-                _pad,
-                _pad,
-                _pad + widget.bottomInset,
-              ),
+              padding: const EdgeInsets.fromLTRB(_pad, _pad, _pad, 0),
               sliver: SuperSliverList.builder(
                 listController: _lc,
                 // As SuperListView does: build the cache area at once, so extents settle.
@@ -508,6 +509,8 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
                 },
               ),
             ),
+            if (widget.queue.isNotEmpty) SliverToBoxAdapter(child: _queued()),
+            SliverToBoxAdapter(child: _bottomRoom()),
           ],
         ),
       ),
@@ -516,6 +519,17 @@ class TranscriptFeedState extends ConsumerState<TranscriptFeed> {
     // within the transcript, not to the composer, which opens the keyboard.
     return FocusScope(child: feed);
   }
+
+  /// The queued prompts, below the last row.
+  Widget _queued() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: _pad),
+    child: Column(
+      children: [for (final p in widget.queue) QueuedPromptBand(prompt: p)],
+    ),
+  );
+
+  /// The room below the last row, clear of the composer.
+  Widget _bottomRoom() => SizedBox(height: _pad + widget.bottomInset);
 
   /// The row of a folded group, or with [top] set, the header or footer of a
   /// group shown in place.

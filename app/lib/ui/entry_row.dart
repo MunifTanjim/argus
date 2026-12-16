@@ -172,37 +172,96 @@ class _UserBand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.tokens;
+    return _YouBand(
+      key: const ValueKey('user-band'),
+      icon: Icons.person,
+      iconColor: t.accent,
+      nameColor: t.text,
+      trailing: _clockTime(entry.timestamp),
+      decoration: BoxDecoration(color: t.surface),
+      body: _Foldable(
+        text: entry.text ?? '',
+        expanded: expanded,
+        onToggle: onToggle,
+      ),
+    );
+  }
+}
+
+/// A prompt the session will receive after its turn: laid out as a user
+/// message, but outlined and dim.
+class QueuedPromptBand extends StatelessWidget {
+  const QueuedPromptBand({super.key, required this.prompt});
+  final QueuedPrompt prompt;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return _YouBand(
+      key: const ValueKey('queued-band'),
+      icon: Icons.schedule,
+      iconColor: t.textDim,
+      nameColor: t.textSecondary,
+      trailing: 'Queued',
+      decoration: BoxDecoration(
+        border: Border.all(color: t.line),
+        borderRadius: BorderRadius.circular(t.radius),
+      ),
+      body: Text(
+        prompt.text,
+        maxLines: _Foldable._maxLines,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: t.textSecondary, fontSize: 14),
+      ),
+    );
+  }
+}
+
+/// The layout of a prompt from the user: a "You" header over [body].
+class _YouBand extends StatelessWidget {
+  const _YouBand({
+    super.key,
+    required this.icon,
+    required this.iconColor,
+    required this.nameColor,
+    required this.trailing,
+    required this.decoration,
+    required this.body,
+  });
+  final IconData icon;
+  final Color iconColor;
+  final Color nameColor;
+  final String trailing;
+  final BoxDecoration decoration;
+  final Widget body;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
     return Padding(
       padding: const EdgeInsets.only(top: 12, bottom: 4),
       child: Container(
-        key: const ValueKey('user-band'),
         constraints: const BoxConstraints(minWidth: double.infinity),
-        color: t.surface,
+        decoration: decoration,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(Icons.person, size: 14, color: t.accent),
+                Icon(icon, size: 14, color: iconColor),
                 const SizedBox(width: 6),
                 Text(
                   'You',
                   style: _mono.copyWith(
-                    color: t.text,
+                    color: nameColor,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
                 const Spacer(),
-                Text(_clockTime(entry.timestamp), style: _monoDim(t)),
+                Text(trailing, style: _monoDim(t)),
               ],
             ),
             const SizedBox(height: 4),
-            _Foldable(
-              text: entry.text ?? '',
-              expanded: expanded,
-              onToggle: onToggle,
-            ),
+            body,
           ],
         ),
       ),
