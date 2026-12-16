@@ -320,9 +320,66 @@ Widget _askUserQuestion(Entry it, ArgusTokens t) {
   return questionsDetail(
       it,
       (q) => (
-            picks: (answers[toolInputStr(q['question'])] ?? '').split(', '),
+            picks: answerPicks(
+              answers[toolInputStr(q['question'])] ?? '',
+              [
+                for (final o in ((q['options'] as List?) ?? const [])
+                    .whereType<Map<String, dynamic>>())
+                  toolInputStr(o['label']),
+              ],
+              multi: questionIsMulti(q),
+            ),
             note: '',
           ), t);
+}
+
+/// Whether a question takes several picks: `multiSelect` (Claude) or
+/// `multiple` (OpenCode).
+bool questionIsMulti(Map<String, dynamic> q) =>
+    q['multiSelect'] == true || q['multiple'] == true;
+
+/// Splits an answer into picks. A multi-select answer joins its picks with
+/// ", ", but a label or a custom answer can contain ", " too, so option labels
+/// match first and the unmatched text between them stays one custom answer. A
+/// single-select answer is always one pick.
+List<String> answerPicks(String answer, List<String> labels,
+    {required bool multi}) {
+  if (answer.isEmpty) return const [];
+  if (!multi) return [answer];
+  final byLen = [...labels]..sort((a, b) => b.length.compareTo(a.length));
+  final picks = <String>[];
+  final custom = <String>[];
+  void flush() {
+    if (custom.isEmpty) return;
+    picks.add(custom.join(', '));
+    custom.clear();
+  }
+
+  var rest = answer;
+  while (rest.isNotEmpty) {
+    final l = byLen.firstWhere(
+        (l) =>
+            l.isNotEmpty &&
+            rest.startsWith(l) &&
+            (rest.length == l.length || rest.startsWith(', ', l.length)),
+        orElse: () => '');
+    if (l.isNotEmpty) {
+      flush();
+      picks.add(l);
+      rest = rest.substring(l.length);
+      if (rest.startsWith(', ')) rest = rest.substring(2);
+      continue;
+    }
+    final i = rest.indexOf(', ');
+    if (i < 0) {
+      custom.add(rest);
+      break;
+    }
+    custom.add(rest.substring(0, i));
+    rest = rest.substring(i + 2);
+  }
+  flush();
+  return picks;
 }
 
 /// Renders a questions tool's input. [answer] returns a question's picked
@@ -337,7 +394,7 @@ Widget questionsDetail(
   final blocks = <Widget>[];
   for (final q in qs.cast<Map<String, dynamic>>()) {
     final question = toolInputStr(q['question']);
-    final multi = (q['multiSelect'] as bool?) ?? false;
+    final multi = questionIsMulti(q);
     final a = answer(q);
     final chosen =
         a.picks.map((s) => s.trim()).where((s) => s.isNotEmpty).toSet();
