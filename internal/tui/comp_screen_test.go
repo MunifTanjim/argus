@@ -9,7 +9,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
@@ -321,8 +320,8 @@ func TestLiveScreenShowsTheProgramCursor(t *testing.T) {
 	m = out(m, "ab")
 	c := m.View().Cursor
 	r := m.mainRect()
-	if c == nil || c.X != r.Min.X+screenBodyX+2 || c.Y != r.Min.Y+screenBodyY {
-		t.Fatalf("cursor = %+v, want after \"ab\" at (%d, %d)", c, r.Min.X+screenBodyX+2, r.Min.Y+screenBodyY)
+	if c == nil || c.X != r.Min.X+2 || c.Y != r.Min.Y {
+		t.Fatalf("cursor = %+v, want after \"ab\" at (%d, %d)", c, r.Min.X+2, r.Min.Y)
 	}
 	if m = out(m, "\x1b[?25l"); m.View().Cursor != nil {
 		t.Errorf("cursor = %+v after the program hid it, want none", m.View().Cursor)
@@ -345,13 +344,13 @@ func TestLiveScreenHoldsTheFrameDuringASynchronizedUpdate(t *testing.T) {
 	m = out(m, "\x1b[?2026h\x1b[?25l\x1b[Hnew")
 	if v := m.View(); !strings.Contains(v.Content, "old") || strings.Contains(v.Content, "new") {
 		t.Fatalf("mid-update view shows the partial redraw, want the last whole frame:\n%s", v.Content)
-	} else if v.Cursor == nil || v.Cursor.X != r.Min.X+screenBodyX+3 || v.Cursor.Y != r.Min.Y+screenBodyY {
+	} else if v.Cursor == nil || v.Cursor.X != r.Min.X+3 || v.Cursor.Y != r.Min.Y {
 		t.Fatalf("mid-update cursor = %+v, want the last frame's, after \"old\"", v.Cursor)
 	}
 	m = out(m, "\x1b[2;1H\x1b[?25h\x1b[?2026l")
 	if v := m.View(); !strings.Contains(v.Content, "new") {
 		t.Fatalf("view after the update ended does not show it:\n%s", v.Content)
-	} else if v.Cursor == nil || v.Cursor.Y != r.Min.Y+screenBodyY+1 {
+	} else if v.Cursor == nil || v.Cursor.Y != r.Min.Y+1 {
 		t.Fatalf("cursor after the update = %+v, want on the second row", v.Cursor)
 	}
 
@@ -369,20 +368,20 @@ func TestLiveScreenFillsThePaneFromTheStart(t *testing.T) {
 	s, _ := m.liveScreen()
 	b, _ := json.Marshal(api.TerminalOutput{TermID: s.termID, Data: []byte("$ ")})
 	m, _ = upd(m, notificationMsg(api.Notification{Method: api.MethodTerminalOutput, Params: b}))
-	frame := strings.Split(ansi.Strip(m.View().Content), "\n")
+	frame := frameLines(m)
 	top, bottom := -1, -1
 	for i, l := range frame {
-		if strings.Contains(l, "╭") && top < 0 {
+		if isFrameRule(l) && top < 0 {
 			top = i
 		}
-		if strings.Contains(l, "╰") {
+		if isFrameRule(l) {
 			bottom = i
 		}
 	}
 	l := m.layout()
 	_, rows := termDimsFor(l.w, l.h-m.dockRows())
-	if top < 0 || bottom-top-1 != rows {
-		t.Fatalf("box interior = %d rows (top %d, bottom %d), want %d:\n%s", bottom-top-1, top, bottom, rows, strings.Join(frame, "\n"))
+	if top < 0 || bottom-top-1 != rows || !strings.Contains(frame[top+1], "$") {
+		t.Fatalf("screen = %d rows between the borders (top %d, bottom %d), want %d from the first:\n%s", bottom-top-1, top, bottom, rows, strings.Join(frame, "\n"))
 	}
 	if len(frame) > m.height {
 		t.Errorf("frame = %d rows, want at most %d", len(frame), m.height)
@@ -423,7 +422,7 @@ func TestLiveScreenForwardsMouseButtons(t *testing.T) {
 	m = withMouse(m)
 	m.mouse = false // the live screen takes the mouse with the setting off, like the wheel
 	r := m.mainRect()
-	x, y := r.Min.X+screenBodyX+3, r.Min.Y+screenBodyY+1
+	x, y := r.Min.X+3, r.Min.Y+1
 	m.View()
 	m, _ = upd(m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	m, _ = upd(m, tea.MouseMotionMsg{X: x + 1, Y: y, Button: tea.MouseLeft})
@@ -433,25 +432,30 @@ func TestLiveScreenForwardsMouseButtons(t *testing.T) {
 	if got := sentKeys(m); !slices.Equal(got, want) {
 		t.Fatalf("queued %q, want %q", got, want)
 	}
-	m, _ = upd(m, tea.MouseClickMsg{X: x, Y: r.Min.Y, Button: tea.MouseLeft})
+	m, _ = upd(m, tea.MouseClickMsg{X: x, Y: r.Min.Y - 1, Button: tea.MouseLeft})
 	if got := sentKeys(m); len(got) != 0 {
-		t.Errorf("a click on the header queued %q, want nothing", got)
+		t.Errorf("a click on the border over the screen queued %q, want nothing", got)
 	}
 }
 
-// With no sidebars, the box reaches both edges of the terminal.
-func TestLiveScreenBoxFillsTheWidth(t *testing.T) {
+// With no sidebars, the screen reaches both edges of the terminal.
+func TestLiveScreenFillsTheWidth(t *testing.T) {
 	m := liveScreenModelWith(func(m *model) { m.left.hidden, m.right.hidden = true, true })
-	for _, l := range strings.Split(ansi.Strip(m.View().Content), "\n") {
-		if !strings.HasPrefix(l, "╭") {
-			continue
+	row := fillScreenRow(m)
+	for _, l := range frameLines(m) {
+		if strings.HasPrefix(l, row) {
+			return
 		}
-		if !strings.HasSuffix(l, "╮") || lipgloss.Width(l) != m.width {
-			t.Fatalf("the box should span all %d columns: %q", m.width, l)
-		}
-		return
 	}
-	t.Fatal("no screen box at the left edge of the frame")
+	t.Fatalf("no screen row spans all %d columns", m.width)
+}
+
+// fillScreenRow writes a row of the screen's full width on its first line.
+func fillScreenRow(m model) string {
+	s, _ := m.liveScreen()
+	row := strings.Repeat("X", s.term.Width())
+	_, _ = s.term.Write([]byte("\x1b[H" + row))
+	return row
 }
 
 func TestLiveScreenFollowsTheLayout(t *testing.T) {
@@ -472,19 +476,36 @@ func TestLiveScreenFollowsTheLayout(t *testing.T) {
 	}
 }
 
-// Between the sidebars, the box touches each divider's bar.
-func TestLiveScreenBoxTouchesTheDividers(t *testing.T) {
+// Between the sidebars, the screen touches each divider's bar.
+func TestLiveScreenTouchesTheDividers(t *testing.T) {
 	m := screenWithSides(t)
-	for _, ln := range strings.Split(ansi.Strip(m.View().Content), "\n") {
-		if !strings.Contains(ln, "╭") {
-			continue
+	row := fillScreenRow(m)
+	for _, ln := range frameLines(m) {
+		if strings.Contains(ln, "│"+row+"│") {
+			return
 		}
-		if !strings.Contains(ln, "│╭") || !strings.Contains(ln, "╮│") {
-			t.Fatalf("the box should touch both dividers: %q", ln)
-		}
-		return
 	}
-	t.Fatal("no screen box in the frame")
+	t.Fatal("no screen row touches both dividers")
+}
+
+// The screen's last column sits in the files divider's blank cell; a click
+// there goes to the program, not to the divider.
+func TestLiveScreenTakesClicksOnItsLastColumn(t *testing.T) {
+	m := screenWithSides(t)
+	s, _ := m.liveScreen()
+	r := m.mainRect()
+	x, y := r.Min.X+s.term.Width()-1, r.Min.Y
+	m.View()
+	m, _ = upd(m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	want := []string{fmt.Sprintf("\x1b[<0;%d;1M", s.term.Width())}
+	if got := sentKeys(m); !slices.Equal(got, want) || m.drag != dragNone {
+		t.Fatalf("queued %q drag=%v, want %q and no drag", got, m.drag, want)
+	}
+}
+
+func screenCloseCell(t *testing.T, m model) (x, y int) {
+	t.Helper()
+	return zoneCell(t, m, regTitle, hitTarget{kind: hitTab, index: screenCloseIcon})
 }
 
 func TestScreenCloseButtonShowsOnlyWithTheMouse(t *testing.T) {
@@ -492,19 +513,31 @@ func TestScreenCloseButtonShowsOnlyWithTheMouse(t *testing.T) {
 		t.Error("with the mouse off, the screen must draw no close button")
 	}
 	m := withMouse(liveScreenModel())
-	x, y := closeCell(t, m)
-	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
-	if cell := ansi.Cut(lines[y], x, x+1); cell != glyphClose || !strings.Contains(lines[y], "╭") {
-		t.Errorf("the zone at %d covers %q, want the close button on the box's top border %q", x, cell, lines[y])
+	x, y := screenCloseCell(t, m)
+	lines := frameLines(m)
+	if cell := ansi.Cut(lines[y], x, x+1); y != 0 || cell != glyphClose {
+		t.Errorf("the zone at (%d, %d) covers %q, want the close button in the top bar", x, y, cell)
 	}
-	if corner := ansi.Cut(lines[y], x+1, x+2); corner != "╮" {
-		t.Errorf("the close button should sit in the box's top-right corner, found %q after it", corner)
+	// With no right sidebar, the sidebar icons end the row: the button sits
+	// before them.
+	if rest := strings.TrimSpace(ansi.Cut(lines[0], x+1, m.width)); !strings.HasSuffix(rest, glyphSidebarRightOff) || ansi.Cut(lines[0], x+1, x+2) != " " {
+		t.Errorf("the close button should sit before the sidebar icons: %q", lines[0])
+	}
+}
+
+// With the right sidebar, the close button ends the pane, before the divider.
+func TestScreenCloseButtonEndsThePane(t *testing.T) {
+	m := screenWithSides(t)
+	x, _ := screenCloseCell(t, m)
+	lines := frameLines(m)
+	if bar := ansi.StringWidth(lines[1][:strings.LastIndex(lines[1], "┬")]); bar != x+1 {
+		t.Errorf("the close button at %d, want before the right divider at %d:\n%s\n%s", x, bar, lines[0], lines[1])
 	}
 }
 
 func TestScreenCloseButtonLeavesTheScreen(t *testing.T) {
 	m := withMouse(liveScreenModel())
-	x, y := closeCell(t, m)
+	x, y := screenCloseCell(t, m)
 	m, _ = click(m, x, y)
 	if m.topScreen() >= 0 {
 		t.Error("the close button should leave the screen")

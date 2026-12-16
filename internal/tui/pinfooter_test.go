@@ -34,6 +34,34 @@ func TestPinFooterWrapsLongFooterWithinViewport(t *testing.T) {
 	}
 }
 
+// A wrapped footer keeps the border row over it: the row covers the body's
+// last rows instead.
+func TestPinFooterUnderKeepsTheRowOverAWrappedFooter(t *testing.T) {
+	const width, height = 24, 6
+	body := strings.Join([]string{"b0", "b1", "b2", "b3"}, "\n")
+	footer := "⚠ a footer long enough to wrap onto two lines"
+	lines := strings.Split(pinFooterUnder(body, footer, "ROW", width, height), "\n")
+	if len(lines) != height {
+		t.Fatalf("pinned output = %d lines, want %d:\n%s", len(lines), height, strings.Join(lines, "\n"))
+	}
+	if lines[2] != "b2" || lines[3] != "ROW" {
+		t.Fatalf("rows 2-3 = %q, %q, want the body's third row, then the border row", lines[2], lines[3])
+	}
+}
+
+// In the frame, a flash that wraps the footer keeps the border row over it.
+func TestFramedWrappedFooterKeepsTheBorderRow(t *testing.T) {
+	m := logsModel(60, false)
+	m.flash = "send failed:" + strings.Repeat(" word", 16) // wraps to 2 lines at 60
+	lines := frameLines(m)
+	if len(lines) != m.height {
+		t.Fatalf("frame = %d lines, want %d", len(lines), m.height)
+	}
+	if row := strings.TrimSpace(lines[m.height-3]); row == "" || strings.Trim(row, GlyphHRule+"┴") != "" {
+		t.Fatalf("row over the wrapped footer = %q, want the border row", row)
+	}
+}
+
 func TestPinFooterShortFooterUnchanged(t *testing.T) {
 	const width, height = 40, 6
 	out := pinFooter("body", "esc back", width, height)

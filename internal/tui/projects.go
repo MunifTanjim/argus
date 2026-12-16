@@ -482,7 +482,7 @@ func (m model) helpScreen() string {
 	if len(lines) > rows {
 		keys = append([]binding{hint("↑/↓", "scroll")}, keys...)
 	}
-	return pinFooter(m.frameTitle()+"\n\n"+composeH(m.width, rows, flexPanel(help)), m.plainFooter(keys...), m.width, m.height)
+	return m.pinFramed(composeH(m.width, rows, flexPanel(help)), m.plainFooter(keys...))
 }
 
 // The bar dims without focus instead of hiding, so the selection stays visible

@@ -155,7 +155,7 @@ func TestLiveScreenForwardsWheelAndCapturesMouse(t *testing.T) {
 		t.Error("the live screen should capture the mouse")
 	}
 	r := m.mainRect()
-	m, _ = wheelAt(m, r.Min.X+screenBodyX+3, r.Min.Y+screenBodyY+4, -2)
+	m, _ = wheelAt(m, r.Min.X+3, r.Min.Y+4, -2)
 	for range 2 {
 		select {
 		case k := <-m.termKeyCh:

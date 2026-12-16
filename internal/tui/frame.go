@@ -25,6 +25,9 @@ type frameLayout struct {
 	joined bool
 	// dockX and dockW place the dock under the pane on screen.
 	dockX, dockW int
+	// leftBar and rightBar are the screen columns of the divider bars; 0
+	// when the divider does not show.
+	leftBar, rightBar int
 }
 
 func (m model) layout() frameLayout {
@@ -64,6 +67,14 @@ func (m model) layout() frameLayout {
 	l.dockX, l.dockW = l.x, l.w
 	if l.joined {
 		l.dockX, l.dockW = l.x+1, max(1, l.w-1)
+	}
+	// Each bar is the second cell of its divider (see composeH).
+	if l.left > 0 {
+		l.leftBar = l.left + screenMargin + 1
+	}
+	if l.right > 0 {
+		// The right sidebar takes its marker cell, its width and the margin.
+		l.rightBar = m.width - screenMargin - l.right - markerCells - 1
 	}
 	return l
 }
@@ -143,9 +154,38 @@ func (m model) frame() string {
 	if l.bare {
 		out = pinFooter(pane, footer, m.width, m.height)
 	} else {
-		out = pinFooter(m.frameTitle()+"\n\n"+m.framedBody(c, l, pane), footer, m.width, m.height)
+		out = m.pinFramed(m.framedBody(c, l, pane), footer, l.leftBar, l.rightBar)
 	}
 	return m.drawOverlays(out)
+}
+
+// pinFramed puts the top bar over body and pins footer under it, with a
+// border row under the top bar and over the footer. The vertical dividers at
+// cols meet both rows.
+func (m model) pinFramed(body, footer string, cols ...int) string {
+	top := m.frameTitle() + "\n" + frameRule(m.width, '┬', cols...) + "\n" + body
+	return pinFooterUnder(top, footer, frameRule(m.width, '┴', cols...), m.width, m.height)
+}
+
+// withScreenClose adds the live screen's close button to right, the right
+// part of the top bar, with the mouse on. The button goes over the pane's
+// right edge, before the right divider. If right reaches that column, or
+// without the right sidebar, the button goes just before right. x is the
+// button's column once right ends the top bar; -1 without the button.
+func (m model) withScreenClose(right string) (_ string, x int) {
+	if _, live := m.liveScreen(); !live || !m.mouse {
+		return right, -1
+	}
+	button := StyleDim.Render(glyphClose)
+	end, rightW := m.width-screenMargin, lipgloss.Width(right)
+	if bar := m.layout().rightBar; bar > 0 && bar < end-rightW {
+		return spaceBetween(button, right, end-bar+1), bar - 1
+	}
+	if right = strings.TrimLeft(right, " "); right != "" {
+		button += " "
+	}
+	right = button + right
+	return right, end - lipgloss.Width(right)
 }
 
 func (m model) mainRect() uv.Rectangle {
@@ -168,7 +208,12 @@ func (m model) helpShown() bool {
 func (m model) mainColumn(c *ctx, l frameLayout) string {
 	dockH := m.dockRows()
 	r := m.mainRect()
-	mc := &ctx{m: c.m, area: m.hits.add(regMain, r)}
+	area := r
+	if _, live := m.liveScreen(); live {
+		// The screen draws one column past the pane (see termDimsFor).
+		area.Max.X++
+	}
+	mc := &ctx{m: c.m, area: m.hits.add(regMain, area)}
 	pane := m.main.top().view(mc, l.w, l.h-dockH)
 	if dockH > 0 {
 		// Pad a short pane so the region sits at the bottom.
@@ -214,15 +259,20 @@ func (m model) framedBody(c *ctx, l frameLayout, pane string) string {
 		tc := &ctx{m: c.m, area: m.hits.add(regTree, uv.Rect(0, 2, l.left+screenMargin, h))}
 		main := flexPanel(pane)
 		main.joined = l.joined
-		divX := l.left + screenMargin
+		divX := l.leftBar - 1
 		m.hits.add(regTreeDivider, uv.Rect(divX, 2, l.x-divX, h))
 		panels = append(panels, fixedPanel(m.left.view(tc, l.left, h), l.left+screenMargin), main)
 	}
 	if l.right > 0 {
-		w := l.right + 1
-		x := m.width - w - screenMargin
+		w := l.right + markerCells
+		x := l.rightBar + 1
 		rc := &ctx{m: c.m, area: m.hits.add(regRight, uv.Rect(x, 2, w+screenMargin, h))}
-		m.hits.add(regFilesDivider, uv.Rect(x-dividerWidth+1, 2, dividerWidth-1, h))
+		divX := x - dividerWidth + 1
+		if _, live := m.liveScreen(); live {
+			// The screen draws in the divider's blank cell (see termDimsFor).
+			divX = l.rightBar
+		}
+		m.hits.add(regFilesDivider, uv.Rect(divX, 2, x-divX, h))
 		panels = append(panels, joinedPanel(m.right.view(rc, w, h), w+screenMargin))
 	}
 	return composeH(m.width, h, panels...)
@@ -246,6 +296,7 @@ func (m model) frameTitle() string {
 	if !m.bare() && m.width >= sidebarMinWidth {
 		right += m.sidebarIcons()
 	}
+	right, closeX := m.withScreenClose(right)
 	headX, headW := 0, 0
 	if header, col, detail := m.paneTitle(); header != "" {
 		left, headX, headW = m.titlePaneAt(left, header, detail, col, lipgloss.Width(right))
@@ -257,7 +308,8 @@ func (m model) frameTitle() string {
 	gap := max(1, m.width-screenMargin-lipgloss.Width(left)-lipgloss.Width(right))
 	title := left + strings.Repeat(" ", gap) + right
 	if lipgloss.Width(title) <= m.width-screenMargin {
-		m.hitBrandIcon()
+		m.hitTitleCell(screenMargin, brandIcon)
+		m.hitTitleCell(closeX, screenCloseIcon)
 		m.hitPaneTitle(headX, headW)
 	}
 	return truncateLeft(title, max(1, m.width-screenMargin))
@@ -279,7 +331,7 @@ func (m model) linkStatus() []string {
 // transcript text, and the connection status.
 func (m model) singleTitle() string {
 	room := max(1, m.width-screenMargin)
-	right := strings.Join(m.linkStatus(), dimStyle.Render(" · "))
+	right, closeX := m.withScreenClose(strings.Join(m.linkStatus(), dimStyle.Render(" · ")))
 	rightW := lipgloss.Width(right)
 	left := strings.Repeat(" ", screenMargin)
 	if header, col, detail := m.paneTitle(); header != "" {
@@ -297,6 +349,9 @@ func (m model) singleTitle() string {
 	if right == "" {
 		return left
 	}
+	if lipgloss.Width(left)+rightW < room {
+		m.hitTitleCell(closeX, screenCloseIcon)
+	}
 	return truncateLeft(spaceBetween(left, right, room), room)
 }
 
@@ -308,9 +363,7 @@ func (m model) hitPaneTitle(x, w int) {
 	if !ok || w <= 0 || !t.bind(&ctx{m: &m}).headerShown() {
 		return
 	}
-	if a := m.hits.add(regTitle, uv.Rect(x, 0, w, 1)); a != nil {
-		a.zones = []hitZone{{rect: uv.Rect(0, 0, w, 1), target: hitTarget{kind: hitTab, index: paneTitleIcon}}}
-	}
+	m.hitTitleSpan(x, w, paneTitleIcon)
 }
 
 // titleTranscript is the transcript the top bar's pane header names: a past
@@ -394,8 +447,7 @@ func (m model) paneCovered() bool {
 func (m model) titlePaneAt(brand, header string, detail []string, headX, rightW int) (title string, x, w int) {
 	dot := dimStyle.Render("·")
 	room := m.width - screenMargin - 1 - rightW
-	if l := m.layout(); l.left > 0 && !l.full {
-		dotX := l.left + screenMargin + 1
+	if dotX := m.layout().leftBar; dotX > 0 {
 		if dotX > lipgloss.Width(brand) && headX > dotX+1 && headX+lipgloss.Width(header) <= room {
 			header = withDetail(header, detail, room-headX)
 			return brand + strings.Repeat(" ", dotX-lipgloss.Width(brand)) + dot +
@@ -415,11 +467,22 @@ const (
 	filesIcon
 	brandIcon
 	paneTitleIcon
+	screenCloseIcon
 )
 
-func (m model) hitBrandIcon() {
-	if a := m.hits.add(regTitle, uv.Rect(screenMargin, 0, 1, 1)); a != nil {
-		a.zones = []hitZone{{rect: uv.Rect(0, 0, 1, 1), target: hitTarget{kind: hitTab, index: brandIcon}}}
+// hitTitleCell records the top bar's cell at column x as the zone of icon;
+// a negative x records nothing.
+func (m model) hitTitleCell(x, icon int) {
+	if x >= 0 {
+		m.hitTitleSpan(x, 1, icon)
+	}
+}
+
+// hitTitleSpan records the w cells of the top bar at column x as the zone of
+// icon.
+func (m model) hitTitleSpan(x, w, icon int) {
+	if a := m.hits.add(regTitle, uv.Rect(x, 0, w, 1)); a != nil {
+		a.zones = []hitZone{{rect: uv.Rect(0, 0, w, 1), target: hitTarget{kind: hitTab, index: icon}}}
 	}
 }
 
