@@ -246,8 +246,8 @@ func TestColonGoesElsewhere(t *testing.T) {
 	}
 	m = wideWorkspace()
 	m.showHelp = true
-	if m = typeKeys(m, ":"); cmdLineOpen(m) || m.showHelp {
-		t.Error("with help open, : must only close the help")
+	if m = typeKeys(m, ":"); cmdLineOpen(m) || !m.showHelp {
+		t.Error("with help open, : must do nothing")
 	}
 	m = withKeymap(wideWorkspace(), map[string]map[string]string{"project-tree": {"g:": ":toggle show-gone<CR>"}})
 	before := m.left.tree.showGone

@@ -94,7 +94,7 @@ func (t transcriptComp) section() string {
 }
 
 func (t transcriptComp) spins(*ctx) bool       { return false }
-func (t transcriptComp) offers(*ctx) []binding { return nil }
+func (t transcriptComp) offers(*ctx) []binding { return sectionOffers[t.section()].keys }
 func (t transcriptComp) pageStep(c *ctx) int   { return c.m.listPageStep() }
 func (t transcriptComp) layer() layer          { return baseLayer }
 func (t transcriptComp) joinsDivider()         {}
@@ -287,6 +287,14 @@ func (t transcriptComp) footerPrompt(c *ctx) string {
 	return exportPrompt(t.pendingExport)
 }
 
+// helpText names back on a bare transcript, where it quits argus.
+func (t transcriptComp) helpText(c *ctx, name string) (string, bool) {
+	if name == transcriptKeys.Back.name && c.m.bare() {
+		return "quit", true
+	}
+	return "", false
+}
+
 func (t transcriptComp) footerText(c *ctx) string {
 	if t.visualActive() {
 		return t.bind(c).visualModeLine()
@@ -304,16 +312,13 @@ func (t transcriptComp) footer(c *ctx) []binding {
 		return v.historyTranscriptBinds()
 	}
 	if t.historyView == histDetail {
-		return []binding{detailKeys.Collapse, detailKeys.Drill, sessionKeys.Raw}
+		return []binding{sessionKeys.Raw}
 	}
-	binds := []binding{transcriptKeys.PromptNext, transcriptKeys.Collapse, transcriptKeys.Detail, transcriptKeys.Bottom}
+	binds := []binding{transcriptKeys.PromptPrev}
 	if !v.c.m.composing() {
 		binds = append(binds, transcriptKeys.Answer)
 	}
-	if v.c.m.sessions[t.sessionID].Status == session.StatusStarting {
-		binds = append(binds, sessionKeys.Raw)
-	}
-	return binds
+	return append(binds, sessionKeys.Raw)
 }
 
 // tview is a transcript bound to the context of one component call.

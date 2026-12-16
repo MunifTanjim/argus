@@ -240,8 +240,8 @@ func TestHelpFitsCommonTerminal(t *testing.T) {
 		}
 		for _, g := range m.helpGroups() {
 			for _, r := range append([]helpRow{{key: g.title, desc: g.title}}, g.rows...) {
-				if r.key != "" && !strings.Contains(seen, r.label()) {
-					t.Errorf("%dx%d (fits=%v): help never shows %q:\n%s", size.w, size.h, fits, r.label(), seen)
+				if r.key != "" && !strings.Contains(seen, r.desc) {
+					t.Errorf("%dx%d (fits=%v): help never shows %q:\n%s", size.w, size.h, fits, r.desc, seen)
 				}
 			}
 		}
@@ -547,13 +547,18 @@ func TestHelpOverlay(t *testing.T) {
 	m.width, m.height = 160, 40
 	res, _ := m.runKey(seqKey("g?"))
 	mm := res.(model)
-	if !mm.showHelp || !strings.Contains(mm.View().Content, "force remove") {
+	if !mm.showHelp || !strings.Contains(mm.View().Content, "force remove workspace") {
 		t.Fatal("g? should open the full key list")
 	}
 	res, _ = mm.runKey(tea.KeyPressMsg{Code: 'j'})
 	mm = res.(model)
+	if !mm.showHelp || mm.left.tree.cursor != 0 {
+		t.Errorf("j should only scroll the help: showHelp=%v cursor=%d", mm.showHelp, mm.left.tree.cursor)
+	}
+	res, _ = mm.runKey(tea.KeyPressMsg{Code: tea.KeyEscape})
+	mm = res.(model)
 	if mm.showHelp || mm.left.tree.cursor != 0 {
-		t.Errorf("any key should only close help: showHelp=%v cursor=%d", mm.showHelp, mm.left.tree.cursor)
+		t.Errorf("esc should only close the help: showHelp=%v cursor=%d", mm.showHelp, mm.left.tree.cursor)
 	}
 }
 
@@ -573,15 +578,15 @@ func TestFooterFollowsFocus(t *testing.T) {
 	m := projectsTestModel()
 	m.width, m.height = 160, 30
 	m = selectRow(m, "n1:w1")
-	if f := m.currentFooter(); !strings.Contains(f, "fold") || strings.Contains(f, "tabs") {
+	if f := m.currentFooter(); !strings.Contains(f, "spawn session") || strings.Contains(f, "tabs") {
 		t.Errorf("tree footer = %q", f)
 	}
 	m = withFocus(m, mainPane)
-	if f := m.currentFooter(); strings.Contains(f, "fold") || !strings.Contains(f, "jump") {
+	if f := m.currentFooter(); strings.Contains(f, "spawn session") || !strings.Contains(f, "tmux pane") {
 		t.Errorf("pane footer = %q", f)
 	}
 	m = withFile(m, fileComp{ws: "n1:w1", path: "a.go", diff: true})
-	if f := m.currentFooter(); !strings.Contains(f, "scroll") || !strings.Contains(f, "close") {
+	if f := m.currentFooter(); !strings.Contains(f, "wrap") {
 		t.Errorf("viewer footer = %q", f)
 	}
 }
@@ -1070,8 +1075,8 @@ func TestManageKeysDoNothingInThePane(t *testing.T) {
 			t.Errorf("%s in the pane: flash=%q", k, mm.flash)
 		}
 	}
-	if h := ansi.Strip(m.projectsHelpView()); !strings.Contains(h, "Manage (tree)") {
-		t.Error("the help should say the manage keys act in the tree")
+	if h := ansi.Strip(m.helpView()); strings.Contains(h, "rename project") {
+		t.Errorf("the pane's help should not list the tree's manage keys:\n%s", h)
 	}
 }
 
@@ -1079,9 +1084,9 @@ func TestTreeFooterListsOnlyKeysForTheRow(t *testing.T) {
 	m := projectsTestModel()
 	m.width, m.height = 200, 30
 	for row, want := range map[string]struct{ has, lacks []string }{
-		homeRowID: {has: []string{"s spawn", "/ filter"}, lacks: []string{"enter open", "^ww", "fold", "a new", "dd remove"}},
-		"n1:p1":   {has: []string{"h/l fold", "s spawn", "a new"}, lacks: []string{"^ww", "dd remove"}},
-		"n1:w2":   {has: []string{"h/l fold", "s spawn", "a new", "dd remove"}, lacks: []string{"^ww"}},
+		homeRowID: {has: []string{"/ filter"}, lacks: []string{"enter open", "^ww", "fold", "s spawn", "a new", "dd remove"}},
+		"n1:p1":   {has: []string{"a new workspace"}, lacks: []string{"^ww", "fold", "s spawn", "dd remove"}},
+		"n1:w2":   {has: []string{"s spawn session", "dd remove"}, lacks: []string{"^ww", "fold", "a new"}},
 	} {
 		m = selectRow(m, row)
 		f := ansi.Strip(m.currentFooter())
@@ -1197,12 +1202,6 @@ func TestSpawnFromHomeAndProjectRows(t *testing.T) {
 	mm, _ := upd(m, keyMsg("s"))
 	if !spawnOpen(mm) || !spawnOf(mm).fixedCwd || spawnOf(mm).cwd.Value() != "/repo" {
 		t.Errorf("s on a project row should spawn in its main workspace: active=%v cwd=%q", spawnOpen(mm), spawnOf(mm).cwd.Value())
-	}
-	for _, row := range []string{homeRowID, "n1:p1"} {
-		m = selectRow(m, row)
-		if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "s spawn") {
-			t.Errorf("%s footer should offer s spawn: %q", row, f)
-		}
 	}
 }
 
@@ -1463,11 +1462,11 @@ func TestHelpRowShowsTheToggle(t *testing.T) {
 		return helpRow{}
 	}
 	m, _ := projectOnCursor(true, false)
-	if r := row(m, "pin / unpin project"); r.name != "toggle pin" || !strings.HasPrefix(r.key, "P") {
-		t.Errorf("the pin row shows toggle pin and its key: name %q key %q", r.name, r.key)
+	if r := row(m, "toggle pin"); r.key != "P" {
+		t.Errorf("the pin row shows P, with no shift+p: key %q", r.key)
 	}
-	if r := row(m, "hide / unhide project"); r.name != "toggle hidden" {
-		t.Errorf("the hide row shows toggle hidden: name %q", r.name)
+	if r := row(m, "toggle hidden"); r.key != "H" {
+		t.Errorf("the hide row shows H, with no shift+h: key %q", r.key)
 	}
 }
 

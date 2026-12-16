@@ -28,45 +28,44 @@ func TestKeyLabel(t *testing.T) {
 }
 
 func TestFooterShowsARemappedPair(t *testing.T) {
-	m := projectsTestModel()
-	m.width, m.height = 120, 30
-	m.showHelp = false
-	m = selectRow(m, "n1:w2")
-	m = withFile(m, fileComp{ws: "n1:w2", path: "a.go"})
-	m = withFocus(m, mainPane)
+	m := idleSession()
+	m.width = 120
 	before := ansi.Strip(m.currentFooter())
-	m = withKeymap(m, map[string]map[string]string{"global": {"gg": ":goto top<CR>"}})
+	m = withKeymap(m, map[string]map[string]string{"global": {"(": ":prev prompt<CR>"}})
 	after := ansi.Strip(m.currentFooter())
-	if !strings.Contains(before, "g/G") || !strings.Contains(after, "gg/G") {
+	if !strings.Contains(before, "{/} prompts") || !strings.Contains(after, "(/} prompts") {
 		t.Errorf("footer before %q, after %q", before, after)
 	}
 }
 
 func TestHelpNamesTheMappedExpandKey(t *testing.T) {
 	m := withKeymap(projectsTestModel(), map[string]map[string]string{"project-tree": {"l": "<Nop>", "<Right>": "<Nop>", "zo": "<Nop>", "o": ":fold open<CR>"}})
-	if out := ansi.Strip(m.projectsHelpView()); !strings.Contains(out, "open; o opens Home/workspace") {
-		t.Errorf("help should name o, the mapped expand key:\n%s", out)
+	for _, g := range m.helpGroups() {
+		for _, r := range g.rows {
+			if strings.HasPrefix(r.desc, "unfold") && r.key != "o" {
+				t.Errorf("the unfold row should name only o, the mapped key: %q", r.key)
+			}
+		}
 	}
 }
 
-func TestHelpShowsCommandNamesAndUserKeys(t *testing.T) {
+func TestHelpShowsUserKeys(t *testing.T) {
 	m := withKeymap(projectsTestModel(), map[string]map[string]string{"global": {"<C-y>": ":toggle show-hidden<CR>"}})
 	m.width, m.height = 160, 50
-	out := ansi.Strip(m.projectsHelpView())
-	if !strings.Contains(out, "toggle show-hidden") || !strings.Contains(out, "^y") {
-		t.Errorf("help should show the command name and ^y:\n%s", out)
+	if out := ansi.Strip(m.helpView()); !strings.Contains(out, "^y, z.  show hidden projects") {
+		t.Errorf("help should show ^y next to z.:\n%s", out)
 	}
 }
 
-func TestAnyKeyHintsIgnoreRemaps(t *testing.T) {
+func TestHelpCloseHintIgnoresRemaps(t *testing.T) {
 	m := withKeymap(projectsTestModel(), map[string]map[string]string{"project-tree": {"<F1>": ":help<CR>", "<C-x>": ":back<CR>"}})
 	m.width, m.height = 160, 40
 	m.showHelp = true
-	if f := ansi.Strip(m.helpScreen()); !strings.Contains(f, "any key close") {
-		t.Errorf("the help screen footer should say any key closes it:\n%s", f)
+	if f := ansi.Strip(m.helpScreen()); !strings.Contains(f, "esc close") {
+		t.Errorf("the help screen footer should say esc closes it:\n%s", f)
 	}
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "any key close") {
-		t.Errorf("the projects help footer should say any key closes it:\n%s", f)
+	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "esc close") {
+		t.Errorf("the projects help footer should say esc closes it:\n%s", f)
 	}
 }
 
@@ -110,8 +109,8 @@ func TestFooterBuildsLabelsFromEffectiveKeys(t *testing.T) {
 	m = withFile(m, fileComp{ws: "n1:w2", path: "a.go"})
 	m = withFocus(m, mainPane)
 	f := ansi.Strip(m.currentFooter())
-	if !strings.Contains(f, "gg/G") {
-		t.Errorf("file view footer should show gg/G from effective keys: %q", f)
+	if !strings.Contains(f, "yow wrap") {
+		t.Errorf("file view footer should show yow from effective keys: %q", f)
 	}
 	m2 := projectsTestModel()
 	m2.width, m2.height = 120, 30
@@ -123,45 +122,57 @@ func TestFooterBuildsLabelsFromEffectiveKeys(t *testing.T) {
 	}
 }
 
-func TestHelpKeysSkipQuietDefaultsUnlessMapped(t *testing.T) {
-	if got := projectsTestModel().helpKeys("workspace", paneKeys.Left); got != "^wh" {
-		t.Errorf("helpKeys focus left = %q, want %q", got, "^wh")
+func TestHelpKeyListSkipsQuietDefaultsUnlessMapped(t *testing.T) {
+	if got := projectsTestModel().helpKeyList("workspace", paneKeys.Left); got != "^wh" {
+		t.Errorf("helpKeyList focus left = %q, want %q", got, "^wh")
 	}
 	m := withKeymap(projectsTestModel(), map[string]map[string]string{"global": {"<C-w><C-h>": ":focus left<CR>"}})
-	if got := m.helpKeys("workspace", paneKeys.Left); got != "^w^h ^wh" {
-		t.Errorf("helpKeys with <C-w><C-h> mapped = %q, want %q", got, "^w^h ^wh")
+	if got := m.helpKeyList("workspace", paneKeys.Left); got != "^w^h, ^wh" {
+		t.Errorf("helpKeyList with <C-w><C-h> mapped = %q, want %q", got, "^w^h, ^wh")
 	}
 }
 
-func TestHelpKeysShowsAllEffectiveKeys(t *testing.T) {
+func TestHelpKeyListShowsAllEffectiveKeys(t *testing.T) {
 	m := projectsTestModel()
-	got := m.helpKeys("project-tree", projectsKeys.Up)
-	if got != "↑ k/↓ j" {
-		t.Errorf("helpKeys prev pair = %q, want %q", got, "↑ k/↓ j")
+	if got := m.helpKeyList("project-tree", projectsKeys.Up); got != "↑, k" {
+		t.Errorf("helpKeyList prev = %q, want %q", got, "↑, k")
 	}
 
 	m2 := withKeymap(projectsTestModel(), map[string]map[string]string{"global": {"<C-y>": ":toggle show-hidden<CR>"}})
-	got2 := m2.helpKeys("project-tree", projectsKeys.ShowHidden)
+	got2 := m2.helpKeyList("project-tree", projectsKeys.ShowHidden)
 	if !strings.Contains(got2, "^y") || !strings.Contains(got2, "z.") {
-		t.Errorf("helpKeys remapped ShowHidden = %q, want both ^y and z.", got2)
+		t.Errorf("helpKeyList remapped ShowHidden = %q, want both ^y and z.", got2)
 	}
-	// help table must show the same pairs from any component
-	h := ansi.Strip(m.projectsHelpView())
-	if !strings.Contains(h, "↑ k/↓ j") {
-		t.Errorf("help table should show ↑ k/↓ j pair: %q", h)
+	// The help puts each command of a pair on its own row.
+	h := ansi.Strip(m.helpView())
+	if !strings.Contains(h, "↑, k") || !strings.Contains(h, "↓, j") {
+		t.Errorf("help table should show ↑, k and ↓, j on their own rows: %q", h)
 	}
 }
 
-func TestHelpKeysResolveOnProjectsScreen(t *testing.T) {
-	// The help is shown from viewHome and viewHistoryProjects too; key resolution
-	// must always use the projects screen so pair partners are found.
-	m := projectsTestModel()
-	m = withView(m, viewHome)
-	m.width, m.height = 160, 50
-	h := ansi.Strip(m.projectsHelpView())
-	for _, want := range []string{"h ← zc/l → zo", "]f/[f"} {
-		if !strings.Contains(h, want) {
-			t.Errorf("help from viewHome missing %q:\n%s", want, h)
+func TestHelpFollowsTheFocusedSection(t *testing.T) {
+	tree := projectsTestModel()
+	tree.width, tree.height = 160, 50
+	home := withView(projectsTestModel(), viewHome)
+	home.width, home.height = 160, 50
+	for _, tc := range []struct {
+		name      string
+		m         model
+		want, not []string
+	}{
+		{"tree", tree, []string{"Projects", "rename project"}, []string{"toggle blocked sessions"}},
+		{"home", home, []string{"Home", "toggle blocked sessions"}, []string{"rename project"}},
+	} {
+		h := ansi.Strip(tc.m.helpView())
+		for _, w := range tc.want {
+			if !strings.Contains(h, w) {
+				t.Errorf("%s help missing %q:\n%s", tc.name, w, h)
+			}
+		}
+		for _, n := range tc.not {
+			if strings.Contains(h, n) {
+				t.Errorf("%s help should not list %q:\n%s", tc.name, n, h)
+			}
 		}
 	}
 }
@@ -184,20 +195,6 @@ func TestKeyTextFallsBackToTheCommandName(t *testing.T) {
 	}
 }
 
-func TestCommitBackKeys(t *testing.T) {
-	if got := projectsTestModel().commitBackKeys(); got != "esc h" {
-		t.Errorf("default: %q, want %q", got, "esc h")
-	}
-	m := withKeymap(projectsTestModel(), map[string]map[string]string{"changes": {"h": "<Nop>", "<Left>": "<Nop>", "zc": "<Nop>"}})
-	if got := m.commitBackKeys(); got != "esc" {
-		t.Errorf("with every collapse key removed: %q, want %q", got, "esc")
-	}
-	m = withKeymap(projectsTestModel(), map[string]map[string]string{"changes": {"<C-h>": ":fold close<CR>"}})
-	if got := m.commitBackKeys(); got != "esc ^h" {
-		t.Errorf("with collapse remapped: %q, want %q", got, "esc ^h")
-	}
-}
-
 func TestLabelPairsNameRealCommands(t *testing.T) {
 	names := map[string]bool{}
 	for _, bs := range screenBindings {
@@ -214,8 +211,8 @@ func TestLabelPairsNameRealCommands(t *testing.T) {
 
 func TestTranscriptFooterPairsPromptKeys(t *testing.T) {
 	m := resumeInto(streamModel(&recordingClient{}), "n1:s1", userEntry("u", "go"))
-	if got := m.helpBinding(transcriptKeys.PromptNext).Help().Key; got != "}/{" {
-		t.Errorf("prompt label = %q, want }/{", got)
+	if got := m.helpBinding(transcriptKeys.PromptPrev).Help().Key; got != "{/}" {
+		t.Errorf("prompt label = %q, want {/}", got)
 	}
 }
 
@@ -304,15 +301,15 @@ func TestDescNamesTheNextKeyOfASequence(t *testing.T) {
 func TestLuaCustomActionHidesReplacedKey(t *testing.T) {
 	m := withLua(t, projectsTestModel(), `argus.action{ name = "mark", title = "Mark", run = function() end }
 argus.bind("k", "mark")`)
-	if got := m.helpKeys("project-tree", projectsKeys.Up); got != "↑/↓ j" {
-		t.Errorf("helpKeys = %q, want %q", got, "↑/↓ j")
+	if got := m.helpKeyList("project-tree", projectsKeys.Up); got != "↑" {
+		t.Errorf("helpKeyList = %q, want %q", got, "↑")
 	}
 }
 
 func TestLuaFunctionKeepsReplacedKey(t *testing.T) {
 	m := withLua(t, projectsTestModel(), `argus.bind("k", function() return true end)`)
-	if got := m.helpKeys("project-tree", projectsKeys.Up); got != "↑ k/↓ j" {
-		t.Errorf("helpKeys = %q, want %q", got, "↑ k/↓ j")
+	if got := m.helpKeyList("project-tree", projectsKeys.Up); got != "↑, k" {
+		t.Errorf("helpKeyList = %q, want %q", got, "↑, k")
 	}
 }
 
@@ -320,15 +317,15 @@ func TestLuaScreenFunctionShadowsGlobalAction(t *testing.T) {
 	m := withLua(t, projectsTestModel(), `argus.action{ name = "mark", title = "Mark", run = function() end }
 argus.bind("k", "mark")
 argus.bind("project-tree:k", function() return false end)`)
-	if got := m.helpKeys("project-tree", projectsKeys.Up); got != "↑ k/↓ j" {
-		t.Errorf("helpKeys = %q, want %q", got, "↑ k/↓ j")
+	if got := m.helpKeyList("project-tree", projectsKeys.Up); got != "↑, k" {
+		t.Errorf("helpKeyList = %q, want %q", got, "↑, k")
 	}
 }
 
 func TestLuaBuiltinActionKeyJoinsCommandRow(t *testing.T) {
 	m := withLua(t, projectsTestModel(), `argus.bind("ctrl+l", "client.pane.focus.right")`)
-	if got := m.helpKeys("workspace", paneKeys.Right); !strings.HasPrefix(got, "^l") {
-		t.Errorf("helpKeys = %q, want ^l first", got)
+	if got := m.helpKeyList("workspace", paneKeys.Right); !strings.HasPrefix(got, "^l") {
+		t.Errorf("helpKeyList = %q, want ^l first", got)
 	}
 	if got := m.keyTextOn("workspace", paneKeys.Right); got != "^l" {
 		t.Errorf("keyTextOn = %q, want ^l", got)
@@ -337,8 +334,8 @@ func TestLuaBuiltinActionKeyJoinsCommandRow(t *testing.T) {
 
 func TestLuaSectionActionKeyJoinsOnlyItsSection(t *testing.T) {
 	m := withLua(t, projectsTestModel(), `argus.bind("workspace:ctrl+l", "client.pane.focus.right")`)
-	if got := m.helpKeys("workspace", paneKeys.Right); !strings.HasPrefix(got, "^l") {
-		t.Errorf("workspace: helpKeys = %q, want ^l first", got)
+	if got := m.helpKeyList("workspace", paneKeys.Right); !strings.HasPrefix(got, "^l") {
+		t.Errorf("workspace: helpKeyList = %q, want ^l first", got)
 	}
 	for s := range screenBindings {
 		if s != "workspace" && slices.Contains(m.keymap().screenKeys(s).keys(paneKeys.Right), "ctrl+l") {
@@ -374,17 +371,13 @@ func TestLuaBuiltinActionHidesKeyOnlyWhereAvailable(t *testing.T) {
 	}
 }
 
-// userHelpGroups is the help groups after the built-in ones, as "title: key label" lines.
-func userHelpGroups(m model) (titles []string, rows map[string][]string) {
-	rows = map[string][]string{}
-	builtin := len(projectsTestModel().helpGroups())
-	for _, g := range m.helpGroups()[builtin:] {
-		titles = append(titles, g.title)
-		for _, r := range g.rows {
-			rows[g.title] = append(rows[g.title], r.key+" "+r.label())
-		}
+// mappingHelp is the help's "Your mappings" rows on section, as "key desc".
+func mappingHelp(m model, section string) []string {
+	var out []string
+	for _, r := range m.mappingRows(section) {
+		out = append(out, r.key+" "+r.desc)
 	}
-	return titles, rows
+	return out
 }
 
 func TestHelpGroupsYourMappingsBySection(t *testing.T) {
@@ -392,21 +385,20 @@ func TestHelpGroupsYourMappingsBySection(t *testing.T) {
 		"global":     {"<C-g>": {Action: ":open palette<CR>", Desc: "go to"}},
 		"transcript": {"<C-n>": {Action: "j", Desc: "down"}},
 	})
-	titles, rows := userHelpGroups(m)
-	if want := []string{"Your mappings", "transcript"}; !slices.Equal(titles, want) {
-		t.Fatalf("titles = %q, want %q", titles, want)
-	}
-	if got, want := rows["Your mappings"], []string{"^g go to · open palette"}; !slices.Equal(got, want) {
-		t.Errorf("Your mappings = %q, want %q", got, want)
-	}
-	if got, want := rows["transcript"], []string{"^n down · j"}; !slices.Equal(got, want) {
-		t.Errorf("transcript = %q, want %q", got, want)
+	for section, want := range map[string][]string{
+		"workspace":  {"^g go to"},
+		"transcript": {"^g go to", "^n down"},
+		"visual":     {"^g go to"},
+	} {
+		if got := mappingHelp(m, section); !slices.Equal(got, want) {
+			t.Errorf("%s: Your mappings = %q, want %q", section, got, want)
+		}
 	}
 }
 
 func TestHelpGroupsLuaKeysBySection(t *testing.T) {
-	if titles, _ := userHelpGroups(projectsTestModel()); len(titles) != 0 {
-		t.Errorf("no mappings, so no groups: %q", titles)
+	if got := mappingHelp(projectsTestModel(), "project-tree"); len(got) != 0 {
+		t.Errorf("no mappings, so no rows: %q", got)
 	}
 	m := descKeymap(projectsTestModel(), map[string]map[string]config.Mapping{
 		"global":     {"<C-g>": {Action: ":open palette<CR>", Desc: "go to"}},
@@ -423,17 +415,13 @@ argus.bind("workspace:ctrl+l", "client.pane.focus.right")
 argus.bind("workspace:ctrl+h", "client.pane.focus.left")
 argus.bind("ctrl+h", "client.pane.focus_next")
 `)
-	titles, rows := userHelpGroups(m)
-	if want := []string{"Your mappings", "transcript", "workspace"}; !slices.Equal(titles, want) {
-		t.Fatalf("titles = %q, want %q", titles, want)
-	}
-	for title, want := range map[string][]string{
-		"Your mappings": {"^g go to · open palette", "^m Mark · mark"},
-		"transcript":    {"^n down · j", "^e <lua>", "^n <lua>"},
-		"workspace":     {"^o Mark · mark"},
+	for section, want := range map[string][]string{
+		"project-tree": {"^g go to", "^m Mark"},
+		"transcript":   {"^g go to", "^m Mark", "^n down", "^e <lua>", "^n <lua>"},
+		"workspace":    {"^g go to", "^m Mark", "^o Mark"},
 	} {
-		if got := rows[title]; !slices.Equal(got, want) {
-			t.Errorf("%s = %q, want %q", title, got, want)
+		if got := mappingHelp(m, section); !slices.Equal(got, want) {
+			t.Errorf("%s = %q, want %q", section, got, want)
 		}
 	}
 }
@@ -461,7 +449,7 @@ func TestDescOnEitherHalfOfAPairKeepsThePair(t *testing.T) {
 			"transcript": {tc.lhs: {Action: tc.action, Desc: strings.TrimPrefix(tc.want, tc.want[:3])}},
 		})
 		f := footerOf(m)
-		if !strings.Contains(f, "}/{ prompt") || strings.Count(f, tc.want) != 1 {
+		if !strings.Contains(f, "{/} prompts") || strings.Count(f, tc.want) != 1 {
 			t.Errorf("%s: the pair keeps its keys and the desc gets one entry: %q", tc.lhs, f)
 		}
 	}
@@ -533,7 +521,7 @@ func TestDescFooterEntryFollowsTheTreeRow(t *testing.T) {
 
 func TestFileFooterNamesHalfPage(t *testing.T) {
 	for _, b := range (fileComp{}).footer(nil) {
-		if b.name == fileViewKeys.HalfDown.name && b.Help().Desc != "half" {
+		if b.name == fileViewKeys.HalfDown.name && b.Help().Desc != "half page" {
 			t.Errorf("half-page scroll is labeled %q; page names the full-page scroll", b.Help().Desc)
 		}
 	}
@@ -569,8 +557,7 @@ func TestHelpGroupsFunctionKeepsMappingOfItsSection(t *testing.T) {
 argus.action{ name = "mark", title = "Mark", run = function() end }
 argus.bind("ctrl+e", function() return false end)
 argus.bind("ctrl+n", "mark")`)
-	_, rows := userHelpGroups(m)
-	if got, want := rows["Your mappings"], []string{"^e go to · open palette", "^e <lua>", "^n Mark · mark"}; !slices.Equal(got, want) {
+	if got, want := mappingHelp(m, "project-tree"), []string{"^e go to", "^e <lua>", "^n Mark"}; !slices.Equal(got, want) {
 		t.Errorf("Your mappings = %q, want %q", got, want)
 	}
 }
@@ -583,8 +570,7 @@ func TestHelpGroupsGlobalLuaActionHidesSectionMapping(t *testing.T) {
 argus.action{ name = "mark", title = "Mark", run = function() end }
 argus.bind("ctrl+n", "mark")
 argus.bind("ctrl+e", function() return false end)`)
-	_, rows := userHelpGroups(m)
-	if got, want := rows["transcript"], []string{"^e up · k"}; !slices.Equal(got, want) {
+	if got, want := mappingHelp(m, "transcript"), []string{"^n Mark", "^e <lua>", "^e up"}; !slices.Equal(got, want) {
 		t.Errorf("transcript = %q, want %q", got, want)
 	}
 }

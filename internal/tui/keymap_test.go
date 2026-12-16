@@ -135,13 +135,13 @@ func TestTreeQuitLabelFollowsQuitNotBack(t *testing.T) {
 	m := withKeymap(homeTestModel(), map[string]map[string]string{"project-tree": {"<C-x>": ":back<CR>"}})
 	m = withView(m, viewTree)
 	m = withFocus(m, leftSidebar)
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "Q quit") {
-		t.Errorf("the tree footer should keep Q quit after back is remapped:\n%s", f)
-	}
 	m.showHelp = true
-	h := ansi.Strip(m.projectsHelpView())
-	if !strings.Contains(h, "quit · quit") || strings.Contains(h, "^x  quit") {
-		t.Errorf("the help should list quit under its own command:\n%s", h)
+	for _, g := range m.helpGroups() {
+		for _, r := range g.rows {
+			if r.desc == "quit" && r.key != "Q" {
+				t.Errorf("the help should list quit with Q only, got %q", r.key)
+			}
+		}
 	}
 }
 
@@ -194,13 +194,13 @@ func TestLiteralKeyFootersIgnoreProjectsRemaps(t *testing.T) {
 		t.Errorf("the create footer names the keys its handler reads:\n%s", f)
 	}
 	m = withCreate(m, func(p *createPicker) { p.picking = true })
-	if f := ansi.Strip(m.View().Content); !strings.Contains(f, "↑/↓ move") || !strings.Contains(f, "enter select") || !strings.Contains(f, "esc back") {
+	if f := ansi.Strip(m.View().Content); !strings.Contains(f, "enter select") || !strings.Contains(f, "esc back") {
 		t.Errorf("the target picker footer names the keys its handler reads:\n%s", f)
 	}
 	r := withKeymap(projectsTestModel(), raw)
 	r.width, r.height = 120, 30
 	r = withPopup(r, retargetPicker{pick: newBranchPicker()})
-	if f := ansi.Strip(r.View().Content); !strings.Contains(f, "↑/↓ move") || !strings.Contains(f, "enter select") || !strings.Contains(f, "esc cancel") {
+	if f := ansi.Strip(r.View().Content); !strings.Contains(f, "enter select") || !strings.Contains(f, "esc cancel") {
 		t.Errorf("the retarget footer names the keys its handler reads:\n%s", f)
 	}
 }
@@ -226,14 +226,12 @@ func TestNeedsKitty(t *testing.T) {
 func TestPassThroughOnlyCommandsAreNotMappable(t *testing.T) {
 	_, errs := buildKeymap(strMaps(map[string]map[string]string{
 		"session-dock": {"a": ":help<CR>"},
-		"transcript":   {"b": ":help<CR>"},
 		"project-tree": {"c": ":focus-right-sidebar<CR>", "d": ":focus prompt<CR>"},
 	}), time.Second, "")
 	want := []string{
 		`keymap: project-tree "c": unknown command "focus-right-sidebar"`,
 		`keymap: project-tree "d": unknown command "focus prompt"`,
 		`keymap: session-dock "a": unknown command "help"`,
-		`keymap: transcript "b": unknown command "help"`,
 	}
 	if strings.Join(errs, "\n") != strings.Join(want, "\n") {
 		t.Errorf("nothing acts on these commands there, so mapping them must fail:\n%s", strings.Join(errs, "\n"))

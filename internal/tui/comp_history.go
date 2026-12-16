@@ -396,23 +396,11 @@ func (h historyComp) view(c *ctx, w, ht int) string {
 
 func (h historyComp) footer(c *ctx) []binding {
 	if !h.inProject {
-		binds := []binding{listKeys.TabNext, historyProjectsKeys.Bottom}
-		if h.projQuery == "" && slices.ContainsFunc(h.projRows(), func(r histRow) bool { return r.kind == histHeader }) {
-			binds = append(binds, historyProjectsKeys.Fold)
-		}
-		return append(binds, projectsKeys.Filter,
-			clearFilterKey(historyProjectsKeys.Back, h.projQuery != ""), historyProjectsKeys.Refresh, projectsKeys.Help)
+		return []binding{projectsKeys.Filter,
+			clearFilterKey(historyProjectsKeys.Back, h.projQuery != ""), historyProjectsKeys.Refresh, projectsKeys.Help}
 	}
-	var binds []binding
-	if h.scoped() {
-		binds = append(binds, listKeys.TabNext)
-	}
-	binds = append(binds, historySessionsKeys.Bottom)
-	if h.sessQuery == "" && slices.ContainsFunc(h.sessRows(), func(r histRow) bool { return r.kind == histHeader }) {
-		binds = append(binds, historyProjectsKeys.Fold)
-	}
-	binds = append(binds, historySessionsKeys.Resume, transcriptKeys.Export, listKeys.Filter,
-		clearFilterKey(historySessionsKeys.Back, h.sessQuery != ""))
+	binds := []binding{historySessionsKeys.Resume, transcriptKeys.Export, listKeys.Filter,
+		clearFilterKey(historySessionsKeys.Back, h.sessQuery != "")}
 	if h.hasMore {
 		binds = append(binds, historySessionsKeys.More)
 	}
@@ -713,12 +701,7 @@ func (h historyComp) commands(*ctx) []binding {
 	return bindingsOf(historyProjectsKeys, historySessionsKeys.Info, listKeys.TabPrev, listKeys.TabNext, projectsKeys.Filter)
 }
 
-func (h historyComp) offers(*ctx) []binding {
-	if h.inProject {
-		return nil
-	}
-	return sectionOffers[h.section()].keys
-}
+func (h historyComp) offers(*ctx) []binding { return sectionOffers[h.section()].keys }
 
 // folderIndex is the index of folder p in ps, or -1.
 func folderIndex(ps []session.HistoryProject, p session.HistoryProject) int {

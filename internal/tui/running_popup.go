@@ -160,7 +160,7 @@ func (p runningPopup) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
 	area := c.m.mainRect()
 	rows := c.m.runningRows(p.kind)
 	f := popupFrame{width: min(area.Dx(), maxCardWidth), title: p.kind.title()}
-	f.help = c.m.hints(f.innerWidth(), hint("↑/↓", "move"), hint("enter", "open"), hint("esc", "cancel"))
+	f.help = c.m.hints(f.innerWidth(), hint("enter", "open"), hint("esc", "cancel"))
 	iw := f.innerWidth()
 	cursor := min(p.cursor, len(rows)-1)
 	l := itemLines{key: p.id()}

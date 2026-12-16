@@ -8,9 +8,9 @@
 ▎  󰉋 repo │                                                                                                  │         
     repo-│ >toggle                                                                                          │         
           │                                                                                                  │▀▀▀▀▀▀▀▀▀
-          │ > toggle pin                   P shift+p                                                         │▄▄▄▄▄▄▄▄▄
+          │ > toggle pin                   P                                                                 │▄▄▄▄▄▄▄▄▄
           │ > toggle mouse                                                                                   │         
-          │ > toggle hidden                H shift+h                                                         │         
+          │ > toggle hidden                H                                                                 │         
           │ > toggle show-gone             zx                                                                │▀▀▀▀▀▀▀▀▀
           │ > toggle show-hidden           z.                                                                │
           │ > toggle left-sidebar          ␣o                                                                │
@@ -22,7 +22,7 @@
           │                                                                                                  │
           │                                                                                                  │
           │                                                                                                  │
-          │ ↑/↓ choose · enter run · esc close                                                               │
+          │ enter run · esc close                                                                            │
           ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
                                     │
                                     │

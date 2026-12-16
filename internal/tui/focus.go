@@ -76,11 +76,7 @@ func (m model) runKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.showHelp {
-		if mm, ok := m.helpKey(msg); ok {
-			return mm, nil
-		}
-		m.showHelp = false
-		return m, nil
+		return m.helpKey(msg)
 	}
 	if mm, cmd, ok := m.focusKey(msg); ok {
 		return mm, cmd
@@ -142,8 +138,7 @@ func (m model) focusKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		if m.focused == leftSidebar || m.onRowPane() {
 			m.flash = ""
 		}
-		m.showHelp, m.helpScroll = true, 0
-		return m, nil, true
+		return m.openHelp(), nil, true
 	case m.offered(listKeys.Quit) && m.matches(msg, listKeys.Quit):
 		mm, cmd := m.quit()
 		return mm, cmd, true

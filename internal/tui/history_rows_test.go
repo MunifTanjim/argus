@@ -181,17 +181,15 @@ func TestHistoryProjectReopenUnfolds(t *testing.T) {
 	}
 }
 
-func TestHistoryProjectFooterFoldKey(t *testing.T) {
+// Fold is a move key, which the footer leaves to the help.
+func TestHistoryProjectFooterHasNoFoldKey(t *testing.T) {
 	hasFold := func(m model) bool {
 		return slices.ContainsFunc(historyOf(m).footer(&ctx{m: &m}), func(b binding) bool {
 			return offersKey([]binding{historyProjectsKeys.Fold}, b)
 		})
 	}
-	if !hasFold(historyWith(twoNodeProjects())) {
-		t.Error("the footer should show the fold key when headers show")
-	}
-	if hasFold(historyWith(historyProjectsAB())) {
-		t.Error("the footer should not show the fold key without headers")
+	if hasFold(historyWith(twoNodeProjects())) || hasFold(historyWith(historyProjectsAB())) {
+		t.Error("the footer should not show the fold key")
 	}
 }
 

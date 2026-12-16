@@ -17,15 +17,23 @@ var focusMoves = bindingsOf(paneKeys, projectsKeys.ToggleSidebar, projectsKeys.T
 type offer struct {
 	keys  []binding
 	where string
+	// always are offered with no condition.
+	always []binding
 }
+
+func (o offer) all() []binding { return slices.Concat(o.always, o.keys) }
 
 var sectionOffers = func() map[string]offer {
 	help := []binding{projectsKeys.Help}
 	helpQuit := []binding{projectsKeys.Help, listKeys.Quit}
 	// A file and the right sidebar's tabs offer what the main pane's component
-	// offers: the workspace pane's help and quit, and nothing over a transcript.
-	withPane := offer{keys: helpQuit, where: "over the workspace pane"}
+	// offers: help, and quit over the workspace pane. always is for the docs
+	// and the focus lists. At runtime their offers come from the base, so
+	// every base that hosts them must offer help.
+	withPane := offer{always: help, keys: []binding{listKeys.Quit}, where: "over the workspace pane"}
 	return map[string]offer{
+		"transcript":       {keys: help},
+		"visual":           {keys: help},
 		"project-tree":     {keys: helpQuit},
 		"sidebar-sessions": {keys: helpQuit},
 		"workspace":        {keys: helpQuit},
@@ -35,14 +43,14 @@ var sectionOffers = func() map[string]offer {
 		"logs":             {keys: help},
 		"settings":         {keys: helpQuit},
 		"terminals":        {keys: helpQuit},
-		"history":          {keys: help, where: "project list"},
+		"history":          {keys: help},
 		"file":             withPane,
 		"file-tree":        withPane,
 		"changes":          withPane,
 	}
 }()
 
-func focusFor(s string) []binding { return slices.Concat(focusMoves, sectionOffers[s].keys) }
+func focusFor(s string) []binding { return slices.Concat(focusMoves, sectionOffers[s].all()) }
 
 // focusWithout is focusFor less drop, for a section where they do nothing.
 func focusWithout(s string, drop ...any) []binding {

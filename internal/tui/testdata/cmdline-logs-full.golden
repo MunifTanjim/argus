@@ -17,8 +17,8 @@
                                                                                    │
 ╭──────────────────────────────────────╮                                           │
 │ back                       esc       │                                           │
-│ goto bottom                G shift+g │                                           │
-│ goto top                   gg        │                                           │
+│ goto bottom                G ^end    │                                           │
+│ goto top                   gg ^home  │                                           │
 │ help                       g?        │                                           │
 │ open palette               ^k        │                                           │
 │ scroll down                ↓ j       │                                           │

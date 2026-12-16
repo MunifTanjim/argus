@@ -143,7 +143,7 @@ func (a addProjectComp) footerText(*ctx) string {
 	if a.step == addProjectStepPath {
 		return dimStyle.Render(dirInputHint)
 	}
-	return dimStyle.Render("↑/↓ move · enter select · esc cancel")
+	return dimStyle.Render("enter select · esc cancel")
 }
 
 // beginAddProject opens the flow (see beginFlow).

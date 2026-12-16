@@ -230,7 +230,7 @@ func (p palettePopup) footer() []binding {
 	if p.cursor < len(p.matches) && len(p.matches[p.cursor].actions) > 0 {
 		act = p.matches[p.cursor].actions[0].name
 	}
-	out := []binding{hint("↑/↓", "choose"), hint("enter", act)}
+	out := []binding{hint("enter", act)}
 	if p.canNarrow() {
 		out = append(out, hint("tab", "narrow"))
 	}

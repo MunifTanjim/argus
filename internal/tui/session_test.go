@@ -798,23 +798,17 @@ func TestSessionCardAgentLabelGated(t *testing.T) {
 	}
 }
 
-func TestSessionFooterIncludesRawHintWhenStarting(t *testing.T) {
+func TestSessionFooterIncludesRawHint(t *testing.T) {
 	foot := func(m model) string { m.width = 120; return ansi.Strip(m.currentFooter()) }
 
 	m := sessionModel(nil)
-	s := m.sessions["s1"]
-	s.Status = session.StatusStarting
-	m.sessions["s1"] = s
-
-	if !strings.Contains(foot(m), "^t") {
-		t.Errorf("starting session footer should include ctrl+t hint: %q", foot(m))
-	}
-
-	// Non-starting session should not include ctrl+t in the default footer.
-	s.Status = session.StatusIdle
-	m.sessions["s1"] = s
-	if strings.Contains(foot(m), "^t") {
-		t.Errorf("idle session footer should not include ctrl+t hint: %q", foot(m))
+	for _, st := range []session.Status{session.StatusStarting, session.StatusIdle} {
+		s := m.sessions["s1"]
+		s.Status = st
+		m.sessions["s1"] = s
+		if !strings.Contains(foot(m), "^t") {
+			t.Errorf("%s session footer should include ctrl+t hint: %q", st, foot(m))
+		}
 	}
 }
 

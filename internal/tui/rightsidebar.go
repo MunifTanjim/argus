@@ -48,8 +48,6 @@ func (r rightSidebarState) rawWidth() int {
 	return r.width
 }
 
-func (r rightSidebarState) tabLabel() string { return strings.ToLower(sideTabNames[r.tab]) }
-
 func (r rightSidebarState) handleKey(c *ctx, msg tea.KeyPressMsg) (rightSidebarState, bool) {
 	k := projectsKeys
 	m := c.m
@@ -130,7 +128,7 @@ func (r rightSidebarState) footerText(c *ctx) string {
 	m, k := c.m, projectsKeys
 	keys := r.current().footer(c)
 	if offersKey(r.current().offers(c), k.Help) {
-		return m.footer(append(keys, m.sideKey(k.ToggleFiles), k.Help)...)
+		return m.footer(append(keys, k.Help)...)
 	}
 	return m.footer(append(keys, k.Refresh)...)
 }

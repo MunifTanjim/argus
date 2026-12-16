@@ -263,21 +263,15 @@ func (f fileComp) content(c *ctx, w, h int) string {
 	return dimStyle.Render(title) + "\n" + fileViewRows(f.lines, f.scroll, max(1, h-1), w, f.wrap)
 }
 
-func (f fileComp) footerText(c *ctx) string {
-	m := c.m
-	if offersKey(f.offers(c), projectsKeys.Help) {
-		return m.footer(append(f.footer(c), projectsKeys.Help)...)
-	}
-	return m.footer(f.footer(c)...)
-}
+func (f fileComp) footerText(c *ctx) string { return c.m.footer(f.footer(c)...) }
 
 func (f fileComp) footer(*ctx) []binding {
 	fk := fileViewKeys
-	b := []binding{helpAs(fk.Up, "scroll"), helpAs(fk.HalfDown, "half"), helpAs(fk.Bottom, "ends")}
+	var b []binding
 	if f.diff {
-		b = append(b, fk.NextFile)
+		b = append(b, fk.PrevFile)
 	}
-	return append(b, fk.Wrap, helpAs(fk.Refresh, "reload"), helpAs(fk.Back, "close"))
+	return append(b, fk.Wrap, helpAs(fk.Refresh, "reload"))
 }
 
 // openFile is the file open over the main pane's component, under the spawn

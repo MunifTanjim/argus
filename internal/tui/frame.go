@@ -547,7 +547,7 @@ func (m model) currentFooter() string {
 	case m.flash != "":
 		return asstStyle.Render(firstLine(m.flash))
 	case m.showHelp:
-		return m.plainFooter(hint("any key", "close"))
+		return m.plainFooter(hint("esc", "close"))
 	}
 	if f, ok := comp.(footerTexter); ok {
 		return f.footerText(c)

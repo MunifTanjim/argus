@@ -218,7 +218,7 @@ func TestTreeAboveHomeKeepsTheHomeCursor(t *testing.T) {
 		t.Error("Home under the tree should draw its cursor card")
 	}
 	out := ansi.Strip(m.View().Content)
-	if !strings.Contains(out, "s spawn · / filter") {
+	if !strings.Contains(out, "/ filter · g? help") {
 		t.Errorf("the tree's footer should show:\n%s", out)
 	}
 	if homeOf(m).cursor != 1 {

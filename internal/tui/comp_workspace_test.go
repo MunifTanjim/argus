@@ -262,9 +262,6 @@ func TestWorkspaceWithoutTmuxHasNoTerminalsTab(t *testing.T) {
 	if v := viewText(m); strings.Contains(v, "Terminals") || !strings.Contains(v, "Sessions  History") {
 		t.Fatalf("the pane of a node without tmux should show Sessions and History only:\n%s", v)
 	}
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "tabs") {
-		t.Errorf("footer = %q, want the tab hint for History", f)
-	}
 	m = typeKeys(m, "gt")
 	if h, ok := m.baseComp().(historyComp); !ok || h.ws != "n1:w1" {
 		t.Fatalf("gt: base = %T, want n1:w1's History", m.baseComp())

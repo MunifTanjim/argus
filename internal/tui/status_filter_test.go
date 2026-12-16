@@ -226,7 +226,7 @@ func TestWorkspaceStatusFilterEmptyHint(t *testing.T) {
 	m := wsStatusModel()
 	delete(m.sessions, "n1:s5")
 	m.refilter("")
-	if f := ansi.Strip(m.View().Content); !strings.Contains(f, "1 status") {
+	if f := ansi.Strip(m.View().Content); !strings.Contains(f, "1/2/3 status") {
 		t.Errorf("the workspace footer should list the status keys:\n%s", f)
 	}
 	m = pressKeys(m, keyMsg("3"))
@@ -244,7 +244,7 @@ func TestWorkspaceStatusFilterEmptyHint(t *testing.T) {
 
 func TestStatusFilterKeysInHomeFooter(t *testing.T) {
 	m := statusModel()
-	if f := ansi.Strip(m.View().Content); !strings.Contains(f, "1 status") {
+	if f := ansi.Strip(m.View().Content); !strings.Contains(f, "1/2/3 status") {
 		t.Errorf("home footer should list the status keys:\n%s", f)
 	}
 	m = statusModel()
@@ -260,17 +260,16 @@ func TestStatusFilterKeysInHomeFooter(t *testing.T) {
 }
 
 func TestStatusFilterKeysInHelp(t *testing.T) {
-	var names []string
+	var keys []string
 	for _, g := range statusModel().helpGroups() {
 		for _, r := range g.rows {
-			if strings.HasPrefix(r.name, "filter status-") && strings.HasPrefix(r.desc, "filter by status") {
-				names = append(names, r.name)
+			if strings.HasPrefix(r.desc, "toggle ") && strings.HasSuffix(r.desc, " sessions") {
+				keys = append(keys, r.key)
 			}
 		}
 	}
-	want := []string{"filter status-blocked"}
-	if !slices.Equal(names, want) {
-		t.Errorf("help rows = %q, want %q", names, want)
+	if want := []string{"1", "2", "3"}; !slices.Equal(keys, want) {
+		t.Errorf("status help rows have keys %q, want %q", keys, want)
 	}
 }
 

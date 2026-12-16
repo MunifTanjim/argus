@@ -190,7 +190,7 @@ func (d dockComp) footer(c *ctx) []binding {
 		return append(binds, promptKeys.Read, sessionKeys.Raw)
 	}
 	multi := c.m.isMultiQuestion()
-	binds := []binding{promptKeys.Up}
+	var binds []binding
 	if multi {
 		binds = append(binds, promptKeys.TabPrev, promptKeys.Next)
 	} else {
@@ -198,9 +198,6 @@ func (d dockComp) footer(c *ctx) []binding {
 	}
 	if q := d.activeQuestion(c); q != nil && q.AllowNotes && !d.onSubmitTab(c) {
 		binds = append(binds, promptKeys.Note)
-	}
-	if d.dockScrolls(c) {
-		binds = append(binds, promptKeys.HalfUp)
 	}
 	binds = append(binds, promptKeys.Read)
 	if !multi {

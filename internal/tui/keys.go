@@ -8,6 +8,7 @@ import (
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // Live screen passthrough keys are not here: they go to the PTY directly.
@@ -102,14 +103,14 @@ var listKeys = struct {
 }{
 	Up:       nb("prev", "<Up> k", "move"),
 	Down:     nb("next", "<Down> j", ""),
-	Top:      nb("goto top", "gg", ""),
-	Bottom:   nb("goto bottom", "G", "ends"),
+	Top:      nb("goto top", "gg <C-Home>", ""),
+	Bottom:   nb("goto bottom", "G <C-End>", "top/bottom"),
 	HalfUp:   nb("scroll half-page-up", "<C-u>", ""),
 	HalfDown: nb("scroll half-page-down", "<C-d>", ""),
 	PageUp:   nb("scroll page-up", "<C-b> <PageUp>", ""),
 	PageDown: nb("scroll page-down", "<C-f> <PageDown>", ""),
 	Open:     nb("open", "<CR>", "open"),
-	Jump:     nm("open tmux-pane", "O", "jump"),
+	Jump:     nm("open tmux-pane", "O", "tmux pane"),
 	TabPrev:  nb("tab prev", "gT", ""),
 	TabNext:  nb("tab next", "gt", "tabs"),
 	New:      nm("session spawn", "s", "spawn"),
@@ -119,7 +120,7 @@ var listKeys = struct {
 	Back:     nb("back", "<Esc>", "tree"),
 	Quit:     nm("quit", "Q", "quit"),
 
-	WorkspaceOnly: nm("toggle workspace-only", "zw", "workspace"),
+	WorkspaceOnly: nm("toggle workspace-only", "zw", "this workspace"),
 	Filter:        nb("filter-sessions", "/", "filter"),
 	GroupBy:       nm("cycle group-by", "zg", "group"),
 
@@ -160,8 +161,8 @@ var projectsKeys = struct {
 }{
 	Up:            nb("prev", "<Up> k", "move"),
 	Down:          nb("next", "<Down> j", ""),
-	Top:           nb("goto top", "gg", ""),
-	Bottom:        nb("goto bottom", "G", "ends"),
+	Top:           nb("goto top", "gg <C-Home>", ""),
+	Bottom:        nb("goto bottom", "G <C-End>", "top/bottom"),
 	HalfUp:        nb("scroll half-page-up", "<C-u>", ""),
 	HalfDown:      nb("scroll half-page-down", "<C-d>", ""),
 	PageUp:        nb("scroll page-up", "<C-b> <PageUp>", ""),
@@ -215,14 +216,14 @@ var transcriptKeys = struct {
 }{
 	ScrollUp:   nb("scroll up", "<Up> k", "scroll"),
 	ScrollDown: nb("scroll down", "<Down> j", ""),
-	PromptNext: nb("next prompt", "}", "prompt"),
-	PromptPrev: nb("prev prompt", "{", ""),
+	PromptNext: nb("next prompt", "}", ""),
+	PromptPrev: nb("prev prompt", "{", "prompts"),
 	HalfUp:     nb("scroll half-page-up", "<C-u>", ""),
 	HalfDown:   nb("scroll half-page-down", "<C-d>", ""),
 	PageUp:     nb("scroll page-up", "<C-b> <PageUp>", ""),
 	PageDown:   nb("scroll page-down", "<C-f> <PageDown>", ""),
-	Top:        nb("goto top", "gg", ""),
-	Bottom:     nb("goto bottom", "G", "ends"),
+	Top:        nb("goto top", "gg <C-Home>", ""),
+	Bottom:     nb("goto bottom", "G <C-End>", "top/bottom"),
 	Collapse:   nb("fold close", "h <Left> zc", "fold"),
 	Expand:     nb("fold open", "l <Right> zo", ""),
 	Detail:     nb("open", "<CR>", "detail"),
@@ -248,8 +249,8 @@ var detailKeys = struct {
 	HalfDown:   nb("scroll half-page-down", "<C-d>", ""),
 	PageUp:     nb("scroll page-up", "<C-b> <PageUp>", ""),
 	PageDown:   nb("scroll page-down", "<C-f> <PageDown>", ""),
-	Top:        nb("goto top", "gg", ""),
-	Bottom:     nb("goto bottom", "G", ""),
+	Top:        nb("goto top", "gg <C-Home>", ""),
+	Bottom:     nb("goto bottom", "G <C-End>", ""),
 	Collapse:   nb("fold close", "h <Left> zc", "fold"),
 	Expand:     nb("fold open", "l <Right> zo", ""),
 	Drill:      nb("open", "<CR>", "drill"),
@@ -273,8 +274,8 @@ var visualKeys = struct {
 	LineStart:     nb("cursor line-start", "0", ""),
 	FirstNonBlank: nb("cursor first-non-blank", "^", ""),
 	LineEnd:       nb("cursor line-end", "$", ""),
-	Top:           nb("goto top", "gg", ""),
-	Bottom:        nb("goto bottom", "G", ""),
+	Top:           nb("goto top", "gg <C-Home>", ""),
+	Bottom:        nb("goto bottom", "G <C-End>", ""),
 	HalfUp:        nb("scroll half-page-up", "<C-u>", ""),
 	HalfDown:      nb("scroll half-page-down", "<C-d>", ""),
 	PageUp:        nb("scroll page-up", "<C-b> <PageUp>", ""),
@@ -292,8 +293,8 @@ var sessionKeys = struct {
 	FocusPrompt, FocusTranscript, Raw, Tasks, Info, Subagents, Shells, Workspace, Workflows binding
 }{
 	FocusPrompt:     nm("focus prompt", "<Tab>", "prompt"),
-	FocusTranscript: nm("focus transcript", "<Tab>", "read"),
-	Raw:             nm("open live-screen", "<C-t>", "raw"),
+	FocusTranscript: nm("focus transcript", "<Tab>", "transcript"),
+	Raw:             nm("open live-screen", "<C-t>", "live screen"),
 	Tasks:           nm("open tasks", "", "tasks"),
 	Info:            nm("session info", "", "info"),
 	Subagents:       nm("open subagent", "", "subagents"),
@@ -333,10 +334,10 @@ var promptKeys = struct {
 	Submit:      nb("answer submit", "<CR>", "submit"),
 	Next:        nb("answer submit", "<CR>", "next"), // footer label for multi-question advance
 	Select:      nb("toggle selection", "<Space>", "toggle"),
-	Read:        nb("focus transcript", "<Tab>", "read"),
+	Read:        nb("focus transcript", "<Tab>", "transcript"),
 	Back:        nb("back", "<Esc>", "back"),
 	Note:        nb("answer note", "n", "note"),
-	AttachImage: nb("attach image", "<C-v>", "image"),
+	AttachImage: nb("attach image", "<C-v>", "paste"),
 }
 
 var historyProjectsKeys = struct {
@@ -344,8 +345,8 @@ var historyProjectsKeys = struct {
 }{
 	Up:       nb("prev", "<Up> k", "move"),
 	Down:     nb("next", "<Down> j", ""),
-	Top:      nb("goto top", "gg", ""),
-	Bottom:   nb("goto bottom", "G", "ends"),
+	Top:      nb("goto top", "gg <C-Home>", ""),
+	Bottom:   nb("goto bottom", "G <C-End>", "top/bottom"),
 	HalfUp:   nb("scroll half-page-up", "<C-u>", ""),
 	HalfDown: nb("scroll half-page-down", "<C-d>", ""),
 	PageUp:   nb("scroll page-up", "<C-b> <PageUp>", ""),
@@ -362,8 +363,8 @@ var historySessionsKeys = struct {
 }{
 	Up:       nb("prev", "<Up> k", "move"),
 	Down:     nb("next", "<Down> j", ""),
-	Top:      nb("goto top", "gg", ""),
-	Bottom:   nb("goto bottom", "G", "ends"),
+	Top:      nb("goto top", "gg <C-Home>", ""),
+	Bottom:   nb("goto bottom", "G <C-End>", "top/bottom"),
 	HalfUp:   nb("scroll half-page-up", "<C-u>", ""),
 	HalfDown: nb("scroll half-page-down", "<C-d>", ""),
 	PageUp:   nb("scroll page-up", "<C-b> <PageUp>", ""),
@@ -386,8 +387,8 @@ var logsKeys = struct {
 	HalfDown: nb("scroll half-page-down", "<C-d>", ""),
 	PageUp:   nb("scroll page-up", "<C-b> <PageUp>", ""),
 	PageDown: nb("scroll page-down", "<C-f> <PageDown>", ""),
-	Top:      nb("goto top", "gg", ""),
-	Bottom:   nb("goto bottom", "G", "ends"),
+	Top:      nb("goto top", "gg <C-Home>", ""),
+	Bottom:   nb("goto bottom", "G <C-End>", "top/bottom"),
 	Back:     nb("back", "<Esc>", "back"),
 }
 
@@ -401,11 +402,11 @@ var fileViewKeys = struct {
 	HalfDown: nb("scroll half-page-down", "<C-d>", ""),
 	PageUp:   nb("scroll page-up", "<C-b> <PageUp>", ""),
 	PageDown: nb("scroll page-down", "<C-f> <PageDown>", ""),
-	Top:      nb("goto top", "gg", ""),
-	Bottom:   nb("goto bottom", "G", "ends"),
+	Top:      nb("goto top", "gg <C-Home>", ""),
+	Bottom:   nb("goto bottom", "G <C-End>", "top/bottom"),
 	Wrap:     nm("toggle line-wrap", "yow", "wrap"),
-	NextFile: nm("next diff-file", "]f", "file"),
-	PrevFile: nm("prev diff-file", "[f", ""),
+	NextFile: nm("next diff-file", "]f", ""),
+	PrevFile: nm("prev diff-file", "[f", "file"),
 	Refresh:  nm("refresh", "gr", "refresh"),
 	Back:     nb("back", "<Esc>", "back"),
 }
@@ -486,10 +487,16 @@ func (m model) keymap() *keymap {
 
 // --- footers ------------------------------------------------------------------
 
-// footer renders a one-line help view from the given bindings (empty-help ones are
-// skipped). Built per call so it needs no model state and works in tests with a
+// footer renders a one-line help view from the given bindings (empty-help ones
+// are skipped), with the help key when the focused component offers it. Built
+// per call so it needs no model state and works in tests with a
 // model literal.
 func (m model) footer(bindings ...binding) string {
+	if len(m.popups) == 0 && m.offered(projectsKeys.Help) && !offersKey(bindings, projectsKeys.Help) {
+		bindings = append(bindings, projectsKeys.Help)
+	}
+	bindings = slices.Clone(bindings)
+	slices.SortStableFunc(bindings, func(a, b binding) int { return footerRank[a.name] - footerRank[b.name] })
 	sk := m.keymap().screenKeys(m.screen())
 	shown := map[string]bool{}
 	for _, b := range bindings {
@@ -504,6 +511,25 @@ func (m model) footer(bindings ...binding) string {
 	}
 	return m.plainFooter(bindings...)
 }
+
+// footerRank orders the footer the same in every view: the view's own keys
+// (rank 0) in the order it gives them, then these shared keys.
+var footerRank = func() map[string]int {
+	lk := listKeys
+	out := map[string]int{}
+	for i, bs := range [][]binding{
+		{lk.StatusBlocked, lk.StatusWaiting, lk.StatusWorking, lk.StatusClear},
+		{lk.Filter, projectsKeys.Filter},
+		{lk.Back},
+		{lk.Refresh},
+		{projectsKeys.Help},
+	} {
+		for _, b := range bs {
+			out[b.name] = i + 1
+		}
+	}
+	return out
+}()
 
 // plainFooter is footer without the user's mappings, for screens where keys
 // do not reach the focused component, such as the help.
@@ -523,14 +549,46 @@ func showsDesc(b binding) bool {
 	return b.Enabled() && b.Help().Desc != "" && !paired
 }
 
+// hints keeps the help entry last and never truncates it: when the line is
+// too wide, the entries before it lose their tail.
 func (m model) hints(w int, bindings ...binding) string {
+	i := slices.IndexFunc(bindings, func(b binding) bool { return b.name == projectsKeys.Help.name && b.Enabled() })
+	if i < 0 {
+		return m.shortHelp(w, bindings...)
+	}
+	rest := slices.DeleteFunc(slices.Clone(bindings), func(b binding) bool { return b.name == projectsKeys.Help.name })
+	tail := m.shortHelp(0, bindings[i])
+	if tail == "" {
+		return m.shortHelp(w, rest...)
+	}
+	sep := helpStyles().ShortSeparator.Render(hintSep)
+	if w > 0 && lipgloss.Width(tail) >= w {
+		return tail
+	}
+	room := 0
+	if w > 0 {
+		room = max(1, w-lipgloss.Width(tail)-lipgloss.Width(sep))
+	}
+	body := m.shortHelp(room, rest...)
+	if body == "" {
+		return tail
+	}
+	return body + sep + tail
+}
+
+const hintSep = " · "
+
+func (m model) shortHelp(w int, bindings ...binding) string {
 	h := help.New()
 	h.Styles = helpStyles()
-	h.ShortSeparator = " · "
+	h.ShortSeparator = hintSep
 	h.SetWidth(w)
-	kb := make([]key.Binding, len(bindings))
-	for i, b := range bindings {
-		kb[i] = m.helpBinding(b)
+	kb := make([]key.Binding, 0, len(bindings))
+	for _, b := range bindings {
+		// An entry with no key and no text would show as a bare separator.
+		if hb := m.helpBinding(b); hb.Help() != (key.Help{}) {
+			kb = append(kb, hb)
+		}
 	}
 	return h.ShortHelpView(kb)
 }

@@ -7,18 +7,21 @@ import (
 	"charm.land/bubbles/v2/key"
 )
 
-// labelPairs names the two commands whose keys share one footer label, in
-// label order ("gg/G" is goto top then goto bottom).
-var labelPairs = func() map[string][2]string {
-	out := map[string][2]string{}
-	for _, p := range [][2]string{
+// labelPairs names the commands whose keys share one footer label, in label
+// order ("gg/G" is goto top then goto bottom).
+var labelPairs = func() map[string][]string {
+	out := map[string][]string{}
+	for _, p := range [][]string{
 		{"prev", "next"}, {"scroll up", "scroll down"}, {"goto top", "goto bottom"},
 		{"scroll half-page-up", "scroll half-page-down"}, {"scroll page-up", "scroll page-down"}, {"tab prev", "tab next"},
-		{"fold close", "fold open"}, {"sidebar narrower", "sidebar wider"}, {"next diff-file", "prev diff-file"},
-		{"next prompt", "prev prompt"},
+		{"fold close", "fold open"}, {"sidebar narrower", "sidebar wider"}, {"prev diff-file", "next diff-file"},
+		{"prev prompt", "next prompt"},
 		{"focus next", "focus prev"},
+		{"filter status-blocked", "filter status-waiting", "filter status-working"},
 	} {
-		out[p[0]], out[p[1]] = p, p
+		for _, n := range p {
+			out[n] = p
+		}
 	}
 	return out
 }()
@@ -46,7 +49,7 @@ func (m model) helpBinding(b binding) key.Binding {
 	}
 	names := []string{b.name}
 	if p, ok := labelPairs[b.name]; ok {
-		names = p[:]
+		names = p
 	}
 	parts := make([]string, 0, len(names))
 	for _, n := range names {
@@ -95,31 +98,6 @@ func cmdBinding(screen string, b binding, name string) (binding, bool) {
 		}
 	}
 	return binding{}, false
-}
-
-// helpKeys is the help table's key column for b and its label partner.
-func (m model) helpKeys(section string, b binding) string {
-	sk := m.keymap().screenKeys(section)
-	names := []string{b.name}
-	if p, ok := labelPairs[b.name]; ok {
-		names = p[:]
-	}
-	cmds := make([]string, 0, len(names))
-	for _, n := range names {
-		cb, ok := cmdBinding(section, b, n)
-		if !ok {
-			continue
-		}
-		var labels []string
-		for _, id := range sk.listedKeys(cb) {
-			labels = append(labels, keyLabel(id))
-		}
-		if len(labels) == 0 {
-			continue
-		}
-		cmds = append(cmds, strings.Join(labels, " "))
-	}
-	return strings.Join(cmds, "/")
 }
 
 // keyText is the label of b's first effective key, for sentences that name a

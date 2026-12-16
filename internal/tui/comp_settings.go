@@ -158,7 +158,7 @@ func (s settingsComp) close(c *ctx) tea.Cmd {
 }
 
 func (s settingsComp) footer(c *ctx) []binding {
-	out := []binding{listKeys.TabNext}
+	var out []binding
 	switch {
 	case s.sub == settingsPaired:
 		if !s.pairable() {
@@ -169,7 +169,7 @@ func (s settingsComp) footer(c *ctx) []binding {
 		}
 		out = append(out, settingsKeys.Pair)
 	case s.text != textNone:
-		out = append(out, logsKeys.Bottom)
+		// A text view has only move keys, which the footer does not list.
 	default:
 		if d, ok := s.device(); ok && s.lock.Status.SignerTrusted {
 			if d.Authorized {

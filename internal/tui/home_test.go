@@ -390,14 +390,14 @@ func TestSpinnerRunsInFramedViews(t *testing.T) {
 	}
 }
 
-func TestFilteredTreeFooterStillShowsQuit(t *testing.T) {
+func TestFilteredTreeFooterShowsClearFilter(t *testing.T) {
 	m := homeTestModel()
 	m = withView(m, viewTree)
 	m = withFocus(m, leftSidebar)
 	m.left.tree.rebuild()
 	m.left.tree.setFilter("argus")
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "clear filter") || !strings.Contains(f, "quit") {
-		t.Errorf("filtered tree footer = %q, want both clear filter and quit", f)
+	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "esc clear filter") {
+		t.Errorf("filtered tree footer = %q, want esc clear filter", f)
 	}
 }
 
@@ -553,9 +553,6 @@ func TestEmptyHomeSplashIsFullScreen(t *testing.T) {
 	if strings.Contains(out, "Projects") {
 		t.Error("the full-screen splash should not draw the tree")
 	}
-	if !strings.Contains(out, "esc tree") {
-		t.Error("the splash footer should say how to reach the tree")
-	}
 
 	res, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEscape})
 	mm := res.(model)
@@ -591,12 +588,16 @@ func TestHelpOpensFromHomeTabs(t *testing.T) {
 		m.height = 40
 		m = withView(m, view)
 		m = typeKeys(m, "g?")
-		if out := ansi.Strip(m.View().Content); !m.showHelp || !strings.Contains(out, "Manage (tree)") || !strings.Contains(out, "any key close") {
+		if out := ansi.Strip(m.View().Content); !m.showHelp || !strings.Contains(out, "General") || !strings.Contains(out, "esc close") {
 			t.Errorf("view %v: g? should show the help:\n%s", view, out)
 		}
-		m, _ = upd(m, keyMsg("j"))
+		m, _ = upd(m, keyMsg("x"))
+		if !m.showHelp {
+			t.Errorf("view %v: a key that is not a help key should leave the help open", view)
+		}
+		m, _ = upd(m, keyMsg("esc"))
 		if m.showHelp || viewOf(m) != view {
-			t.Errorf("view %v: any key should close the help and stay: help=%v view=%v", view, m.showHelp, viewOf(m))
+			t.Errorf("view %v: esc should close the help and stay: help=%v view=%v", view, m.showHelp, viewOf(m))
 		}
 	}
 }

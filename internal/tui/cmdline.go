@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -54,18 +55,30 @@ func (m model) commandSet() []binding {
 // applies reports whether b acts now. On the tree, a command that acts on one
 // kind of row applies on that kind of row only.
 func (m model) applies(b binding) bool {
+	r, ok := m.left.tree.cursorRow()
+	return m.actsOnRows(b, func(acts func(projectsRow) bool) bool { return ok && acts(r) })
+}
+
+// appliesInPane reports whether b acts on the focused pane: on the tree, a
+// row command applies when some row is of a kind it acts on.
+func (m model) appliesInPane(b binding) bool {
+	return m.actsOnRows(b, func(acts func(projectsRow) bool) bool { return slices.ContainsFunc(m.left.tree.rows, acts) })
+}
+
+// actsOnRows reports whether b acts, where some reports whether it acts on
+// the tree rows that count. A command that acts on no row always acts.
+func (m model) actsOnRows(b binding, some func(func(projectsRow) bool) bool) bool {
 	switch b.name {
 	case nodeKeys.Wakelock.name:
-		r, ok := m.left.tree.cursorRow()
-		return ok && r.kind == rowNode
+		return some(func(r projectsRow) bool { return r.kind == rowNode })
 	case projectsKeys.TogglePin.name, projectsKeys.ToggleHidden.name:
-		return m.left.tree.cursorProjectID() != ""
+		// A workspace row acts on its project.
+		return some(func(r projectsRow) bool { return r.kind == rowProject || r.kind == rowWorkspace })
 	}
 	if m.screen() != "project-tree" || !treeRowCommands[b.name] {
 		return true
 	}
-	r, ok := m.left.tree.cursorRow()
-	return ok && slices.Contains(rowCommands[r.kind], b.name)
+	return some(func(r projectsRow) bool { return slices.Contains(rowCommands[r.kind], b.name) })
 }
 
 // rowCommands are the tree commands that act on each kind of row.
@@ -334,11 +347,22 @@ func (p cmdLinePopup) draw(c *ctx, scr uv.Screen, area uv.Rectangle) {
 }
 
 func keyLabels(sk *screenKeys, b binding) string {
-	var labels []string
-	for _, id := range sk.listedKeys(b) {
+	return strings.Join(listedLabels(sk, b), " ")
+}
+
+// listedLabels are the labels of b's listed keys, with no shift+x form of a
+// key that also shows as X.
+func listedLabels(sk *screenKeys, b binding) []string {
+	ids := sk.listedKeys(b)
+	labels := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if k, ok := strings.CutPrefix(id, "shift+"); ok && len([]rune(k)) == 1 &&
+			slices.Contains(ids, strings.ToUpper(k)) && unicode.IsLower([]rune(k)[0]) {
+			continue
+		}
 		labels = append(labels, keyLabel(id))
 	}
-	return strings.Join(labels, " ")
+	return labels
 }
 
 // The width fits every match, not only the shown ones, so it stays while

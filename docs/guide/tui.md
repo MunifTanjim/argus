@@ -70,8 +70,10 @@ plugin, and the new name applies after the current turn.
 
 ## Keys
 
-Press `g?` in a list or the sidebar to see every key and its command. The keys follow Vim, and you can
-change them. See
+Press `g?` to see the keys of the focused view. The help lists the keys of
+that view first, then the keys that work in every view. Press `/` in the help
+to filter it, and `esc` to close it. The keys follow Vim, and you can change
+them. See
 [Keymaps](#keymaps).
 
 Press `:` to open the command line. Type a command name and press `<CR>` to
@@ -160,9 +162,9 @@ tui:
 
 A mapping has a key on the left and keys on the right, as in Vim:
 
-- `:command name<CR>` runs a command. To find a command name, press `g?`. The
-  help shows the command name next to each key. The [command table](#commands)
-  lists every command.
+- `:command name<CR>` runs a command. To find a command name, press `:`. The
+  command line lists the command names of the current view, with their keys.
+  The [command table](#commands) lists every command.
 - A key or a key sequence, for example `j` or `<C-w>l`, does what that key does
   as a built-in key in the section. It never runs another mapping, so
   `"<C-n>": j` moves down even if you map `j` to something else.
@@ -320,9 +322,9 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `focus up` | `client.pane.focus.up` | changes, file, file-tree, history, home, logs, node, project, project-tree, session-dock, settings, sidebar-sessions, terminals, transcript, visual, workspace | `<C-w><Up>` `<C-w>k` |  |
 | `fold close` |  | changes, file-tree, history, project-tree, sidebar-sessions, transcript | `<Left>` `h` `zc` |  |
 | `fold open` |  | changes, file-tree, history, project-tree, sidebar-sessions, transcript | `<Right>` `l` `zo` |  |
-| `goto bottom` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `G` |  |
-| `goto top` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `gg` |  |
-| `help` |  | changes (over the workspace pane), file (over the workspace pane), file-tree (over the workspace pane), history (project list), home, logs, node, project, project-tree, settings, sidebar-sessions, terminals, workspace |  | `g?` |
+| `goto bottom` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `<C-End>` `G` |  |
+| `goto top` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `<C-Home>` `gg` |  |
+| `help` |  | changes, file, file-tree, history, home, logs, node, project, project-tree, settings, sidebar-sessions, terminals, transcript, visual, workspace |  | `g?` |
 | `hover` |  | changes, file-tree, project-tree, sidebar-sessions |  | `K` |
 | `next` |  | add-project, changes, file-tree, history, home, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, workspace | `<Down>` `j` (not session-dock) |  |
 | `next diff-file` |  | file |  | `]f` |
