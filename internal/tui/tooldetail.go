@@ -718,13 +718,16 @@ type askedQuestion struct {
 	ID          string `json:"id"`
 	Header      string `json:"header"`
 	Question    string `json:"question"`
-	MultiSelect bool   `json:"multiSelect"`
+	MultiSelect bool   `json:"multiSelect"` // Claude
+	Multiple    bool   `json:"multiple"`    // OpenCode
 	Options     []struct {
 		Label       string `json:"label"`
 		Description string `json:"description"`
 		Preview     string `json:"preview"`
 	} `json:"options"`
 }
+
+func (q askedQuestion) multi() bool { return q.MultiSelect || q.Multiple }
 
 // questionDetail renders a questions/options tool (Claude AskUserQuestion, OpenCode
 // question), marking the chosen option. The answered result carries
@@ -739,10 +742,52 @@ func (m model) questionDetail(it transcript.Entry, width int, brand string) stri
 		asked[i] = q.Question
 	}
 	answers := parseAnsweredAnswers(it.Result, asked)
-	// Split so a multi-select answer ("A, B") matches several option labels.
 	return m.renderQuestions(it, width, brand, func(q askedQuestion) ([]string, string) {
-		return strings.Split(answers[q.Question], ", "), ""
+		labels := make([]string, len(q.Options))
+		for i, o := range q.Options {
+			labels[i] = o.Label
+		}
+		return splitAnswerPicks(answers[q.Question], labels, q.multi()), ""
 	})
+}
+
+// splitAnswerPicks splits an answer into picks. A multi-select answer joins
+// its picks with ", ", but a label or a custom answer can contain ", " too, so
+// option labels match first and the unmatched text between them stays one
+// custom answer. A single-select answer is always one pick.
+func splitAnswerPicks(answer string, labels []string, multi bool) []string {
+	if answer == "" {
+		return nil
+	}
+	if !multi {
+		return []string{answer}
+	}
+	byLen := slices.Clone(labels)
+	slices.SortFunc(byLen, func(a, b string) int { return len(b) - len(a) })
+
+	var picks, custom []string
+	flush := func() {
+		if len(custom) > 0 {
+			picks = append(picks, strings.Join(custom, ", "))
+			custom = nil
+		}
+	}
+next:
+	for rest := answer; rest != ""; {
+		for _, l := range byLen {
+			if after, ok := strings.CutPrefix(rest, l); ok && l != "" && (after == "" || strings.HasPrefix(after, ", ")) {
+				flush()
+				picks = append(picks, l)
+				rest = strings.TrimPrefix(after, ", ")
+				continue next
+			}
+		}
+		piece, after, _ := strings.Cut(rest, ", ")
+		custom = append(custom, piece)
+		rest = after
+	}
+	flush()
+	return picks
 }
 
 // renderQuestions renders a questions tool's input. answer returns a question's
@@ -784,7 +829,7 @@ func (m model) renderQuestions(it transcript.Entry, width int, brand string, ans
 
 			var mark string
 			indent := "  "
-			if q.MultiSelect {
+			if q.multi() {
 				if isChosen {
 					mark = "[x] "
 				} else {
