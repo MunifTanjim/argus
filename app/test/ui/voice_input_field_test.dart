@@ -4,6 +4,7 @@ import 'package:argus/data/dictation_engine.dart';
 import 'package:argus/pairing/gateway_store.dart';
 import 'package:argus/state/voice.dart';
 import 'package:argus/ui/voice_input_field.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,9 +27,17 @@ class _Engines {
     this.denied = false,
     this.startError,
     this.transcript = '',
+    this.hang = false,
+    this.gate,
   });
 
+  /// Start waits for this, like a first-use permission prompt.
+  final Completer<void>? gate;
+
   final bool live;
+
+  /// Stop never finishes, so the field stays in the transcribing phase.
+  final bool hang;
   final bool denied;
   final Object? startError;
 
@@ -45,16 +54,19 @@ class _FakeEngine implements DictationEngine {
 
   final _Engines _owner;
   final _events = StreamController<DictationEvent>();
+  final _levels = StreamController<double>.broadcast();
 
   void emit(DictationEvent e) => _events.add(e);
+
+  /// One mic level reading, from 0 to 1.
+  void emitLevel(double level) => _levels.add(level);
 
   @override
   bool get live => _owner.live;
   @override
   Stream<DictationEvent> get events => _events.stream;
   @override
-  Stream<double>? levels(Duration interval) =>
-      live ? null : const Stream.empty();
+  Stream<double>? levels(Duration interval) => live ? null : _levels.stream;
   @override
   Future<void> start() async {
     if (_owner.denied) {
@@ -62,11 +74,13 @@ class _FakeEngine implements DictationEngine {
     }
     if (_owner.startError case final e?) throw e;
     _owner.calls.add('start');
+    await _owner.gate?.future;
   }
 
   @override
   Future<void> stop() async {
     _owner.calls.add('stop');
+    if (_owner.hang) return;
     emit(DictationText(_owner.transcript));
     emit(const DictationDone());
   }
@@ -75,6 +89,7 @@ class _FakeEngine implements DictationEngine {
   Future<void> dispose() async {
     _owner.calls.add('dispose');
     await _events.close();
+    await _levels.close();
   }
 }
 
@@ -92,57 +107,93 @@ class _FakePacks extends Fake implements SpeechPacks {
   }
 }
 
-/// Renders the field the way the reply sheet does.
-Widget _host(
+/// Renders the field the way the session composer does: the input, then a
+/// toolbar row with the chip, or the recorder status, and the slot.
+Widget _toolbarHost(
   VoiceStore store,
   TextEditingController c, {
   _Engines? engines,
   _FakePacks? packs,
-  bool statusBelow = false,
-  EdgeInsets? micInset,
+  VoiceSend? send,
   ScrollController? scroll,
-  double scrollTop = 300,
 }) {
   final field = VoiceInputField(
     controller: c,
-    statusBelow: statusBelow,
-    micInset: micInset,
-    field: (suffixIcon) => TextField(
-      key: _field,
-      controller: c,
-      minLines: 1,
-      maxLines: 6,
-      decoration: InputDecoration(
-        border: const OutlineInputBorder(),
-        suffixIcon: suffixIcon,
-      ),
+    send: send,
+    builder: (status, slot) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(key: _field, controller: c),
+        SizedBox(
+          height: 48,
+          child: Row(
+            children: [
+              Expanded(child: status ?? const Text('chip')),
+              ?slot,
+            ],
+          ),
+        ),
+      ],
     ),
   );
   return ProviderScope(
-      overrides: [
-        voiceStoreProvider.overrideWithValue(store),
-        dictationEngineProvider.overrideWithValue((engines ?? _Engines()).build),
-        speechPacksProvider.overrideWithValue(packs ?? _FakePacks()),
-      ],
-      child: MaterialApp(
-        home: Scaffold(
-          body: scroll == null
-              ? field
-              : ListView(
-                  controller: scroll,
-                  children: [
-                    SizedBox(height: scrollTop),
-                    field,
-                    const SizedBox(height: 2000),
-                  ],
-                ),
-        ),
+    overrides: [
+      voiceStoreProvider.overrideWithValue(store),
+      dictationEngineProvider.overrideWithValue((engines ?? _Engines()).build),
+      speechPacksProvider.overrideWithValue(packs ?? _FakePacks()),
+    ],
+    child: MaterialApp(
+      home: Scaffold(
+        body: scroll == null
+            ? Align(alignment: Alignment.bottomCenter, child: field)
+            : ListView(
+                controller: scroll,
+                children: [
+                  const SizedBox(height: 300),
+                  field,
+                  const SizedBox(height: 2000),
+                ],
+              ),
       ),
-    );
+    ),
+  );
 }
 
 const _field = Key('field');
 const _mic = Key('voice-input');
+
+/// Pumps [_toolbarHost] with voice on, and returns its engines and field.
+Future<(_Engines, TextEditingController)> _pump(
+  WidgetTester tester, {
+  _Engines? engines,
+  String text = '',
+  _FakePacks? packs,
+  VoiceSend? send,
+  VoiceStore? store,
+  ScrollController? scroll,
+}) async {
+  final e = engines ?? _Engines();
+  final c = TextEditingController(text: text);
+  addTearDown(c.dispose);
+  await tester.pumpWidget(_toolbarHost(
+    store ?? await _enabled(),
+    c,
+    engines: e,
+    packs: packs,
+    send: send,
+    scroll: scroll,
+  ));
+  await tester.pumpAndSettle();
+  return (e, c);
+}
+
+/// Puts a finger on the slot and keeps it there for [hold].
+Future<TestGesture> _press(WidgetTester tester,
+    [Duration hold = Duration.zero]) async {
+  final gesture = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+  await tester.pump(hold);
+  return gesture;
+}
 
 Future<VoiceStore> _enabled() async {
   final store = VoiceStore(_MemKv());
@@ -191,33 +242,14 @@ void main() {
   });
 
   group('the key gate', () {
-    testWidgets('no key means the bare field, with no space reserved',
-        (tester) async {
-      final c = TextEditingController();
-      addTearDown(c.dispose);
-      await tester.pumpWidget(_host(VoiceStore(_MemKv()), c));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(_field), findsOneWidget);
-      expect(find.byKey(_mic), findsNothing);
-      expect(
-        tester.widget<TextField>(find.byKey(_field)).decoration!.suffixIcon,
-        isNull,
-      );
-    });
-
     testWidgets('a provider with a saved key brings the mic back',
         (tester) async {
       final c = TextEditingController();
       addTearDown(c.dispose);
-      await tester.pumpWidget(_host(await _enabled(), c));
+      await tester.pumpWidget(_toolbarHost(await _enabled(), c));
       await tester.pumpAndSettle();
 
       expect(find.byKey(_mic), findsOneWidget);
-      expect(
-        tester.widget<TextField>(find.byKey(_field)).decoration!.suffixIcon,
-        isNotNull,
-      );
     });
 
     testWidgets('the System provider needs no key', (tester) async {
@@ -225,311 +257,293 @@ void main() {
       addTearDown(c.dispose);
       final store = VoiceStore(_MemKv());
       await store.setProvider(VoiceProvider.system);
-      await tester.pumpWidget(_host(store, c));
+      await tester.pumpWidget(_toolbarHost(store, c));
       await tester.pumpAndSettle();
 
       expect(find.byKey(_mic), findsOneWidget);
     });
 
-    testWidgets('idle shows only the mic, in the bottom-right corner',
-        (tester) async {
-      final c = TextEditingController(text: 'one\ntwo\nthree');
-      addTearDown(c.dispose);
-      await tester.pumpWidget(_host(await _enabled(), c));
-      await tester.pumpAndSettle();
-
-      // No label and no status row until there is something to show.
-      expect(find.byKey(const Key('voice-cancel')), findsNothing);
-      expect(find.text('Dictate'), findsNothing);
-      final mic = tester.getRect(find.byKey(_mic));
-      final field = tester.getRect(find.byKey(_field));
-      expect(mic.right, closeTo(field.right, 0.5));
-    });
-
-    testWidgets('a mic inset pins the mic away from the last line',
-        (tester) async {
-      final c = TextEditingController(text: 'one\ntwo\nthree');
-      addTearDown(c.dispose);
-      await tester.pumpWidget(_host(await _enabled(), c,
-          micInset: const EdgeInsets.only(right: 56, bottom: 4)));
-      await tester.pumpAndSettle();
-      final mic = tester.getRect(find.byKey(_mic));
-      final field = tester.getRect(find.byKey(_field));
-      expect(mic.right, closeTo(field.right - 56, 0.5));
-      expect(mic.bottom, closeTo(field.bottom - 4, 0.5));
-    });
-
-    for (final text in ['one', 'one\ntwo\nthree']) {
-      testWidgets(
-          'the mic is centered on the last line of '
-          '${text.split('\n').length} line(s)', (tester) async {
-        final c = TextEditingController(text: text);
-        addTearDown(c.dispose);
-        await tester.pumpWidget(_host(await _enabled(), c));
-        await tester.pumpAndSettle();
-
-        final editable = tester
-            .state<EditableTextState>(find.byType(EditableText))
-            .renderEditable;
-        final lastLineBottom = editable
-            .localToGlobal(Offset(0, editable.size.height))
-            .dy;
-        final icon = tester.getRect(find.descendant(
-          of: find.byKey(_mic),
-          matching: find.byType(Icon),
-        ));
-        expect(
-          icon.center.dy,
-          closeTo(lastLineBottom - editable.preferredLineHeight / 2, 0.5),
-        );
-      });
-    }
   });
 
   group('hold to record', () {
-    Future<_Engines> pumpHost(
-      WidgetTester tester, {
-      bool statusBelow = false,
-      EdgeInsets? micInset,
-    }) async {
-      final engines = _Engines();
-      final c = TextEditingController();
-      addTearDown(c.dispose);
-      await tester.pumpWidget(_host(
-        await _enabled(),
-        c,
-        engines: engines,
-        statusBelow: statusBelow,
-        micInset: micInset,
-      ));
-      await tester.pumpAndSettle();
-      return engines;
+    Future<_Engines> pumpHost(WidgetTester tester,
+            {bool live = false,
+            Completer<void>? gate,
+            String transcript = ''}) async =>
+        (await _pump(tester,
+                engines:
+                    _Engines(live: live, gate: gate, transcript: transcript)))
+            .$1;
+
+    /// Two loud readings in a row, 200 ms apart.
+    Future<void> speak(WidgetTester tester, _Engines engines) async {
+      for (var i = 0; i < 2; i++) {
+        engines.last!.emitLevel(0.5);
+        await tester.pump(const Duration(milliseconds: 200));
+      }
     }
 
-    testWidgets('a hold of at least a second sends the clip', (tester) async {
+    testWidgets('a tap starts a hands-free recording', (tester) async {
       final engines = await pumpHost(tester);
-
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      await tester.pump();
-      expect(engines.calls, ['start']);
-      expect(find.text('Slide to cancel'), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_back), findsOneWidget);
-      // Swipe replaces the trash can while a finger is on the mic.
-      expect(find.byKey(const Key('voice-cancel')), findsNothing);
-
-      await tester.pump(const Duration(milliseconds: 1100));
-      await hold.up();
-      await tester.pumpAndSettle();
-
-      expect(engines.calls, ['start', 'stop', 'dispose']);
-    });
-
-    testWidgets('a shorter hold discards the clip and says to hold',
-        (tester) async {
-      final engines = await pumpHost(tester);
-
       await tester.tap(find.byKey(_mic));
       await tester.pumpAndSettle();
-
-      expect(engines.calls, ['start', 'dispose']);
-      expect(find.text('Hold to record'), findsOneWidget);
-    });
-
-    testWidgets('sliding left past the threshold discards on release',
-        (tester) async {
-      final engines = await pumpHost(tester);
-
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      await tester.pump(const Duration(milliseconds: 1100));
-      // The hint lights up as the finger slides, before cancel is armed.
-      double lit() => (tester.widget(find.byKey(const Key('voice-slide-hint')))
-              as dynamic)
-          .progress as double;
-      expect(lit(), 0);
-      await hold.moveBy(const Offset(-40, 0));
-      await tester.pump();
-      expect(lit(), closeTo(0.5, 0.01));
-      await hold.moveBy(const Offset(40, 0));
-      await tester.pump();
-      expect(lit(), 0);
-
-      await hold.moveBy(const Offset(-100, 0));
-      await tester.pump();
-      expect(find.text('Release to cancel'), findsOneWidget);
-
-      await hold.up();
-      await tester.pumpAndSettle();
-
-      expect(engines.calls, ['start', 'dispose']);
-      expect(find.byKey(const Key('voice-cancel')), findsNothing);
-    });
-
-    testWidgets('sliding back before release keeps the clip', (tester) async {
-      final engines = await pumpHost(tester);
-
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      await tester.pump(const Duration(milliseconds: 1100));
-      await hold.moveBy(const Offset(-100, 0));
-      await tester.pump();
-      await hold.moveBy(const Offset(60, 0));
-      await tester.pump();
-      expect(find.text('Slide to cancel'), findsOneWidget);
-
-      await hold.up();
-      await tester.pumpAndSettle();
-
-      expect(engines.calls, ['start', 'stop', 'dispose']);
-    });
-
-    testWidgets('sliding up locks, and a tap on stop sends the clip',
-        (tester) async {
-      final engines = await pumpHost(tester);
-
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      await tester.pump();
-      expect(find.byKey(const Key('voice-lock-hint')), findsOneWidget);
-
-      // The hint fills as the finger rises, before the lock engages.
-      double fill() => tester
-          .widget<FractionallySizedBox>(find.byKey(const Key('voice-lock-fill')))
-          .heightFactor!;
-      expect(fill(), 0);
-      await hold.moveBy(const Offset(0, -40));
-      await tester.pump();
-      expect(fill(), closeTo(0.5, 0.01));
-
-      await hold.moveBy(const Offset(0, -60));
-      await tester.pump();
-      expect(find.byKey(const Key('voice-lock-hint')), findsNothing);
-      expect(find.text('Slide to cancel'), findsNothing);
-      // Hands-free now: the trash can is back and the mic is a stop button.
-      expect(find.byKey(const Key('voice-cancel')), findsOneWidget);
+      expect(engines.calls, ['start']);
       expect(find.byIcon(Icons.stop_circle), findsOneWidget);
 
-      // Lifting the finger neither stops nor discards. A lock shows intent, so
-      // the one-second minimum does not apply.
-      await hold.up();
-      await tester.pump();
-      expect(engines.calls, ['start']);
-
       await tester.tap(find.byKey(_mic));
       await tester.pumpAndSettle();
       expect(engines.calls, ['start', 'stop', 'dispose']);
     });
 
-    testWidgets('sliding to lock inside a scrollable does not scroll it',
+    testWidgets('a hold with speech stops on release', (tester) async {
+      final engines = await pumpHost(tester);
+      final hold = await _press(tester);
+      await speak(tester, engines);
+      await tester.pump(const Duration(milliseconds: 700));
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start', 'stop', 'dispose']);
+    });
+
+    testWidgets('a hold with no speech goes hands-free', (tester) async {
+      final engines = await pumpHost(tester);
+      final hold = await _press(tester);
+      await tester.pump(const Duration(milliseconds: 1500));
+      await hold.up();
+      await tester.pump();
+      expect(engines.calls, ['start']);
+      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
+      expect(find.byKey(const Key('voice-cancel')), findsOneWidget);
+    });
+
+    testWidgets('a long hold with no speech heard stops and transcribes',
+        (tester) async {
+      final engines = await pumpHost(tester, transcript: 'quiet words');
+      final hold = await _press(tester);
+      await tester.pump(const Duration(milliseconds: 3200));
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start', 'stop', 'dispose']);
+      expect(find.text('quiet words'), findsOneWidget);
+    });
+
+    testWidgets('a long silent hold with an empty transcript says so',
+        (tester) async {
+      final engines = await pumpHost(tester);
+      final hold = await _press(tester);
+      await tester.pump(const Duration(milliseconds: 3200));
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start', 'stop', 'dispose']);
+      expect(find.text('No speech detected'), findsOneWidget);
+    });
+
+    testWidgets('a long hold with speech still stops', (tester) async {
+      final engines = await pumpHost(tester);
+      final hold = await _press(tester);
+      await speak(tester, engines);
+      await tester.pump(const Duration(milliseconds: 3000));
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start', 'stop', 'dispose']);
+    });
+
+    testWidgets('one loud reading is not speech', (tester) async {
+      final engines = await pumpHost(tester);
+      final hold = await _press(tester);
+      engines.last!.emitLevel(0.5);
+      await tester.pump(const Duration(milliseconds: 200));
+      engines.last!.emitLevel(0.1);
+      await tester.pump(const Duration(milliseconds: 1300));
+      await hold.up();
+      await tester.pump();
+      expect(engines.calls, ['start']);
+    });
+
+    testWidgets('speech before a second still gives hands-free',
+        (tester) async {
+      final engines = await pumpHost(tester);
+      final hold = await _press(tester);
+      await speak(tester, engines);
+      await tester.pump(const Duration(milliseconds: 400));
+      await hold.up();
+      await tester.pump();
+      expect(engines.calls, ['start']);
+      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
+    });
+
+    testWidgets('live text during the hold counts as speech', (tester) async {
+      final engines = await pumpHost(tester, live: true);
+      final hold = await _press(tester);
+      engines.last!.emit(const DictationText('hi'));
+      await tester.pump(const Duration(milliseconds: 1200));
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(engines.calls, contains('stop'));
+    });
+
+    testWidgets('the hint says what release does', (tester) async {
+      final engines = await pumpHost(tester);
+      final hold = await _press(tester);
+      expect(find.text('Release for hands-free'), findsOneWidget);
+      expect(find.byKey(const Key('voice-cancel')), findsNothing);
+      await speak(tester, engines);
+      // Speech, but under a second: release still gives hands-free.
+      expect(find.text('Release for hands-free'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.text('Release to stop'), findsOneWidget);
+      await hold.cancel();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a silent hold past 3 s says release stops',
+        (tester) async {
+      await pumpHost(tester);
+      final hold = await _press(tester);
+      await tester.pump(const Duration(milliseconds: 2900));
+      expect(find.text('Release for hands-free'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Release to stop'), findsOneWidget);
+      await hold.cancel();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a live run that ends during the hold ignores the release',
+        (tester) async {
+      final engines = await pumpHost(tester, live: true);
+      final hold = await _press(tester);
+      engines.last!.emit(const DictationText('hi'));
+      engines.last!.emit(const DictationDone());
+      await tester.pump(const Duration(milliseconds: 1200));
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start', 'dispose']);
+    });
+
+    // A first-use permission prompt can cancel the finger while the engine
+    // starts. Discarding then would drop the first recording after a grant.
+    testWidgets('a cancel while starting keeps the run hands-free',
+        (tester) async {
+      final gate = Completer<void>();
+      final engines = await pumpHost(tester, gate: gate);
+      final hold = await _press(tester);
+      await hold.cancel();
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start']);
+      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
+    });
+
+    testWidgets('a finger that lifts while starting gives hands-free',
+        (tester) async {
+      final gate = Completer<void>();
+      final engines = await pumpHost(tester, gate: gate);
+      final hold = await _press(tester);
+      await hold.up();
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start']);
+      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
+    });
+
+    testWidgets('a pointer cancel during a hold discards', (tester) async {
+      final engines = await pumpHost(tester);
+      final hold = await _press(tester);
+      await hold.cancel();
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start', 'dispose']);
+    });
+
+    testWidgets('holding the mic inside a scrollable does not scroll it',
         (tester) async {
       final scroll = ScrollController();
       addTearDown(scroll.dispose);
       final c = TextEditingController();
       addTearDown(c.dispose);
-      final engines = _Engines();
-      await tester.pumpWidget(
-        _host(await _enabled(), c, engines: engines, scroll: scroll),
-      );
-      await tester.pumpAndSettle();
+      final (engines, _) = await _pump(tester, scroll: scroll);
 
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      await tester.pump();
+      final hold = await _press(tester);
       for (var i = 0; i < 10; i++) {
         await hold.moveBy(const Offset(0, -10));
         await tester.pump();
       }
-
       expect(scroll.offset, 0);
-      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
       await hold.up();
       await tester.pump();
       expect(engines.calls, ['start']);
     });
 
-    testWidgets('a status row below the visible area scrolls into view',
+    testWidgets('the clock does not move when the trash appears',
         (tester) async {
-      final scroll = ScrollController();
-      addTearDown(scroll.dispose);
-      final c = TextEditingController();
-      addTearDown(c.dispose);
-      await tester.pumpWidget(_host(
-        await _enabled(),
-        c,
-        statusBelow: true,
-        scroll: scroll,
-        scrollTop: 540,
-      ));
-      await tester.pumpAndSettle();
-      expect(tester.getRect(find.byKey(_field)).bottom, lessThan(600));
-
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      for (var i = 0; i < 5; i++) {
-        await tester.pump(const Duration(milliseconds: 100));
-      }
-
-      expect(
-        tester.getRect(find.text('Slide to cancel')).bottom,
-        lessThanOrEqualTo(600),
-      );
-      await hold.up();
+      await pumpHost(tester);
+      final hold = await _press(tester);
+      final held = tester.getRect(find.byKey(const Key('voice-clock'))).left;
+      // A pulsing dot holds the trash's place while the finger is down.
+      final dot = find.byKey(const Key('voice-hold-dot'));
+      expect(dot, findsOneWidget);
+      expect(tester.getRect(dot).right, lessThanOrEqualTo(held));
+      await hold.up(); // under a second: hands-free, the trash appears
+      await tester.pump();
+      expect(dot, findsNothing);
+      expect(find.byKey(const Key('voice-cancel')), findsOneWidget);
+      expect(tester.getRect(find.byKey(const Key('voice-clock'))).left, held);
     });
 
-    testWidgets('with a mic inset, the lock hint and trash can sit over the mic',
-        (tester) async {
-      await pumpHost(tester,
-          micInset: const EdgeInsets.only(right: 54, bottom: 4));
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      await tester.pump();
-      final mic = tester.getRect(find.byKey(_mic));
-      final hint = tester.getRect(find.byKey(const Key('voice-lock-hint')));
-      expect(hint.center.dx, closeTo(mic.center.dx, 0.5));
-      await hold.moveBy(const Offset(0, -100)); // lock: hands-free
-      await tester.pump();
-      final trash = tester.getRect(find.byKey(const Key('voice-cancel')));
-      expect(trash.center.dx, closeTo(mic.center.dx, 0.5));
-      await hold.up();
-      await tester.pump();
+    testWidgets('the trash discards a hands-free recording', (tester) async {
+      final engines = await pumpHost(tester);
+      await tester.tap(find.byKey(_mic));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('voice-cancel')));
       await tester.pumpAndSettle();
+      expect(engines.calls, ['start', 'dispose']);
+      expect(find.text('chip'), findsOneWidget);
     });
 
-    testWidgets('with the status row below, the lock is below too',
-        (tester) async {
-      final engines = await pumpHost(tester, statusBelow: true);
-
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      await tester.pump();
-      final mic = tester.getRect(find.byKey(_mic));
-      final hint = tester.getRect(find.byKey(const Key('voice-lock-hint')));
-      expect(hint.top, greaterThanOrEqualTo(mic.bottom));
-      expect(find.byIcon(Icons.keyboard_arrow_down), findsOneWidget);
-
-      // Up does nothing here; down locks.
-      await hold.moveBy(const Offset(0, -100));
-      await tester.pump();
-      expect(find.byKey(const Key('voice-lock-hint')), findsOneWidget);
-      await hold.moveBy(const Offset(0, 200));
-      await tester.pump();
-      expect(find.byKey(const Key('voice-lock-hint')), findsNothing);
-      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
-
-      await hold.up();
-      await tester.pump();
-      expect(engines.calls, ['start']);
-    });
-
-    testWidgets('once cancel is armed, sliding up does not lock',
-        (tester) async {
+    testWidgets('leaving mid-recording turns the mic off', (tester) async {
       final engines = await pumpHost(tester);
+      await tester.tap(find.byKey(_mic));
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start']);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start', 'dispose']);
+    });
 
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      await tester.pump();
-      await hold.moveBy(const Offset(-100, 0));
-      await tester.pump();
-      await hold.moveBy(const Offset(0, -100));
-      await tester.pump();
-      expect(find.text('Release to cancel'), findsOneWidget);
-
+    testWidgets('leaving while the engine starts turns the mic off',
+        (tester) async {
+      final gate = Completer<void>();
+      final engines = await pumpHost(tester, gate: gate);
+      final hold = await _press(tester);
+      await tester.pumpWidget(const SizedBox());
+      gate.complete();
       await hold.up();
       await tester.pumpAndSettle();
       expect(engines.calls, ['start', 'dispose']);
+    });
+
+    testWidgets('a right-click on the mic records nothing', (tester) async {
+      final engines = await pumpHost(tester);
+      await tester.tap(find.byKey(_mic),
+          kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      expect(engines.calls, isEmpty);
+    });
+
+    testWidgets('Space on the focused mic toggles recording', (tester) async {
+      final engines = await pumpHost(tester);
+      await tester.tap(find.byKey(_field));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final button = tester.widget<IconButton>(find.descendant(
+          of: find.byKey(_mic), matching: find.byType(IconButton)));
+      expect(button.statesController!.value, contains(WidgetState.focused));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start']);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start', 'stop', 'dispose']);
     });
 
     testWidgets('a screen reader tap toggles recording', (tester) async {
@@ -540,7 +554,6 @@ void main() {
       semanticTap();
       await tester.pumpAndSettle();
       expect(engines.calls, ['start']);
-      // No finger to slide, so the trash can stays available.
       expect(find.byKey(const Key('voice-cancel')), findsOneWidget);
 
       semanticTap();
@@ -556,28 +569,21 @@ void main() {
       String transcript = '',
       String text = '',
       _FakePacks? packs,
-    }) async {
-      final engines = _Engines(live: live, transcript: transcript);
-      final c = TextEditingController(text: text);
-      addTearDown(c.dispose);
-      await tester.pumpWidget(
-        _host(await _enabled(), c, engines: engines, packs: packs),
-      );
-      await tester.pumpAndSettle();
-      return (engines, c);
-    }
+    }) =>
+        _pump(tester,
+            engines: _Engines(live: live, transcript: transcript),
+            text: text,
+            packs: packs);
 
-    Future<TestGesture> holdMic(WidgetTester tester) async {
-      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
-      await tester.pump(const Duration(milliseconds: 1100));
-      return hold;
-    }
+    Future<TestGesture> holdMic(WidgetTester tester) =>
+        _press(tester, const Duration(milliseconds: 1100));
 
     testWidgets('a transcript lands at the cursor after stop', (tester) async {
       final (_, c) = await pumpHost(tester, transcript: 'two', text: 'one');
 
-      final hold = await holdMic(tester);
-      await hold.up();
+      await tester.tap(find.byKey(_mic));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(_mic));
       await tester.pumpAndSettle();
 
       expect(c.text, 'one two');
@@ -588,8 +594,9 @@ void main() {
         (tester) async {
       final (_, c) = await pumpHost(tester, text: 'one');
 
-      final hold = await holdMic(tester);
-      await hold.up();
+      await tester.tap(find.byKey(_mic));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(_mic));
       await tester.pumpAndSettle();
 
       expect(c.text, 'one');
@@ -622,18 +629,16 @@ void main() {
       expect(c.text, 'one two three');
     });
 
-    testWidgets('sliding to cancel takes the live text back out',
-        (tester) async {
+    testWidgets('the trash takes the live text back out', (tester) async {
       final (engines, c) = await pumpHost(tester, live: true, text: 'one');
 
-      final hold = await holdMic(tester);
+      await tester.tap(find.byKey(_mic));
+      await tester.pumpAndSettle();
       engines.last!.emit(const DictationText('two'));
       await tester.pump();
       expect(c.text, 'one two');
 
-      await hold.moveBy(const Offset(-100, 0));
-      await tester.pump();
-      await hold.up();
+      await tester.tap(find.byKey(const Key('voice-cancel')));
       await tester.pumpAndSettle();
 
       expect(c.text, 'one');
@@ -718,28 +723,17 @@ void main() {
 
   group('errors', () {
     Future<void> pumpDenied(WidgetTester tester) async {
-      final c = TextEditingController();
-      addTearDown(c.dispose);
-      await tester.pumpWidget(
-        _host(await _enabled(), c, engines: _Engines(denied: true)),
-      );
-      await tester.pumpAndSettle();
+      await _pump(tester, engines: _Engines(denied: true));
       await tester.tap(find.byKey(_mic));
       await tester.pumpAndSettle();
     }
 
     testWidgets('a platform start error shows its message', (tester) async {
-      final c = TextEditingController();
-      addTearDown(c.dispose);
-      await tester.pumpWidget(_host(
-        await _enabled(),
-        c,
-        engines: _Engines(
-          startError: PlatformException(
-              code: 'stt', message: 'Recognizer is not available.'),
-        ),
-      ));
-      await tester.pumpAndSettle();
+      await _pump(tester,
+          engines: _Engines(
+            startError: PlatformException(
+                code: 'stt', message: 'Recognizer is not available.'),
+          ));
       await tester.tap(find.byKey(_mic));
       await tester.pumpAndSettle();
 
@@ -756,6 +750,14 @@ void main() {
       expect(find.byIcon(Icons.mic_none), findsOneWidget);
     });
 
+    testWidgets('typing dismisses the error', (tester) async {
+      await pumpDenied(tester);
+      await tester.enterText(find.byKey(_field), 'hi');
+      await tester.pump();
+      expect(find.byKey(const Key('voice-message')), findsNothing);
+      expect(find.text('chip'), findsOneWidget);
+    });
+
     testWidgets('the trash can dismisses the error', (tester) async {
       await pumpDenied(tester);
 
@@ -765,6 +767,332 @@ void main() {
       expect(find.byKey(const Key('voice-message')), findsNothing);
       expect(find.byKey(const Key('voice-cancel')), findsNothing);
     });
+  });
+
+  group('toolbar mode', () {
+    Future<(_Engines, TextEditingController, List<int>)> pumpBar(
+      WidgetTester tester, {
+      String text = '',
+      bool live = false,
+      bool hang = false,
+      bool canSend = true,
+      String? blockedSendTooltip,
+      VoiceStore? store,
+      Completer<void>? gate,
+    }) async {
+      final sent = <int>[];
+      final (engines, c) = await _pump(
+        tester,
+        engines: _Engines(live: live, hang: hang, gate: gate),
+        text: text,
+        store: store,
+        send: VoiceSend(
+          onSend: canSend ? () => sent.add(1) : null,
+          blockedTooltip: blockedSendTooltip,
+        ),
+      );
+      return (engines, c, sent);
+    }
+
+    testWidgets('with no send, the slot stays the mic and records',
+        (tester) async {
+      final engines = _Engines();
+      final c = TextEditingController(text: 'hi');
+      addTearDown(c.dispose);
+      await tester.pumpWidget(_toolbarHost(await _enabled(), c, engines: engines));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+      expect(find.byIcon(Icons.send), findsNothing);
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await tester.pump();
+      expect(engines.calls, ['start']);
+      await hold.cancel();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('voice off gives no slot and no status', (tester) async {
+      await pumpBar(tester, store: VoiceStore(_MemKv()));
+      expect(find.text('chip'), findsOneWidget);
+      expect(find.byKey(_mic), findsNothing);
+    });
+
+    testWidgets('empty field shows the mic, typed text shows Send',
+        (tester) async {
+      final (_, c, _) = await pumpBar(tester);
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+
+      await tester.enterText(find.byKey(_field), 'hi');
+      await tester.pump();
+      expect(find.byIcon(Icons.send), findsOneWidget);
+      expect(find.byIcon(Icons.mic_none), findsNothing);
+
+      c.clear();
+      await tester.pump();
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+    });
+
+    testWidgets('a tap on Send calls onSend and records nothing',
+        (tester) async {
+      final (engines, _, sent) = await pumpBar(tester, text: 'hi');
+      await tester.tap(find.byKey(_mic));
+      await tester.pumpAndSettle();
+      expect(sent, [1]);
+      expect(engines.calls, isEmpty);
+    });
+
+    testWidgets('a right-click on Send sends nothing', (tester) async {
+      final (engines, _, sent) = await pumpBar(tester, text: 'hi');
+      await tester.tap(find.byKey(_mic),
+          kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      expect(sent, isEmpty);
+      expect(engines.calls, isEmpty);
+    });
+
+    testWidgets('Tab reaches Send and Enter sends', (tester) async {
+      final (engines, _, sent) = await pumpBar(tester, text: 'hi');
+      await tester.tap(find.byKey(_field));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(sent, [1]);
+      expect(engines.calls, isEmpty);
+    });
+
+    testWidgets('sending clears a voice message', (tester) async {
+      final (_, c, _) = await pumpBar(tester, text: 'hi');
+      // A recording that ends with no text leaves a message.
+      await tester.longPress(find.byKey(_mic));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(_mic));
+      await tester.pumpAndSettle();
+      expect(find.text('No speech detected'), findsOneWidget);
+      c.clear(); // the host clears the field once it sends
+      await tester.pump();
+      expect(find.byKey(const Key('voice-message')), findsNothing);
+      expect(find.text('chip'), findsOneWidget);
+    });
+
+    testWidgets('an edit to text already there clears a voice message',
+        (tester) async {
+      final (_, c, _) = await pumpBar(tester, text: 'hi');
+      await tester.longPress(find.byKey(_mic));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(_mic));
+      await tester.pumpAndSettle();
+      expect(find.text('No speech detected'), findsOneWidget);
+      c.selection = const TextSelection.collapsed(offset: 0);
+      await tester.pump();
+      expect(find.text('No speech detected'), findsOneWidget);
+      await tester.enterText(find.byKey(_field), 'hi there');
+      await tester.pump();
+      expect(find.byKey(const Key('voice-message')), findsNothing);
+    });
+
+    testWidgets('a tap on a disabled Send shows its tooltip, then hides it',
+        (tester) async {
+      await pumpBar(tester,
+          text: 'hi',
+          canSend: false,
+          blockedSendTooltip: 'Wait for idle to send');
+      await tester.tap(find.byKey(_mic));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Wait for idle to send'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(find.text('Wait for idle to send'), findsNothing);
+    });
+
+    testWidgets('a disabled Send with no tooltip shows nothing on tap',
+        (tester) async {
+      await pumpBar(tester, text: 'hi', canSend: false);
+      await tester.tap(find.byKey(_mic));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(Tooltip), findsNothing);
+      expect(find.text('Send'), findsNothing);
+    });
+
+    testWidgets('a disabled Send tells screen readers why', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpBar(tester,
+          text: 'hi',
+          canSend: false,
+          blockedSendTooltip: 'Wait for idle to send');
+      expect(tester.getSemantics(find.byKey(_mic)),
+          containsSemantics(label: 'Send', hint: 'Wait for idle to send'));
+      handle.dispose();
+    });
+
+    testWidgets('a mouse over the slot shows no tooltip', (tester) async {
+      await pumpBar(tester,
+          text: 'hi',
+          canSend: false,
+          blockedSendTooltip: 'Wait for idle to send');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(find.byKey(_mic)));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Wait for idle to send'), findsNothing);
+    });
+
+    testWidgets('clearing the field while a finger is on Send cancels the press',
+        (tester) async {
+      final (engines, c, sent) = await pumpBar(tester, text: 'hi');
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      c.clear();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(engines.calls, isEmpty);
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(sent, isEmpty);
+      expect(engines.calls, isEmpty);
+    });
+
+    testWidgets('Send turns into the mic as soon as a Send hold starts',
+        (tester) async {
+      final gate = Completer<void>();
+      final (engines, _, _) = await pumpBar(tester, text: 'hi', gate: gate);
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(engines.calls, ['start']); // still starting
+      expect(find.byIcon(Icons.send), findsNothing);
+      gate.complete();
+      await hold.cancel();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('Send does not come back while the engine starts',
+        (tester) async {
+      final gate = Completer<void>();
+      final (engines, _, sent) =
+          await pumpBar(tester, text: 'hi', gate: gate);
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await tester.pump(const Duration(milliseconds: 600)); // starting
+      await hold.up();
+      await tester.pump();
+      expect(find.byIcon(Icons.send), findsNothing);
+      await tester.tap(find.byKey(_mic));
+      await tester.pump();
+      expect(sent, isEmpty);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(engines.calls, ['start']);
+    });
+
+    testWidgets('a new controller sets the slot from its own text',
+        (tester) async {
+      await pumpBar(tester, text: 'hi');
+      expect(find.byIcon(Icons.send), findsOneWidget);
+      final empty = TextEditingController();
+      addTearDown(empty.dispose);
+      await tester.pumpWidget(
+          _toolbarHost(await _enabled(), empty, send: VoiceSend(onSend: () {})));
+      await tester.pump();
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+    });
+
+    testWidgets('a hold on Send records after the long-press timeout',
+        (tester) async {
+      final (engines, _, sent) = await pumpBar(tester, text: 'hi');
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(engines.calls, isEmpty);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(engines.calls, ['start']);
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('a hold on a disabled Send still records', (tester) async {
+      final (engines, _, _) =
+          await pumpBar(tester, text: 'hi', canSend: false);
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(engines.calls, ['start']);
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
+    });
+
+    testWidgets('a Send hold times from the recording start', (tester) async {
+      final (engines, _, _) = await pumpBar(tester, text: 'hi');
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await tester.pump(const Duration(milliseconds: 600)); // starts
+      for (var i = 0; i < 2; i++) {
+        engines.last!.emitLevel(0.5);
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      await tester.pump(const Duration(milliseconds: 400));
+      // 1.4 s on Send, but 0.9 s of it is recording: still under a second.
+      await hold.up();
+      await tester.pump();
+      expect(engines.calls, ['start']);
+      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
+    });
+
+    testWidgets('sliding off Send before the timeout does nothing',
+        (tester) async {
+      final (engines, _, sent) = await pumpBar(tester, text: 'hi');
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await hold.moveBy(const Offset(-40, 0));
+      await tester.pump(const Duration(milliseconds: 600));
+      await hold.up();
+      await tester.pumpAndSettle();
+      expect(engines.calls, isEmpty);
+      expect(sent, isEmpty);
+    });
+
+    testWidgets('recording replaces the chip with the status', (tester) async {
+      await pumpBar(tester);
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await tester.pump();
+      expect(find.text('chip'), findsNothing);
+      expect(find.byKey(const Key('voice-toolbar-status')), findsOneWidget);
+      expect(find.text('Release for hands-free'), findsOneWidget);
+
+      await hold.up();
+      await tester.pump();
+      expect(find.byKey(const Key('voice-cancel')), findsOneWidget);
+      expect(find.byIcon(Icons.stop_circle), findsOneWidget);
+      expect(tester.getRect(find.byKey(const Key('voice-cancel'))).right,
+          lessThanOrEqualTo(
+              tester.getRect(find.byKey(const Key('voice-clock'))).left));
+      await tester.tap(find.byKey(const Key('voice-cancel')));
+      await tester.pumpAndSettle();
+      expect(find.text('chip'), findsOneWidget);
+    });
+
+    testWidgets('live text during a recording keeps the recording slot',
+        (tester) async {
+      final (engines, _, _) = await pumpBar(tester, live: true);
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await tester.pump();
+      engines.last!.emit(const DictationText('hello'));
+      await tester.pump();
+      expect(find.byIcon(Icons.mic), findsOneWidget);
+      expect(find.byIcon(Icons.send), findsNothing);
+      await hold.cancel();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a tap while transcribing sends nothing', (tester) async {
+      final (engines, _, sent) = await pumpBar(tester, text: 'hi', hang: true);
+      final hold = await tester.startGesture(tester.getCenter(find.byKey(_mic)));
+      await tester.pump(const Duration(milliseconds: 600));
+      await hold.up(); // hands-free
+      await tester.pump();
+      await tester.tap(find.byKey(_mic)); // stop
+      await tester.pump();
+      expect(engines.calls, ['start', 'stop']);
+      expect(find.byKey(const Key('voice-status')), findsOneWidget);
+      await tester.tap(find.byKey(_mic));
+      await tester.pump();
+      expect(sent, isEmpty);
+    });
+
   });
 
   group('LevelMeter', () {

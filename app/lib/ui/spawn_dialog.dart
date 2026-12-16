@@ -306,20 +306,20 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
           VoiceInputField(
             controller: _promptCtl,
             onChanged: (v) => setState(() => _prompt = v),
-            statusBelow: true,
-            field: (suffixIcon) => TextField(
-              key: const Key('spawn-prompt'),
-              controller: _promptCtl,
-              decoration: InputDecoration(
-                labelText: 'Prompt',
-                hintText: 'What should this session work on?',
-                suffixIcon: suffixIcon,
+            builder: voiceFieldWithToolbar(
+              TextField(
+                key: const Key('spawn-prompt'),
+                controller: _promptCtl,
+                decoration: const InputDecoration(
+                  labelText: 'Prompt',
+                  hintText: 'What should this session work on?',
+                ),
+                minLines: 3,
+                maxLines: null,
+                keyboardType: TextInputType.multiline,
+                textCapitalization: TextCapitalization.sentences,
+                onChanged: (v) => setState(() => _prompt = v),
               ),
-              minLines: 3,
-              maxLines: null,
-              keyboardType: TextInputType.multiline,
-              textCapitalization: TextCapitalization.sentences,
-              onChanged: (v) => setState(() => _prompt = v),
             ),
           ),
           if (!spawnable)

@@ -2,98 +2,182 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/dictation_engine.dart';
 import '../state/voice.dart';
 import 'theme.dart';
 
-/// Wraps the text field that [field] builds with dictation for [controller].
+/// Dictation for [controller], laid out by the host through [builder].
 ///
-/// When voice input is on, [field] receives a placeholder to pass as its
-/// `suffixIcon`. The placeholder keeps typed text clear of the mic, which sits
-/// over the field's bottom-right corner. While recording or transcribing, a
-/// status row with the clock, the level meter and cancel shows above the field.
-/// When voice input is off, [field] receives null and is returned as is.
+/// The host draws its field and a toolbar row. While a run is on, [builder]
+/// receives the recorder status for the row's left part. It also receives the
+/// slot for the row's right edge: the mic, or the host's Send when [send] is
+/// set and the field has text. When voice input is off, the status is null,
+/// and the slot is the host's Send, or null without [send].
 class VoiceInputField extends ConsumerWidget {
   const VoiceInputField({
     super.key,
     required this.controller,
-    required this.field,
+    required this.builder,
+    this.send,
     this.onChanged,
-    this.statusBelow = false,
-    this.micInset,
   });
 
   final TextEditingController controller;
-  final Widget Function(Widget? suffixIcon) field;
+  final VoiceToolbarBuilder builder;
+
+  /// The host's Send, which shares the slot with the mic. Null keeps the slot
+  /// a mic.
+  final VoiceSend? send;
 
   /// Mirrors the field's own `onChanged`. Dictation bypasses the keyboard, so
   /// fields that track their text separately (drafts, validation) need telling.
   final ValueChanged<String>? onChanged;
-
-  /// Shows the status row below the field instead of above it. Pick the side
-  /// that keeps the field still when the row appears in the host's layout.
-  final bool statusBelow;
-
-  /// Pins the mic at this distance from the field's bottom-right corner, in
-  /// place of centering it on the last text line. The host puts the
-  /// placeholder that [field] receives under it.
-  final EdgeInsets? micInset;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) =>
       ref.watch(voicePrefsProvider.select((p) => p.enabled))
           ? _Dictation(
               controller: controller,
-              field: field,
+              builder: builder,
+              send: send,
               onChanged: onChanged,
-              statusBelow: statusBelow,
-              micInset: micInset,
             )
-          : field(null);
+          : builder(null, send == null ? null : _PlainSend(send!));
 }
 
-enum _Phase { idle, recording, transcribing, message }
+/// Builds the host's input and toolbar. [status] replaces the host's left
+/// toolbar content while it is not null. [slot] goes at the row's right edge;
+/// it is null when voice input is off and the host has no Send.
+typedef VoiceToolbarBuilder = Widget Function(Widget? status, Widget? slot);
+
+/// One IconButton slot: the width of the toolbar's right edge, and the
+/// toolbar row's height.
+const toolbarSlot = 48.0;
+
+/// The layout for a host with no toolbar of its own: [field], then a row
+/// with the status at the left and the slot at the right. The row is left out
+/// while voice input is off.
+VoiceToolbarBuilder voiceFieldWithToolbar(Widget field) =>
+    (status, slot) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        field,
+        if (slot != null)
+          SizedBox(
+            height: toolbarSlot,
+            child: Row(
+              children: [
+                Expanded(child: status ?? const SizedBox()),
+                slot,
+              ],
+            ),
+          ),
+      ],
+    );
+
+/// The toolbar's round filled button: the host's Send, and the idle mic that
+/// shares its slot.
+IconButton _filledButton(
+  IconData icon, {
+  required VoidCallback? onPressed,
+  WidgetStatesController? statesController,
+}) =>
+    IconButton.filled(
+      iconSize: 18,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+      icon: Icon(icon),
+      onPressed: onPressed,
+      statesController: statesController,
+    );
+
+/// A host's Send in the voice slot. A tap calls [onSend], or shows
+/// [blockedTooltip] when [onSend] is null. A hold records.
+class VoiceSend {
+  const VoiceSend({required this.onSend, this.blockedTooltip});
+
+  /// Null while sending is blocked.
+  final VoidCallback? onSend;
+
+  /// Why Send is blocked: shown on a tap, and read out by screen readers.
+  /// Null shows nothing.
+  final String? blockedTooltip;
+}
+
+/// The host's Send while voice input is off. While sending is blocked, a tap
+/// on the disabled button says why.
+class _PlainSend extends StatelessWidget {
+  const _PlainSend(this.send);
+
+  final VoiceSend send;
+
+  @override
+  Widget build(BuildContext context) {
+    final blocked = send.blockedTooltip;
+    return SizedBox(
+      width: toolbarSlot,
+      child: Center(
+        child: Tooltip(
+          message: blocked ?? 'Send',
+          triggerMode: blocked == null
+              ? TooltipTriggerMode.longPress
+              : TooltipTriggerMode.tap,
+          child: _filledButton(Icons.send, onPressed: send.onSend),
+        ),
+      ),
+    );
+  }
+}
+
+enum _Phase { idle, starting, recording, transcribing, message }
 
 /// Dictates into the field at the cursor. A live engine updates the text while
 /// the user speaks, and OpenRouter drops it in once transcribed. It never
-/// sends: the user reads and edits the transcript, then presses the field's own
-/// send button.
+/// sends: the user reads and edits the transcript, then presses Send.
+///
+/// A press on the mic records. A release before a second leaves the run on
+/// hands-free. Later, speech heard during the hold makes it push-to-talk,
+/// which stops. No speech leaves it hands-free, but after 3 seconds a release
+/// stops too: a silent hold is not a mistake to keep recording, and quiet
+/// speech under the level threshold still reaches the transcript.
 class _Dictation extends ConsumerStatefulWidget {
   const _Dictation({
     required this.controller,
-    required this.field,
-    required this.statusBelow,
+    required this.builder,
+    required this.send,
     this.onChanged,
-    this.micInset,
   });
 
   final TextEditingController controller;
-  final Widget Function(Widget? suffixIcon) field;
+  final VoiceToolbarBuilder builder;
+  final VoiceSend? send;
   final ValueChanged<String>? onChanged;
-  final bool statusBelow;
-  final EdgeInsets? micInset;
 
   @override
   ConsumerState<_Dictation> createState() => _DictationState();
 }
 
 class _DictationState extends ConsumerState<_Dictation> {
-  /// Drives both the clock readout and the meter. 200ms is fast enough to look
-  /// live and slow enough not to churn the widget tree.
+  /// Drives the clock readout, the meter and the hold limits. 200ms is fast
+  /// enough to look live and slow enough not to churn the widget tree.
   static const _tick = Duration(milliseconds: 200);
 
   /// Enough level history to fill the meter across a tablet-width row.
   static const _maxLevels = 200;
 
-  /// Shorter holds are taken as taps and discarded, so a stray touch does not
-  /// upload, and bill, a clip of silence.
-  static const _minHold = Duration(seconds: 1);
-  static const _cancelDistance = 80.0;
-  static const _lockDistance = 80.0;
-  static const _lockHintHeight = 44.0;
+  /// A release before this is a tap: the run goes on hands-free.
+  static const _tapLimit = Duration(seconds: 1);
+
+  /// A silent hold past this stops on release, as push-to-talk does.
+  static const _silentLimit = Duration(seconds: 3);
+
+  /// A level at or above this, on [_speechReadings] readings in a row, is
+  /// speech. One loud click is not.
+  static const _speechLevel = 0.35;
+  static const _speechReadings = 2;
 
   DictationEngine? _engine;
   StreamSubscription<DictationEvent>? _events;
@@ -102,23 +186,36 @@ class _DictationState extends ConsumerState<_Dictation> {
   bool _messageIsError = true;
   ({String label, VoidCallback onPressed})? _messageAction;
 
-  /// The pointer holding the mic, or null when no finger is on it. Cleared on
-  /// lock, so the locking finger's later moves and release are ignored.
+  /// The pointer holding the mic, or null when no finger is on it.
   int? _holdPointer;
-  Offset _holdStart = Offset.zero;
-  bool _cancelArmed = false;
-  bool _locked = false;
 
-  /// How far the finger has risen toward the lock, from 0 to 1.
-  double _lockProgress = 0;
+  /// Whether the run has heard speech, and the loud readings in a row so far.
+  bool _heard = false;
+  int _loud = 0;
 
-  /// How far the finger has slid toward cancel, from 0 to 1.
-  double _cancelProgress = 0;
+  /// Recording ticks so far. The hold limits count them, not the clock, so
+  /// they follow the same time as the rest of the framework.
+  int _ticks = 0;
 
   /// A tap on the stop button of a hands-free recording.
   int? _stopPointer;
-  bool _heldLongEnough = false;
-  Timer? _minHoldTimer;
+
+  /// A finger on Send: a release sends, and a hold past
+  /// [kLongPressTimeout] starts a recording.
+  int? _sendPointer;
+  Offset _sendStart = Offset.zero;
+  Timer? _sendHoldTimer;
+  final _sendTip = GlobalKey<TooltipState>();
+
+  /// Hides the blocked-Send tooltip, as a tap-triggered tooltip does.
+  Timer? _tipTimer;
+
+  /// The field's text as last seen, to tell an edit from a cursor move.
+  String _text = '';
+
+  /// The slot's hover and keyboard focus. The slot's button only paints, so
+  /// these are fed to it, and redraw it without the host.
+  final _states = WidgetStatesController();
 
   /// The field before the run's first text, and the field as the run last
   /// wrote it. Each new text is spliced into [_base], so a live engine's
@@ -133,18 +230,10 @@ class _DictationState extends ConsumerState<_Dictation> {
   final _levels = <double>[]; // rolling window, newest last
   Duration _clipLength = Duration.zero; // kept for the transcribing label
 
-  final _stack = GlobalKey();
-  final _row = GlobalKey();
-  bool _rowShown = false;
-
-  /// The mic's offset from the field's bottom edge that centers it on the last
-  /// text line. The field's bottom padding depends on its border style, so it
-  /// is measured after layout rather than assumed.
-  double _micBottom = 0;
-
   @override
   void initState() {
     super.initState();
+    _text = widget.controller.text;
     widget.controller.addListener(_onFieldChanged);
   }
 
@@ -154,24 +243,53 @@ class _DictationState extends ConsumerState<_Dictation> {
     if (old.controller != widget.controller) {
       old.controller.removeListener(_onFieldChanged);
       widget.controller.addListener(_onFieldChanged);
+      _text = widget.controller.text;
     }
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_onFieldChanged);
+    _cancelSendPress();
+    _tipTimer?.cancel();
     // Also stops an in-flight run, so leaving the sheet mid-dictation does not
     // leave the mic hot.
     _endRun();
+    _states.dispose();
     super.dispose();
   }
 
   bool get _live => _engine?.live ?? false;
 
+  /// Whether the field has text, which turns the mic into Send.
+  bool get _hasText => _text.trim().isNotEmpty;
+
+  /// The toolbar slot is Send: the field has text and no run is on.
+  /// A hold is not Send either.
+  bool get _sendMode =>
+      widget.send != null &&
+      _hasText &&
+      _holdPointer == null &&
+      (_phase == _Phase.idle || _phase == _Phase.message);
+
+  /// A press or a run start is in progress, and the slot takes no new one.
+  bool get _busy =>
+      _holdPointer != null ||
+      _sendPointer != null ||
+      _stopPointer != null ||
+      _phase == _Phase.starting;
+
+  bool get _pastTap => _tick * _ticks >= _tapLimit;
+  bool get _pastSilent => _tick * _ticks >= _silentLimit;
+
+  void _cancelSendPress() {
+    _sendHoldTimer?.cancel();
+    _sendHoldTimer = null;
+    _sendPointer = null;
+  }
+
   void _stopMeters() {
     _clock.stop();
-    _minHoldTimer?.cancel();
-    _minHoldTimer = null;
     _ticker?.cancel();
     _ticker = null;
     _levelSub?.cancel();
@@ -189,11 +307,15 @@ class _DictationState extends ConsumerState<_Dictation> {
   }
 
   /// [held] is true when a finger on the mic started this run, and false for
-  /// a screen reader tap, which has no release to end it.
+  /// a tap with no release to end it: a screen reader, or the keyboard.
   Future<void> _start({required bool held}) async {
     _endRun();
     final engine = _engine = ref.read(dictationEngineProvider)();
     _events = engine.events.listen(_onEvent);
+    _heard = false;
+    _loud = 0;
+    _ticks = 0;
+    setState(() => _phase = _Phase.starting);
     try {
       await engine.start();
       if (!identical(engine, _engine)) return;
@@ -201,35 +323,55 @@ class _DictationState extends ConsumerState<_Dictation> {
       _clock
         ..reset()
         ..start();
-      _ticker = Timer.periodic(_tick, (_) {
-        if (mounted) setState(() {});
-      });
+      _ticker = Timer.periodic(_tick, (_) => _rehint(() => _ticks++));
       // Amplitude is best effort. If the platform withholds it the meter stays
       // flat, but the clock still proves the recording is live.
       _levelSub = engine.levels(_tick)?.listen(_onLevel, onError: (_) {});
       _metered = _levelSub != null;
-      _heldLongEnough = false;
-      _minHoldTimer = Timer(_minHold, () => _heldLongEnough = true);
       if (mounted) setState(() => _phase = _Phase.recording);
       // The finger lifted while the engine was starting, for example during
       // the first-use permission prompt.
-      if (held && _holdPointer == null && !_locked) _release();
-    } on DictationDenied catch (e) {
-      if (!identical(engine, _engine)) return;
-      _endRun();
-      _showMessage(e.message);
+      if (held && _holdPointer == null) _release();
     } catch (e) {
       if (!identical(engine, _engine)) return;
-      // Another app holding the mic, or no recognizer on this platform. Stay
-      // idle so the next press can retry.
+      // Denied, another app holding the mic, or no recognizer on this
+      // platform. The next press can retry.
       _endRun();
-      _showMessage(e is PlatformException ? e.message ?? e.code : '$e');
+      _showMessage(switch (e) {
+        DictationDenied(:final message) => message,
+        PlatformException(:final message, :final code) => message ?? code,
+        _ => '$e',
+      });
     }
   }
 
   void _onLevel(double level) {
     _levels.add(level);
     if (_levels.length > _maxLevels) _levels.removeAt(0);
+    _loud = level >= _speechLevel ? _loud + 1 : 0;
+    if (_loud >= _speechReadings) _hear();
+  }
+
+  void _hear() {
+    if (!_heard) _rehint(() => _heard = true);
+  }
+
+  /// What a release does now, by the same rule as [_release].
+  String get _holdHint =>
+      _stopsOnRelease ? 'Release to stop' : 'Release for hands-free';
+
+  bool get _stopsOnRelease => _pastTap && (_heard || _pastSilent);
+
+  /// Applies [change] and redraws, with a click under a holding finger when
+  /// the hint changes.
+  void _rehint(VoidCallback change) {
+    final before = _holdHint;
+    change();
+    if (!mounted) return;
+    if (_holdPointer != null && _holdHint != before) {
+      HapticFeedback.selectionClick();
+    }
+    setState(() {});
   }
 
   void _onEvent(DictationEvent e) {
@@ -266,17 +408,30 @@ class _DictationState extends ConsumerState<_Dictation> {
     final base = _base ??= widget.controller.value;
     final value = text.isEmpty ? base : insertAtCursor(base, text);
     _written = value;
+    if (text.isNotEmpty && _phase == _Phase.recording) _hear();
     widget.controller.value = value;
     widget.onChanged?.call(value.text);
   }
 
-  /// Typing over a live run would be overwritten by its next text, so an edit
-  /// ends the run and keeps what the field holds.
   void _onFieldChanged() {
+    final text = widget.controller.text;
+    if (text == _text) return; // the cursor moved
+    final hadText = _hasText;
+    _text = text;
+    // Send is gone from under the finger.
+    if (!_hasText) _cancelSendPress();
+    // Typing over a live run would be overwritten by its next text, so an
+    // edit ends the run and keeps what the field holds.
     final written = _written;
-    if (written == null || widget.controller.text == written.text) return;
-    _endRun();
-    setState(() => _phase = _Phase.idle);
+    final edited = written != null && text != written.text;
+    if (edited) _endRun();
+    // An edit also moves past a message, which hides the host's own status.
+    final toIdle = edited || _phase == _Phase.message;
+    if (toIdle || _hasText != hadText) {
+      setState(() {
+        if (toIdle) _phase = _Phase.idle;
+      });
+    }
   }
 
   /// Ends the run and takes its text back out of the field. A transcription in
@@ -318,7 +473,7 @@ class _DictationState extends ConsumerState<_Dictation> {
     );
   }
 
-  /// Shown in the status row rather than a snackbar: the hosts are modal, and
+  /// Shown in the toolbar status rather than a snackbar: the hosts are modal, and
   /// the root ScaffoldMessenger shows snackbars on the page beneath them.
   void _showMessage(
     String msg, {
@@ -334,219 +489,173 @@ class _DictationState extends ConsumerState<_Dictation> {
     });
   }
 
-  void _revealRow() {
-    final row = _row.currentContext;
-    if (row == null) return;
-    Scrollable.ensureVisible(
-      row,
-      duration: const Duration(milliseconds: 150),
-      alignmentPolicy: widget.statusBelow
-          ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
-          : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
-    );
-  }
-
   void _dismissMessage() => setState(() => _phase = _Phase.idle);
 
   void _onPointerDown(PointerDownEvent e) {
-    if (_holdPointer != null) return;
+    // Only the primary mouse button presses the slot, as on a button.
+    if (e.kind == PointerDeviceKind.mouse && e.buttons != kPrimaryButton) {
+      return;
+    }
+    if (_busy) return;
     switch (_phase) {
+      case _Phase.idle || _Phase.message when _sendMode:
+        _sendPointer = e.pointer;
+        _sendStart = e.position;
+        _sendHoldTimer = Timer(kLongPressTimeout, () {
+          final pointer = _sendPointer;
+          _cancelSendPress();
+          if (pointer != null && mounted) _hold(pointer);
+        });
       case _Phase.idle || _Phase.message:
-        _holdPointer = e.pointer;
-        _holdStart = e.position;
-        _cancelArmed = false;
-        _locked = false;
-        _lockProgress = 0;
-        _cancelProgress = 0;
-        HapticFeedback.lightImpact();
-        _start(held: true);
+        _hold(e.pointer);
       case _Phase.recording:
         _stopPointer = e.pointer;
-      case _Phase.transcribing:
+      case _Phase.starting || _Phase.transcribing:
         break;
     }
   }
 
+  void _hold(int pointer) {
+    setState(() => _holdPointer = pointer);
+    HapticFeedback.lightImpact();
+    _start(held: true);
+  }
+
+  // Only a finger on Send moves anything: past the slop, it is not a tap.
   void _onPointerMove(PointerMoveEvent e) {
-    if (e.pointer != _holdPointer) return;
-    final delta = e.position - _holdStart;
-    // Toward the status row: up when it sits above the field, down when below.
-    final towardLock = widget.statusBelow ? delta.dy : -delta.dy;
-    if (!_cancelArmed && towardLock > _lockDistance) {
-      HapticFeedback.mediumImpact();
-      setState(() {
-        _holdPointer = null;
-        _locked = true;
-        _lockProgress = 0;
-      });
-      return;
-    }
-    final armed = delta.dx < -_cancelDistance;
-    if (armed && !_cancelArmed) HapticFeedback.selectionClick();
-    final lock = armed ? 0.0 : (towardLock / _lockDistance).clamp(0.0, 1.0);
-    final cancel = (-delta.dx / _cancelDistance).clamp(0.0, 1.0);
-    if (armed == _cancelArmed &&
-        lock == _lockProgress &&
-        cancel == _cancelProgress) {
-      return;
-    }
-    setState(() {
-      _cancelArmed = armed;
-      _lockProgress = lock;
-      _cancelProgress = cancel;
-    });
+    if (e.pointer != _sendPointer) return;
+    if ((e.position - _sendStart).distance > kTouchSlop) _cancelSendPress();
   }
 
   void _onPointerUp(PointerUpEvent e) {
+    // The hit test is fixed at the press, so a finger that held the slot
+    // while the host went away still lifts here.
+    if (!mounted) return;
+    if (e.pointer == _sendPointer) {
+      _cancelSendPress();
+      _tapSend();
+      return;
+    }
     if (e.pointer == _stopPointer) {
       _stopPointer = null;
       if (_phase == _Phase.recording) _stop();
       return;
     }
     if (e.pointer != _holdPointer) return;
-    _holdPointer = null;
+    setState(() => _holdPointer = null);
     // Still starting: _start sees the cleared pointer and releases then.
     if (_phase == _Phase.recording) _release();
   }
 
   void _onPointerCancel(PointerCancelEvent e) {
+    if (!mounted) return;
+    if (e.pointer == _sendPointer) _cancelSendPress();
     if (e.pointer == _stopPointer) _stopPointer = null;
     if (e.pointer != _holdPointer) return;
-    _holdPointer = null;
+    setState(() => _holdPointer = null);
+    // Still starting: a first-use permission prompt can cancel the finger,
+    // so _start sees no finger and leaves the run hands-free.
     if (_phase == _Phase.recording) _discard();
   }
 
+  /// Ends a hold: push-to-talk and a long hold stop, anything else goes on
+  /// hands-free.
   void _release() {
-    if (_cancelArmed) {
-      _discard();
-    } else if (!_heldLongEnough) {
-      _discard();
-      _showMessage('Hold to record', error: false);
-    } else {
-      _stop();
+    if (_stopsOnRelease) _stop();
+  }
+
+  /// A tap on Send: sends, or says why it cannot.
+  void _tapSend() {
+    if (widget.send?.onSend case final send?) {
+      send();
+    } else if (_sendTip.currentState?.ensureTooltipVisible() ?? false) {
+      _tipTimer?.cancel();
+      _tipTimer = Timer(
+        TooltipTheme.of(context).showDuration ??
+            const Duration(milliseconds: 1500),
+        Tooltip.dismissAllToolTips,
+      );
     }
   }
 
-  void _onSemanticTap() {
+  /// A tap with no finger to hold: a screen reader, or Space or Enter on the
+  /// focused slot.
+  void _tap() {
+    if (_busy) return;
+    if (_sendMode) {
+      _tapSend();
+    } else {
+      _toggleRun();
+    }
+  }
+
+  void _toggleRun() {
     switch (_phase) {
       case _Phase.idle || _Phase.message:
         _start(held: false);
       case _Phase.recording:
         _stop();
-      case _Phase.transcribing:
+      case _Phase.starting || _Phase.transcribing:
         break;
     }
   }
 
-  /// One IconButton slot.
-  static const _slot = 48.0;
+  /// Discards the run, or dismisses the message.
+  Widget _trash() => IconButton(
+    key: const Key('voice-cancel'),
+    constraints: const BoxConstraints.tightFor(width: toolbarSlot, height: toolbarSlot),
+    padding: EdgeInsets.zero,
+    icon: const Icon(Icons.delete_outline, size: 20),
+    tooltip: switch (_phase) {
+      _Phase.recording => 'Discard recording',
+      _Phase.message => 'Dismiss',
+      _ => 'Discard transcript',
+    },
+    onPressed: _phase == _Phase.message ? _dismissMessage : _discard,
+  );
 
-  /// The gap between an IconButton's edge and its 24px icon.
-  static const _iconInset = (_slot - 24) / 2;
-
-  /// The status row is shorter than a slot so it adds little above itself, and
-  /// [_rowGap] keeps it clear of the field's floating label below.
-  static const _rowHeight = 24.0;
-  static const _rowGap = 12.0;
-
-  void _alignMic(Duration _) {
-    if (!mounted) return;
-    final stack = _stack.currentContext?.findRenderObject() as RenderBox?;
-    final editable = stack == null ? null : _findEditable(stack);
-    if (stack == null || editable == null) return;
-    final lineBottom = editable
-        .localToGlobal(Offset(0, editable.size.height), ancestor: stack)
-        .dy;
-    final bottom = stack.size.height -
-        lineBottom +
-        editable.preferredLineHeight / 2 -
-        _slot / 2;
-    if (bottom != _micBottom) setState(() => _micBottom = bottom);
-  }
-
-  static RenderEditable? _findEditable(RenderObject node) {
-    if (node is RenderEditable) return node;
-    RenderEditable? found;
-    node.visitChildren((child) => found ??= _findEditable(child));
-    return found;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final dim = TextStyle(color: context.tokens.textDim, fontSize: 12);
-    final inset = widget.micInset;
-    if (inset == null) {
-      WidgetsBinding.instance.addPostFrameCallback(_alignMic);
-    }
-    final micRight = inset?.right ?? 0;
-    final micBottom = inset?.bottom ?? _micBottom;
-
-    final error = Theme.of(context).colorScheme.error;
-    final holding = _phase == _Phase.recording && _holdPointer != null;
-
-    // One Listener whatever the phase, so the pointer that started a recording
-    // keeps reporting to it after the icon changes underneath.
-    final primary = Semantics(
-      key: const Key('voice-input'),
-      button: true,
-      excludeSemantics: true,
-      label: switch (_phase) {
-        _Phase.recording => _live ? 'Stop' : 'Stop and transcribe',
-        _Phase.transcribing => 'Transcribing',
-        _ => 'Dictate',
-      },
-      onTap: _phase == _Phase.transcribing ? null : _onSemanticTap,
-      child: Listener(
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: _onPointerDown,
-        onPointerMove: _onPointerMove,
-        onPointerUp: _onPointerUp,
-        onPointerCancel: _onPointerCancel,
-        // Claims the gesture arena at once, so a scrollable around the field
-        // does not take a slide toward the lock as a scroll.
-        child: RawGestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          gestures: {
-            EagerGestureRecognizer:
-                GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
-              EagerGestureRecognizer.new,
-              (_) {},
+  /// The slot's look for the phase. It only paints: the Listener around it
+  /// takes the input, and [_states] gives it hover and focus.
+  Widget _slotButton({
+    required bool holding,
+    required bool blocked,
+    required Color error,
+  }) {
+    return IgnorePointer(
+      child: ExcludeFocus(
+        child: switch (_phase) {
+          _Phase.idle || _Phase.message || _Phase.starting =>
+            _filledButton(
+              _sendMode ? Icons.send : Icons.mic_none,
+              onPressed: blocked ? null : () {},
+              statesController: _states,
             ),
-          },
-          child: SizedBox(
-            width: _slot,
-            height: _slot,
-            child: Center(
-              child: switch (_phase) {
-                _Phase.idle || _Phase.message => const Icon(Icons.mic_none),
-                _Phase.recording when holding => Transform.translate(
-                    offset: Offset(
-                      0,
-                      (widget.statusBelow ? 1 : -1) *
-                          _lockProgress *
-                          _iconInset,
-                    ),
-                    child: Icon(
-                      Icons.mic,
-                      color: _cancelArmed ? context.tokens.textDim : error,
-                    ),
-                  ),
-                _Phase.recording => Icon(Icons.stop_circle, color: error),
-                _Phase.transcribing => const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-              },
+          _Phase.recording => IconButton(
+              statesController: _states,
+              onPressed: () {},
+              icon: Icon(
+                holding ? Icons.mic : Icons.stop_circle,
+                color: error,
+              ),
             ),
-          ),
-        ),
+          _Phase.transcribing => IconButton(
+              statesController: _states,
+              onPressed: null,
+              icon: const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+        },
       ),
     );
+  }
 
-    final status = switch (_phase) {
-      _Phase.idle => null,
+  Widget? _status({required bool holding, required Color error}) {
+    final dim = TextStyle(color: context.tokens.textDim, fontSize: 12);
+    return switch (_phase) {
+      _Phase.idle || _Phase.starting => null,
       _Phase.recording => Row(
           children: [
             Text(
@@ -560,17 +669,11 @@ class _DictationState extends ConsumerState<_Dictation> {
             ),
             if (holding) ...[
               const SizedBox(width: 10),
-              if (_cancelArmed)
-                Text(
-                  'Release to cancel',
-                  style: TextStyle(color: error, fontSize: 12),
-                )
-              else
-                _SlideHint(
-                  key: const Key('voice-slide-hint'),
-                  progress: _cancelProgress,
-                  color: error,
-                ),
+              Text(
+                _holdHint,
+                key: const Key('voice-release-hint'),
+                style: dim,
+              ),
             ],
           ],
         ),
@@ -600,7 +703,7 @@ class _DictationState extends ConsumerState<_Dictation> {
                 key: const Key('voice-message-action'),
                 style: TextButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: const Size(0, _rowHeight),
+                  minimumSize: const Size(0, 24),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   textStyle: const TextStyle(fontSize: 12),
                 ),
@@ -610,92 +713,124 @@ class _DictationState extends ConsumerState<_Dictation> {
           ],
         ),
     };
+  }
 
-    // A field near the keyboard leaves no room for the row to appear in view.
-    if (status != null && !_rowShown) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _revealRow());
-    }
-    _rowShown = status != null;
-    final row = status == null
-        ? const SizedBox.shrink()
-        : Padding(
-            key: _row,
-            padding: widget.statusBelow
-                ? const EdgeInsets.only(top: _rowGap)
-                : const EdgeInsets.only(bottom: _rowGap),
+  @override
+  Widget build(BuildContext context) {
+    final error = Theme.of(context).colorScheme.error;
+    final holding = _phase == _Phase.recording && _holdPointer != null;
+    final blocked = _sendMode && widget.send!.onSend == null;
+    final tip = blocked ? widget.send!.blockedTooltip : null;
+    final inert = _phase == _Phase.transcribing;
+
+    // One Listener whatever the phase, so the pointer that started a recording
+    // keeps reporting to it after the icon changes underneath.
+    final primary = Semantics(
+      key: const Key('voice-input'),
+      button: true,
+      excludeSemantics: true,
+      label: switch (_phase) {
+        _Phase.recording => _live ? 'Stop' : 'Stop and transcribe',
+        _Phase.transcribing => 'Transcribing',
+        _ when _sendMode => 'Send',
+        _ => 'Dictate',
+      },
+      onTap: inert || blocked ? null : _tap,
+      onLongPress: _sendMode ? _toggleRun : null,
+      hint: tip,
+      child: FocusableActionDetector(
+        enabled: !inert,
+        mouseCursor: inert ? MouseCursor.defer : SystemMouseCursors.click,
+        onShowFocusHighlight: (v) => _states.update(WidgetState.focused, v),
+        onShowHoverHighlight: (v) => _states.update(WidgetState.hovered, v),
+        actions: {
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              _tap();
+              return null;
+            },
+          ),
+        },
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: _onPointerDown,
+          onPointerMove: _onPointerMove,
+          onPointerUp: _onPointerUp,
+          onPointerCancel: _onPointerCancel,
+          // Claims the gesture arena at once, so a scrollable around the field
+          // does not take a move of the holding finger as a scroll.
+          child: RawGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            gestures: {
+              EagerGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                EagerGestureRecognizer.new,
+                (_) {},
+              ),
+            },
             child: SizedBox(
-              height: _rowHeight,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Padding(
-                      // With the trash can hidden, its slot stays clear for the
-                      // lock hint that floats up from the mic.
-                      padding: EdgeInsets.only(
-                        left: _iconInset,
-                        right: holding ? _slot : 0,
-                      ),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: status,
-                      ),
-                    ),
-                  ),
-                  // Same slot width as the primary button, so the two stack in
-                  // one column over the mic. Hidden while a finger holds the
-                  // mic, where sliding left does its job.
-                  if (!holding)
-                    IconButton(
-                      key: const Key('voice-cancel'),
-                      constraints: const BoxConstraints.tightFor(
-                        width: _slot,
-                        height: _rowHeight,
-                      ),
-                      padding: EdgeInsets.zero,
-                      icon: const Icon(Icons.delete_outline, size: 20),
-                      tooltip: switch (_phase) {
-                        _Phase.recording => 'Discard recording',
-                        _Phase.message => 'Dismiss',
-                        _ => 'Discard transcript',
-                      },
-                      onPressed:
-                          _phase == _Phase.message ? _dismissMessage : _discard,
-                    ),
-                  // Keeps the column above a mic pinned away from the edge.
-                  SizedBox(width: widget.micInset?.right ?? 0),
-                ],
+              width: toolbarSlot,
+              height: toolbarSlot,
+              child: Center(
+                child: _slotButton(
+                  holding: holding,
+                  blocked: blocked,
+                  error: error,
+                ),
               ),
             ),
-          );
-    final field = Stack(
-      key: _stack,
-      // The lock hint reaches past the field's edges.
-      clipBehavior: Clip.none,
-      children: [
-        widget.field(const SizedBox(width: _slot)),
-        Positioned(right: micRight, bottom: micBottom, child: primary),
-        if (holding && !_cancelArmed)
-          Positioned(
-            right: micRight,
-            bottom: widget.statusBelow
-                ? micBottom - _lockHintHeight
-                : micBottom + _slot,
-            width: _slot,
-            height: _lockHintHeight,
-            child: _LockHint(
-              key: const Key('voice-lock-hint'),
-              progress: _lockProgress,
-              down: widget.statusBelow,
-            ),
           ),
-      ],
+        ),
+      ),
     );
-    // The row is always present, even as an empty box, so it appearing does
-    // not move the field to a new slot, which would rebuild it and drop focus.
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: widget.statusBelow ? [field, row] : [row, field],
+
+    final status = _status(holding: holding, error: error);
+    return widget.builder(
+      status == null
+          ? null
+          : Row(
+              key: const Key('voice-toolbar-status'),
+              children: [
+                // The holding finger has no trash: release decides the run. A
+                // pulsing dot keeps its place, so the clock does not move.
+                if (!holding)
+                  _trash()
+                else
+                  SizedBox(
+                    width: toolbarSlot,
+                    child: Center(child: _PulseDot(color: error)),
+                  ),
+                Expanded(
+                  child: Align(alignment: Alignment.centerLeft, child: status),
+                ),
+              ],
+            ),
+      SizedBox(
+        width: toolbarSlot,
+        height: toolbarSlot,
+        // The tooltip comes last, so its coming and going leaves the primary
+        // in place, with any finger that holds it.
+        child: Stack(
+          children: [
+            Positioned.fill(child: primary),
+            // Out of the hit test: a hover does not show it, and it does not
+            // take part in the gesture.
+            if (tip != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Tooltip(
+                    key: _sendTip,
+                    message: tip,
+                    triggerMode: TooltipTriggerMode.manual,
+                    excludeFromSemantics: true,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -708,91 +843,40 @@ String packDownloadMessage(PackDownload result) => switch (result) {
       PackDownload.failed => 'The speech pack download failed.',
     };
 
-/// Points the way to lock: an arrow leading from the mic to a padlock, up or
-/// [down]. Fills from the mic's side as [progress] runs from 0 to 1.
-class _LockHint extends StatelessWidget {
-  const _LockHint({
-    super.key,
-    required this.progress,
-    required this.down,
-  });
+/// The recording sign while a finger holds: a red dot that fades in and out.
+class _PulseDot extends StatefulWidget {
+  const _PulseDot({required this.color});
 
-  final double progress;
-  final bool down;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Color.lerp(context.tokens.textDim, context.tokens.accent, progress);
-    return Center(
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(context.tokens.radius),
-        child: ColoredBox(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: Align(
-                  alignment:
-                      down ? Alignment.topCenter : Alignment.bottomCenter,
-                  child: FractionallySizedBox(
-                    key: const Key('voice-lock-fill'),
-                    heightFactor: progress,
-                    widthFactor: 1,
-                    child: ColoredBox(
-                      color: context.tokens.accent.withValues(alpha: 0.3),
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: down
-                      ? [
-                          Icon(Icons.keyboard_arrow_down, size: 16, color: color),
-                          Icon(Icons.lock_outline, size: 16, color: color),
-                        ]
-                      : [
-                          Icon(Icons.lock_outline, size: 16, color: color),
-                          Icon(Icons.keyboard_arrow_up, size: 16, color: color),
-                        ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// "Slide to cancel" with a leading arrow. Lights up in [color] from the right
-/// edge as [progress] runs from 0 to 1, following the finger.
-class _SlideHint extends StatelessWidget {
-  const _SlideHint({super.key, required this.progress, required this.color});
-
-  final double progress;
   final Color color;
 
   @override
-  Widget build(BuildContext context) => ShaderMask(
-        blendMode: BlendMode.srcIn,
-        shaderCallback: (bounds) => LinearGradient(
-          begin: Alignment.centerRight,
-          end: Alignment.centerLeft,
-          colors: [color, color, context.tokens.textDim, context.tokens.textDim],
-          stops: [0, progress, progress, 1],
-        ).createShader(bounds),
-        child: const Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.arrow_back, size: 14),
-            SizedBox(width: 4),
-            Text('Slide to cancel', style: TextStyle(fontSize: 12)),
-          ],
-        ),
-      );
+  State<_PulseDot> createState() => _PulseDotState();
+}
+
+class _PulseDotState extends State<_PulseDot>
+    with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 600),
+    lowerBound: 0.25,
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    key: const Key('voice-hold-dot'),
+    opacity: _pulse,
+    child: Container(
+      width: 10,
+      height: 10,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: widget.color),
+    ),
+  );
 }
 
 /// `m:ss`, the readout on the recording clock.
@@ -806,8 +890,8 @@ class LevelMeter extends StatelessWidget {
 
   final List<double> levels;
 
-  // A painter rather than a LayoutBuilder: the spawn dialog is an AlertDialog,
-  // which asks its content for intrinsic sizes, and LayoutBuilder throws.
+  // A painter rather than a LayoutBuilder, which throws under a parent that
+  // asks for intrinsic sizes.
   @override
   Widget build(BuildContext context) => CustomPaint(
         size: const Size.fromHeight(16),
