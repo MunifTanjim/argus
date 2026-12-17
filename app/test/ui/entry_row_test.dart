@@ -5,6 +5,7 @@ import 'package:argus/state/gateway.dart';
 import 'package:argus/state/tool_detail.dart';
 import 'package:argus/ui/entry_row.dart';
 import 'package:argus/ui/history_format.dart';
+import 'package:argus/ui/item_row.dart';
 import 'package:argus/ui/subagent_trace_screen.dart';
 import 'package:argus/ui/theme.dart';
 import 'package:argus/ui/timeline_tile.dart';
@@ -381,7 +382,7 @@ void main() {
     expect(find.byType(InkWell), findsNothing);
   });
 
-  testWidgets('active teammate message renders its full markdown body', (
+  testWidgets('teammate message folds to one line with a preview', (
     tester,
   ) async {
     await _pump(
@@ -389,17 +390,20 @@ void main() {
       const Entry(
         id: 'tm',
         kind: EntryKind.subagent,
-        text: 'first paragraph\n\nsecond **paragraph**',
+        text: '# Done\n\nsecond **paragraph**',
         subagents: [Subagent(name: 'alice', isTeammate: true)],
       ),
     );
-    expect(find.text('alice'), findsOneWidget);
-    expect(find.textContaining('first paragraph'), findsOneWidget);
-    expect(find.textContaining('second'), findsOneWidget);
+    expect(
+      find.text('alice sent a message  ·  Done', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.textContaining('second'), findsNothing);
     expect(find.textContaining('is done'), findsNothing);
+    expect(find.text(' ›'), findsOneWidget);
   });
 
-  testWidgets('long teammate message folds behind Show more / Show less', (
+  testWidgets('a tap on a teammate message opens its body in a sheet', (
     tester,
   ) async {
     final long = List.generate(30, (i) => 'line $i').join('\n\n');
@@ -413,12 +417,123 @@ void main() {
       ),
       scroll: true,
     );
-    expect(find.text('Show more'), findsOneWidget);
     expect(find.textContaining('line 29'), findsNothing);
-    await tester.tap(find.text('Show more'));
-    await tester.pump();
-    expect(find.text('Show less'), findsOneWidget);
+    await tester.tap(find.textContaining('alice', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sheet-close')), findsOneWidget);
+    expect(find.text('alice'), findsOneWidget); // the sheet's title
     expect(find.textContaining('line 29'), findsOneWidget);
+    expect(find.text('Show more'), findsNothing);
+    await tester.tap(find.byKey(const Key('sheet-close')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('line 29'), findsNothing);
+  });
+
+  testWidgets('the open mark sits at the right edge of a short message', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const Entry(
+        id: 'tm',
+        kind: EntryKind.subagent,
+        text: 'ok',
+        subagents: [Subagent(name: 'a', isTeammate: true)],
+      ),
+    );
+    final row = tester.getRect(find.byType(InkWell));
+    expect(tester.getRect(find.text(' ›')).right, row.right);
+    // Sized like the tool rows around it.
+    final words = tester.widget<RichText>(
+      find.text('a sent a message  ·  ok', findRichText: true),
+    );
+    expect(words.text.style?.fontSize, activityMono.fontSize);
+  });
+
+  testWidgets('a teammate message without a body opens no sheet', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const Entry(
+        id: 'tm',
+        kind: EntryKind.subagent,
+        text: '  ',
+        subagents: [Subagent(name: 'alice', isTeammate: true)],
+      ),
+    );
+    expect(find.text(' ›'), findsNothing);
+    await tester.tap(find.text('alice', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sheet-close')), findsNothing);
+  });
+
+  testWidgets('a teammate summary takes the place of the preview', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const Entry(
+        id: 'tm',
+        kind: EntryKind.subagent,
+        text: 'the long report',
+        subagents: [
+          Subagent(name: 'alice', isTeammate: true, summary: 'Tests pass'),
+        ],
+      ),
+    );
+    expect(find.text('alice Tests pass', findRichText: true), findsOneWidget);
+    expect(find.textContaining('the long report'), findsNothing);
+  });
+
+  testWidgets('a subagent report folds like a teammate message', (
+    tester,
+  ) async {
+    // The node sends a subagent's hand-back report as a teammate entry: the
+    // subagent's name, no color, no summary.
+    await _pump(
+      tester,
+      Entry.fromJson(const {
+        'id': 'r',
+        'kind': 'subagent',
+        'text': '## Findings\n\nThe cache is never cleared.',
+        'subagents': [
+          {'name': 'Explore', 'isTeammate': true},
+        ],
+      }),
+    );
+    expect(
+      find.text('Explore sent a message  ·  Findings', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.textContaining('never cleared'), findsNothing);
+    expect(find.byType(ItemRow), findsNothing);
+    await tester.tap(find.text(' ›'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('sheet-close')), findsOneWidget);
+    expect(find.textContaining('never cleared'), findsOneWidget);
+  });
+
+  testWidgets('a teammate message fits a phone-width screen', (tester) async {
+    tester.view.physicalSize = const Size(361, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await _pump(
+      tester,
+      const Entry(
+        id: 'tm',
+        kind: EntryKind.subagent,
+        text: 'body',
+        subagents: [
+          Subagent(
+            name: 'a-teammate-with-a-very-long-name-that-does-not-fit',
+            isTeammate: true,
+            summary: 'A summary that is also too long for a phone screen',
+          ),
+        ],
+      ),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('idle teammate renders as an ItemRow saying is done', (

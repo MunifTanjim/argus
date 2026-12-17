@@ -111,18 +111,23 @@ final _ruleRe = RegExp(r'^[\s|:*_=-]+$');
 /// can't be matched reliably.
 String _collapse(String s) => s.replaceAll(_wsRe, '').toLowerCase();
 
+/// A source [line] without its block markers (quote, heading, list item, task
+/// box); empty for a rule or a table separator, which render no text. Inline
+/// markers stay.
+String stripMdBlockMarks(String line) {
+  if (_ruleRe.hasMatch(line)) return '';
+  return line
+      .replaceFirst(_blockquoteRe, '')
+      .replaceFirst(_headingRe, '')
+      .replaceFirst(_listMarkerRe, '')
+      .replaceFirst(_taskBoxRe, '');
+}
+
 /// Strips markdown markers from a source [line] so it reads like its rendered
 /// text. Inline-code spans are left intact (backticks aside): their `* _ |`
 /// render literally, so stripping them would break the match.
-String _normalizeMdLine(String line) {
-  if (_ruleRe.hasMatch(line)) return '';
-  var s = line;
-  s = s.replaceFirst(_blockquoteRe, '');
-  s = s.replaceFirst(_headingRe, '');
-  s = s.replaceFirst(_listMarkerRe, '');
-  s = s.replaceFirst(_taskBoxRe, '');
-  return _normalizeInline(s);
-}
+String _normalizeMdLine(String line) =>
+    _normalizeInline(stripMdBlockMarks(line));
 
 /// Strips inline markers from [s] and collapses it.
 String _normalizeInline(String s) {
