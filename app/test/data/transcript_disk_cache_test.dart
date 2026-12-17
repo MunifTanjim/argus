@@ -80,13 +80,18 @@ void main() {
 
   test('saves that keep coming are written by the max wait', () async {
     cache = TranscriptDiskCache(() async => dir,
-        debounce: const Duration(milliseconds: 100),
+        debounce: const Duration(seconds: 30),
         maxWait: const Duration(milliseconds: 250));
     for (var i = 0; i < 8; i++) {
       cache.save('k', entries: [_e('$i', 'v$i')]);
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
-    // 400ms of saves 50ms apart: the debounce alone never fires.
+    // The debounce cannot fire inside this test, so only the max wait writes.
+    // Poll because the write runs in an isolate and can be slow on CI.
+    final deadline = DateTime.now().add(const Duration(seconds: 10));
+    while (await cache.load('k') == null && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
     expect(await cache.load('k'), isNotNull);
     await cache.flush();
     expect((await cache.load('k'))!.single.text, 'v7');
