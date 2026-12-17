@@ -19,9 +19,12 @@ Input: {
 
 // argus delivers each message with $.prompt.submit, so the row's origin is
 // argus's own; the hook must live outside argus for it to run at all.
-function userMessage(surface: (typeof SURFACES)[number], text: string, isExpanded = false) {
+// The terminal is fullscreen unless a test says otherwise: only there does it
+// report clicks.
+function userMessage(surface: (typeof SURFACES)[number], text: string, isExpanded = false, isFullscreen = true) {
   return {
-    plugin: 'argus-ui', surface, component: 'UserMessage',
+    plugin: 'argus-ui', surface, component: 'UserMessage', requestId: 'row-1',
+    viewport: { columns: 120, rows: 40, isFullscreen },
     props: { text, origin: { kind: 'plugin', name: 'argus', asUser: true }, isExpanded },
   } as const
 }
@@ -52,6 +55,7 @@ test('expanded, an argus message row draws each block whole, not the raw tags', 
     expect((await ui.find({ type: 'Text', text: /^ {2}"cmd": "rm -rf build"$/ }))).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /<argus-message|footer|engine/ })).toBeUndefined()
     expect(await ui.find({ type: 'Markdown', text: /<argus-message|footer|Tool: Bash/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Button' })).toBeUndefined()
     const frames = (await ui.findAll({ type: 'Box' })).filter(b => b.props.borderStyle === 'round')
     expect(frames.map(b => b.props.borderColor)).toEqual(['success', 'permission'])
     await ui.unmount()
@@ -72,6 +76,7 @@ test('folded, each argus message is one framed line: who, what they did, a previ
     ])
     expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /Tool: Bash|home:m-1a2b3c4d|<argus-message|footer|engine/ })).toBeUndefined()
+    expect((await ui.findAll({ type: 'Button' })).map(b => b.props.key)).toEqual(['argus:0', 'argus:1'])
     await ui.unmount()
   }
 })
@@ -127,7 +132,7 @@ test('other prompts keep the engine row, folded and expanded', async ($, on) => 
   engineRow(on)
   for (const ui of [
     await $.ui.mount(userMessage('terminal', 'fix the bug')),
-    await $.ui.mount(userMessage('terminal', 'fix the bug', true)),
+    await $.ui.mount({ ...userMessage('terminal', 'fix the bug', true), requestId: 'row-2' }),
   ]) {
     expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
     await ui.unmount()
@@ -158,5 +163,44 @@ test('an interaction_ended message says closed a prompt', async ($, on) => {
   engineRow(on)
   const ui = await $.ui.mount(userMessage('terminal', `<argus-message id="m-1" kind="interaction_ended" from="argus">\nx\n</argus-message>`, true))
   expect(await ui.find({ type: 'Text', text: /^closed a prompt$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a click on a frame mark opens that frame alone, and a click on it again folds it', async ($, on) => {
+  engineRow(on)
+  const ui = await $.ui.mount(userMessage('terminal', `${REPLY.split('\n\nReply')[0]}\n\n${NOTICE}`))
+  expect((await ui.find({ type: 'Button', key: 'argus:0' }))?.props).toMatchObject({ label: '›' })
+  await ui.press({ key: 'argus:0' })
+  expect(await ui.find({ type: 'Markdown', text: /^All tests pass\.$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^home:m-1a2b3c4d$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'argus:0' }))?.props).toMatchObject({ label: '⌄' })
+  expect((await ui.find({ type: 'Button', key: 'argus:1' }))?.props).toMatchObject({ label: '›' })
+  expect(await ui.find({ type: 'Text', text: /Tool: Bash/ })).toBeUndefined()
+  await ui.press({ key: 'argus:0' })
+  expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^home:m-1a2b3c4d$/ })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'argus:0' }))?.props).toMatchObject({ label: '›' })
+  await ui.unmount()
+})
+
+test('blocks without an id, or with one id, toggle apart, in their own row alone', async ($, on) => {
+  engineRow(on)
+  const block = `<argus-message kind="text" from="w">\nhello\n</argus-message>`
+  const text = `${block}\n\n${block}`
+  const ui = await $.ui.mount(userMessage('terminal', text))
+  const other = await $.ui.mount({ ...userMessage('terminal', text), requestId: 'row-2' })
+  await ui.press({ key: 'argus:1' })
+  expect((await ui.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual(['›', '⌄'])
+  expect((await other.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual(['›', '›'])
+  await ui.unmount()
+  await other.unmount()
+})
+
+test('the main-screen terminal draws no mark: it reports no clicks', async ($, on) => {
+  engineRow(on)
+  const ui = await $.ui.mount(userMessage('terminal', REPLY, false, false))
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Text' })).filter(t => t.props.wrap === 'truncate-end').map(t => t.text))
+    .toEqual(['● worker-api sent a reply  ·  All tests pass.'])
   await ui.unmount()
 })

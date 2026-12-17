@@ -2,5 +2,6 @@
   "name": "argus-ui",
   "version": "0.0.0",
   "description": "Draws argus messages in the Claude Code transcript.",
+  "types": "./types/state.d.ts",
   "author": { "name": "Munif Tanjim" }
 }
