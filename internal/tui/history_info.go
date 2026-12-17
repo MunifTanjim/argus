@@ -257,7 +257,7 @@ func (p histProjectPopup) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
 	f.help = m.hints(iw, hint(m.keyTextOn("visual", infoCopy), "copy dir"), hint("esc", "close"))
 	node := dimStyle.Render(Icon.Node.Glyph + " " + nodeDisplayLabel(hp))
 	f.parts = []string{
-		cardHeaderLine(iw, "", nil, hp.Label, lipgloss.NewStyle().Bold(true), []string{node}),
+		cardHeaderLine(iw, "", nil, hp.Label, lipgloss.NewStyle().Bold(true), "", []string{node}),
 		dimStyle.Render(cutText(historyProjectMeta(hp), iw)),
 	}
 	if rows := fieldRows([][2]string{{"dir", hp.Cwd}}, iw); hp.Cwd != "" {

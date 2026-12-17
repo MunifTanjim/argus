@@ -19,7 +19,7 @@ func (m model) historyHeaderBlock(s session.HistorySession, p session.HistoryPro
 		trailing = append(trailing, dimStyle.Render(Icon.Node.Glyph+" "+historyNodeLabel(s, p)))
 	}
 	if p.Label != "" || len(trailing) > 0 {
-		lines = append(lines, cardHeaderLine(w, "", nil, p.Label, dimStyle, trailing))
+		lines = append(lines, cardHeaderLine(w, "", nil, p.Label, dimStyle, "", trailing))
 	}
 	lines = append(lines, lipgloss.NewStyle().Bold(true).Render(cutText(historySessionTitle(s), w)))
 	if meta := historyHeaderMeta(s, withTime); meta != "" {

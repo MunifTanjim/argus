@@ -114,7 +114,7 @@ func (m model) sessionHeaderBlock(s session.Session, w int) []string {
 	if name != "" {
 		titleStyle = dimStyle
 	}
-	lines := []string{cardHeaderLine(w, mark, markColor, title, titleStyle, trailing)}
+	lines := []string{cardHeaderLine(w, mark, markColor, title, titleStyle, "", trailing)}
 	if name != "" {
 		lines = append(lines, bold.Render(cutText(name, w)))
 	}
@@ -136,7 +136,7 @@ func headerMeta(s session.Session) string {
 			parts = append(parts, fgStyle(modelColorOf(sum.ModelColor)).Render(sum.ModelName))
 		}
 		if sum.HasContext {
-			parts = append(parts, fgStyle(contextUsageColor(sum.ContextPct)).Render(formatPct(sum.ContextPct)+" ctx"))
+			parts = append(parts, contextPart(sum.ContextPct, fgStyle))
 		}
 		if sum.Tokens > 0 {
 			parts = append(parts, dimStyle.Render(formatTokens(sum.Tokens)+" tok"))

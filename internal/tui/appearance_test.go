@@ -9,11 +9,12 @@ func TestLuaSetAppliesAtLoad(t *testing.T) {
 	rt, errs := loadSrc(t, `
 argus.set("appearance.status_style", "dot")
 argus.set("appearance.radius", "sharp")
+argus.set("appearance.hide_session_card_meta", true)
 `)
 	if len(errs) != 0 {
 		t.Fatalf("errs = %v", errs)
 	}
-	want := appearance{statusStyle: styleDot, palette: choiceAuto}
+	want := appearance{statusStyle: styleDot, palette: choiceAuto, hideSessionCardMeta: true}
 	if rt.appearance != want {
 		t.Errorf("rt.appearance = %+v, want %+v", rt.appearance, want)
 	}
@@ -57,6 +58,7 @@ func TestLuaSetRejects(t *testing.T) {
 		{`argus.set("appearance.statusStyle", "dot")`, []string{`unknown key "appearance.statusStyle"`}},
 		{`argus.set("appearance.status_style", "box")`, []string{"appearance.status_style", `invalid value "box"`, "want stripe, dot or filled"}},
 		{`argus.set("appearance.status_style", 1)`, []string{"appearance.status_style", "invalid value"}},
+		{`argus.set("appearance.hide_session_card_meta", "no")`, []string{"appearance.hide_session_card_meta", `invalid value "no"`, "want true or false"}},
 	}
 	for _, tt := range tests {
 		_, errs := loadSrc(t, tt.src)

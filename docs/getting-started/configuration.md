@@ -291,6 +291,7 @@ error at load, and leaves the setting unchanged.
 | `appearance.status_style` | `stripe`, `dot`, `filled` | `stripe` |
 | `appearance.radius` | any | — |
 | `appearance.palette` | `auto`, `derived`, `gruvbox`, `catppuccin`, `tokyo-night`, `nord`, `solarized`, `kanagawa` | `auto` |
+| `appearance.hide_session_card_meta` | `true`, `false` | `false` |
 
 The TUI draws square corners and ignores `appearance.radius`. It accepts the
 key so that one `init.lua` can set the app's corner radius too.
@@ -298,6 +299,11 @@ key so that one `init.lua` can set the app's corner radius too.
 `appearance.palette` picks the TUI's colors. See [TUI theme](#tui-theme). It
 also accepts the app's names, such as `tokyoNight`. A change inside a bound
 function applies at once.
+
+`appearance.hide_session_card_meta` hides the line with the agent, model,
+context, and tokens on session cards. A context of 80% or more moves to the
+right edge of the first line. In the `stripe` and `dot` styles, if the list
+shows more than one agent, the agent name moves beside the repo.
 
 ```lua
 argus.set("appearance.status_style", "dot")
