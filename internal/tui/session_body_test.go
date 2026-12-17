@@ -139,6 +139,71 @@ func TestSessionBodyFilled(t *testing.T) {
 	}
 }
 
+func hiddenMetaModel(style statusStyle) model {
+	m := cardModel(style)
+	m.appearance.hideSessionCardMeta = true
+	return m
+}
+
+func TestSessionBodyHiddenMeta(t *testing.T) {
+	m := hiddenMetaModel(styleStripe)
+	got := plainLines(m.sessionBody(bodySession(), 46, false, false))
+	want := []string{
+		"○ argus" + strings.Repeat(" ", 46-lipgloss.Width("○ argus")-2) + "2m",
+		"fix-login",
+		"Fix the login redirect",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("body =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestSessionBodyHiddenMetaKeepsHighContext(t *testing.T) {
+	for _, style := range []statusStyle{styleStripe, styleFilled} {
+		for _, pct := range []float64{79, 80} {
+			s := bodySession()
+			s.Summary.ContextPct = pct
+			got := plainLines(hiddenMetaModel(style).sessionBody(s, 46, false, false))
+			if len(got) != 3 {
+				t.Errorf("%s %v%%: want header, name and task only, got %q", style, pct, got)
+				continue
+			}
+			want := fmt.Sprintf("%v%% ctx", pct)
+			if style != styleFilled {
+				want += "  2m"
+			}
+			if pct < highContextPct {
+				if strings.Contains(strings.Join(got, "\n"), "ctx") {
+					t.Errorf("%s %v%%: a low context should be hidden: %q", style, pct, got)
+				}
+			} else if !strings.HasSuffix(got[0], want) {
+				t.Errorf("%s %v%%: line 1 should end with %q: %q", style, pct, want, got[0])
+			}
+		}
+	}
+}
+
+func TestSessionBodyHiddenMetaAgentBesideTitle(t *testing.T) {
+	m := hiddenMetaModel(styleStripe)
+	s := bodySession()
+	s.Name = ""
+	got := plainLines(m.sessionBody(s, 46, true, false))
+	if !strings.HasPrefix(got[0], "○ argus · Claude ") {
+		t.Errorf("header should name the agent beside the repo: %q", got[0])
+	}
+	// One agent in the list: no tag.
+	got = plainLines(m.sessionBody(s, 46, false, false))
+	if strings.Contains(got[0], "Claude") {
+		t.Errorf("header should not name the only agent: %q", got[0])
+	}
+	// A long repo gives way to the tag, and the time stays.
+	s.Repo = strings.Repeat("r", 60)
+	got = plainLines(m.sessionBody(s, 30, true, false))
+	if !strings.Contains(got[0], "… · Claude") || !strings.HasSuffix(got[0], "2m") {
+		t.Errorf("long repo should be cut before the tag: %q", got[0])
+	}
+}
+
 func TestHomeCursorCardFullyVisible(t *testing.T) {
 	m := homeTestModel()
 	m.height = 20
@@ -205,7 +270,7 @@ func TestCardHeaderWideMarkFits(t *testing.T) {
 	s := bodySession()
 	s.Name = ""
 	s.Repo = strings.Repeat("r", 40)
-	l1 := m.cardHeader(s, 30, "◆◆", ColorAccent, StyleDim, []string{"2m"})[0]
+	l1 := m.cardHeader(s, 30, "◆◆", ColorAccent, StyleDim, "", []string{"2m"})[0]
 	if w := lipgloss.Width(l1); w > 30 {
 		t.Errorf("line 1 is %d wide with a 2-cell mark: %q", w, ansi.Strip(l1))
 	}

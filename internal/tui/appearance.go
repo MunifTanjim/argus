@@ -23,6 +23,8 @@ const (
 type appearance struct {
 	statusStyle statusStyle
 	palette     paletteChoice
+	// hideSessionCardMeta hides the agent/model/context/tokens line on session cards.
+	hideSessionCardMeta bool
 }
 
 func defaultAppearance() appearance {
@@ -50,6 +52,12 @@ func (a *appearance) set(key string, v lua.LValue) error {
 			}
 		}
 		return fmt.Errorf("argus.set: %s: invalid value %q (want %s)", key, v.String(), paletteChoiceNames())
+	case "appearance.hide_session_card_meta":
+		if b, ok := v.(lua.LBool); ok {
+			a.hideSessionCardMeta = bool(b)
+			return nil
+		}
+		return fmt.Errorf("argus.set: %s: invalid value %q (want true or false)", key, v.String())
 	case "appearance.radius":
 		// The app's corner radius. The TUI draws square corners and ignores
 		// the value, so one init.lua can set it for both clients.

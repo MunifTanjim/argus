@@ -44,11 +44,14 @@ func formatDuration(ms int64) string {
 	}
 }
 
+// highContextPct is the context usage from which a session is close to full.
+const highContextPct = 80
+
 // contextUsageColor maps a window-usage percentage to the theme's three
 // context-pressure colors (thresholds 50/80).
 func contextUsageColor(pct float64) color.Color {
 	switch {
-	case pct >= 80:
+	case pct >= highContextPct:
 		return ColorContextCrit
 	case pct >= 50:
 		return ColorContextWarn

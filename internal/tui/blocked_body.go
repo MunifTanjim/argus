@@ -149,7 +149,7 @@ func (m model) blockedBody(s session.Session, w int, showNode bool) []string {
 	if showNode {
 		trailing = append(trailing, dim.Render(Icon.Node.Glyph+" "+hostName(s.NodeLabel)))
 	}
-	lines := m.cardHeader(s, w, mark, markColor, fg(ColorTextPrimary).Bold(true), trailing)
+	lines := m.cardHeader(s, w, mark, markColor, fg(ColorTextPrimary).Bold(true), "", trailing)
 
 	var question *session.QuestionSpec
 	if ix.Kind == session.InteractionQuestion && len(ix.Questions) > 0 {
