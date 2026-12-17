@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../models/entry.dart';
 import '../state/tool_detail.dart';
+import 'code_block.dart' show appMarkdown;
 import 'entry_row.dart';
 import 'item_detail_screen.dart';
 import 'theme.dart';
@@ -40,6 +41,23 @@ Future<void> showToolSheet(
     context,
     (_, scroll) =>
         _ToolPage(scroll: scroll, detailRef: detailRef, item: item),
+  );
+}
+
+/// Shows an agent message's markdown [body] in a bottom sheet, under [title]
+/// (the sender), for a message row tapped in the transcript.
+Future<void> showMessageSheet(
+  BuildContext context, {
+  required String title,
+  required String body,
+}) {
+  return _showTallSheet(
+    context,
+    (_, scroll) => _SheetPage(
+      scroll: scroll,
+      title: title,
+      sliver: SliverToBoxAdapter(child: appMarkdown(body)),
+    ),
   );
 }
 

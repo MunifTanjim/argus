@@ -207,6 +207,9 @@ class Subagent {
   final bool hasTrace;
   final List<Entry> trace;
 
+  /// The sender's one-line summary of its message (teammates only).
+  final String summary;
+
   const Subagent({
     this.id = '',
     this.name = '',
@@ -218,6 +221,7 @@ class Subagent {
     this.idle = false,
     this.hasTrace = false,
     this.trace = const [],
+    this.summary = '',
   });
 
   factory Subagent.fromJson(Map<String, dynamic> j) => Subagent(
@@ -235,6 +239,7 @@ class Subagent {
             ?.map((e) => Entry.fromJson(e as Map<String, dynamic>))
             .toList() ??
         const [],
+    summary: j['summary'] as String? ?? '',
   );
 
   Map<String, dynamic> toJson() => {
@@ -248,6 +253,7 @@ class Subagent {
     'idle': idle,
     'hasTrace': hasTrace,
     if (trace.isNotEmpty) 'trace': trace.map((e) => e.toJson()).toList(),
+    if (summary.isNotEmpty) 'summary': summary,
   };
 }
 

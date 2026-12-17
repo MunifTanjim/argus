@@ -121,6 +121,7 @@ void main() {
             idle: true,
             hasTrace: true,
             trace: trace,
+            summary: 'Tests pass',
           ),
         ],
       ),
@@ -388,6 +389,7 @@ void expectSameEntry(Entry a, Entry b, {bool withBody = true}) {
     expect(x.isTeammate, y.isTeammate);
     expect(x.idle, y.idle);
     expect(x.hasTrace, y.hasTrace);
+    expect(x.summary, y.summary);
     expect(x.trace.length, y.trace.length);
     for (var k = 0; k < x.trace.length; k++) {
       expectSameEntry(x.trace[k], y.trace[k], withBody: withBody);

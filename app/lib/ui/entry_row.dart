@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import '../models/entry.dart';
 import '../state/tool_detail.dart';
 import 'code_block.dart';
+import 'group_sheet.dart' show showMessageSheet;
 import 'history_format.dart';
 import 'item_detail_screen.dart';
 import 'item_row.dart';
+import 'markdown_table.dart' show stripInlineMarkdown;
 import 'subagent_trace_screen.dart';
 import 'text_measure.dart';
 import 'theme.dart';
@@ -140,11 +142,7 @@ class EntryRow extends StatelessWidget {
         return _CompactDivider(summary: e.summary);
       case EntryKind.subagent
           when e.isTeammate && !(e.soleSubagent?.idle ?? false):
-        return _TeammateMessage(
-          entry: e,
-          expanded: expanded,
-          onToggle: onToggle,
-        );
+        return _TeammateMessage(entry: e);
       case EntryKind.tool:
       case EntryKind.skill:
       case EntryKind.subagent:
@@ -269,25 +267,81 @@ class _YouBand extends StatelessWidget {
   }
 }
 
-typedef _ArgusKind = ({String label, Color color, bool markdown});
+typedef _ArgusKind = ({String verb, Color color, bool markdown});
 
 /// Follows the argus-ui Claude Code plugin: messages draw their body as
-/// markdown, notices keep their lines (tool input) as written.
+/// markdown, notices keep their lines (tool input) as written. The verb names
+/// what the heading's sender did, as the TUI does.
 _ArgusKind _argusKind(String kind, ArgusTokens t) => switch (kind) {
-  'text' => (label: 'message', color: t.accent, markdown: true),
-  'task' => (label: 'task', color: t.link, markdown: true),
-  'reply' => (label: 'reply', color: t.accent, markdown: true),
-  'interaction' => (label: 'prompt', color: t.notice, markdown: false),
-  'turn_ended' => (label: 'turn ended', color: t.textDim, markdown: false),
-  'interaction_ended' => (
-    label: 'prompt ended',
+  'text' => (verb: 'sent a message', color: t.accent, markdown: true),
+  'task' => (verb: 'sent a task', color: t.link, markdown: true),
+  'reply' => (verb: 'sent a reply', color: t.accent, markdown: true),
+  'interaction' => (verb: 'needs input', color: t.notice, markdown: false),
+  'turn_ended' => (
+    verb: 'finished its turn',
     color: t.textDim,
     markdown: false,
   ),
-  _ => (label: kind, color: t.textDim, markdown: false),
+  'interaction_ended' => (
+    verb: 'closed a prompt',
+    color: t.textDim,
+    markdown: false,
+  ),
+  _ => (verb: 'sent a $kind', color: t.textDim, markdown: false),
 };
 
+final _wordRe = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+/// The first line of [text] that has a letter or a digit, without markdown
+/// marks: the preview of a folded message. With [markdown] unset, the line is
+/// the first non-blank line as written.
+String _preview(String text, {bool markdown = true}) {
+  final lines = text.split('\n').map((l) => l.trim());
+  if (!markdown) {
+    return lines.firstWhere((l) => l.isNotEmpty, orElse: () => '');
+  }
+  for (var l in lines) {
+    if (l.startsWith('```') || l.startsWith('~~~')) continue;
+    l = stripInlineMarkdown(stripMdBlockMarks(l)).trim();
+    if (_wordRe.hasMatch(l)) return l;
+  }
+  return '';
+}
+
+// Each folded message's preview, kept per message: the feed rebuilds on every
+// session update, and a message does not change.
+final _previews = Expando<String>();
+
+String _previewOf(Object key, String text, {bool markdown = true}) =>
+    _previews[key] ??= _preview(text, markdown: markdown);
+
+/// A one-line heading: [icon], then [words] cut with an ellipsis at the end,
+/// then [trailing] at the right edge. The words are one text, so the trailing
+/// marks stay at the edge however short the words are.
+Widget _headline({
+  required Widget icon,
+  required List<InlineSpan> words,
+  List<Widget> trailing = const [],
+  TextStyle style = _mono,
+}) => Row(
+  children: [
+    icon,
+    const SizedBox(width: 6),
+    Expanded(
+      child: Text.rich(
+        TextSpan(children: words),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      ),
+    ),
+    ...trailing,
+  ],
+);
+
 /// A user entry whose prompt argus delivered: one framed card per message.
+/// Folded, each card is one line: who, what they did, and a preview of the
+/// body. A tap on the cards opens them all.
 class _ArgusCard extends StatelessWidget {
   const _ArgusCard({
     required this.entry,
@@ -304,17 +358,28 @@ class _ArgusCard extends StatelessWidget {
     return Padding(
       key: const ValueKey('argus-card'),
       padding: const EdgeInsets.only(top: 12, bottom: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (msgs.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text('argus · ${msgs.length} messages', style: _monoDim(t)),
-            ),
-          for (var i = 0; i < msgs.length; i++)
-            _argusMessage(msgs[i], t, first: i == 0),
-        ],
+      child: Semantics(
+        button: onToggle != null,
+        expanded: onToggle != null ? expanded : null,
+        child: InkWell(
+          onTap: onToggle,
+          borderRadius: BorderRadius.circular(t.radius),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (msgs.length > 1)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Text(
+                    'argus · ${msgs.length} messages',
+                    style: _monoDim(t),
+                  ),
+                ),
+              for (var i = 0; i < msgs.length; i++)
+                _argusMessage(msgs[i], t, first: i == 0),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -323,6 +388,8 @@ class _ArgusCard extends StatelessWidget {
     final k = _argusKind(m.kind, t);
     final name = m.child ?? m.from ?? '';
     final session = m.child != null ? m.childSession : m.session;
+    final preview =
+        expanded ? '' : _previewOf(m, m.body, markdown: k.markdown);
     return Container(
       key: ValueKey('argus-message:${m.id}'),
       margin: const EdgeInsets.only(bottom: 6),
@@ -336,48 +403,59 @@ class _ArgusCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                k.label,
-                style: _mono.copyWith(
-                  color: k.color,
-                  fontWeight: FontWeight.w600,
-                ),
+          _headline(
+            icon: Icon(
+              name == 'owner' ? Icons.person : Icons.forum_outlined,
+              size: 14,
+              color: k.color,
+            ),
+            words: [
+              TextSpan(
+                text: name,
+                style: TextStyle(color: t.text, fontWeight: FontWeight.w600),
               ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  name,
-                  overflow: TextOverflow.ellipsis,
-                  style: _mono.copyWith(color: t.text),
-                ),
+              TextSpan(
+                text: ' ${k.verb}',
+                style: TextStyle(color: t.textSecondary),
               ),
-              if (session != null && session.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    session,
-                    overflow: TextOverflow.ellipsis,
-                    style: _monoDim(t),
-                  ),
+              if (expanded)
+                TextSpan(
+                  text: [
+                    if (session != null && session.isNotEmpty) session,
+                    m.id,
+                  ].map((w) => ' $w').join(),
+                  style: TextStyle(color: t.textDim),
+                )
+              else if (preview.isNotEmpty)
+                TextSpan(
+                  text: '  ·  $preview',
+                  style: TextStyle(color: t.textDim),
                 ),
-              ],
-              const SizedBox(width: 6),
-              Text(m.id, style: _monoDim(t)),
+            ],
+            trailing: [
               if (first) ...[
-                const Spacer(),
+                const SizedBox(width: 6),
                 Text(_clockTime(entry.timestamp), style: _monoDim(t)),
+                if (onToggle != null) ...[
+                  const SizedBox(width: 4),
+                  Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 16,
+                    color: t.textDim,
+                  ),
+                ],
               ],
             ],
           ),
-          const SizedBox(height: 4),
-          _Foldable(
-            text: m.body,
-            expanded: expanded,
-            onToggle: onToggle,
-            markdown: k.markdown,
-          ),
+          if (expanded) ...[
+            const SizedBox(height: 4),
+            k.markdown
+                ? appMarkdown(m.body)
+                : Text(
+                    m.body,
+                    style: _mono.copyWith(color: t.text, fontSize: 12),
+                  ),
+          ],
         ],
       ),
     );
@@ -385,18 +463,16 @@ class _ArgusCard extends StatelessWidget {
 }
 
 /// [text] that folds to its first lines behind Show more / Show less when it
-/// is long; drawn as markdown, or as plain monospace lines.
+/// is long; drawn as markdown.
 class _Foldable extends StatelessWidget {
   const _Foldable({
     required this.text,
     required this.expanded,
     required this.onToggle,
-    this.markdown = true,
   });
   final String text;
   final bool expanded;
   final VoidCallback? onToggle;
-  final bool markdown;
   static const _maxLines = 10;
   @override
   Widget build(BuildContext context) {
@@ -411,17 +487,10 @@ class _Foldable extends StatelessWidget {
             text.split('\n').take(_maxLines).join('\n'),
             maxLines: _maxLines,
             overflow: TextOverflow.ellipsis,
-            style: markdown
-                ? TextStyle(color: t.text, fontSize: 14)
-                : _mono.copyWith(color: t.text, fontSize: 12),
+            style: TextStyle(color: t.text, fontSize: 14),
           )
-        else if (markdown)
-          appMarkdown(text)
         else
-          Text(
-            text,
-            style: _mono.copyWith(color: t.text, fontSize: 12),
-          ),
+          appMarkdown(text),
         if (long)
           GestureDetector(
             onTap: onToggle,
@@ -501,46 +570,57 @@ class _ThinkingRow extends StatelessWidget {
   }
 }
 
+/// An agent message: a teammate's, or a subagent's report, as one line: the
+/// name, the sender's summary or "sent a message", and a preview of the body
+/// when there is no summary. A tap opens the body in a sheet.
 class _TeammateMessage extends StatelessWidget {
-  const _TeammateMessage({
-    required this.entry,
-    required this.expanded,
-    required this.onToggle,
-  });
+  const _TeammateMessage({required this.entry});
   final Entry entry;
-  final bool expanded;
-  final VoidCallback? onToggle;
 
   @override
   Widget build(BuildContext context) {
     final tm = entry.soleSubagent!;
     final t = context.tokens;
     final tc = readableOn(teamBrandColor(tm.color, t), t);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.forum_outlined, size: 14, color: tc),
-              const SizedBox(width: 6),
-              Text(
-                tm.name.isNotEmpty ? tm.name : 'teammate',
-                style: _mono.copyWith(color: tc, fontWeight: FontWeight.w600),
-              ),
-            ],
+    final name = tm.name.isNotEmpty ? tm.name : 'teammate';
+    final text = entry.text ?? '';
+    final hasBody = text.trim().isNotEmpty;
+    final summary = tm.summary.trim().split('\n').first.trim();
+    final preview = summary.isNotEmpty ? '' : _previewOf(entry, text);
+    final head = _headline(
+      icon: Icon(Icons.forum_outlined, size: 14, color: tc),
+      words: [
+        TextSpan(
+          text: name,
+          style: TextStyle(color: tc, fontWeight: FontWeight.w600),
+        ),
+        if (hasBody) ...[
+          TextSpan(
+            text: ' ${summary.isNotEmpty ? summary : 'sent a message'}',
+            style: TextStyle(color: t.textSecondary),
           ),
-          if ((entry.text ?? '').trim().isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: _Foldable(
-                text: entry.text!,
-                expanded: expanded,
-                onToggle: onToggle,
-              ),
+          if (preview.isNotEmpty)
+            TextSpan(
+              text: '  ·  $preview',
+              style: TextStyle(color: t.textDim),
             ),
         ],
+      ],
+      // Sized like the tool rows around it. It opens a sheet, so it ends in
+      // their open mark.
+      style: activityMono,
+      trailing: [
+        if (hasBody) Text(' ›', style: activityMono.copyWith(color: t.textDim)),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: InkWell(
+        onTap: hasBody
+            ? () => showMessageSheet(context, title: name, body: text)
+            : null,
+        borderRadius: BorderRadius.circular(t.radiusSmall),
+        child: head,
       ),
     );
   }
