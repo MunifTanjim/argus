@@ -53,6 +53,9 @@ type Server struct {
 	entries     *trustlog.EntryStore // retained trust-log entries (blind)
 	nextChan    atomic.Uint64        // chan_id allocator
 	log         *slog.Logger         // relay lifecycle logging; nil disables
+	// beforeAddChannel runs at the start of addChannel. Test-only: it lets a
+	// test replace the node uplink between an open's lookup and its add.
+	beforeAddChannel func(nodeID string)
 }
 
 // NewServer builds a gateway Server over agg using the relay path for all connections.
@@ -330,22 +333,40 @@ type queuedFrame struct {
 	raw []byte
 }
 
-func (s *Server) addChannel(chanID string, client, node *api.Peer, fromNode bool) {
+// addChannel pairs client with node, the uplink of nodeID. It reports false and
+// adds nothing if that uplink was replaced since the caller looked it up: the
+// replace already dropped the old uplink's channels, so a channel added to it
+// now would stay bound to a dead uplink.
+func (s *Server) addChannel(chanID string, client, node *api.Peer, nodeID string, fromNode bool) bool {
+	if s.beforeAddChannel != nil {
+		s.beforeAddChannel(nodeID)
+	}
 	ch := &relayChannel{
 		chanID: chanID, client: client, node: node, fromNode: fromNode,
 		toNode: make(chan queuedFrame, relayQueueDepth), toClient: make(chan queuedFrame, relayQueueDepth),
 		stop: make(chan struct{}),
 	}
 	s.relayMu.Lock()
+	if s.nodePeers[nodeID] != node {
+		s.relayMu.Unlock()
+		return false
+	}
 	s.channels[chanID] = ch
 	s.relayMu.Unlock()
 	go s.relayPump(ch, ch.toNode, node)
 	go s.relayPump(ch, ch.toClient, client)
 	s.logger().Info("relay channel opened", "chan", chanID)
+	return true
 }
 
 // dropChannel is idempotent.
 func (s *Server) dropChannel(chanID, reason string) {
+	s.dropChannelOn(chanID, reason, false)
+}
+
+// dropChannelOn is dropChannel with uplinkGone: the node uplink closed or was
+// replaced, which the roster reports to clients on its own.
+func (s *Server) dropChannelOn(chanID, reason string, uplinkGone bool) {
 	s.relayMu.Lock()
 	ch, ok := s.channels[chanID]
 	if ok {
@@ -355,16 +376,19 @@ func (s *Server) dropChannel(chanID, reason string) {
 	if ok {
 		ch.stopOnce.Do(func() { close(ch.stop) })
 		s.logger().Info("relay channel dropped", "chan", chanID, "reason", reason)
-		// The node holds per-channel state (event stream, transcript pollers) that
-		// only it can free. Fails harmlessly when the node uplink is what closed.
+		// Both ends hold per-channel state that only they can free: the node its
+		// event stream and transcript pollers, the opener its channel to the node.
+		// Fails harmlessly on the end whose uplink is what closed. A client opener
+		// is not told of an uplink drop: the roster's offline event already makes
+		// it drop the channel, and a reopen on this notice would race it.
 		go func() { _ = ch.node.Notify(api.MethodRelayClosed, api.RelayCloseParams{ChanID: chanID}) }()
-		if ch.fromNode {
+		if ch.fromNode || !uplinkGone {
 			go func() { _ = ch.client.Notify(api.MethodRelayClosed, api.RelayCloseParams{ChanID: chanID}) }()
 		}
 	}
 }
 
-func (s *Server) dropChannelsWhere(reason string, pred func(*relayChannel) bool) {
+func (s *Server) dropChannelsWhere(reason string, uplinkGone bool, pred func(*relayChannel) bool) {
 	s.relayMu.Lock()
 	var toDrop []string
 	for cid, ch := range s.channels {
@@ -374,7 +398,7 @@ func (s *Server) dropChannelsWhere(reason string, pred func(*relayChannel) bool)
 	}
 	s.relayMu.Unlock()
 	for _, cid := range toDrop {
-		s.dropChannel(cid, reason)
+		s.dropChannelOn(cid, reason, uplinkGone)
 	}
 }
 
@@ -446,7 +470,7 @@ func (s *Server) removeNodePeer(id string, peer *api.Peer) {
 
 // dropUplinkChannels tears down every channel bound to peer, on either end.
 func (s *Server) dropUplinkChannels(reason string, peer *api.Peer) {
-	s.dropChannelsWhere(reason, func(ch *relayChannel) bool { return ch.node == peer || ch.client == peer })
+	s.dropChannelsWhere(reason, true, func(ch *relayChannel) bool { return ch.node == peer || ch.client == peer })
 }
 
 // notifyNodePeers sends a notification to every connected node uplink except
@@ -502,24 +526,28 @@ func (s *Server) buildClientServer() *api.Server {
 		if err != nil {
 			return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "invalid params: " + err.Error()}
 		}
-		s.relayMu.Lock()
-		nodePeer := s.nodePeers[p.NodeID]
-		open := 0
-		for _, ch := range s.channels {
-			if ch.client == clientPeer {
-				open++
+		for {
+			s.relayMu.Lock()
+			nodePeer := s.nodePeers[p.NodeID]
+			open := 0
+			for _, ch := range s.channels {
+				if ch.client == clientPeer {
+					open++
+				}
 			}
+			s.relayMu.Unlock()
+			if nodePeer == nil {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown node: " + p.NodeID}
+			}
+			if open >= maxChannelsPerClient {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "too many open channels for this client"}
+			}
+			chanID := "c" + strconv.FormatUint(s.nextChan.Add(1), 10)
+			if s.addChannel(chanID, clientPeer, nodePeer, p.NodeID, false) {
+				return api.RelayOpenResult{ChanID: chanID}, nil
+			}
+			// The node redialed since the lookup; bind to its new uplink.
 		}
-		s.relayMu.Unlock()
-		if nodePeer == nil {
-			return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown node: " + p.NodeID}
-		}
-		if open >= maxChannelsPerClient {
-			return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "too many open channels for this client"}
-		}
-		chanID := "c" + strconv.FormatUint(s.nextChan.Add(1), 10)
-		s.addChannel(chanID, clientPeer, nodePeer, false)
-		return api.RelayOpenResult{ChanID: chanID}, nil
 	})
 
 	srv.Handle(api.MethodRelayClose, func(ctx context.Context, params json.RawMessage) (any, error) {
@@ -563,7 +591,7 @@ func (s *Server) buildClientServer() *api.Server {
 			close(done)
 			rosterCancel()
 			if clientPeer, ok := n.(*api.Peer); ok {
-				s.dropChannelsWhere("client disconnected", func(ch *relayChannel) bool { return ch.client == clientPeer })
+				s.dropChannelsWhere("client disconnected", false, func(ch *relayChannel) bool { return ch.client == clientPeer })
 			}
 		}
 	})
@@ -738,6 +766,10 @@ func (s *Server) openNodeChannel(openerID string, opener *api.Peer, targetID str
 	if err := target.Notify(api.MethodRelayPeerOpened, api.RelayPeerOpenedParams{ChanID: chanID, FromNode: openerID}); err != nil {
 		return nil, &api.RPCError{Code: api.CodeInternalError, Message: "notify target node: " + err.Error()}
 	}
-	s.addChannel(chanID, opener, target, true)
+	if !s.addChannel(chanID, opener, target, targetID, true) {
+		// The target redialed after it was told of this channel. Its new uplink
+		// never heard of chanID, and it reopens peers on the roster event.
+		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "node uplink replaced: " + targetID}
+	}
 	return api.RelayOpenResult{ChanID: chanID}, nil
 }

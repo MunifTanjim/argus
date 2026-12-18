@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -337,6 +339,8 @@ func TestNodesListCarriesLockDisabled(t *testing.T) {
 // A node that redials before its old uplink is seen dead replaces it. By the time
 // the roster announces the node online again, the new uplink must be the one
 // relay.open binds to, and the old uplink and its channels must be gone.
+// The client that opened a dropped channel learns of it from the roster, not
+// from relay.closed, which would race the roster's offline event.
 func TestNodeUplinkReplaceClosesOldUplink(t *testing.T) {
 	a := New(0)
 	srv := NewServer(a, nil, nil)
@@ -346,15 +350,7 @@ func TestNodeUplinkReplaceClosesOldUplink(t *testing.T) {
 	oldPeer := srv.nodePeers["n1"]
 	srv.relayMu.Unlock()
 
-	gwClientConn, appConn := net.Pipe()
-	defer gwClientConn.Close()
-	go srv.clientSrv.ServeConnContext(context.Background(), gwClientConn)
-	app := api.NewPeer(appConn, api.PeerOptions{})
-	defer app.Close()
-	var open api.RelayOpenResult
-	if err := app.Call(api.MethodRelayOpen, api.RelayOpenParams{NodeID: "n1"}, &open); err != nil {
-		t.Fatalf("relay.open: %v", err)
-	}
+	chanID, relayClosed := openAppChannel(t, srv, "n1")
 
 	events, cancel := a.SubscribeRoster()
 	defer cancel()
@@ -364,7 +360,7 @@ func TestNodeUplinkReplaceClosesOldUplink(t *testing.T) {
 
 	srv.relayMu.Lock()
 	cur := srv.nodePeers["n1"]
-	_, chanOpen := srv.channels[open.ChanID]
+	_, chanOpen := srv.channels[chanID]
 	srv.relayMu.Unlock()
 	if cur == nil || cur == oldPeer {
 		t.Fatal("online was announced before the new uplink was registered")
@@ -377,4 +373,144 @@ func TestNodeUplinkReplaceClosesOldUplink(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("replaced uplink was not closed")
 	}
+	select {
+	case id := <-relayClosed:
+		t.Fatalf("client got relay.closed for %q on an uplink replace", id)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// An open that looked up the old uplink before the replace must not bind to it.
+	if srv.addChannel("c-stale", oldPeer, oldPeer, "n1", false) {
+		t.Fatal("a channel was added to the replaced uplink")
+	}
+}
+
+// A channel the gateway drops for a reason the roster does not report (a full
+// queue, a failed write) is announced to the client that opened it, so the
+// client can reopen it.
+func TestDroppedChannelNotifiesOpeningClient(t *testing.T) {
+	srv := NewServer(New(0), nil, nil)
+	connectNode(t, srv, "n1")
+
+	chanID, relayClosed := openAppChannel(t, srv, "n1")
+
+	srv.dropChannel(chanID, "relay queue overflow: peer is not draining")
+	select {
+	case id := <-relayClosed:
+		if id != chanID {
+			t.Fatalf("relay.closed for %q, want %q", id, chanID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("client was not told its channel was dropped")
+	}
+}
+
+// openAppChannel connects a client to srv, opens a channel to nodeID, and
+// returns its chan id and the chan ids of the relay.closed notices it gets.
+func openAppChannel(t *testing.T, srv *Server, nodeID string) (string, <-chan string) {
+	t.Helper()
+	app, relayClosed := connectApp(t, srv)
+	return openFrom(t, app, nodeID), relayClosed
+}
+
+// connectApp connects a client to srv and returns its peer and the chan ids of
+// the relay.closed notices it gets.
+func connectApp(t *testing.T, srv *Server) (*api.Peer, <-chan string) {
+	t.Helper()
+	gwClientConn, appConn := net.Pipe()
+	t.Cleanup(func() { _ = gwClientConn.Close() })
+	go srv.clientSrv.ServeConnContext(context.Background(), gwClientConn)
+	relayClosed := make(chan string, 1)
+	app := api.NewPeer(appConn, api.PeerOptions{OnNotify: func(n api.Notification) {
+		if n.Method == api.MethodRelayClosed {
+			p, _ := api.Decode[api.RelayCloseParams](n.Params)
+			relayClosed <- p.ChanID
+		}
+	}})
+	t.Cleanup(func() { _ = app.Close() })
+	return app, relayClosed
+}
+
+// A client open that looked up a node uplink the node then replaced binds to
+// the new uplink, not to the dead one, and does not fail.
+func TestRelayOpenBindsToReplacingUplink(t *testing.T) {
+	srv := NewServer(New(0), nil, nil)
+	connectNode(t, srv, "n1")
+	app, _ := connectApp(t, srv)
+
+	var open api.RelayOpenResult
+	var err error
+	newPeer := replaceUplinkMidOpen(t, srv, "n1", func() {
+		err = app.Call(api.MethodRelayOpen, api.RelayOpenParams{NodeID: "n1"}, &open)
+	})
+	if err != nil {
+		t.Fatalf("relay.open: %v", err)
+	}
+	srv.relayMu.Lock()
+	ch := srv.channels[open.ChanID]
+	srv.relayMu.Unlock()
+	if ch == nil || ch.node != newPeer {
+		t.Fatal("the channel is not bound to the uplink that replaced the old one")
+	}
+}
+
+// A node-to-node open whose target redials after it was told of the channel
+// fails: the target's new uplink never heard of the chan id.
+func TestNodeOpenFailsWhenTargetUplinkReplaced(t *testing.T) {
+	srv := NewServer(New(0), nil, nil)
+	a, _, _, bID, _, _ := nodePair(t, srv)
+
+	var err error
+	replaceUplinkMidOpen(t, srv, bID, func() {
+		var open api.RelayOpenResult
+		err = a.Call(api.MethodRelayOpen, api.RelayOpenParams{NodeID: bID}, &open)
+	})
+	wantInvalidRequest(t, err)
+	if !strings.Contains(err.Error(), "node uplink replaced") {
+		t.Fatalf("err = %v, want node uplink replaced", err)
+	}
+	srv.relayMu.Lock()
+	n := len(srv.channels)
+	srv.relayMu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d channels open, want 0", n)
+	}
+}
+
+// replaceUplinkMidOpen runs open and connects a new uplink for nodeID while
+// open waits at the start of addChannel, as if the node redialed mid-open. It
+// returns the new uplink's gateway-side peer once open returns.
+func replaceUplinkMidOpen(t *testing.T, srv *Server, nodeID string, open func()) *api.Peer {
+	t.Helper()
+	paused, resume := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	srv.beforeAddChannel = func(string) {
+		once.Do(func() { close(paused); <-resume })
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); open() }()
+	select {
+	case <-paused:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the open did not reach addChannel")
+	}
+
+	srv.relayMu.Lock()
+	old := srv.nodePeers[nodeID]
+	srv.relayMu.Unlock()
+	connectNode(t, srv, nodeID)
+	var cur *api.Peer
+	eventually(t, func() bool {
+		srv.relayMu.Lock()
+		defer srv.relayMu.Unlock()
+		cur = srv.nodePeers[nodeID]
+		return cur != old
+	})
+
+	close(resume)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the open did not return")
+	}
+	return cur
 }
