@@ -3,6 +3,7 @@ package claudecode
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode/parser"
@@ -118,6 +119,73 @@ func TestFoldItem_TeammateIdleCarriesFlag(t *testing.T) {
 	}
 	if !it.IsTeammate() || !it.Subagents[0].Idle {
 		t.Errorf("IsTeammate=%v Idle=%v, want true/true", it.IsTeammate(), it.Subagents[0].Idle)
+	}
+}
+
+// writeAgentMeta writes the meta.json sidecar of agentID under the session
+// root at path, as Claude Code does when it spawns the agent.
+func writeAgentMeta(t *testing.T, path, agentID, meta string) {
+	t.Helper()
+	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"agent-" + agentID + ".jsonl":     "{}\n",
+		"agent-" + agentID + ".meta.json": meta,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// An in-process teammate's message arrives as a peer prompt, which carries no
+// color: it comes from the sender's meta.json, which holds the same color.
+func TestFoldItem_PeerTeammateMessageTakesColorFromMeta(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "s.jsonl")
+	writeAgentMeta(t, root, "abeta-1", `{"name":"beta","taskKind":"in_process_teammate","color":"yellow"}`)
+	pit := parser.DisplayItem{
+		Type:            parser.ItemTeammateMessage,
+		Text:            "Lint found 0 issues.",
+		TeammateID:      "beta",
+		TeammateAgentID: "abeta-1",
+	}
+	it, ok := (&folder{rootPath: root}).foldItem(pit, "0")
+	if !ok || !it.IsTeammate() {
+		t.Fatalf("got %+v, want a teammate entry", it)
+	}
+	if c := it.Subagents[0].Color; c != "yellow" {
+		t.Errorf("Color = %q, want yellow from meta.json", c)
+	}
+}
+
+func TestFoldItem_TeammateTagColorWinsOverMeta(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "s.jsonl")
+	writeAgentMeta(t, root, "abeta-1", `{"color":"yellow"}`)
+	pit := parser.DisplayItem{
+		Type:            parser.ItemTeammateMessage,
+		Text:            "x",
+		TeammateID:      "beta",
+		TeammateColor:   "red",
+		TeammateAgentID: "abeta-1",
+	}
+	it, _ := (&folder{rootPath: root}).foldItem(pit, "0")
+	if c := it.Subagents[0].Color; c != "red" {
+		t.Errorf("Color = %q, want the tag's red", c)
+	}
+}
+
+func TestFoldItem_PeerMessageWithoutMetaHasNoColor(t *testing.T) {
+	pit := parser.DisplayItem{
+		Type:            parser.ItemTeammateMessage,
+		Text:            "x",
+		TeammateID:      "Explore",
+		TeammateAgentID: "a-missing",
+	}
+	it, _ := (&folder{rootPath: filepath.Join(t.TempDir(), "s.jsonl")}).foldItem(pit, "0")
+	if c := it.Subagents[0].Color; c != "" {
+		t.Errorf("Color = %q, want none", c)
 	}
 }
 

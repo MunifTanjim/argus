@@ -84,7 +84,8 @@ func MetaAgentRefs(rootPath string, cache map[string]string) map[string]string {
 		}
 		tid, ok := cache[agentID]
 		if !ok {
-			tid = readAgentMeta(filepath.Join(dir, name)).ToolUseID
+			m, _ := readAgentMeta(filepath.Join(dir, name))
+			tid = m.ToolUseID
 			if tid != "" {
 				cache[agentID] = tid // don't memoize a not-yet-written meta
 			}

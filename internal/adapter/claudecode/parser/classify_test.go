@@ -1306,3 +1306,14 @@ func TestClassify_PeerMessageUsesFromWhenNoName(t *testing.T) {
 		t.Errorf("got %#v", msg)
 	}
 }
+
+func TestClassify_PeerMessageCarriesSenderAgentID(t *testing.T) {
+	e := makeEntry("user", "u1", "2026-12-18T06:32:10.782Z", json.RawMessage(`null`),
+		withPeer("beta", "beta", "Lint found 0 issues.", false))
+	e.Origin.SenderTaskID = "abeta-f2dc25797d323831"
+	msg, _ := parser.Classify(e)
+	tm, ok := msg.(parser.TeammateMsg)
+	if !ok || tm.AgentID != "abeta-f2dc25797d323831" {
+		t.Errorf("got %#v, want a TeammateMsg with the sender's agent ID", msg)
+	}
+}
