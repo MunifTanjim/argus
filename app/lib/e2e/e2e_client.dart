@@ -186,6 +186,9 @@ class E2EClient implements GatewayClient {
 
   final _byNodeId = <String, NodeChannel>{};
   final _opening = <String, Future<void>>{};
+  // Completes when a node with an in-flight open goes offline, so a handshake
+  // bound to a dead uplink fails at once instead of at [handshakeTimeout].
+  final _openAbort = <String, Completer<void>>{};
   // Completes once a node's channel is registered, before the open's
   // node.identify, so a call to an opening node waits no longer than needed.
   final _registering = <String, Future<void>>{};
@@ -384,18 +387,27 @@ class E2EClient implements GatewayClient {
 
   /// Opens a channel to [desc] unless one is open or opening; a second caller
   /// waits for the in-flight open, since a node is registered only once its
-  /// handshake finishes. Mirrors Go openIfEligible.
-  Future<void> _openNode(NodeDescriptor desc) {
-    if (_closed || _byNodeId.containsKey(desc.id)) return Future.value();
-    return _opening[desc.id] ??= () {
-      final registered = Completer<void>();
-      _registering[desc.id] = registered.future;
-      return _doOpenNode(desc, registered).whenComplete(() {
-        _opening.remove(desc.id);
-        _registering.remove(desc.id);
-        if (!registered.isCompleted) registered.complete();
-      });
-    }();
+  /// handshake finishes. If that open failed (its uplink was replaced
+  /// mid-handshake), the waiter opens anew. Mirrors Go openIfEligible.
+  Future<void> _openNode(NodeDescriptor desc) async {
+    while (true) {
+      if (_closed || _byNodeId.containsKey(desc.id)) return;
+      final inflight = _opening[desc.id];
+      if (inflight == null) break;
+      await inflight;
+    }
+    final registered = Completer<void>();
+    _registering[desc.id] = registered.future;
+    final abort = Completer<void>();
+    _openAbort[desc.id] = abort;
+    final open = _doOpenNode(desc, registered, abort.future).whenComplete(() {
+      _opening.remove(desc.id);
+      _openAbort.remove(desc.id);
+      _registering.remove(desc.id);
+      if (!registered.isCompleted) registered.complete();
+    });
+    _opening[desc.id] = open;
+    await open;
   }
 
   /// Opens a channel to [desc], records it in the roster, and reads its
@@ -404,9 +416,10 @@ class E2EClient implements GatewayClient {
   Future<void> _doOpenNode(
     NodeDescriptor desc,
     Completer<void> registered,
+    Future<void> abort,
   ) async {
     try {
-      final nc = await openChannel(desc);
+      final nc = await openChannel(desc, abort: abort);
       _byNodeId[desc.id] = nc;
       _roster[desc.id] = desc;
       // A trust advance during the handshake may have revoked the node.
@@ -462,6 +475,8 @@ class E2EClient implements GatewayClient {
   /// prunes its tip state, so its sessions stop appearing and its stale tip cannot
   /// accumulate equivocation misses. Mirrors Go E2EClient.loseNode.
   void _loseNode(String id) {
+    final abort = _openAbort[id];
+    if (abort != null && !abort.isCompleted) abort.complete();
     final desc = _roster.remove(id);
     final nc = _byNodeId.remove(id);
     if (nc != null) _byChanId.remove(nc.chanId);
@@ -1209,7 +1224,12 @@ class E2EClient implements GatewayClient {
     }
   }
 
-  Future<NodeChannel> openChannel(NodeDescriptor node) async {
+  /// Opens a channel to [node]. When [abort] completes first, the handshake
+  /// fails and the channel is released on the gateway.
+  Future<NodeChannel> openChannel(
+    NodeDescriptor node, {
+    Future<void>? abort,
+  }) async {
     final res = await _gateway
         .call('relay.open', {'node_id': node.id})
         .timeout(handshakeTimeout);
@@ -1227,10 +1247,21 @@ class E2EClient implements GatewayClient {
     );
     final hc = Completer<Uint8List>();
     _handshakes[chanId] = hc;
+    abort?.then((_) {
+      if (!hc.isCompleted) {
+        hc.completeError(StateError('node went offline during handshake'));
+      }
+    });
     _writeFrame(marshalHandshakeFrame(chanId, msg1));
     final Uint8List msg2;
     try {
       msg2 = await hc.future.timeout(handshakeTimeout);
+    } catch (_) {
+      // Release the abandoned channel on the gateway; best effort.
+      if (!_closed) {
+        _gateway.call('relay.close', {'chan_id': chanId}).ignore();
+      }
+      rethrow;
     } finally {
       _handshakes.remove(chanId);
     }

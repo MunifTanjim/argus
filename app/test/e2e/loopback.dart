@@ -285,6 +285,12 @@ class MultiNodeLoopbackLink implements RpcLink {
   /// offline node is skipped before any open is attempted.
   final relayOpenCalls = <String>[];
 
+  /// Every chan id a handshake frame was sent on, in order.
+  final handshakeChans = <String>[];
+
+  /// Every chan id passed to relay.close, in order.
+  final relayCloseCalls = <String>[];
+
   /// Runs after relay.open is answered, while the client waits for the handshake.
   void Function(String nodeId)? onRelayOpen;
 
@@ -338,6 +344,7 @@ class MultiNodeLoopbackLink implements RpcLink {
         _gatewayRpc(m, j);
       } else {
         final chanId = (m.route as Map)['chan_id'] as String;
+        if (m.method == methodE2EHandshake) handshakeChans.add(chanId);
         _chanToNode[chanId]?.onClientFrame(m);
       }
     }
@@ -389,6 +396,9 @@ class MultiNodeLoopbackLink implements RpcLink {
           }),
         );
         onRelayOpen?.call(nodeId);
+      case 'relay.close':
+        relayCloseCalls.add((j['params'] as Map)['chan_id'] as String);
+        _push(jsonEncode({'jsonrpc': '2.0', 'id': id, 'result': null}));
       case 'ping':
         _push(jsonEncode({'jsonrpc': '2.0', 'id': id, 'result': null}));
       case 'server.info':
