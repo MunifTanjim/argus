@@ -88,18 +88,28 @@ func (a *Aggregator) NodeLabel(nodeID string) string {
 
 // AddSource registers a source and starts a liveness watcher. A reconnect under the
 // same node id replaces the prior source (cancelling its pending removal).
+//
+// A node can redial before its old uplink is seen dead (a laptop switching
+// networks). Channels are bound to the uplink they were opened on, so the old
+// source still online is reported offline first: peers drop their channels to it
+// and reopen them on the online event, instead of ignoring it as a duplicate.
 func (a *Aggregator) AddSource(src Source) {
 	a.mu.Lock()
 	evType := api.NodeEventAdded
+	var evs []api.NodeEvent
 	if old, ok := a.sources[src.ID()]; ok {
 		old.halt()
 		evType = api.NodeEventOnline
+		if old.online {
+			old.online = false
+			evs = append(evs, api.NodeEvent{Type: api.NodeEventOffline, Node: descriptor(src.ID(), old)})
+		}
 	}
 	st := &srcState{src: src, stop: make(chan struct{}), online: true}
 	a.sources[src.ID()] = st
-	ev := api.NodeEvent{Type: evType, Node: descriptor(src.ID(), st)}
+	evs = append(evs, api.NodeEvent{Type: evType, Node: descriptor(src.ID(), st)})
 	a.mu.Unlock()
-	a.publishRoster(ev)
+	a.publishRoster(evs...)
 	go a.watchLiveness(st)
 }
 
@@ -184,13 +194,18 @@ func (a *Aggregator) PublishTrustChanged() {
 	a.publishRoster(api.NodeEvent{Type: api.NodeEventTrustChanged})
 }
 
-func (a *Aggregator) publishRoster(ev api.NodeEvent) {
+// publishRoster sends evs to every subscriber that has room for all of them, so a
+// subscriber with a full buffer never gets an offline without its online. Only
+// this function sends, under a.mu, so the free space cannot shrink mid-loop.
+func (a *Aggregator) publishRoster(evs ...api.NodeEvent) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, ch := range a.rosterSubs {
-		select {
-		case ch <- ev:
-		default:
+		if cap(ch)-len(ch) < len(evs) {
+			continue
+		}
+		for _, ev := range evs {
+			ch <- ev
 		}
 	}
 }

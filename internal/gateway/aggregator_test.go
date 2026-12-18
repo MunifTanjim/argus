@@ -156,3 +156,75 @@ func TestRosterAndSubscribeRoster(t *testing.T) {
 		t.Fatal("roster entry should be online")
 	}
 }
+
+func TestAddSourceReplaceEvents(t *testing.T) {
+	t.Run("first add sends only added", func(t *testing.T) {
+		a := New(0)
+		events, cancel := a.SubscribeRoster()
+		defer cancel()
+		a.AddSource(newFakeSource("home", "home-box"))
+		if ev := recvRosterEvent(t, events); ev.Type != api.NodeEventAdded {
+			t.Fatalf("want added, got %q", ev.Type)
+		}
+		assertNoRosterEvent(t, events)
+	})
+
+	t.Run("replace while online sends offline then online", func(t *testing.T) {
+		a := New(0)
+		a.AddSource(newFakeSource("home", "home-box"))
+		events, cancel := a.SubscribeRoster()
+		defer cancel()
+		a.AddSource(newFakeSource("home", "home-box"))
+		if ev := recvRosterEvent(t, events); ev.Type != api.NodeEventOffline || ev.Node.Online {
+			t.Fatalf("want offline with Online=false, got %q Online=%v", ev.Type, ev.Node.Online)
+		}
+		if ev := recvRosterEvent(t, events); ev.Type != api.NodeEventOnline || !ev.Node.Online {
+			t.Fatalf("want online with Online=true, got %q Online=%v", ev.Type, ev.Node.Online)
+		}
+		assertNoRosterEvent(t, events)
+	})
+
+	t.Run("replace after the old source went offline sends only online", func(t *testing.T) {
+		a := New(time.Hour)
+		old := newFakeSource("home", "home-box")
+		a.AddSource(old)
+		events, cancel := a.SubscribeRoster()
+		defer cancel()
+		close(old.done)
+		if ev := recvRosterEvent(t, events); ev.Type != api.NodeEventOffline {
+			t.Fatalf("want offline, got %q", ev.Type)
+		}
+		a.AddSource(newFakeSource("home", "home-box"))
+		if ev := recvRosterEvent(t, events); ev.Type != api.NodeEventOnline {
+			t.Fatalf("want online, got %q", ev.Type)
+		}
+		assertNoRosterEvent(t, events)
+	})
+}
+
+// A subscriber without room for both events of a replace gets neither: an offline
+// without its online would leave the node shown offline until the next event.
+func TestAddSourceReplacePairIsAtomic(t *testing.T) {
+	a := New(0)
+	a.AddSource(newFakeSource("home", "home-box"))
+	events, cancel := a.SubscribeRoster()
+	defer cancel()
+	for len(events) < cap(events)-1 {
+		a.PublishTrustChanged()
+	}
+	a.AddSource(newFakeSource("home", "home-box"))
+	for len(events) > 0 {
+		if ev := <-events; ev.Type != api.NodeEventTrustChanged {
+			t.Fatalf("want only trust-changed events, got %q", ev.Type)
+		}
+	}
+}
+
+func assertNoRosterEvent(t *testing.T, ch <-chan api.NodeEvent) {
+	t.Helper()
+	select {
+	case ev := <-ch:
+		t.Fatalf("unexpected roster event %q", ev.Type)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
