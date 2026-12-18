@@ -71,6 +71,18 @@ void _pushRoster(
   });
 }
 
+/// Brings the offline B online, waits for its channel, and returns its chan id.
+Future<String> _bringBOnline(_TwoNode f) async {
+  f.offline.remove('B');
+  _pushRoster(f.lnk, 'online', f.b, online: true);
+  await _pollUntil(() => f.client.connectedNodeIds.contains('B'));
+  return f.lnk.handshakeChans.last;
+}
+
+/// How many relay.open calls the client made for [nodeId].
+int _opensOf(_TwoNode f, String nodeId) =>
+    f.lnk.relayOpenCalls.where((id) => id == nodeId).length;
+
 void main() {
   test(
     'a node that comes online after connect is adopted and its sessions appear',
@@ -164,6 +176,164 @@ void main() {
       await f.client.close();
     },
   );
+
+  test(
+    'a channel the gateway drops mid-handshake is reopened',
+    () async {
+      final f = await _connectTwoNode(bOffline: true);
+      f.b.handshakeGate = Completer<void>();
+      f.offline.remove('B');
+      _pushRoster(f.lnk, 'online', f.b, online: true);
+      await _pollUntil(() => f.lnk.handshakeChans.isNotEmpty);
+      final stalled = f.lnk.handshakeChans.last;
+
+      f.b.handshakeGate = null;
+      f.lnk.pushNotification('relay.closed', {'chan_id': stalled});
+
+      // Well under the handshake timeout that the stalled open would wait out.
+      await _pollUntil(
+        () => f.client.connectedNodeIds.contains('B'),
+        timeout: const Duration(seconds: 2),
+      );
+      expect(f.client.connectedNodeIds, contains('B'));
+      expect(_opensOf(f, 'B'), 2);
+      expect(await _sessionIds(f.client), {'A:s1', 'B:s2'});
+      await f.client.close();
+    },
+  );
+
+  test(
+    'an established channel the gateway drops is reopened',
+    () async {
+      final f = await _connectTwoNode(bOffline: true);
+      final first = await _bringBOnline(f);
+
+      // No roster event: the channel overflowed or failed a write.
+      f.lnk.pushNotification('relay.closed', {'chan_id': first});
+      await _pollUntil(
+        () => _opensOf(f, 'B') == 2,
+      );
+      await _pollUntil(() => f.client.connectedNodeIds.contains('B'));
+      expect(_opensOf(f, 'B'), 2);
+      expect(f.lnk.handshakeChans.last, isNot(first));
+      expect(f.client.connectedNodeIds, contains('B'));
+      expect(await _sessionIds(f.client), {'A:s1', 'B:s2'});
+      await f.client.close();
+    },
+  );
+
+  test(
+    'a channel the gateway drops during node.identify is reopened at once',
+    () async {
+      final f = await _connectTwoNode(bOffline: true);
+      f.b.dropRequests = true; // node.identify never answers
+      final first = await _bringBOnline(f);
+
+      f.b.dropRequests = false;
+      f.lnk.pushNotification('relay.closed', {'chan_id': first});
+      // Well under the call timeout that the pending node.identify would wait out.
+      await _pollUntil(
+        () => _opensOf(f, 'B') == 2,
+        timeout: const Duration(seconds: 2),
+      );
+      expect(_opensOf(f, 'B'), 2);
+      await _pollUntil(() => f.client.connectedNodeIds.contains('B'));
+      expect(await _sessionIds(f.client), {'A:s1', 'B:s2'});
+      await f.client.close();
+    },
+  );
+
+  test(
+    'the app gets an online node.event once a dropped channel is reopened',
+    () async {
+      final f = await _connectTwoNode(bOffline: true);
+      final chan = await _bringBOnline(f);
+      final events = <Object?>[];
+      final sub = f.client.notifications.listen((m) {
+        if (m.method == 'node.event') events.add(m.params);
+      });
+
+      f.lnk.pushNotification('relay.closed', {'chan_id': chan});
+      await _pollUntil(() => events.isNotEmpty);
+      expect(events, hasLength(1));
+      final ev = events.single as Map;
+      expect(ev['type'], 'online');
+      expect((ev['node'] as Map)['id'], 'B');
+      expect(_opensOf(f, 'B'), 2);
+      await sub.cancel();
+      await f.client.close();
+    },
+  );
+
+  test(
+    'relay.closed for a channel the client released does not reopen it',
+    () async {
+      final f = await _connectTwoNode(bOffline: true);
+      f.b.handshakeGate = Completer<void>();
+      f.offline.remove('B');
+      _pushRoster(f.lnk, 'online', f.b, online: true);
+      await _pollUntil(() => f.lnk.handshakeChans.isNotEmpty);
+      final stalled = f.lnk.handshakeChans.last;
+
+      // B goes offline: the client gives up the handshake and releases it.
+      _pushRoster(f.lnk, 'offline', f.b, online: false);
+      await _pollUntil(() => f.lnk.relayCloseCalls.isNotEmpty);
+      expect(f.lnk.relayCloseCalls, [stalled]);
+
+      // The gateway answers relay.close with relay.closed for the same chan id.
+      f.lnk.pushNotification('relay.closed', {'chan_id': stalled});
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(_opensOf(f, 'B'), 1);
+      await f.client.close();
+    },
+  );
+
+  test('a second drop soon after a reopen waits out the backoff', () async {
+    final f = await _connectTwoNode(bOffline: true);
+    final first = await _bringBOnline(f);
+
+    // The first drop reopens at once.
+    f.lnk.pushNotification('relay.closed', {'chan_id': first});
+    await _pollUntil(() => _opensOf(f, 'B') == 2);
+    await _pollUntil(() => f.client.connectedNodeIds.contains('B'));
+    expect(f.client.connectedNodeIds, contains('B'));
+    final second = f.lnk.handshakeChans.last;
+    expect(second, isNot(first));
+
+    f.lnk.pushNotification('relay.closed', {'chan_id': second});
+    await Future<void>.delayed(E2EClient.reopenBackoffMin ~/ 2);
+    expect(_opensOf(f, 'B'), 2);
+    await _pollUntil(() => f.client.connectedNodeIds.contains('B'));
+    expect(_opensOf(f, 'B'), 3);
+    expect(f.client.connectedNodeIds, contains('B'));
+    await f.client.close();
+  });
+
+  test('a node whose channel keeps dropping is reopened later each time', () async {
+    final f = await _connectTwoNode();
+    final t0 = DateTime.utc(2026);
+    const min = E2EClient.reopenBackoffMin;
+    var now = t0;
+    Duration next(Duration after) {
+      now = now.add(after);
+      final d = f.client.reopenDelay('B', now);
+      now = now.add(d);
+      return d;
+    }
+
+    expect(next(Duration.zero), Duration.zero);
+    expect(next(const Duration(seconds: 1)), min);
+    expect(next(const Duration(seconds: 1)), min * 2);
+    expect(next(const Duration(seconds: 1)), min * 4);
+    for (var i = 0; i < 10; i++) {
+      next(const Duration(seconds: 1));
+    }
+    expect(next(const Duration(seconds: 1)), E2EClient.reopenBackoffMax);
+    // A channel that stays up resets the backoff.
+    expect(next(E2EClient.reopenBackoffReset), Duration.zero);
+    expect(f.client.reopenDelay('A', now), Duration.zero);
+    await f.client.close();
+  });
 
   test(
     'a node that goes offline after connect is dropped and its sessions disappear',
