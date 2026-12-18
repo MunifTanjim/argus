@@ -141,7 +141,12 @@ func TestClientPullsAndReSyncsTrustLog(t *testing.T) {
 
 func waitClient(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	waitClientWithin(t, 5*time.Second, what, cond)
+}
+
+func waitClientWithin(t *testing.T, d time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

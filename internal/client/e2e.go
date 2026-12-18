@@ -52,12 +52,13 @@ var handshakeTimeoutNs atomic.Int64
 // nodeChan is one established E2E channel to a node.
 type nodeChan struct {
 	nodeID      string
-	label       string
+	desc        api.NodeDescriptor          // what the channel was opened from; reopens it
 	identityPub []byte                      // copy of the node's Noise identity public key
 	init        *e2e.Initiator              // consumed by the read loop when msg2 arrives
 	ch          atomic.Pointer[api.Channel] // set after the handshake; read on the read loop
 	sendMu      sync.Mutex                  // serializes Seal+SendRawFrame (enc-nonce order)
 	hs          chan error                  // handshake outcome, sent once ch is established
+	lost        chan struct{}               // closed by forgetChanLocked; fails calls still waiting on the channel
 	decFails    int                         // consecutive decrypt failures; read-loop only, reset on success
 	cbor        atomic.Bool                 // gateway and node both declared cbor; set after node.identify
 }
@@ -101,6 +102,7 @@ type E2EClient struct {
 	// id -> the last session seen for it; offlineTimers holds the per-node grace timer.
 	nodeSessions  map[string]map[string]session.Session
 	offlineTimers map[string]*time.Timer
+	reopens       map[string]reopenState // node id -> its last reopen after a relay.closed
 	offlineGrace  time.Duration
 	opening       map[string]*openAttempt // node id -> its in-flight open
 
@@ -155,6 +157,7 @@ func newE2EClientWithGate(conn net.Conn, static e2e.KeyPair, genesisHash []byte,
 		termNode:      map[string]string{},
 		nodeSessions:  map[string]map[string]session.Session{},
 		offlineTimers: map[string]*time.Timer{},
+		reopens:       map[string]reopenState{},
 		opening:       map[string]*openAttempt{},
 		offlineGrace:  defaultOfflineGrace,
 		events:        make(chan api.Notification, 256),
@@ -388,7 +391,7 @@ func (m *E2EClient) openChannel(nd api.NodeDescriptor, pub []byte, abort <-chan 
 		return err
 	}
 	if m.plaintext {
-		nc := &nodeChan{nodeID: nd.ID, label: nd.Label, hs: make(chan error, 1)}
+		nc := &nodeChan{nodeID: nd.ID, desc: nd, hs: make(chan error, 1), lost: make(chan struct{})}
 		nc.ch.Store(api.NewPlainChannel(res.ChanID))
 		m.mu.Lock()
 		m.byNode[nd.ID] = nc
@@ -401,7 +404,7 @@ func (m *E2EClient) openChannel(nd api.NodeDescriptor, pub []byte, abort <-chan 
 	if err != nil {
 		return err
 	}
-	nc := &nodeChan{nodeID: nd.ID, label: nd.Label, identityPub: append([]byte(nil), pub...), init: init, hs: make(chan error, 1)}
+	nc := &nodeChan{nodeID: nd.ID, desc: nd, identityPub: append([]byte(nil), pub...), init: init, hs: make(chan error, 1), lost: make(chan struct{})}
 	m.mu.Lock()
 	m.byChanID[res.ChanID] = nc
 	m.mu.Unlock()
@@ -553,7 +556,7 @@ func (m *E2EClient) onRelayFrame(_ *api.Peer, f api.RelayFrame) {
 			}
 		}
 		if f.Method == api.MethodSessionEvent {
-			params = stampEvent(params, nc.nodeID, nc.label)
+			params = stampEvent(params, nc.nodeID, nc.desc.Label)
 			m.trackSessionEvent(nc.nodeID, params)
 		} else if f.Method == api.MethodTasksChanged {
 			params = stampTasksChanged(params, nc.nodeID)
@@ -672,6 +675,18 @@ func (m *E2EClient) channelsSnapshot() []*nodeChan {
 	return out
 }
 
+// forgetChanLocked removes nc, the node's registered channel, and fails every
+// call still waiting on it: a reply cannot arrive on a channel the client has
+// dropped, and waiting out the call timeout would also hold up a reopen that
+// waits on an open's node.identify. Caller holds m.mu.
+func (m *E2EClient) forgetChanLocked(nc *nodeChan) {
+	delete(m.byNode, nc.nodeID)
+	if ch := nc.ch.Load(); ch != nil {
+		delete(m.byChanID, ch.ID())
+	}
+	close(nc.lost)
+}
+
 // reevaluateChannels removes channels to nodes no longer authorized by the trust log.
 // A nil or Disabled store closes nothing. Does not tear down the gateway peer connection.
 // Also prunes tip state for each dropped node so a stale tip cannot accumulate misses
@@ -684,10 +699,7 @@ func (m *E2EClient) reevaluateChannels() {
 			drop = append(drop, nc)
 		}
 		for _, nc := range drop {
-			delete(m.byNode, nc.nodeID)
-			if ch := nc.ch.Load(); ch != nil {
-				delete(m.byChanID, ch.ID())
-			}
+			m.forgetChanLocked(nc)
 			key := string(nc.identityPub)
 			delete(m.tipMiss, key)
 			delete(m.authTip, key)
@@ -706,10 +718,7 @@ func (m *E2EClient) reevaluateChannels() {
 		}
 	}
 	for _, nc := range drop {
-		delete(m.byNode, nc.nodeID)
-		if ch := nc.ch.Load(); ch != nil {
-			delete(m.byChanID, ch.ID())
-		}
+		m.forgetChanLocked(nc)
 		// Prune tip state so the revoked node's stale tip cannot accumulate misses.
 		key := string(nc.identityPub)
 		delete(m.tipMiss, key)
@@ -741,7 +750,7 @@ func (m *E2EClient) fanoutSessions(method string, raw json.RawMessage, out any) 
 				log.Printf("client: warn: %s on node %s failed: %v", method, nc.nodeID, err)
 				return
 			}
-			results[i] = res{sessions: ss, nodeID: nc.nodeID, label: nc.label}
+			results[i] = res{sessions: ss, nodeID: nc.nodeID, label: nc.desc.Label}
 		}()
 	}
 	wg.Wait()
@@ -772,7 +781,7 @@ func (m *E2EClient) fanoutHistoryProjects(raw json.RawMessage, out any) error {
 			}
 			for i := range projects {
 				projects[i].NodeID = nc.nodeID
-				projects[i].NodeLabel = nc.label
+				projects[i].NodeLabel = nc.desc.Label
 			}
 			mu.Lock()
 			all = append(all, projects...)
@@ -807,7 +816,7 @@ func (m *E2EClient) fanoutTerminals(raw json.RawMessage, out any) error {
 				return
 			}
 			for _, t := range r.Terminals {
-				results[i] = append(results[i], withTerminalOrigin(t, nc.nodeID, nc.label))
+				results[i] = append(results[i], withTerminalOrigin(t, nc.nodeID, nc.desc.Label))
 			}
 		}()
 	}
@@ -847,7 +856,7 @@ func (m *E2EClient) fanoutProjects(raw json.RawMessage, out any) error {
 				log.Printf("client: warn: project.list on node %s failed: %v", nc.nodeID, err)
 				return
 			}
-			results[i] = res{projects: r.Projects, nodeID: nc.nodeID, label: nc.label}
+			results[i] = res{projects: r.Projects, nodeID: nc.nodeID, label: nc.desc.Label}
 		}()
 	}
 	wg.Wait()
@@ -1111,7 +1120,7 @@ func (m *E2EClient) nodeLabel(nodeID string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if nc := m.byNode[nodeID]; nc != nil {
-		return nc.label
+		return nc.desc.Label
 	}
 	return ""
 }
@@ -1185,6 +1194,9 @@ func (m *E2EClient) callNode(nodeID, method string, params, out any) error {
 	case <-m.peer.Done():
 		m.forget(id)
 		return fmt.Errorf("client: connection closed")
+	case <-nc.lost:
+		m.forget(id)
+		return fmt.Errorf("client: channel to node %q lost", nodeID)
 	case <-time.After(callTimeoutFor(method)):
 		m.forget(id)
 		return fmt.Errorf("client: call timeout")
@@ -1488,6 +1500,13 @@ func (m *E2EClient) TrustTip() []byte {
 // (open on join/return, drop on loss) and the synthesized session events a departed
 // node can no longer send.
 func (m *E2EClient) onPeerNotify(n api.Notification) {
+	if n.Method == api.MethodRelayClosed {
+		var p api.RelayCloseParams
+		if err := json.Unmarshal(n.Params, &p); err == nil {
+			m.onRelayClosed(p.ChanID)
+		}
+		return
+	}
 	if n.Method != api.MethodNodeEvent {
 		return
 	}
@@ -1513,6 +1532,76 @@ func (m *E2EClient) onPeerNotify(n api.Notification) {
 	}
 }
 
+// onRelayClosed handles the gateway dropping one of this client's channels: its
+// node uplink was replaced, or the channel overflowed or failed a write. A
+// handshake on it fails now instead of at the handshake timeout. An established
+// channel that is still the node's is lost, which greys its sessions and frees
+// its subscriptions. Either way the channel is reopened: the node did not leave
+// the roster, and nothing else reports a dropped channel. Runs on the Peer read
+// loop. A chan id this client already forgot (released or replaced) is ignored.
+func (m *E2EClient) onRelayClosed(chanID string) {
+	m.mu.Lock()
+	nc := m.byChanID[chanID]
+	delete(m.byChanID, chanID)
+	if nc == nil {
+		m.mu.Unlock()
+		return
+	}
+	established := m.byNode[nc.nodeID] == nc
+	delay := m.reopenDelayLocked(nc.nodeID, time.Now())
+	m.mu.Unlock()
+	if established {
+		m.loseNode(nc.nodeID, false)
+	} else {
+		select {
+		case nc.hs <- fmt.Errorf("channel closed by the gateway during handshake"):
+		default:
+		}
+	}
+	desc := nc.desc
+	// Off the read loop, like a roster online event. If the failed handshake has
+	// not returned yet, this waits for it and opens anew.
+	go func() {
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-m.peer.Done():
+				return
+			}
+		}
+		m.adoptNode(desc)
+	}()
+}
+
+// Reopen backoff after a relay.closed. A full relay queue means this client is
+// not draining the node, and each reopen replays the node's whole snapshot, so
+// reopening at once on every drop can feed the next overflow.
+const (
+	reopenBackoffMin   = time.Second
+	reopenBackoffMax   = 30 * time.Second
+	reopenBackoffReset = 30 * time.Second // a channel up this long resets the backoff
+)
+
+type reopenState struct {
+	at    time.Time // when the reopen runs, after its delay
+	delay time.Duration
+}
+
+// reopenDelayLocked is how long to wait before reopening nodeID after a
+// relay.closed at now. The first drop reopens at once. A drop within
+// reopenBackoffReset of the last reopen (the channel did not stay up) waits
+// reopenBackoffMin, then twice as long each time, up to reopenBackoffMax.
+// Caller holds m.mu.
+func (m *E2EClient) reopenDelayLocked(nodeID string, now time.Time) time.Duration {
+	last, ok := m.reopens[nodeID]
+	var delay time.Duration
+	if ok && now.Sub(last.at) < reopenBackoffReset {
+		delay = min(max(2*last.delay, reopenBackoffMin), reopenBackoffMax)
+	}
+	m.reopens[nodeID] = reopenState{at: now.Add(delay), delay: delay}
+	return delay
+}
+
 // adoptNode opens a channel to a node that joined (or came back) after Connect.
 // Its sessions arrive on their own: the node streams its registry snapshot as
 // soon as the channel is up.
@@ -1529,10 +1618,7 @@ func (m *E2EClient) adoptNode(nd api.NodeDescriptor) {
 func (m *E2EClient) loseNode(nodeID string, gone bool) {
 	m.mu.Lock()
 	if nc := m.byNode[nodeID]; nc != nil {
-		delete(m.byNode, nodeID)
-		if ch := nc.ch.Load(); ch != nil {
-			delete(m.byChanID, ch.ID())
-		}
+		m.forgetChanLocked(nc)
 		key := string(nc.identityPub)
 		delete(m.authTip, key)
 		delete(m.tipMiss, key) // stale tip must not accumulate misses while the node is gone
@@ -1552,6 +1638,7 @@ func (m *E2EClient) loseNode(nodeID string, gone bool) {
 	sessions := m.nodeSessions[nodeID]
 	if gone {
 		delete(m.nodeSessions, nodeID)
+		delete(m.reopens, nodeID)
 		for _, s := range sessions {
 			events = append(events, registry.Event{Type: registry.EventRemoved, Session: s})
 		}
