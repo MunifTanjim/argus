@@ -136,6 +136,36 @@ void main() {
   );
 
   test(
+    'a node that redials mid-handshake is reopened on its new uplink',
+    () async {
+      final f = await _connectTwoNode(bOffline: true);
+      // B's first uplink dies after relay.open: its handshake never answers.
+      f.b.handshakeGate = Completer<void>();
+      f.offline.remove('B');
+      _pushRoster(f.lnk, 'online', f.b, online: true);
+      await _pollUntil(() => f.lnk.handshakeChans.contains('chan-1'));
+      expect(f.lnk.handshakeChans, contains('chan-1'));
+
+      // B redials: the gateway reports the old uplink offline, the new online.
+      f.b.handshakeGate = null;
+      _pushRoster(f.lnk, 'offline', f.b, online: false);
+      _pushRoster(f.lnk, 'online', f.b, online: true);
+
+      // Well under the handshake timeout that the stalled open would wait out.
+      await _pollUntil(
+        () => f.client.connectedNodeIds.contains('B'),
+        timeout: const Duration(seconds: 2),
+      );
+      expect(f.client.connectedNodeIds, contains('B'));
+      expect(await _sessionIds(f.client), {'A:s1', 'B:s2'});
+      // The stalled channel is released on the gateway.
+      await _pollUntil(() => f.lnk.relayCloseCalls.isNotEmpty);
+      expect(f.lnk.relayCloseCalls, ['chan-1']);
+      await f.client.close();
+    },
+  );
+
+  test(
     'a node that goes offline after connect is dropped and its sessions disappear',
     () async {
       final f = await _connectTwoNode();
