@@ -40,6 +40,14 @@ class NodeDescriptor {
   /// The node turned off locked-mode enforcement for itself, so it accepts any
   /// device. Gateway-forgeable: a hint for which nodes to try, never trust.
   final bool lockDisabled;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    if (label != null) 'label': label,
+    'identity_pubkey': identityPubKey,
+    'online': online,
+    'lock_disabled': lockDisabled,
+  };
 }
 
 /// Tracks consecutive unreconciled ticks for a single node's tip.
@@ -60,6 +68,17 @@ class NodeChannel {
 
   /// The gateway and the node both declared cbor; set after node.identify.
   bool cbor = false;
+
+  /// Ids of the calls waiting on a reply over this channel.
+  final pendingIds = <String>{};
+}
+
+/// A handshake waiting for the node's msg2, with the node it opens, kept to
+/// reopen the node if the gateway drops the channel mid-handshake.
+class _PendingHandshake {
+  _PendingHandshake(this.node);
+  final NodeDescriptor node;
+  final msg2 = Completer<Uint8List>();
 }
 
 typedef NodeEvent = ({
@@ -178,7 +197,7 @@ class E2EClient implements GatewayClient {
   late final RpcClient _gateway;
 
   final _byChanId = <String, NodeChannel>{};
-  final _handshakes = <String, Completer<Uint8List>>{};
+  final _handshakes = <String, _PendingHandshake>{};
   final _pending = <String, Completer<Uint8List>>{};
   final _events = StreamController<NodeEvent>.broadcast();
   int _nextId = 0;
@@ -479,7 +498,17 @@ class E2EClient implements GatewayClient {
     if (abort != null && !abort.isCompleted) abort.complete();
     final desc = _roster.remove(id);
     final nc = _byNodeId.remove(id);
-    if (nc != null) _byChanId.remove(nc.chanId);
+    if (nc != null) {
+      _byChanId.remove(nc.chanId);
+      // A reply cannot arrive on a dropped channel. Waiting out the call timeout
+      // would also hold up a reopen that waits on an open's node.identify.
+      for (final callId in nc.pendingIds) {
+        _pending
+            .remove(callId)
+            ?.completeError(StateError('channel to node $id lost'));
+      }
+      nc.pendingIds.clear();
+    }
     if (desc != null && desc.identityPubKey.isNotEmpty) {
       try {
         final key = hexEncode(base64.decode(desc.identityPubKey));
@@ -1092,8 +1121,13 @@ class E2EClient implements GatewayClient {
   ///   sessions stop appearing and its stale tip cannot accumulate misses.
   /// Mirrors Go E2EClient.onPeerNotify.
   void _onGatewayNotification(RpcMessage msg) {
-    if (msg.method != 'node.event') return;
     final params = msg.params;
+    if (msg.method == 'relay.closed') {
+      final chanId = params is Map ? params['chan_id'] : null;
+      if (chanId is String) _onRelayClosed(chanId);
+      return;
+    }
+    if (msg.method != 'node.event') return;
     if (params is! Map<String, dynamic>) return;
     final evType = params['type'];
     if (evType == 'trust-changed') {
@@ -1109,14 +1143,97 @@ class E2EClient implements GatewayClient {
       // Off the read loop: adoptNode calls the gateway and awaits msg2, both of
       // which are answered on this very stream. Surface only once the channel is
       // open, so a reload on this event already reaches the new node.
-      unawaited(_adoptNode(desc).whenComplete(() {
-        final ctrl = _notificationsCtrl;
-        if (ctrl != null && !ctrl.isClosed) ctrl.add(msg);
-      }));
+      unawaited(_adoptNode(desc).whenComplete(() => _emit(msg)));
     } else if (evType == 'offline' || evType == 'removed') {
       _loseNode(desc.id);
-      _notificationsCtrl?.add(msg);
+      _emit(msg);
     }
+  }
+
+  /// Surfaces [msg] to the app, unless no one listens or the stream is closed.
+  void _emit(RpcMessage msg) {
+    final ctrl = _notificationsCtrl;
+    if (ctrl != null && !ctrl.isClosed) ctrl.add(msg);
+  }
+
+  /// Handles the gateway dropping one of this client's channels: its node uplink
+  /// was replaced, or the channel overflowed or failed a write. A handshake on it
+  /// fails now instead of at [handshakeTimeout]. An established channel that is
+  /// still the node's is lost. Either way the node is reopened: it did not leave
+  /// the roster, and nothing else reports a dropped channel. A chan id this
+  /// client already forgot is ignored. Mirrors Go E2EClient.onRelayClosed.
+  void _onRelayClosed(String chanId) {
+    final NodeDescriptor? desc;
+    // Removed so the open sees the drop, even after msg2, and does not
+    // release a channel the gateway already released.
+    final pending = _handshakes.remove(chanId);
+    if (pending != null) {
+      desc = pending.node;
+      if (!pending.msg2.isCompleted) {
+        pending.msg2.completeError(StateError(_droppedMidHandshake));
+      }
+    } else {
+      final nc = _byChanId[chanId];
+      if (nc == null || _byNodeId[nc.nodeId] != nc) return;
+      desc = _roster[nc.nodeId];
+      _loseNode(nc.nodeId);
+    }
+    if (desc != null) unawaited(_reopenNode(desc));
+  }
+
+  /// Reopen backoff after a relay.closed. A full relay queue means this client
+  /// is not draining the node, and each reopen replays the node's whole
+  /// snapshot, so reopening at once on every drop can feed the next overflow.
+  static const _droppedMidHandshake =
+      'channel closed by the gateway during handshake';
+
+  static const reopenBackoffMin = Duration(seconds: 1);
+  static const reopenBackoffMax = Duration(seconds: 30);
+
+  /// A channel up this long resets the reopen backoff.
+  static const reopenBackoffReset = Duration(seconds: 30);
+
+  // node id -> when its last reopen after a relay.closed ran, and its delay.
+  final _reopens = <String, ({DateTime at, Duration delay})>{};
+
+  /// How long to wait before reopening [nodeId] after a relay.closed at [now].
+  /// The first drop reopens at once. A drop within [reopenBackoffReset] of the
+  /// last reopen (the channel did not stay up) waits [reopenBackoffMin], then
+  /// twice as long each time, up to [reopenBackoffMax]. Mirrors Go
+  /// E2EClient.reopenDelay.
+  @visibleForTesting
+  Duration reopenDelay(String nodeId, DateTime now) {
+    final last = _reopens[nodeId];
+    var delay = Duration.zero;
+    if (last != null && now.difference(last.at) < reopenBackoffReset) {
+      delay = Duration(
+        microseconds: (last.delay * 2).inMicroseconds.clamp(
+          reopenBackoffMin.inMicroseconds,
+          reopenBackoffMax.inMicroseconds,
+        ),
+      );
+    }
+    _reopens[nodeId] = (at: now.add(delay), delay: delay);
+    return delay;
+  }
+
+  /// Reopens [desc] after a relay.closed, once its backoff passes. If the failed
+  /// handshake has not returned yet, this waits for it and opens anew. The app
+  /// gets an online node.event once the channel is back, as for a roster online
+  /// event: anything the node announced while the channel was down is lost, so
+  /// views bound to it reload.
+  Future<void> _reopenNode(NodeDescriptor desc) async {
+    final delay = reopenDelay(desc.id, DateTime.now());
+    if (delay > Duration.zero) await Future<void>.delayed(delay);
+    if (_closed) return;
+    await _adoptNode(desc);
+    if (!_byNodeId.containsKey(desc.id)) return;
+    _emit(
+      RpcMessage(
+        method: 'node.event',
+        params: {'type': 'online', 'node': desc.toJson()},
+      ),
+    );
   }
 
   /// Re-reads each connected node's trust-log tip over its authenticated Noise
@@ -1245,8 +1362,9 @@ class E2EClient implements GatewayClient {
       remoteStatic: pub,
       prologue: channelPrologue(node.id, chanId),
     );
-    final hc = Completer<Uint8List>();
-    _handshakes[chanId] = hc;
+    final pending = _PendingHandshake(node);
+    final hc = pending.msg2;
+    _handshakes[chanId] = pending;
     abort?.then((_) {
       if (!hc.isCompleted) {
         hc.completeError(StateError('node went offline during handshake'));
@@ -1256,9 +1374,13 @@ class E2EClient implements GatewayClient {
     final Uint8List msg2;
     try {
       msg2 = await hc.future.timeout(handshakeTimeout);
+      if (_handshakes[chanId] != pending) {
+        throw StateError(_droppedMidHandshake);
+      }
     } catch (_) {
-      // Release the abandoned channel on the gateway; best effort.
-      if (!_closed) {
+      // Release the abandoned channel on the gateway; best effort. A channel
+      // the gateway dropped is no longer in [_handshakes] and needs no release.
+      if (!_closed && _handshakes[chanId] == pending) {
         _gateway.call('relay.close', {'chan_id': chanId}).ignore();
       }
       rethrow;
@@ -1278,7 +1400,7 @@ class E2EClient implements GatewayClient {
       method == 'server.upgrade' ? upgradeCallTimeout : callTimeout;
 
   Future<Uint8List> callNode(NodeChannel nc, String method, List<int> params) =>
-      _call(method, (id) {
+      _call(nc, method, (id) {
         _writeFrame(nc.channel.sealRequestFrame(id, method, nc.nodeId, params));
       });
 
@@ -1288,27 +1410,34 @@ class E2EClient implements GatewayClient {
     Object? params,
   ) {
     final body = Uint8List.fromList(cbor.encode(params));
-    return _call(method, (id) {
+    return _call(nc, method, (id) {
       _sendBytes!(nc.channel.sealRequestCbor(id, method, nc.nodeId, body));
     });
   }
 
   /// Registers a pending reply for a fresh request id, then sends the sealed
   /// request via [send]; the reply resolves to the raw result JSON bytes.
-  Future<Uint8List> _call(String method, void Function(int id) send) {
+  Future<Uint8List> _call(
+    NodeChannel nc,
+    String method,
+    void Function(int id) send,
+  ) {
     if (_closed) return Future.error(StateError('client closed'));
     final idn = ++_nextId;
     final id = idn.toString();
     final c = Completer<Uint8List>();
     _pending[id] = c;
+    nc.pendingIds.add(id);
     send(idn);
-    return c.future.timeout(
-      callTimeoutFor(method),
-      onTimeout: () {
-        _pending.remove(id);
-        throw TimeoutException('callNode $method timed out');
-      },
-    );
+    return c.future
+        .timeout(
+          callTimeoutFor(method),
+          onTimeout: () {
+            _pending.remove(id);
+            throw TimeoutException('callNode $method timed out');
+          },
+        )
+        .whenComplete(() => nc.pendingIds.remove(id));
   }
 
   void _onMessage(RpcMessage m) {
@@ -1322,7 +1451,7 @@ class E2EClient implements GatewayClient {
 
   void _onRelay(RpcMessage m, String chanId) {
     if (m.method == methodE2EHandshake) {
-      final c = _handshakes[chanId];
+      final c = _handshakes[chanId]?.msg2;
       if (c != null && !c.isCompleted) {
         try {
           c.complete(handshakeFromFrame(RelayFrame.fromMessage(m)));
@@ -1380,7 +1509,10 @@ class E2EClient implements GatewayClient {
   }
 
   void _failAll(Object e) {
-    for (final c in [..._handshakes.values, ..._pending.values]) {
+    for (final c in [
+      ..._handshakes.values.map((h) => h.msg2),
+      ..._pending.values,
+    ]) {
       if (!c.isCompleted) c.completeError(e);
     }
     _handshakes.clear();
