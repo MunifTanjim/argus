@@ -146,9 +146,10 @@ const (
 	// relay.open pairs a client with a node into a chan_id E2E channel.
 	MethodRelayOpen  = "relay.open"  // request: RelayOpenParams; result: RelayOpenResult
 	MethodRelayClose = "relay.close" // request: RelayCloseParams; result: nil
-	// relay.closed tells the node the gateway dropped a channel (client gone), so
-	// the node can free what the channel holds.
-	MethodRelayClosed = "relay.closed" // gateway->node notification: RelayCloseParams
+	// relay.closed tells both ends that the gateway dropped a channel, so each can
+	// free what the channel holds and the opener can reopen it. A client opener
+	// is not told when the node uplink closed or was replaced: the roster says so.
+	MethodRelayClosed = "relay.closed" // gateway->node and gateway->client notification: RelayCloseParams
 	// relay.peer_opened tells a node that another node opened a channel to it,
 	// sent before the channel's first relayed frame.
 	MethodRelayPeerOpened = "relay.peer_opened" // gateway->node notification: RelayPeerOpenedParams
