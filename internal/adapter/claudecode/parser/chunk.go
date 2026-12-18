@@ -50,6 +50,7 @@ type DisplayItem struct {
 	TeammateColor   string // team color name (e.g. "blue", "green")
 	TeammateIdle    bool   // idle_notification: the teammate went idle / finished
 	TeammateSummary string // the sender's one-line summary
+	TeammateAgentID string // the sender's agent ID (peer messages)
 }
 
 // ChunkType discriminates the chunk categories.
@@ -187,6 +188,7 @@ func BuildChunks(msgs []ClassifiedMsg) []Chunk {
 					TeammateColor:   m.Color,
 					TeammateIdle:    m.IsIdle,
 					TeammateSummary: m.Summary,
+					TeammateAgentID: m.AgentID,
 				}},
 			})
 		case MemoryLoadMsg:

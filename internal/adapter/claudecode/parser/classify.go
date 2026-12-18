@@ -148,7 +148,7 @@ func ClassifyAll(e Entry) []ClassifiedMsg {
 	// messaging this one) lands mid-turn like a teammate message.
 	if e.Type == "user" && e.Origin.Kind == "peer" {
 		if text := peerText(e.Origin, contentStr); text != "" {
-			return one(TeammateMsg{Timestamp: ts, Text: text, TeammateID: peerName(e.Origin)})
+			return one(TeammateMsg{Timestamp: ts, Text: text, TeammateID: peerName(e.Origin), AgentID: e.Origin.SenderTaskID})
 		}
 		return nil
 	}

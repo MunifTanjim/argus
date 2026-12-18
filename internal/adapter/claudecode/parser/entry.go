@@ -82,6 +82,9 @@ type Origin struct {
 	Name     string `json:"name"`
 	Body     string `json:"body"`
 	Handback bool   `json:"handback"`
+	// SenderTaskID is the sending agent's ID (an in-process teammate's or a
+	// subagent's): its subagent files are named after it.
+	SenderTaskID string `json:"senderTaskId"`
 }
 
 // ToolUseResultMap attempts to parse ToolUseResult as a JSON object.

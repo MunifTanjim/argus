@@ -20,6 +20,7 @@ type StreamingTranscript struct {
 	msgs       []parser.ClassifiedMsg
 	links      map[string]string // agentID -> toolUseID (cumulative)
 	metaCache  map[string]string // agentID -> toolUseID, from meta.json sidecars
+	teamColors map[string]string // agentID -> team color, from meta.json sidecars
 	queue      promptQueue
 	workflows  *parser.WorkflowScanner
 	depth      int // subagent spawn depth once read; 0 = not yet known
@@ -32,7 +33,7 @@ var _ adapter.QueueSource = (*StreamingTranscript)(nil)
 // clears the sidechain flag while reading a subagent file. Nested children are
 // linked, suppressed past MaxSubagentDepth.
 func NewStreamingTranscript(path, rootPath string, isSubagent bool) *StreamingTranscript {
-	return &StreamingTranscript{path: path, rootPath: rootPath, isSubagent: isSubagent, links: map[string]string{}, metaCache: map[string]string{},
+	return &StreamingTranscript{path: path, rootPath: rootPath, isSubagent: isSubagent, links: map[string]string{}, metaCache: map[string]string{}, teamColors: map[string]string{},
 		workflows: parser.NewWorkflowScanner(path)}
 }
 
@@ -45,6 +46,7 @@ func (s *StreamingTranscript) Refresh() ([]Entry, error) {
 		s.msgs = nil
 		s.links = map[string]string{}
 		s.metaCache = map[string]string{}
+		s.teamColors = map[string]string{}
 		s.queue.clear()
 	}
 
@@ -78,7 +80,8 @@ func (s *StreamingTranscript) Refresh() ([]Entry, error) {
 		// meta.json sidecars link still-running subagents (no tool_result yet).
 		addMetaRefs(agentRefs, s.rootPath, s.metaCache)
 	}
-	return foldEntries(pchunks, agentRefs, s.workflows.Launch, s.rootPath, false), nil
+	f := &folder{agentRefs: agentRefs, workflows: s.workflows.Launch, rootPath: s.rootPath, teamColors: s.teamColors}
+	return f.fold(pchunks), nil
 }
 
 func (s *StreamingTranscript) Queue() []transcript.QueuedPrompt { return s.queue.prompts() }

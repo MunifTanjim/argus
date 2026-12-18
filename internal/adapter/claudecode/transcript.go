@@ -102,8 +102,8 @@ func FindToolDetail(path, agentID, toolID string) (ToolDetail, bool, error) {
 	if err != nil {
 		return ToolDetail{}, false, err
 	}
-	// Tool detail needs no workflow run state, so no launch lookup.
-	d, ok := transcript.FindToolDetail(foldEntries(pchunks, nil, nil, path, false), toolID)
+	// Tool detail needs no workflow run state or team colors, so no root.
+	d, ok := transcript.FindToolDetail(foldEntries(pchunks, nil, nil, "", false), toolID)
 	return d, ok, nil
 }
 
@@ -130,6 +130,29 @@ type folder struct {
 	workflows workflowLookup // nil: Workflow entries carry no launch data
 	rootPath  string         // session root holding workflow run state
 	finished  bool
+
+	teamColors map[string]string // agent ID -> team color from meta.json; a streaming read keeps it across folds
+}
+
+// teammateColor is pit's team color. A teammate-message tag carries it; a peer
+// message (an in-process teammate's SendMessage) does not, so it comes from the
+// sender's meta.json, which holds the same color.
+func (f *folder) teammateColor(pit parser.DisplayItem) string {
+	if pit.TeammateColor != "" || pit.TeammateAgentID == "" || f.rootPath == "" {
+		return pit.TeammateColor
+	}
+	if c, ok := f.teamColors[pit.TeammateAgentID]; ok {
+		return c
+	}
+	c, found := parser.TeamColor(f.rootPath, pit.TeammateAgentID)
+	if !found {
+		return "" // not cached: the sidecar can appear on a later fold
+	}
+	if f.teamColors == nil {
+		f.teamColors = map[string]string{}
+	}
+	f.teamColors[pit.TeammateAgentID] = c
+	return c
 }
 
 // foldEntries follows each finished AI turn with a turn_end entry. The last
@@ -138,8 +161,12 @@ type folder struct {
 // calls resolve their status against rootPath (see resolveWorkflowRef).
 func foldEntries(pchunks []parser.Chunk, agentRefs map[string]string, workflows workflowLookup, rootPath string, finished bool) []Entry {
 	f := &folder{agentRefs: agentRefs, workflows: workflows, rootPath: rootPath, finished: finished}
+	return f.fold(pchunks)
+}
+
+func (f *folder) fold(pchunks []parser.Chunk) []Entry {
 	var out []Entry
-	lastDone := finished || !parser.IsOngoing(pchunks)
+	lastDone := f.finished || !parser.IsOngoing(pchunks)
 	interrupted := parser.LastTurnInterrupted(pchunks)
 	for i, pc := range pchunks {
 		id := strconv.Itoa(i) // parser exposes no UUID; index is stable for append-only reads
@@ -233,7 +260,7 @@ func (f *folder) foldItem(pit parser.DisplayItem, id string) (Entry, bool) {
 		e.Text = pit.Text
 		e.Subagents = []Subagent{{
 			Name:       pit.TeammateID,
-			Color:      pit.TeammateColor,
+			Color:      f.teammateColor(pit),
 			Idle:       pit.TeammateIdle,
 			Summary:    pit.TeammateSummary,
 			IsTeammate: true,

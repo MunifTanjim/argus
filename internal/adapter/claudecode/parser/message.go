@@ -35,6 +35,7 @@ type ContentBlock struct {
 	TeammateColor   string          // teammate only: team color name
 	TeammateIdle    bool            // teammate only: idle_notification ("went idle / done")
 	TeammateSummary string          // teammate only: the sender's one-line summary
+	TeammateAgentID string          // teammate only: the sender's agent ID (peer messages)
 	DisplayPath     string          // memory_load only: path shown in the "Loaded X" pill
 	GitOp           *GitOp          // tool_result only: the git operation Claude Code recorded for the call
 }
@@ -121,6 +122,7 @@ type TeammateMsg struct {
 	Color      string // team color name (e.g. "blue", "green")
 	Summary    string // the sender's one-line summary (the tag's summary attr)
 	IsIdle     bool   // idle_notification: the teammate went idle / finished ("<id> is done")
+	AgentID    string // a peer message's sender agent ID; its meta.json holds the team color
 }
 
 func (TeammateMsg) classifiedMsg() {}

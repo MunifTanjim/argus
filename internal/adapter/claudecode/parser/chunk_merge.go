@@ -181,6 +181,7 @@ func mergeAIBuffer(buf []AIMsg) Chunk {
 						TeammateColor:   b.TeammateColor,
 						TeammateIdle:    b.TeammateIdle,
 						TeammateSummary: b.TeammateSummary,
+						TeammateAgentID: b.TeammateAgentID,
 					})
 				case "memory_load":
 					items = append(items, DisplayItem{

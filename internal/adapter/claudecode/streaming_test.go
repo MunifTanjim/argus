@@ -344,3 +344,38 @@ func TestStreamingTranscriptFollowsTheQueue(t *testing.T) {
 		t.Fatalf("queue after clear = %v", got)
 	}
 }
+
+// A peer message can land before the sender's sidecar exists. The color
+// lookup must not remember that miss: once the sidecar appears, the next
+// Refresh colors the message, as a cold read would.
+func TestStreaming_PeerTeammateColorAfterLateMeta(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	appendLine(t, path, `{"type":"user","uuid":"u1","timestamp":"2026-12-18T06:32:10Z","isMeta":true,"origin":{"kind":"peer","from":"beta","name":"beta","body":"Lint found 0 issues.","senderTaskId":"abeta-1"},"message":{"role":"user","content":"Lint found 0 issues."}}`)
+	st := NewStreamingTranscript(path, path, false)
+
+	color := func() string {
+		t.Helper()
+		entries, err := st.Refresh()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.IsTeammate() {
+				return e.Subagents[0].Color
+			}
+		}
+		t.Fatalf("no teammate entry in %+v", entries)
+		return ""
+	}
+
+	if c := color(); c != "" {
+		t.Fatalf("Color = %q before the sidecar exists, want none", c)
+	}
+	writeAgentMeta(t, path, "abeta-1", `{"color":"yellow"}`)
+	if c := color(); c != "yellow" {
+		t.Errorf("Color = %q after the sidecar appears, want yellow", c)
+	}
+	if c := color(); c != "yellow" {
+		t.Errorf("Color = %q on a later Refresh, want the cached yellow", c)
+	}
+}
