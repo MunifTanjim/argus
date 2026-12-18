@@ -102,7 +102,7 @@ type E2EClient struct {
 	nodeSessions  map[string]map[string]session.Session
 	offlineTimers map[string]*time.Timer
 	offlineGrace  time.Duration
-	opening       map[string]chan struct{} // node id -> closed when its in-flight open finishes
+	opening       map[string]*openAttempt // node id -> its in-flight open
 
 	events chan api.Notification
 	kick   chan struct{} // buffered(1); nudges trustSyncLoop from the Peer read loop without blocking it
@@ -155,7 +155,7 @@ func newE2EClientWithGate(conn net.Conn, static e2e.KeyPair, genesisHash []byte,
 		termNode:      map[string]string{},
 		nodeSessions:  map[string]map[string]session.Session{},
 		offlineTimers: map[string]*time.Timer{},
-		opening:       map[string]chan struct{}{},
+		opening:       map[string]*openAttempt{},
 		offlineGrace:  defaultOfflineGrace,
 		events:        make(chan api.Notification, 256),
 		kick:          make(chan struct{}, 1),
@@ -323,27 +323,32 @@ func (m *E2EClient) openIfEligible(nd api.NodeDescriptor) error {
 	// in-flight map is what keeps a roster event landing mid-handshake from opening
 	// a second channel — which would replay the node's whole snapshot. A second
 	// caller waits for the winner instead of skipping, so Connect never returns
-	// before the channel an adopting goroutine is already opening exists.
+	// before the channel an adopting goroutine is already opening exists. If the
+	// winner failed (its uplink was replaced mid-handshake), the waiter opens anew.
 	m.mu.Lock()
-	if _, open := m.byNode[nd.ID]; open {
+	for {
+		if _, open := m.byNode[nd.ID]; open {
+			m.mu.Unlock()
+			return nil
+		}
+		inflight, ok := m.opening[nd.ID]
+		if !ok {
+			break
+		}
 		m.mu.Unlock()
-		return nil
+		<-inflight.done
+		m.mu.Lock()
 	}
-	if inflight, ok := m.opening[nd.ID]; ok {
-		m.mu.Unlock()
-		<-inflight
-		return nil
-	}
-	done := make(chan struct{})
-	m.opening[nd.ID] = done
+	attempt := &openAttempt{done: make(chan struct{}), abort: make(chan struct{})}
+	m.opening[nd.ID] = attempt
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
 		delete(m.opening, nd.ID)
 		m.mu.Unlock()
-		close(done)
+		close(attempt.done)
 	}()
-	if err := m.openChannel(nd, pub); err != nil {
+	if err := m.openChannel(nd, pub, attempt.abort); err != nil {
 		return err
 	}
 	var res api.IdentifyResult
@@ -361,10 +366,18 @@ func (m *E2EClient) openIfEligible(nd api.NodeDescriptor) error {
 	return nil
 }
 
+// openAttempt is an in-flight open of a node channel. done closes when it
+// finishes. abort closes, under m.mu, when the node goes offline, so a handshake
+// bound to a dead uplink fails now instead of at the handshake timeout.
+type openAttempt struct {
+	done  chan struct{}
+	abort chan struct{}
+}
+
 // openChannel runs relay.open then either establishes a plaintext identity channel
 // (when m.plaintext is set) or performs the Noise IK initiator handshake.
 // pub is the decoded identity public key, already checked by Connect.
-func (m *E2EClient) openChannel(nd api.NodeDescriptor, pub []byte) error {
+func (m *E2EClient) openChannel(nd api.NodeDescriptor, pub []byte, abort <-chan struct{}) error {
 	// Wait for NewE2EClientWithGate to finish: api.NewPeer starts its read loop
 	// before returning, so a node.event can spawn this goroutine via onPeerNotify
 	// → adoptNode before m.peer is assigned. The channel close is the
@@ -405,9 +418,26 @@ func (m *E2EClient) openChannel(nd api.NodeDescriptor, pub []byte) error {
 		return err
 	case <-m.peer.Done():
 		return fmt.Errorf("connection closed during handshake")
+	case <-abort:
+		return m.abandonHandshake(nc, res.ChanID, fmt.Errorf("node went offline during handshake"))
 	case <-time.After(time.Duration(handshakeTimeoutNs.Load())):
-		return fmt.Errorf("handshake timeout")
+		return m.abandonHandshake(nc, res.ChanID, fmt.Errorf("handshake timeout"))
 	}
+}
+
+// abandonHandshake forgets a channel whose handshake did not finish in time, so
+// a late msg2 cannot register it over a newer channel, and releases it on the
+// gateway. A handshake that finished first wins.
+func (m *E2EClient) abandonHandshake(nc *nodeChan, chanID string, err error) error {
+	m.mu.Lock()
+	if m.byNode[nc.nodeID] == nc {
+		m.mu.Unlock()
+		return nil
+	}
+	delete(m.byChanID, chanID)
+	m.mu.Unlock()
+	go func() { _ = m.peer.Call(api.MethodRelayClose, api.RelayCloseParams{ChanID: chanID}, nil) }()
+	return err
 }
 
 // finishHandshake completes the Noise initiator for nc from an inbound msg2 frame
@@ -1506,6 +1536,13 @@ func (m *E2EClient) loseNode(nodeID string, gone bool) {
 		key := string(nc.identityPub)
 		delete(m.authTip, key)
 		delete(m.tipMiss, key) // stale tip must not accumulate misses while the node is gone
+	}
+	if a := m.opening[nodeID]; a != nil {
+		select {
+		case <-a.abort:
+		default:
+			close(a.abort)
+		}
 	}
 	if t := m.offlineTimers[nodeID]; t != nil {
 		t.Stop()
