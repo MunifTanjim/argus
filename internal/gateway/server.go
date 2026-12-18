@@ -420,8 +420,17 @@ func (s *Server) forwardFrame(src *api.Peer, f api.RelayFrame) {
 
 func (s *Server) addNodePeer(id string, peer *api.Peer) {
 	s.relayMu.Lock()
+	old := s.nodePeers[id]
 	s.nodePeers[id] = peer
 	s.relayMu.Unlock()
+	// A node that redials before its old uplink is seen dead replaces it. Drop the
+	// old uplink's channels now instead of at its keepalive timeout. Close it off
+	// this goroutine: a WebSocket close waits for the dead end's close frame, and
+	// the caller announces the new uplink next.
+	if old != nil && old != peer {
+		s.dropUplinkChannels("node uplink replaced", old)
+		go func() { _ = old.Close() }()
+	}
 }
 
 // removeNodePeer drops a node uplink and tears down every channel bound to it,
@@ -432,7 +441,12 @@ func (s *Server) removeNodePeer(id string, peer *api.Peer) {
 		delete(s.nodePeers, id)
 	}
 	s.relayMu.Unlock()
-	s.dropChannelsWhere("node uplink closed", func(ch *relayChannel) bool { return ch.node == peer || ch.client == peer })
+	s.dropUplinkChannels("node uplink closed", peer)
+}
+
+// dropUplinkChannels tears down every channel bound to peer, on either end.
+func (s *Server) dropUplinkChannels(reason string, peer *api.Peer) {
+	s.dropChannelsWhere(reason, func(ch *relayChannel) bool { return ch.node == peer || ch.client == peer })
 }
 
 // notifyNodePeers sends a notification to every connected node uplink except
@@ -654,10 +668,12 @@ func (s *Server) serveNode(conn net.Conn) {
 		return
 	}
 
-	s.agg.AddSource(NewRemoteSource(id, peer))
+	// Register the uplink before the roster announces it: a peer reopens its
+	// channel on that event, and relay.open binds to whatever uplink is registered.
 	selfID.Store(&id.ID)
 	s.addNodePeer(id.ID, peer)
 	defer s.removeNodePeer(id.ID, peer)
+	s.agg.AddSource(NewRemoteSource(id, peer))
 
 	// Nodes get the same roster stream as clients so they can address peers.
 	rosterEvents, rosterCancel := s.agg.SubscribeRoster()

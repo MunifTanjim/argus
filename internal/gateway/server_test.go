@@ -333,3 +333,48 @@ func TestNodesListCarriesLockDisabled(t *testing.T) {
 		t.Fatalf("nodes.list must carry the node's lock_disabled, got %+v", res.Nodes)
 	}
 }
+
+// A node that redials before its old uplink is seen dead replaces it. By the time
+// the roster announces the node online again, the new uplink must be the one
+// relay.open binds to, and the old uplink and its channels must be gone.
+func TestNodeUplinkReplaceClosesOldUplink(t *testing.T) {
+	a := New(0)
+	srv := NewServer(a, nil, nil)
+
+	oldNode, _ := connectNode(t, srv, "n1")
+	srv.relayMu.Lock()
+	oldPeer := srv.nodePeers["n1"]
+	srv.relayMu.Unlock()
+
+	gwClientConn, appConn := net.Pipe()
+	defer gwClientConn.Close()
+	go srv.clientSrv.ServeConnContext(context.Background(), gwClientConn)
+	app := api.NewPeer(appConn, api.PeerOptions{})
+	defer app.Close()
+	var open api.RelayOpenResult
+	if err := app.Call(api.MethodRelayOpen, api.RelayOpenParams{NodeID: "n1"}, &open); err != nil {
+		t.Fatalf("relay.open: %v", err)
+	}
+
+	events, cancel := a.SubscribeRoster()
+	defer cancel()
+	connectNode(t, srv, "n1")
+	for ev := recvRosterEvent(t, events); ev.Type != api.NodeEventOnline; ev = recvRosterEvent(t, events) {
+	}
+
+	srv.relayMu.Lock()
+	cur := srv.nodePeers["n1"]
+	_, chanOpen := srv.channels[open.ChanID]
+	srv.relayMu.Unlock()
+	if cur == nil || cur == oldPeer {
+		t.Fatal("online was announced before the new uplink was registered")
+	}
+	if chanOpen {
+		t.Fatal("channel bound to the replaced uplink is still open")
+	}
+	select {
+	case <-oldNode.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("replaced uplink was not closed")
+	}
+}
