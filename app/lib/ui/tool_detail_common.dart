@@ -37,6 +37,33 @@ Widget toolResult(Entry it, Widget? body, ArgusTokens t) => body == null
       body,
     ]);
 
+/// The result as a code block under its label; nothing when it is empty.
+/// [text] replaces the raw result, for example with a cleaned-up message.
+Widget toolResultCode(Entry it, ArgusTokens t,
+    {String? text, bool wrap = false, String? lang}) {
+  final body = text ?? it.result ?? '';
+  if (body.isEmpty) return const SizedBox.shrink();
+  return toolResult(it, codeBlock(body, wrap: wrap, lang: lang), t);
+}
+
+/// [head], then the result under its label when there is one.
+Widget toolWithResult(
+        List<Widget> head, Entry it, Widget? body, ArgusTokens t) =>
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [...head, toolResult(it, body, t)],
+    );
+
+/// The [key] field of a JSON object result; null when absent or not JSON.
+Object? toolResultField(String? result, String key) {
+  if (result == null || result.isEmpty) return null;
+  try {
+    final m = jsonDecode(result);
+    if (m is Map<String, dynamic>) return m[key];
+  } catch (_) {}
+  return null;
+}
+
 /// The raw tool input and result as code, for a tool with no renderer.
 /// [resultText] cleans the result text before it is shown.
 Widget toolGeneric(Entry it, ArgusTokens t,

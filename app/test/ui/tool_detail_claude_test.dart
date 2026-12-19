@@ -92,4 +92,92 @@ void main() {
     expect(find.textContaining('ls -la'), findsOneWidget);
     expect(find.textContaining('total 0'), findsOneWidget);
   });
+
+  testWidgets('Write shows the content as code, not a diff', (tester) async {
+    await tester.pumpWidget(_wrapDetail(const Entry(
+      id: 'i',
+      kind: EntryKind.tool,
+      toolName: 'Write',
+      toolInput: '{"file_path":"/x.txt","content":"new file body"}',
+      result: 'File created',
+    )));
+    expect(find.text('/x.txt'), findsOneWidget);
+    expect(find.textContaining('new file body', findRichText: true),
+        findsOneWidget);
+    expect(find.textContaining('+ new file body', findRichText: true),
+        findsNothing);
+    expect(find.textContaining('File created', findRichText: true),
+        findsOneWidget);
+  });
+
+  final cases = <(String, Map<String, Object?>, String, List<String>)>[
+    (
+      'SendMessage',
+      {'to': 'team-lead', 'summary': 'Done', 'message': 'All **green**.'},
+      '{"success":true,"message":"Message sent"}',
+      ['team-lead', '# Done', 'All', 'Message sent'],
+    ),
+    (
+      'SubagentHandback',
+      {'message': 'Report: **ok**'},
+      '{"success":true,"message":"Report delivered"}',
+      ['Report:', 'Report delivered'],
+    ),
+    (
+      'Monitor',
+      {'command': 'until x; do sleep 3; done', 'description': 'Wait for x'},
+      'Monitor started',
+      ['# Wait for x', 'until x', 'Monitor started'],
+    ),
+    (
+      'ToolSearch',
+      {'query': 'select:SendMessage'},
+      'Loaded: SendMessage',
+      ['select:SendMessage', 'Loaded: SendMessage'],
+    ),
+    (
+      'TaskStop',
+      {'task_id': 'b42'},
+      '{"message":"Successfully stopped task: b42"}',
+      ['Task b42', 'Successfully stopped task: b42'],
+    ),
+    (
+      'ScheduleWakeup',
+      {'delaySeconds': 60, 'reason': 'CI run', 'prompt': 'check CI'},
+      'Next wakeup',
+      ['Wake in 60s: CI run', '# check CI', 'Next wakeup'],
+    ),
+    ('ScheduleWakeup', {'stop': true}, '', ['Stop the loop']),
+    (
+      'EnterWorktree',
+      {'name': 'tui-key-help'},
+      'Entered worktree',
+      ['tui-key-help', 'Entered worktree'],
+    ),
+    ('ExitWorktree', {'action': 'keep'}, '', ['Action: keep']),
+    ('ListAgents', {}, 'Peer sessions (2):', ['Peer sessions (2):']),
+    (
+      'Skill',
+      {'skill': 'superpowers:writing-plans', 'args': 'Plan for the audit log'},
+      '# Writing Plans',
+      ['superpowers:writing-plans', 'Plan for the audit log', 'Writing Plans'],
+    ),
+  ];
+  for (final (name, input, result, wants) in cases) {
+    testWidgets('$name has a custom preview', (tester) async {
+      await tester.pumpWidget(_wrapDetail(Entry(
+        id: 'i',
+        kind: EntryKind.tool,
+        toolName: name,
+        toolInput: jsonEncode(input),
+        result: result.isEmpty ? null : result,
+      )));
+      for (final w in wants) {
+        expect(find.textContaining(w, findRichText: true), findsWidgets,
+            reason: '$name: missing "$w"');
+      }
+      expect(find.text('Input'), findsNothing,
+          reason: '$name fell back to the generic body');
+    });
+  }
 }

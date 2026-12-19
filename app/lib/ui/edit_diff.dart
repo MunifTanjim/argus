@@ -65,17 +65,11 @@ Widget editDiffView(Entry item, ArgusTokens t) {
             lang: path));
       }
       break;
-    case 'Write':
-      blocks.add(diffView('', toolInputStr(input['content']), t, lang: path));
-      break;
-    // opencode edit uses oldString/newString; write uses content.
+    // opencode edit uses oldString/newString.
     case 'edit':
       blocks.add(diffView(toolInputStr(input['oldString']),
           toolInputStr(input['newString']), t,
           lang: path));
-      break;
-    case 'write':
-      blocks.add(diffView('', toolInputStr(input['content']), t, lang: path));
       break;
     case 'NotebookEdit':
       blocks.add(diffView('', toolInputStr(input['new_source']), t, lang: path));

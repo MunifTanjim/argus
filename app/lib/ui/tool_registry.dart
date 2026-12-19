@@ -163,13 +163,28 @@ final Map<String, Map<String, ToolMeta>> toolRegistry = {
     'TaskList': const ToolMeta('Task List', ToolCategory.todo),
     'TaskGet': const ToolMeta('Task Get', ToolCategory.todo),
     'TaskOutput': const ToolMeta('Task Output', ToolCategory.bash),
-    'TaskStop': const ToolMeta('Task Stop', ToolCategory.bash),
-    'ToolSearch': const ToolMeta('Tool Search', ToolCategory.grep),
+    'TaskStop':
+        const ToolMeta('Task Stop', ToolCategory.bash, claudeTaskStopDetail),
+    'ToolSearch': const ToolMeta(
+        'Tool Search', ToolCategory.grep, claudeToolSearchDetail),
     'LSP': const ToolMeta('LSP', ToolCategory.other),
     'Task': const ToolMeta('', ToolCategory.task),
     'Agent': const ToolMeta('', ToolCategory.task),
     'Skill': const ToolMeta('', ToolCategory.skill),
     'Workflow': const ToolMeta('', ToolCategory.other, claudeWorkflowDetail),
+    'Monitor': const ToolMeta('', ToolCategory.bash),
+    'SendMessage': const ToolMeta(
+        'Send Message', ToolCategory.task, claudeSendMessageDetail),
+    'SubagentHandback': const ToolMeta(
+        'Subagent Handback', ToolCategory.task, claudeSubagentHandbackDetail),
+    'ListAgents':
+        const ToolMeta('List Agents', ToolCategory.task, resultOnlyDetail),
+    'ScheduleWakeup': const ToolMeta(
+        'Schedule Wakeup', ToolCategory.other, claudeScheduleWakeupDetail),
+    'EnterWorktree': const ToolMeta(
+        'Enter Worktree', ToolCategory.other, claudeEnterWorktreeDetail),
+    'ExitWorktree': const ToolMeta(
+        'Exit Worktree', ToolCategory.other, claudeExitWorktreeDetail),
   },
   'opencode': {
     // Detail bodies for these are handled in tool_detail.dart.
