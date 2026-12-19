@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import '../models/entry.dart';
@@ -146,7 +144,7 @@ Widget codexCloseAgentDetail(Entry it, ArgusTokens t) {
       codeBlock(it.toolInput!),
   ];
   Widget? body;
-  final prev = _resultField(it.result, 'previous_status');
+  final prev = toolResultField(it.result, 'previous_status');
   if (prev != null) {
     body = _statusBlock(agentName(it, target), prev, t);
   } else if ((it.result ?? '').isNotEmpty) {
@@ -173,17 +171,8 @@ Widget _statusBlock(String name, Object? raw, ArgusTokens t) {
 }
 
 Map<String, dynamic>? _resultStatus(String? result, String key) {
-  final v = _resultField(result, key);
+  final v = toolResultField(result, key);
   return v is Map<String, dynamic> ? v : null;
-}
-
-Object? _resultField(String? result, String key) {
-  if (result == null || result.isEmpty) return null;
-  try {
-    final m = jsonDecode(result);
-    if (m is Map<String, dynamic>) return m[key];
-  } catch (_) {}
-  return null;
 }
 
 
@@ -315,7 +304,7 @@ Widget codexExecDetail(Entry it, ArgusTokens t) {
 }
 
 Widget codexQuestionDetail(Entry it, ArgusTokens t) {
-  final answers = _resultField(it.result, 'answers');
+  final answers = toolResultField(it.result, 'answers');
   return questionsDetail(it, (q) {
     final raw = answers is Map ? answers[toolInputStr(q['id'])] : null;
     final vals = raw is Map
@@ -414,8 +403,8 @@ Widget codexV2WaitAgentDetail(Entry it, ArgusTokens t) {
   final result = it.result ?? '';
   Widget? body;
   if (result.isNotEmpty) {
-    final message = _resultField(result, 'message');
-    final timedOut = _resultField(result, 'timed_out') == true;
+    final message = toolResultField(result, 'message');
+    final timedOut = toolResultField(result, 'timed_out') == true;
     body = message is String || timedOut
         ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (timedOut)
@@ -456,7 +445,7 @@ Widget codexInterruptAgentDetail(Entry it, ArgusTokens t) {
   final target = toolInputStr(toolInput(it)['target']);
   if (target.isEmpty) return toolGeneric(it, t);
   final result = it.result ?? '';
-  final prev = _resultField(result, 'previous_status');
+  final prev = toolResultField(result, 'previous_status');
   return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     toolHeadline('Interrupted ', target, t),
     if (result.isNotEmpty)
@@ -468,7 +457,7 @@ Widget codexInterruptAgentDetail(Entry it, ArgusTokens t) {
 Widget codexListAgentsDetail(Entry it, ArgusTokens t) {
   final prefix = toolInputStr(toolInput(it)['path_prefix']);
   final result = it.result ?? '';
-  final agents = _resultField(result, 'agents');
+  final agents = toolResultField(result, 'agents');
   Widget? body;
   if (agents is List) {
     body = agents.isEmpty

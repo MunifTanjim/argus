@@ -180,14 +180,16 @@ void main() {
     expect(find.textContaining('/x/a.dart'), findsWidgets);
   });
 
-  testWidgets('opencode write renders new content as an all-add diff',
+  testWidgets('opencode write renders the content as code, not a diff',
       (tester) async {
     await tester.pumpWidget(_wrap(const Entry(
         id: 'i',
         kind: EntryKind.tool,
         toolName: 'write',
         toolInput: '{"filePath":"/x/new.txt","content":"hello\\nworld"}')));
-    expect(find.text('diff'), findsOneWidget);
+    expect(find.text('diff'), findsNothing);
+    expect(find.text('/x/new.txt'), findsOneWidget);
+    expect(find.textContaining('hello', findRichText: true), findsWidgets);
   });
 
   testWidgets('opencode bash shows the command', (tester) async {

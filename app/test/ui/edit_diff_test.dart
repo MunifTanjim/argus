@@ -23,15 +23,6 @@ void main() {
     expect(find.textContaining('bar()'), findsOneWidget);
   });
 
-  testWidgets('Write shows only content', (tester) async {
-    await tester.pumpWidget(_wrap(const Entry(
-        id: 'i',
-        kind: EntryKind.tool,
-        toolName: 'Write',
-        toolInput: '{"file_path":"/x.txt","content":"new file body"}')));
-    expect(find.textContaining('new file body'), findsOneWidget);
-  });
-
   testWidgets('MultiEdit shows each edit', (tester) async {
     await tester.pumpWidget(_wrap(const Entry(
         id: 'i',

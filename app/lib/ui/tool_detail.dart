@@ -9,10 +9,6 @@ import 'theme.dart';
 import 'tool_detail_common.dart';
 import 'tool_registry.dart';
 
-Widget _resultSection(Entry it, ArgusTokens t, {bool wrap = false, String? lang}) {
-  if ((it.result ?? '').isEmpty) return const SizedBox.shrink();
-  return toolResult(it, codeBlock(it.result!, wrap: wrap, lang: lang), t);
-}
 
 /// Renders [agent]'s tool entry. The name-keyed renderers below apply only to
 /// tools the agent registers, so another agent's same-named tool stays generic.
@@ -26,17 +22,19 @@ Widget toolDetailBody(Entry item, ArgusTokens t, {String? agent}) {
     // agents, and the extractors below read both key shapes.
     case 'Edit':
     case 'MultiEdit':
-    case 'Write':
     case 'NotebookEdit':
     case 'edit':
-    case 'write':
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         editDiffView(item, t),
         // Edit results echo the changed file region; wrap so long lines stay
         // readable without horizontal scrolling.
-        _resultSection(item, t, wrap: true),
+        toolResultCode(item, t, wrap: true),
       ]);
+    case 'Write':
+    case 'write':
+      return _write(item, t);
     case 'Bash':
+    case 'Monitor':
     case 'bash':
     case 'shell':
       return _bash(item, t);
@@ -165,6 +163,7 @@ Widget _skill(Entry it, ArgusTokens t) {
   // Claude uses `skill`; opencode uses `id`.
   final m = toolInput(it);
   final name = toolInputStr(m['skill'] ?? m['id']);
+  final args = toolInputStr(m['args']);
   final result = it.result ?? '';
   return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     toolLabel('Skill', t),
@@ -172,9 +171,36 @@ Widget _skill(Entry it, ArgusTokens t) {
       toolHeader(name, t)
     else if ((it.toolInput ?? '').isNotEmpty)
       codeBlock(it.toolInput!),
+    if (args.isNotEmpty)
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: SelectableText(args,
+            style: codeMono.copyWith(color: t.textDim)),
+      ),
     if (result.isNotEmpty)
       // The loaded skill body is markdown — render it, don't show the source.
       toolResult(it, appMarkdown(result), t),
+  ]);
+}
+
+/// A write replaces the whole file, so its content shows as code, not as a
+/// diff where every line is added.
+Widget _write(Entry it, ArgusTokens t) {
+  // Claude uses `file_path`; opencode and pi use `filePath` or `path`.
+  final m = toolInput(it);
+  final path = toolInputStr(m['file_path'] ?? m['filePath'] ?? m['path']);
+  final content = toolInputStr(m['content']);
+  if (content.isEmpty && path.isEmpty) return toolGeneric(it, t);
+  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    if (path.isNotEmpty)
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: toolHeader(path, t),
+      ),
+    // File content, not a JSON payload: show it as written.
+    if (content.isNotEmpty)
+      codeView(content, lang: langFromPath(path), prettyJson: false),
+    toolResultCode(it, t, wrap: true),
   ]);
 }
 
@@ -190,7 +216,7 @@ Widget _bash(Entry it, ArgusTokens t) {
       codeBlock(cmd, lang: 'bash')
     else if ((it.toolInput ?? '').isNotEmpty)
       codeBlock(it.toolInput!),
-    _resultSection(it, t),
+    toolResultCode(it, t),
   ]);
 }
 
@@ -204,7 +230,7 @@ Widget _execute(Entry it, ArgusTokens t) {
       codeBlock(code, lang: 'javascript')
     else if ((it.toolInput ?? '').isNotEmpty)
       codeBlock(it.toolInput!),
-    _resultSection(it, t),
+    toolResultCode(it, t),
   ]);
 }
 
@@ -455,7 +481,7 @@ Widget questionsDetail(
     ));
   }
   // The agent rejected the call (e.g. malformed arguments): say why.
-  if (it.resultIsError) blocks.add(_resultSection(it, t, wrap: true));
+  if (it.resultIsError) blocks.add(toolResultCode(it, t, wrap: true));
   return Column(crossAxisAlignment: CrossAxisAlignment.start, children: blocks);
 }
 
@@ -480,6 +506,6 @@ Widget mcpDetail(Entry it, ArgusTokens t) {
             args[k] is String ? args[k] as String : jsonEncode(args[k]), t)
     else if ((it.toolInput ?? '').isNotEmpty)
       codeBlock(it.toolInput!),
-    _resultSection(it, t),
+    toolResultCode(it, t),
   ]);
 }

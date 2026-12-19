@@ -8,13 +8,6 @@ import 'edit_diff.dart';
 import 'theme.dart';
 import 'tool_detail_common.dart';
 
-/// [head], then the result under its label when there is one.
-Widget _withResult(List<Widget> head, Entry it, Widget? body, ArgusTokens t) =>
-    Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [...head, toolResult(it, body, t)],
-    );
-
 String agyResultBody(String result) {
   final lines = result.split('\n');
   var i = 0;
@@ -210,7 +203,7 @@ Widget agyRunCommandDetail(Entry it, ArgusTokens t) {
       if (!r.hasMarker && r.head.trim().isEmpty) codeBlock(it.result!),
     ]);
   }
-  return _withResult(head, it, body, t);
+  return toolWithResult(head, it, body, t);
 }
 
 Widget agyGrepSearchDetail(Entry it, ArgusTokens t) {
@@ -239,14 +232,14 @@ Widget agyGrepSearchDetail(Entry it, ArgusTokens t) {
       ),
   ];
   final rows = grepRows(agyResultBody(it.result ?? ''));
-  return _withResult(
+  return toolWithResult(
       head, it, rows.isEmpty ? null : codeBlock(rows.join('\n')), t);
 }
 
 Widget agyListDirDetail(Entry it, ArgusTokens t) {
   final path = toolInputStr(toolInput(it)['DirectoryPath']);
   final rows = listDirRows(agyResultBody(it.result ?? ''));
-  return _withResult(
+  return toolWithResult(
     [if (path.isNotEmpty) toolHeader(path, t)],
     it,
     rows.isEmpty ? null : codeBlock(rows.join('\n')), t,
@@ -292,7 +285,7 @@ Widget agyWriteToFileDetail(Entry it, ArgusTokens t) {
   final body = (it.result ?? '').isNotEmpty
       ? appMarkdown(stripAgyBoilerplate(agyResultBody(it.result!)))
       : null;
-  return _withResult(head, it, body, t);
+  return toolWithResult(head, it, body, t);
 }
 
 Widget agyReplaceFileContentDetail(Entry it, ArgusTokens t) => _replaceDetail(it, t, multi: false);
@@ -343,7 +336,7 @@ Widget _replaceDetail(Entry it, ArgusTokens t, {required bool multi}) {
     }
   }
   // The result just echoes the diff, so show it only on error.
-  return _withResult(
+  return toolWithResult(
     children,
     it,
     it.resultIsError && (it.result ?? '').isNotEmpty
@@ -390,7 +383,7 @@ Widget agyGenerateImageDetail(Entry it, ArgusTokens t) {
     if (prompt.isNotEmpty) toolComment(prompt, t),
   ];
   final img = agyImageResult(it.result ?? '');
-  return _withResult(head, it, img.isEmpty ? null : codeBlock(img), t);
+  return toolWithResult(head, it, img.isEmpty ? null : codeBlock(img), t);
 }
 
 Widget agyDefineSubagentDetail(Entry it, ArgusTokens t) {
@@ -421,7 +414,7 @@ Widget agyDefineSubagentDetail(Entry it, ArgusTokens t) {
       appMarkdown(prompt),
     ],
   ];
-  return _withResult(
+  return toolWithResult(
     children,
     it,
     it.resultIsError && (it.result ?? '').isNotEmpty
@@ -433,7 +426,7 @@ Widget agyDefineSubagentDetail(Entry it, ArgusTokens t) {
 Widget agyManageSubagentsDetail(Entry it, ArgusTokens t) {
   final action = toolInputStr(toolInput(it)['Action']);
   final body = agyResultBody(it.result ?? '');
-  return _withResult(
+  return toolWithResult(
     [
       if (action.isNotEmpty)
         toolHeader(action, t),
@@ -448,7 +441,7 @@ Widget agyManageTaskDetail(Entry it, ArgusTokens t) {
   final action = toolInputStr(m['Action']);
   final taskId = toolInputStr(m['TaskId']);
   final body = stripAgyReminder(agyResultBody(it.result ?? ''));
-  return _withResult(
+  return toolWithResult(
     [
       if (action.isNotEmpty)
         RichText(
@@ -514,7 +507,7 @@ Widget agyAskPermissionDetail(Entry it, ArgusTokens t) {
   final target = toolInputStr(m['Target']);
   final reason = toolInputStr(m['Reason']);
   final body = agyResultBody(it.result ?? '');
-  return _withResult(
+  return toolWithResult(
     [
       if (action.isNotEmpty)
         toolHeader('$action${target.isNotEmpty ? '($target)' : ''}', t),
@@ -555,7 +548,7 @@ Widget agyScheduleDetail(Entry it, ArgusTokens t) {
   final prompt = toolInputStr(m['Prompt']);
   final condition = toolInputStr(m['TimerCondition']);
   final body = agyResultBody(it.result ?? '');
-  return _withResult(
+  return toolWithResult(
     [
       if (duration.isNotEmpty)
         toolHeader('Timer ${duration}s${condition.isNotEmpty ? '  (condition: $condition)' : ''}', t),
