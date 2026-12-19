@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -133,6 +134,37 @@ func (m model) editToolDetail(it transcript.Entry, width int) string {
 		}
 		sb.WriteString(sectionLabel(resultLabelText(it), it.ResultIsError) + "\n")
 		sb.WriteString(m.renderToolText(it.Result, width))
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+// writeDetail shows the written file as highlighted code, not a diff: a write
+// replaces the whole file, so every line would show as added.
+func (m model) writeDetail(it transcript.Entry, width int) string {
+	var in struct {
+		FilePath  string `json:"file_path"` // claude
+		Path      string `json:"path"`      // opencode, pi
+		FilePath2 string `json:"filePath"`  // opencode
+		Content   string `json:"content"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+	path := cmp.Or(in.FilePath, in.Path, in.FilePath2)
+	if path == "" && in.Content == "" {
+		return m.genericToolBody(it, width)
+	}
+
+	var sb strings.Builder
+	if path != "" {
+		sb.WriteString(StyleSecondary.Render(path) + "\n")
+	}
+	if in.Content != "" {
+		if sb.Len() > 0 {
+			sb.WriteString(sectionRule(width) + "\n")
+		}
+		sb.WriteString(hardWrap(m.highlightCached(path, in.Content), width) + "\n")
+	}
+	if it.Result != "" {
+		resultSection(&sb, it, width, m.renderToolText(it.Result, width))
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }
@@ -927,6 +959,32 @@ func (m model) mcpDetail(it transcript.Entry, width int) string {
 	}
 	if it.Result != "" {
 		resultSection(&sb, it, width, m.renderToolText(it.Result, width))
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}
+
+// skillDetail shows the skill name and its args, then the loaded skill body
+// as markdown.
+func (m model) skillDetail(it transcript.Entry, width int) string {
+	var in struct {
+		Skill string `json:"skill"`
+		Args  string `json:"args"`
+	}
+	unmarshalInput(it.ToolInput, &in)
+	if in.Skill == "" {
+		return m.genericToolBody(it, width)
+	}
+
+	var sb strings.Builder
+	sb.WriteString(StyleSecondaryBold.Render(in.Skill) + "\n")
+	if in.Args != "" {
+		sb.WriteString(hardWrap(StyleDim.Render(in.Args), width) + "\n")
+	}
+	switch {
+	case it.ResultIsError:
+		resultSection(&sb, it, width, hardWrap(it.Result, width))
+	case it.Result != "":
+		resultSection(&sb, it, width, m.renderMD(it.Result, width))
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }

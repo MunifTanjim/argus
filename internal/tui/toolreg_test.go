@@ -21,7 +21,8 @@ func TestToolRegistryCoversKnownTools(t *testing.T) {
 		transcript.AgentClaude: {"Read", "Edit", "MultiEdit", "Write", "Bash", "Grep", "Glob", "LS",
 			"WebFetch", "WebSearch", "AskUserQuestion", "ExitPlanMode", "TodoWrite",
 			"TaskCreate", "TaskUpdate", "TaskList", "ToolSearch", "LSP",
-			"Task", "Agent", "Skill"},
+			"Task", "Agent", "Skill", "Monitor", "SendMessage", "SubagentHandback",
+			"ListAgents", "ScheduleWakeup", "EnterWorktree", "ExitWorktree", "TaskStop"},
 	}
 	for agent, names := range known {
 		for _, name := range names {
@@ -48,7 +49,9 @@ func TestToolRegistryDetailRenderers(t *testing.T) {
 		transcript.AgentCodex: {"exec_command", "update_plan", "web_search", "wait_agent", "close_agent",
 			"apply_patch", "view_image", "exec", "request_user_input", "request_user_input_async"},
 		transcript.AgentClaude: {"Bash", "Read", "Edit", "Grep", "Glob", "AskUserQuestion",
-			"TodoWrite", "TaskCreate", "TaskUpdate"},
+			"TodoWrite", "TaskCreate", "TaskUpdate", "Write", "Monitor", "SendMessage",
+			"SubagentHandback", "ToolSearch", "TaskStop", "ScheduleWakeup", "EnterWorktree",
+			"ExitWorktree", "ListAgents", "ExitPlanMode", "Skill"},
 	}
 	for agent, names := range withDetail {
 		for _, name := range names {
