@@ -3,6 +3,7 @@ package tui
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/formatters"
@@ -93,4 +94,20 @@ func chromaFormatter(p colorprofile.Profile) string {
 	default:
 		return "terminal"
 	}
+}
+
+// highlightCached colorizes s for the file at path, trimmed of trailing
+// newlines. The output is cached by path and content: Chroma lexes the whole
+// file, and the permission dock renders a pending Write on every frame.
+func (m model) highlightCached(path, s string) string {
+	s = strings.TrimRight(s, "\n")
+	key := path + "\x00" + s
+	if v, ok := m.render.codeCache[key]; ok {
+		return v
+	}
+	out := strings.TrimRight(m.highlightFile(path, s), "\n")
+	if m.render.codeCache != nil {
+		m.render.codeCache[key] = out
+	}
+	return out
 }

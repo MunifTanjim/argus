@@ -408,13 +408,9 @@ func TestEditDiffReplaceAll(t *testing.T) {
 	}
 }
 
-func TestWriteDiffAllAdded(t *testing.T) {
-	body, ok := editDiff("Write", `{"file_path":"/n.go","content":"line1\nline2"}`)
-	if !ok {
-		t.Fatal("expected a diff for Write")
-	}
-	if !strings.Contains(body, "+ line1") || !strings.Contains(body, "+ line2") {
-		t.Errorf("write diff should mark all lines added:\n%s", body)
+func TestWriteIsNotADiff(t *testing.T) {
+	if _, ok := editDiff("Write", `{"file_path":"/n.go","content":"line1\nline2"}`); ok {
+		t.Error("Write replaces the whole file and should not render as a diff")
 	}
 }
 

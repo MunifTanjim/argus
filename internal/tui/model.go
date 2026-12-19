@@ -184,6 +184,7 @@ type renderCache struct {
 	mdCache     map[string]string             // markdown cache, keyed by width+content
 	jsonHL      *codeHighlighter              // JSON syntax highlighter for tool bodies
 	jsHL        *codeHighlighter              // JavaScript highlighter for opencode execute
+	codeCache   map[string]string             // highlighted file content, keyed by path+content
 }
 
 func newRenderCache() renderCache {
@@ -192,6 +193,7 @@ func newRenderCache() renderCache {
 		mdCache:     make(map[string]string),
 		jsonHL:      newCodeHighlighter("json"),
 		jsHL:        newCodeHighlighter("javascript"),
+		codeCache:   make(map[string]string),
 	}
 }
 

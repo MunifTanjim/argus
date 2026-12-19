@@ -668,14 +668,14 @@ func TestOpenCodeEditDetailShowsDiff(t *testing.T) {
 	}
 }
 
-func TestOpenCodeWriteDetailShowsAddedContent(t *testing.T) {
+func TestOpenCodeWriteDetailShowsContent(t *testing.T) {
 	m := bareTv()
 	it := transcript.Entry{
 		Kind: transcript.EntryTool, ToolName: "write",
 		ToolInput: `{"filePath":"/x.go","content":"package x\nfunc f(){}"}`,
 		Result:    "Wrote file successfully.",
 	}
-	out := m.toolBody(it, 60)
+	out := ansi.Strip(m.toolBody(it, 60))
 	if !strings.Contains(out, "package x") || !strings.Contains(out, "/x.go") {
 		t.Errorf("opencode write should show path and content:\n%s", out)
 	}

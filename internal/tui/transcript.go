@@ -1256,12 +1256,13 @@ func (m tview) hitFolds(c *ctx, es []transcript.Entry, rows []displayRow, first 
 
 // -- Edit diff rendering (used by the detail drill-down view) ------------------
 
-// editDiff renders the input of an edit-like tool (Edit/MultiEdit/Write/
-// NotebookEdit) as a colored diff. Returns ok=false for any other tool.
+// editDiff renders the input of an edit-like tool (Edit/MultiEdit/NotebookEdit)
+// as a colored diff. Returns ok=false for any other tool. Write is not a diff:
+// see writeDetail.
 func editDiff(name, input string) (string, bool) {
 	switch name {
-	case "Edit", "MultiEdit", "Write", "NotebookEdit", // claude
-		"edit", "write": // opencode
+	case "Edit", "MultiEdit", "NotebookEdit", // claude
+		"edit": // opencode
 	default:
 		return "", false
 	}
@@ -1301,12 +1302,6 @@ func editDiff(name, input string) (string, bool) {
 			}
 			sb.WriteString(strings.Join(lineDiff(str(em["old_string"]), str(em["new_string"])), "\n"))
 		}
-	case "Write", "write":
-		content := str(in["content"])
-		if content == "" {
-			return "", false
-		}
-		sb.WriteString(strings.Join(addedLines(content), "\n"))
 	case "NotebookEdit":
 		src := str(in["new_source"])
 		if src == "" {
