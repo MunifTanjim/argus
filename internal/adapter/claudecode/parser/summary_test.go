@@ -399,6 +399,16 @@ func TestToolSummary_SendMessage(t *testing.T) {
 			want:  "To worker-2: Please review PR",
 		},
 		{
+			name:  "to",
+			input: `{"to":"team-lead","summary":"Plan done","message":"..."}`,
+			want:  "To team-lead: Plan done",
+		},
+		{
+			name:  "to without summary",
+			input: `{"to":"team-lead","message":"..."}`,
+			want:  "To team-lead",
+		},
+		{
 			name:  "empty",
 			input: `{}`,
 			want:  "Send message",
@@ -755,5 +765,28 @@ func TestTruncateWord(t *testing.T) {
 				t.Errorf("TruncateWord(%q, %d) = %q, want %q", tt.input, tt.maxLen, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestToolSummary_Monitor(t *testing.T) {
+	got := parser.ToolSummary("Monitor", json.RawMessage(`{"command":"tail -f x","description":"Watch x"}`))
+	if got != "Watch x: tail -f x" {
+		t.Errorf("got %q", got)
+	}
+	if got := parser.ToolSummary("Monitor", json.RawMessage(`{"timeout_ms":1}`)); got != "Monitor" {
+		t.Errorf("empty Monitor = %q, want Monitor", got)
+	}
+}
+
+func TestToolSummary_ScheduleWakeup(t *testing.T) {
+	for input, want := range map[string]string{
+		`{"delaySeconds":60,"reason":"CI run","prompt":"x"}`: "in 60s: CI run",
+		`{"delaySeconds":1200}`:                              "in 1200s",
+		`{"stop":true}`:                                      "Stop loop",
+		`{"prompt":"x"}`:                                     "ScheduleWakeup",
+	} {
+		if got := parser.ToolSummary("ScheduleWakeup", json.RawMessage(input)); got != want {
+			t.Errorf("ToolSummary(ScheduleWakeup, %s) = %q, want %q", input, got, want)
+		}
 	}
 }

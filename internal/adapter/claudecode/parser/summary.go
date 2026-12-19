@@ -31,8 +31,8 @@ func ToolSummary(name string, input json.RawMessage) string {
 		return summaryWrite(fields)
 	case "Edit":
 		return summaryEdit(fields)
-	case "Bash":
-		return summaryBash(fields)
+	case "Bash", "Monitor":
+		return summaryBash(name, fields)
 	case "Grep":
 		return summaryGrep(fields)
 	case "Glob":
@@ -57,6 +57,8 @@ func ToolSummary(name string, input json.RawMessage) string {
 		return summarySendMessage(fields)
 	case "ToolSearch":
 		return summaryToolSearch(fields)
+	case "ScheduleWakeup":
+		return summaryScheduleWakeup(fields)
 	default:
 		return summaryDefault(name, fields)
 	}
@@ -121,7 +123,7 @@ func summaryEdit(f map[string]json.RawMessage) string {
 	return short
 }
 
-func summaryBash(f map[string]json.RawMessage) string {
+func summaryBash(name string, f map[string]json.RawMessage) string {
 	desc := getString(f, "description")
 	cmd := getString(f, "command")
 
@@ -134,7 +136,7 @@ func summaryBash(f map[string]json.RawMessage) string {
 	if cmd != "" {
 		return Truncate(cmd, 60)
 	}
-	return "Bash"
+	return name
 }
 
 func summaryGrep(f map[string]json.RawMessage) string {
@@ -280,7 +282,10 @@ func summaryTaskUpdate(f map[string]json.RawMessage) string {
 
 func summarySendMessage(f map[string]json.RawMessage) string {
 	msgType := getString(f, "type")
-	recipient := getString(f, "recipient")
+	recipient := getString(f, "to")
+	if recipient == "" {
+		recipient = getString(f, "recipient") // older team-message schema
+	}
 	summary := getString(f, "summary")
 
 	if msgType == "shutdown_request" && recipient != "" {
@@ -292,8 +297,11 @@ func summarySendMessage(f map[string]json.RawMessage) string {
 	if msgType == "broadcast" {
 		return "Broadcast: " + Truncate(summary, 30)
 	}
-	if recipient != "" {
+	if recipient != "" && summary != "" {
 		return "To " + recipient + ": " + Truncate(summary, 30)
+	}
+	if recipient != "" {
+		return "To " + recipient
 	}
 	return "Send message"
 }
@@ -304,6 +312,22 @@ func summaryToolSearch(f map[string]json.RawMessage) string {
 		return "ToolSearch"
 	}
 	return Truncate(q, 50)
+}
+
+func summaryScheduleWakeup(f map[string]json.RawMessage) string {
+	var stop bool
+	if raw, ok := f["stop"]; ok && json.Unmarshal(raw, &stop) == nil && stop {
+		return "Stop loop"
+	}
+	delay := getNumber(f, "delaySeconds")
+	if delay <= 0 {
+		return "ScheduleWakeup"
+	}
+	s := fmt.Sprintf("in %ds", delay)
+	if reason := getString(f, "reason"); reason != "" {
+		s += ": " + Truncate(reason, 40)
+	}
+	return s
 }
 
 func summaryDefault(name string, f map[string]json.RawMessage) string {
