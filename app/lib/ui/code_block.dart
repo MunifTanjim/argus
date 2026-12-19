@@ -34,6 +34,18 @@ String safeFence(String body) {
 /// rendered text with the markup stripped.
 Widget appMarkdown(String data) => _SelectableMarkdown(data);
 
+// The mono face has a taller x-height and ascent than the body font: at the
+// package's 0.94 the code reads larger, and its chip (1.32 em tall) fills the
+// 20 px line, touching chips on the next line. Colors match the TUI.
+InlineCodeStyle _inlineCode(ArgusTokens t) => InlineCodeStyle(
+  fontFamily: monoFamily,
+  fontSizeFactor: 0.86,
+  color: t.inlineCode,
+  backgroundColor: t.surfaceRaised,
+  borderWidth: 0,
+  padding: const EdgeInsets.symmetric(horizontal: 3),
+);
+
 class _SelectableMarkdown extends StatefulWidget {
   const _SelectableMarkdown(this.data);
   final String data;
@@ -73,6 +85,7 @@ class _SelectableMarkdownState extends State<_SelectableMarkdown> {
             widget.data,
             onLinkTap: (url, title) => showLinkActions(context, url),
             tableBuilder: markdownTable,
+            inlineCodeStyle: _inlineCode(context.tokens),
             codeBuilder: (context, name, code, closed) =>
                 codeView(code, lang: name, selectable: false),
           ),

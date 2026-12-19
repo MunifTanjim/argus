@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'palette.dart';
@@ -18,11 +20,24 @@ double contrastRatio(Color a, Color b) {
 
 /// [c] with its HSL lightness lowered until it reaches 3:1 on both [a] and
 /// [b]. The hue and saturation stay.
-Color darkenToMark(Color c, Color a, Color b) {
+Color darkenToMark(Color c, Color a, Color b) => toMark(c, a, b);
+
+/// [c] with its HSL lightness moved until it reaches [target] on both [a] and
+/// [b]: down by default, up with [lighten]. The hue and saturation stay.
+Color toMark(
+  Color c,
+  Color a,
+  Color b, {
+  double target = 3,
+  bool lighten = false,
+}) {
   var hsl = HSLColor.fromColor(c);
-  bool reads(Color x) => contrastRatio(x, a) >= 3 && contrastRatio(x, b) >= 3;
-  while (!reads(hsl.toColor()) && hsl.lightness > 0) {
-    hsl = hsl.withLightness((hsl.lightness - 0.005).clamp(0.0, 1.0));
+  bool reads(Color x) =>
+      contrastRatio(x, a) >= target && contrastRatio(x, b) >= target;
+  while (!reads(hsl.toColor()) &&
+      (lighten ? hsl.lightness < 1 : hsl.lightness > 0)) {
+    final l = hsl.lightness + (lighten ? 0.005 : -0.005);
+    hsl = hsl.withLightness(l.clamp(0.0, 1.0));
   }
   return hsl.toColor();
 }
@@ -102,6 +117,7 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
     required this.syntaxFunction,
     required this.syntaxVariable,
     required this.syntaxMeta,
+    required this.inlineCode,
     required this.ansi,
     required this.radius,
     required this.statusStyle,
@@ -190,6 +206,14 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
     final syntaxFunction = o.syntaxFunction ?? p.blue;
     final syntaxVariable = o.syntaxVariable ?? p.red;
     final syntaxMeta = o.syntaxMeta ?? p.orange;
+    // The TUI ports this in internal/tui/colormath.go (inlineCodeFor).
+    final inlineCode = toMark(
+      syntaxString,
+      surfaceRaised,
+      surfaceRaised,
+      target: math.min(4.5, 0.9 * contrastRatio(text, canvas)),
+      lighten: p.brightness == Brightness.dark,
+    );
     return ArgusTokens(
       canvas: canvas,
       surface: surface,
@@ -259,6 +283,7 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
       syntaxFunction: syntaxFunction,
       syntaxVariable: syntaxVariable,
       syntaxMeta: syntaxMeta,
+      inlineCode: inlineCode,
       ansi: List.unmodifiable(p.ansi),
       radius: radius,
       statusStyle: statusStyle,
@@ -471,6 +496,10 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
   /// Syntax: meta directives.
   final Color syntaxMeta;
 
+  /// Markdown inline code text, drawn on [surfaceRaised]: [syntaxString]
+  /// moved until it reads as text there.
+  final Color inlineCode;
+
   /// The 16 terminal colors: 8 normal, then 8 bright.
   final List<Color> ansi;
   final double radius;
@@ -554,6 +583,7 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
     Color? syntaxFunction,
     Color? syntaxVariable,
     Color? syntaxMeta,
+    Color? inlineCode,
     List<Color>? ansi,
     double? radius,
     StatusStyle? statusStyle,
@@ -626,6 +656,7 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
     syntaxFunction: syntaxFunction ?? this.syntaxFunction,
     syntaxVariable: syntaxVariable ?? this.syntaxVariable,
     syntaxMeta: syntaxMeta ?? this.syntaxMeta,
+    inlineCode: inlineCode ?? this.inlineCode,
     ansi: ansi ?? this.ansi,
     radius: radius ?? this.radius,
     statusStyle: statusStyle ?? this.statusStyle,
@@ -705,6 +736,7 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
       syntaxFunction: c(syntaxFunction, other.syntaxFunction),
       syntaxVariable: c(syntaxVariable, other.syntaxVariable),
       syntaxMeta: c(syntaxMeta, other.syntaxMeta),
+      inlineCode: c(inlineCode, other.inlineCode),
       ansi: List.unmodifiable([
         for (var i = 0; i < ansi.length; i++) c(ansi[i], other.ansi[i]),
       ]),
