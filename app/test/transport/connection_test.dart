@@ -253,4 +253,14 @@ void main() {
     expect(mgr.state, ConnState.connected);
     await mgr.stop();
   });
+
+  test('expBackoff doubles the base per attempt within base and max', () {
+    const base = Duration(seconds: 2), max = Duration(seconds: 60);
+    expect(expBackoff(0, base, max), base);
+    expect(expBackoff(1, base, max), const Duration(seconds: 4));
+    expect(expBackoff(4, base, max), const Duration(seconds: 32));
+    expect(expBackoff(5, base, max), max);
+    expect(expBackoff(100, base, max), max);
+    expect(expBackoff(-1, base, max), base);
+  });
 }

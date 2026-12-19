@@ -119,7 +119,14 @@ class _ArgusAppState extends ConsumerState<ArgusApp>
     // verifies it).
     if (state != AppLifecycleState.resumed) return;
     final mgr = ref.read(gatewayProvider);
-    if (mgr != null && mgr.state != ConnState.connected) mgr.reconnectNow();
+    if (mgr == null) return;
+    if (mgr.state != ConnState.connected) {
+      mgr.reconnectNow();
+    } else {
+      // A link that survived is not attached again, so push renews a lease
+      // that came due and retries failed nodes here.
+      unawaited(ref.read(pushControllerProvider).onResume());
+    }
   }
 
   @override

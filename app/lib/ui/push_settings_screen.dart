@@ -31,8 +31,10 @@ class _PushSettingsScreenState extends ConsumerState<PushSettingsScreen> {
   bool _loading = true;
   bool? _registered;
   String? _pausedUntil;
+  String? _providerError;
   StreamSubscription<String>? _failureSub;
-  StreamSubscription<bool>? _regSub;
+  StreamSubscription<bool?>? _regSub;
+  StreamSubscription<String?>? _providerErrorSub;
 
   PushController get _controller => ref.read(pushControllerProvider);
 
@@ -44,13 +46,21 @@ class _PushSettingsScreenState extends ConsumerState<PushSettingsScreen> {
     _registered = _controller.lastRegistration;
     _activeProvider = _controller.activeBackend;
     _pausedUntil = _controller.pausedUntil;
+    _providerError = _controller.providerError;
     _failureSub = _controller.pushFailures.listen((reason) {
       if (mounted) _toast('UnifiedPush registration failed: $reason');
     });
     _regSub = _controller.registrations.listen((ok) {
       if (!mounted) return;
+      final was = _registered;
       setState(() => _registered = ok);
-      if (!ok) _toast('Failed to register with the gateway — will retry');
+      // Once per failure, not on every retry.
+      if (ok == false && was != false) {
+        _toast('A node did not take the registration — retrying');
+      }
+    });
+    _providerErrorSub = _controller.providerErrors.listen((error) {
+      if (mounted) setState(() => _providerError = error);
     });
     _load();
   }
@@ -59,6 +69,7 @@ class _PushSettingsScreenState extends ConsumerState<PushSettingsScreen> {
   void dispose() {
     _failureSub?.cancel();
     _regSub?.cancel();
+    _providerErrorSub?.cancel();
     super.dispose();
   }
 
@@ -93,6 +104,7 @@ class _PushSettingsScreenState extends ConsumerState<PushSettingsScreen> {
                   padding: const EdgeInsets.all(16),
                   children: [
                     _registrationStatus(),
+                    if (_providerError != null) _providerErrorRow(_providerError!),
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
                       onPressed: active == null ? null : _sendTest,
@@ -125,7 +137,7 @@ class _PushSettingsScreenState extends ConsumerState<PushSettingsScreen> {
         context.tokens.accent,
         'Registered with gateway',
       ),
-      false => (Icons.error_outline, red, 'Not registered — retrying'),
+      false => (Icons.error_outline, red, 'Not registered on every node — retrying'),
       null => (Icons.hourglass_empty, context.tokens.textDim, 'Registration pending'),
     };
     return Row(
@@ -136,6 +148,29 @@ class _PushSettingsScreenState extends ConsumerState<PushSettingsScreen> {
         Text(label, style: TextStyle(color: color, fontSize: 12)),
       ],
     );
+  }
+
+  /// The selected provider stays selected when it fails; this row says why it
+  /// cannot deliver and starts it again on request.
+  Widget _providerErrorRow(String error) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(
+            error,
+            style: TextStyle(color: context.tokens.error, fontSize: 12),
+          ),
+        ),
+        TextButton(onPressed: _retryProvider, child: const Text('Retry')),
+      ],
+    ),
+  );
+
+  Future<void> _retryProvider() async {
+    await _controller.retryProvider().catchError((_) {});
+    await _load();
   }
 
   Widget _header(String title) => Padding(
@@ -271,7 +306,7 @@ class _PushSettingsScreenState extends ConsumerState<PushSettingsScreen> {
     } catch (_) {
       // The preference is persisted locally and re-applies on the next register,
       // so still reflect it and warn that the live update did not reach a node.
-      if (mounted) _toast('Saved — could not reach the gateway; applies on reconnect');
+      if (mounted) _toast('Saved — a node did not take it yet; it retries');
     }
     if (!mounted) return;
     setState(() => _pausedUntil = _controller.pausedUntil);
@@ -335,26 +370,30 @@ class _PushSettingsScreenState extends ConsumerState<PushSettingsScreen> {
     }
   }
 
+  /// The selection stays when the provider fails to start: the error row
+  /// explains it and offers a retry.
   Future<void> _selectProvider(String? name) async {
     if (name == null) return;
-    final prev = _activeProvider;
     setState(() => _activeProvider = name);
     try {
       await _controller.useProvider(name);
-      await _load();
       if (mounted) _toast('Using $name for push');
     } catch (e) {
-      if (mounted) setState(() => _activeProvider = prev);
-      if (mounted) _toast('Failed to switch to $name: $e');
+      if (mounted) _toast('$name failed to start: $e');
     }
+    await _load();
   }
 
   Future<void> _selectDistributor(String? d) async {
     if (d == null) return;
     setState(() => _currentDistributor = d);
-    await _controller.useDistributor(d);
+    try {
+      await _controller.useDistributor(d);
+      if (mounted) _toast('Using ${_distributorLabel(d)} for push');
+    } catch (e) {
+      if (mounted) _toast('${_distributorLabel(d)} failed to start: $e');
+    }
     await _load();
-    if (mounted) _toast('Using ${_distributorLabel(d)} for push');
   }
 
   void _toast(String msg) =>

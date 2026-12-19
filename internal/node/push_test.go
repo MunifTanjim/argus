@@ -66,6 +66,47 @@ func TestNodeHandlePushRegisterAndTest(t *testing.T) {
 	}
 }
 
+func TestNodeHandlePushGoneEndpoint(t *testing.T) {
+	d := New()
+	store := push.NewStore(t.TempDir())
+	d.SetPushStore(store)
+	d.SetPushDeliverer(delivererFunc(func(context.Context, string, []byte, string, string) error {
+		return push.ErrGone
+	}))
+	dispatch := d.server.DispatchFunc()
+
+	curve := ecdh.P256()
+	uaPriv, err := curve.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := base64.RawURLEncoding
+	params := api.PushRegisterParams{
+		DeviceID: "dev1",
+		Endpoint: "https://p/dead",
+		P256dh:   enc.EncodeToString(uaPriv.PublicKey().Bytes()),
+		Auth:     enc.EncodeToString(make([]byte, 16)),
+	}
+	if _, err := dispatch(context.Background(), api.MethodPushRegister, mustMarshal(params)); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	ref := mustMarshal(api.PushDeviceRef{DeviceID: "dev1"})
+	_, err = dispatch(context.Background(), api.MethodPushTest, ref)
+	if rpcErr, ok := err.(*api.RPCError); !ok || rpcErr.Code != api.CodePushGone {
+		t.Fatalf("test of a dead endpoint = %v, want CodePushGone", err)
+	}
+
+	_, err = dispatch(context.Background(), api.MethodPushRegister, mustMarshal(params))
+	if rpcErr, ok := err.(*api.RPCError); !ok || rpcErr.Code != api.CodePushGone {
+		t.Fatalf("re-register of the dead endpoint = %v, want CodePushGone", err)
+	}
+
+	params.Endpoint = "https://p/fresh"
+	if _, err := dispatch(context.Background(), api.MethodPushRegister, mustMarshal(params)); err != nil {
+		t.Fatalf("register of a fresh endpoint: %v", err)
+	}
+}
+
 func TestNodeHandlePushSetPause(t *testing.T) {
 	d := New()
 	store := push.NewStore(t.TempDir())

@@ -185,21 +185,12 @@ class ConnectionManager {
     if (!_running) return;
     _teardownLink();
     _attempt++;
-    final delay = _backoff(_attempt);
+    final delay = expBackoff(_attempt - 1, baseBackoff, maxBackoff);
     _setState(ConnState.reconnecting);
     _retryTimer?.cancel();
     _retryTimer = Timer(delay, _dial);
   }
 
-  Duration _backoff(int attempt) {
-    final ms = baseBackoff.inMilliseconds * (1 << (attempt - 1).clamp(0, 16));
-    return Duration(
-      milliseconds: ms.clamp(
-        baseBackoff.inMilliseconds,
-        maxBackoff.inMilliseconds,
-      ),
-    );
-  }
 
   Future<void> _teardownLink() async {
     _gen++;
@@ -220,4 +211,10 @@ class ConnectionManager {
     await client?.close();
     await link?.close();
   }
+}
+
+/// [base] doubled [attempt] times, kept between [base] and [max].
+Duration expBackoff(int attempt, Duration base, Duration max) {
+  final us = base.inMicroseconds * (1 << attempt.clamp(0, 16));
+  return Duration(microseconds: us.clamp(base.inMicroseconds, max.inMicroseconds));
 }

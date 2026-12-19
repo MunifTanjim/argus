@@ -35,6 +35,11 @@ type Record struct {
 	// given RFC3339 time. Empty means enabled; the pauseIndefinite sentinel means
 	// off until the user re-enables. Old records without the field decode to "".
 	PausedUntil string `json:"paused_until,omitempty"`
+	// Gone marks the endpoint as permanently dead (the push service answered
+	// 404/410). The record stays so a re-register of the same endpoint is
+	// refused with ErrGone, which tells the app to get a fresh endpoint. The
+	// dispatcher deletes it once LastSeen is older than goneRetention.
+	Gone bool `json:"gone,omitempty"`
 }
 
 // Paused reports whether broadcasts to this device are suppressed at now. An
@@ -64,7 +69,8 @@ func (s *Store) path(id string) string { return filepath.Join(s.dir, id+".json")
 // Upsert records (or refreshes) a device's target and pause state. A new record
 // gets CreatedAt; an existing one keeps it and bumps LastSeen. pausedUntil is
 // authoritative: the app supplies its current preference on every register, so
-// a reconnect re-applies (never loses) the pause. Empty means enabled.
+// a reconnect re-applies (never loses) the pause. Empty means enabled. The
+// endpoint of a record marked gone is refused with ErrGone.
 func (s *Store) Upsert(deviceID string, t Target, pausedUntil string) error {
 	if deviceID == "" {
 		return fmt.Errorf("push: empty device id")
@@ -79,13 +85,75 @@ func (s *Store) Upsert(deviceID string, t Target, pausedUntil string) error {
 	}
 	now := s.now().UTC().Format(time.RFC3339)
 	rec := Record{DeviceID: deviceID, Target: t, CreatedAt: now, LastSeen: now, PausedUntil: pausedUntil}
-	if b, err := os.ReadFile(s.path(storeID(deviceID))); err == nil {
-		var prev Record
-		if json.Unmarshal(b, &prev) == nil && prev.CreatedAt != "" {
+	if prev, ok, _ := s.readRecord(deviceID); ok {
+		if prev.Gone && prev.Endpoint == t.Endpoint {
+			return errMarkedGone
+		}
+		if prev.CreatedAt != "" {
 			rec.CreatedAt = prev.CreatedAt
 		}
 	}
 	return s.writeRecord(deviceID, rec)
+}
+
+// readRecord returns a device's record. A missing or malformed record is
+// (false, nil). The caller must hold s.mu.
+func (s *Store) readRecord(deviceID string) (Record, bool, error) {
+	b, err := os.ReadFile(s.path(storeID(deviceID)))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Record{}, false, nil
+		}
+		return Record{}, false, err
+	}
+	var rec Record
+	if json.Unmarshal(b, &rec) != nil {
+		return Record{}, false, nil
+	}
+	return rec, true, nil
+}
+
+// removeRecord deletes a device's record. A missing record is not an error.
+// The caller must hold s.mu.
+func (s *Store) removeRecord(deviceID string) error {
+	if err := os.Remove(s.path(storeID(deviceID))); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// MarkGone marks the device's endpoint as permanently dead, but only while the
+// record still holds that endpoint: a register that replaced it during the
+// failed send must not be lost.
+func (s *Store) MarkGone(deviceID, endpoint string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok, _ := s.readRecord(deviceID)
+	if !ok || rec.Endpoint != endpoint || rec.Gone {
+		return nil
+	}
+	rec.Gone = true
+	return s.writeRecord(deviceID, rec)
+}
+
+// RemoveGone deletes a device's record when it is still marked gone for
+// endpoint and was last registered before cutoff. A record that a register
+// replaced in the meantime stays.
+func (s *Store) RemoveGone(deviceID, endpoint string, cutoff time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok, _ := s.readRecord(deviceID)
+	if !ok || !rec.Gone || rec.Endpoint != endpoint || !rec.seenBefore(cutoff) {
+		return nil
+	}
+	return s.removeRecord(deviceID)
+}
+
+// seenBefore reports whether the record was last registered before cutoff. An
+// unparseable LastSeen counts as before.
+func (r Record) seenBefore(cutoff time.Time) bool {
+	seen, err := time.Parse(time.RFC3339, r.LastSeen)
+	return err != nil || seen.Before(cutoff)
 }
 
 func (s *Store) writeRecord(deviceID string, rec Record) error {
@@ -102,47 +170,34 @@ func (s *Store) writeRecord(deviceID string, rec Record) error {
 func (s *Store) SetPause(deviceID, pausedUntil string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, err := os.ReadFile(s.path(storeID(deviceID)))
+	rec, ok, err := s.readRecord(deviceID)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("push: no registration for device")
-		}
 		return err
 	}
-	var rec Record
-	if err := json.Unmarshal(b, &rec); err != nil {
-		return err
+	if !ok {
+		return ErrNotRegistered
 	}
 	rec.PausedUntil = pausedUntil
 	return s.writeRecord(deviceID, rec)
 }
 
-// Get returns a device's target, if registered.
-func (s *Store) Get(deviceID string) (Target, bool, error) {
+// Get returns a device's record, if registered. A record marked gone is
+// returned with Gone set.
+func (s *Store) Get(deviceID string) (Record, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	b, err := os.ReadFile(s.path(storeID(deviceID)))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return Target{}, false, nil
-		}
-		return Target{}, false, err
+	rec, ok, err := s.readRecord(deviceID)
+	if err != nil || !ok || !rec.Target.valid() {
+		return Record{}, false, err
 	}
-	var rec Record
-	if json.Unmarshal(b, &rec) != nil || !rec.Target.valid() {
-		return Target{}, false, nil
-	}
-	return rec.Target, true, nil
+	return rec, true, nil
 }
 
 // Remove deletes a device's record. A missing record is not an error.
 func (s *Store) Remove(deviceID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.Remove(s.path(storeID(deviceID))); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return s.removeRecord(deviceID)
 }
 
 // List returns all persisted device registrations.
