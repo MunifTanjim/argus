@@ -28,7 +28,7 @@ func (d *Node) handlePushRegister(_ context.Context, params json.RawMessage) (an
 	}
 	t := push.Target{Endpoint: p.Endpoint, P256dh: p.P256dh, Auth: p.Auth}
 	if err := d.pushStore.Upsert(p.DeviceID, t, p.PausedUntil); err != nil {
-		return nil, &api.RPCError{Code: api.CodeInternalError, Message: err.Error()}
+		return nil, pushRPCError(err)
 	}
 	return nil, nil
 }
@@ -84,13 +84,19 @@ func (d *Node) handlePushTest(ctx context.Context, params json.RawMessage) (any,
 	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := disp.SendTo(sctx, p.DeviceID, n); err != nil {
-		code := api.CodeInternalError
-		if errors.Is(err, push.ErrGone) {
-			code = api.CodePushGone
-		}
-		return nil, &api.RPCError{Code: code, Message: err.Error()}
+		return nil, pushRPCError(err)
 	}
 	return nil, nil
+}
+
+// pushRPCError maps a push error to an RPC error. ErrGone gets CodePushGone so
+// the app knows to get a fresh endpoint.
+func pushRPCError(err error) *api.RPCError {
+	code := api.CodeInternalError
+	if errors.Is(err, push.ErrGone) {
+		code = api.CodePushGone
+	}
+	return &api.RPCError{Code: code, Message: err.Error()}
 }
 
 // Data is cloned before writing because the same Notification fans out to multiple sinks.

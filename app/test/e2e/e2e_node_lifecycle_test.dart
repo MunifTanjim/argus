@@ -100,6 +100,28 @@ void main() {
   );
 
   test(
+    'nodeOpened emits a node that opens after connect, and callNodeById '
+    'reaches that node alone',
+    () async {
+      final f = await _connectTwoNode(bOffline: true);
+      final opened = <String>[];
+      final sub = f.client.nodeOpened.listen(opened.add);
+
+      await _bringBOnline(f);
+      await _pollUntil(() => opened.contains('B'));
+
+      // A can show too: connect opens channels in the background.
+      expect(opened.where((id) => id == 'B'), hasLength(1));
+      expect(await f.client.fanoutNodeIds(), unorderedEquals(['A', 'B']));
+      expect(await f.client.callNodeById('B', 'sessions.list'), [
+        {'id': 's2'},
+      ]);
+      await sub.cancel();
+      await f.client.close();
+    },
+  );
+
+  test(
     'a roster node.event is surfaced on the notifications stream',
     () async {
       final f = await _connectTwoNode(bOffline: true);

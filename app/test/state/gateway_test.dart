@@ -14,6 +14,7 @@ import 'package:argus/state/profiles.dart';
 import 'package:argus/state/push.dart';
 import 'package:argus/state/sessions.dart';
 import 'package:argus/state/transcript_controller.dart';
+import 'package:argus/transport/connection.dart';
 import 'package:argus/transport/gateway_client.dart';
 import 'package:argus/transport/jsonrpc.dart';
 import 'package:argus/transport/rpc_client.dart';
@@ -35,12 +36,35 @@ class _MemKv implements SecureKv {
 
 // Minimal PushController that avoids platform-channel calls in init().
 class _FakePushController extends PushController {
+  /// Holds the unregister open until completed.
+  Completer<void>? unregisterGate;
+  var unregisters = 0;
+
   @override
   Future<void> init() async {}
   @override
   void attach(GatewayClient client) {}
   @override
-  Future<void> unregisterFromCurrentGateway() async {}
+  Future<void> unregisterFromCurrentGateway({
+    Duration timeout = pushUnregisterTimeout,
+  }) {
+    unregisters++;
+    return unregisterGate?.future ?? Future.value();
+  }
+}
+
+ProviderContainer _container(_FakePushController push) {
+  final kv = _MemKv();
+  return ProviderContainer(
+    overrides: [
+      sshKeyStoreProvider.overrideWithValue(SshKeyStore(kv)),
+      hostKeyStoreProvider.overrideWithValue(HostKeyStore(kv)),
+      clientIdentityStoreProvider.overrideWithValue(ClientIdentityStore(kv)),
+      trustChainStoreProvider.overrideWithValue(TrustChainStore(kv)),
+      profileStoreProvider.overrideWithValue(ProfileStore(kv)),
+      pushControllerProvider.overrideWithValue(push),
+    ],
+  );
 }
 
 void main() {
@@ -160,6 +184,32 @@ void main() {
       );
     },
   );
+  test('a disconnect closes the link only after the push unregister went out',
+      () async {
+    final push = _FakePushController()..unregisterGate = Completer<void>();
+    final container = _container(push);
+    addTearDown(container.dispose);
+    // SSH URL + empty keyStore: the dial fails at once and the manager keeps
+    // retrying, with no real I/O.
+    container.read(credentialsProvider.notifier).state =
+        const GatewayCredentials('ssh://gw.example.ts.net', 'tok', e2eEnabled: false);
+    final manager = container.read(gatewayProvider)!;
+    await Future.microtask(() {});
+
+    container.read(credentialsProvider.notifier).state = null;
+    container.read(gatewayProvider);
+    await pumpEventQueue();
+
+    expect(push.unregisters, 1);
+    expect(manager.state, isNot(ConnState.disconnected),
+        reason: 'the link stays open while the unregister is out');
+
+    push.unregisterGate!.complete();
+    await pumpEventQueue();
+
+    expect(manager.state, ConnState.disconnected);
+  });
+
   group('awaitsNewInput', () {
     Session s(String status, {String? kind, String? req}) =>
         Session.fromJson(jsonDecode(_s1) as Map<String, dynamic>

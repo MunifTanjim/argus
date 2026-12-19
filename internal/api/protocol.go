@@ -1138,9 +1138,9 @@ const (
 
 // Application-defined error codes (outside the JSON-RPC reserved range).
 const (
-	// CodePushGone marks a push.test against a permanently dead target (404/410).
-	// The gateway has already pruned it; the client should fetch a fresh endpoint
-	// rather than re-register the dead one.
+	// CodePushGone marks a push.test or push.register against a permanently dead
+	// target (404/410). The node has marked it gone; the client must fetch a fresh
+	// endpoint, since the node refuses to re-register the dead one.
 	CodePushGone = 410
 	// CodeUnknownSession marks a call whose target session the node does not hold.
 	CodeUnknownSession = 4404

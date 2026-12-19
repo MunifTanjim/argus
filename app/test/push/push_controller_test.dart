@@ -131,6 +131,8 @@ PushController _makeController({
   required List<PushProvider> extraProviders,
   required _FakeGatewayClient client,
 }) {
+  // These tests select a PushPort provider, which needs a gateway with PushPort.
+  client.responses['server.info'] ??= {'pushPortConfigured': true};
   final kv = _MemKv();
   final controller = PushController(
     unifiedPush: unifiedPush,

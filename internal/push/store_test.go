@@ -2,6 +2,7 @@ package push
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,8 +20,8 @@ func TestStoreUpsertGetRemove(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Get: ok=%v err=%v", ok, err)
 	}
-	if got != tg {
-		t.Errorf("Get = %+v, want %+v", got, tg)
+	if got.Target != tg {
+		t.Errorf("Get = %+v, want %+v", got.Target, tg)
 	}
 
 	if err := s.Remove("dev-1"); err != nil {
@@ -49,6 +50,82 @@ func TestStoreReregisterReplacesEndpoint(t *testing.T) {
 	}
 	if recs[0].Endpoint != "https://new.example/b" {
 		t.Errorf("endpoint = %q, want the new one", recs[0].Endpoint)
+	}
+}
+
+func TestStoreMarkGoneRefusesSameEndpoint(t *testing.T) {
+	s := NewStore(t.TempDir())
+	dead := Target{Endpoint: "https://dead.example/a"}
+	mustUpsert(t, s, "dev-1", dead)
+	if err := s.MarkGone("dev-1", dead.Endpoint); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Upsert("dev-1", dead, ""); !errors.Is(err, ErrGone) {
+		t.Fatalf("re-register of a gone endpoint = %v, want ErrGone", err)
+	}
+	if rec, _, _ := s.Get("dev-1"); !rec.Gone {
+		t.Fatal("refused register cleared the gone mark")
+	}
+
+	fresh := Target{Endpoint: "https://fresh.example/b"}
+	if err := s.Upsert("dev-1", fresh, ""); err != nil {
+		t.Fatalf("register of a fresh endpoint: %v", err)
+	}
+	rec, _, _ := s.Get("dev-1")
+	if rec.Gone || rec.Endpoint != fresh.Endpoint {
+		t.Fatalf("record = %+v, want the fresh endpoint, not gone", rec)
+	}
+}
+
+func TestStoreMarkGoneIgnoresOtherEndpoint(t *testing.T) {
+	s := NewStore(t.TempDir())
+	mustUpsert(t, s, "dev-1", Target{Endpoint: "https://new.example/b"})
+	if err := s.MarkGone("dev-1", "https://old.example/a"); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _, _ := s.Get("dev-1"); rec.Gone {
+		t.Fatal("MarkGone for a replaced endpoint marked the current one")
+	}
+	if err := s.MarkGone("missing", "https://x.example"); err != nil {
+		t.Fatalf("MarkGone(missing) = %v, want nil", err)
+	}
+}
+
+func TestStoreRemoveGone(t *testing.T) {
+	s := NewStore(t.TempDir())
+	s.now = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC) }
+	dead := Target{Endpoint: "https://dead.example/a"}
+	mustUpsert(t, s, "dev-1", dead)
+	mustUpsert(t, s, "dev-2", dead)
+	if err := s.MarkGone("dev-1", dead.Endpoint); err != nil {
+		t.Fatal(err)
+	}
+	seen := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	// Registered after the cutoff: kept.
+	if err := s.RemoveGone("dev-1", dead.Endpoint, seen); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.Get("dev-1"); !ok {
+		t.Fatal("gone record removed before the cutoff")
+	}
+	// Another endpoint, or a record not marked gone: kept.
+	cutoff := seen.Add(time.Hour)
+	_ = s.RemoveGone("dev-1", "https://other.example/b", cutoff)
+	_ = s.RemoveGone("dev-2", dead.Endpoint, cutoff)
+	if _, ok, _ := s.Get("dev-1"); !ok {
+		t.Fatal("gone record removed for another endpoint")
+	}
+	if _, ok, _ := s.Get("dev-2"); !ok {
+		t.Fatal("live record removed")
+	}
+	// Gone and last registered before the cutoff: removed.
+	if err := s.RemoveGone("dev-1", dead.Endpoint, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := s.Get("dev-1"); ok {
+		t.Fatal("old gone record kept")
 	}
 }
 
@@ -154,8 +231,45 @@ func TestStoreSetPause(t *testing.T) {
 
 func TestStoreSetPauseUnknownDevice(t *testing.T) {
 	s := NewStore(t.TempDir())
-	if err := s.SetPause("nope", pauseIndefinite); err == nil {
-		t.Error("SetPause on unknown device = nil, want error")
+	if err := s.SetPause("nope", pauseIndefinite); !errors.Is(err, ErrNotRegistered) {
+		t.Errorf("SetPause on unknown device = %v, want ErrNotRegistered", err)
+	}
+}
+
+func TestStoreCorruptRecordIsNotRegistered(t *testing.T) {
+	dir := t.TempDir()
+	s := NewStore(dir)
+	if err := os.WriteFile(filepath.Join(dir, storeID("dev-1")+".json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.Get("dev-1"); ok || err != nil {
+		t.Errorf("Get on a corrupt record = (ok=%v, err=%v), want not registered", ok, err)
+	}
+	if err := s.SetPause("dev-1", pauseIndefinite); !errors.Is(err, ErrNotRegistered) {
+		t.Errorf("SetPause on a corrupt record = %v, want ErrNotRegistered", err)
+	}
+	mustUpsert(t, s, "dev-1", Target{Endpoint: "https://a.example/1"})
+	if _, ok, _ := s.Get("dev-1"); !ok {
+		t.Error("register over a corrupt record not stored")
+	}
+}
+
+func TestRecordSeenBefore(t *testing.T) {
+	cutoff := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		lastSeen string
+		want     bool
+	}{
+		{"2026-01-01T00:00:00Z", true},
+		{"2026-01-02T00:00:00Z", false},
+		{"2026-01-03T00:00:00Z", false},
+		{"", true},
+		{"garbage", true},
+	}
+	for _, c := range cases {
+		if got := (Record{LastSeen: c.lastSeen}).seenBefore(cutoff); got != c.want {
+			t.Errorf("seenBefore(%q) = %v, want %v", c.lastSeen, got, c.want)
+		}
 	}
 }
 

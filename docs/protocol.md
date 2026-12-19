@@ -221,7 +221,7 @@ each id is unique on the connection.
 | `-32600` | invalid request  | A refused operation. Some methods also use it for bad params. |
 | `-32601` | method not found | The receiver does not serve the method on this connection. |
 | `-32603` | internal error   | Any other failure.                                         |
-| `410`    | push target gone | `push.test` hit a dead push subscription.                  |
+| `410`    | push target gone | `push.test` or `push.register` hit a dead push subscription. |
 | `4040`   | unknown upload   | A `sessions.input` attachment id is not a pending upload.  |
 
 Most methods return `-32603` with the error text as `message`. Bad params
@@ -683,7 +683,8 @@ The client picks the node for each call:
 | Rule | Methods |
 | ---- | ------- |
 | All nodes; merge results | `sessions.list`, `sessions.refresh`, `sessions.historyProjects`, `project.list`, `terminal.list` |
-| All nodes; success if one node succeeds | `push.register`, `push.unregister`, `push.test`, `push.setPause` |
+| All nodes; success if one node succeeds | `push.unregister`, `push.test` |
+| Each node on its own; the app retries a node that fails | `push.register`, `push.setPause` |
 | Node from composite `session_id` | `sessions.transcriptView`, `sessions.toolDetail`, `sessions.capture`, `sessions.input`, `file.upload`, `sessions.key`, `sessions.respond`, `sessions.kill`, `session.descendant.count`, `sessions.focus`, `session.rename`, `session.prompt.complete`, `sessions.tasks`, `sessions.workflow`, `sessions.changedFiles`, `sessions.fileDiff`, `sessions.commits`, `sessions.commitFiles`, `transcript.subscribe`, `terminal.open` with `session_id` |
 | Node from composite `terminal_id` | `terminal.kill`, `terminal.rename`, `terminal.open` with `terminal_id` |
 | Node from composite `workspace_id` | `workspace.changedFiles`, `workspace.diff`, `workspace.listDir`, `workspace.readFile`, `workspace.commits`, `workspace.commitFiles`, `workspace.remove`, `workspace.setTarget`, `workspace.runSetup`, `workspace.setupLog` |
@@ -1073,8 +1074,10 @@ cannot read them. The device side of the flow is:
    `key` means that Web Push is not available.
 2. Subscribe with a push distributor (UnifiedPush or PushPort).
 3. Call `push.register` with a stable `device_id`, the endpoint, and the
-   subscription keys. The client sends this call to every node. `p256dh` and
-   `auth` are base64url without padding.
+   subscription keys. The client sends this call to each node on its own. It
+   retries a node that fails, with backoff, and it registers a node when that
+   node's channel opens later. `p256dh` and `auth` are base64url without
+   padding.
 4. Decrypt each push message (RFC 8291, `aes128gcm`).
 
 The node sends a push when a session changes to `awaiting_input`. It does not
@@ -1091,8 +1094,11 @@ The cleartext payload is:
 `session_id` is the local id. Join it with `node_id` to get the composite id.
 A `push.test` payload has `data: {"test": "1"}` and no `session_id`.
 
-If the push service reports that a subscription is gone, the node deletes the
-device record. `push.test` then returns error `410`.
+If the push service reports that a subscription is gone, the node marks the
+device record gone and stops sending to it. `push.test` then returns error
+`410`. `push.register` with the same endpoint also returns error `410`, so the
+device must get a fresh endpoint. A different endpoint replaces the record. The
+node deletes a gone record 30 days after its last register.
 
 ## Locked mode
 
@@ -1928,7 +1934,7 @@ IssueInfo  { number, title, author?, url? }
 | Method              | Served by            | Params                         | Result                 |
 | ------------------- | -------------------- | ------------------------------ | ---------------------- |
 | `push.vapidKey`     | gateway              | none                           | `{ key?: string }`     |
-| `push.register`     | node                 | `PushRegisterParams`           | `null`                 |
+| `push.register`     | node                 | `PushRegisterParams`           | `null`, or error `410` |
 | `push.unregister`   | node                 | `{ device_id }`                | `null`                 |
 | `push.test`         | node                 | `{ device_id }`                | `null`, or error `410` |
 | `push.setPause`     | node                 | `{ device_id, paused_until? }` | `null`                 |

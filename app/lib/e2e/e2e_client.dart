@@ -94,7 +94,7 @@ const cborMethods = {'terminal.output', 'terminal.input'};
 /// Talks to nodes over end-to-end encrypted channels relayed by a blind gateway.
 /// Gateway-level RPCs (relay.open/ping) go through a reused [RpcClient]; relay
 /// frames are demuxed to per-node channels. Single dial (no reconnection here).
-class E2EClient implements GatewayClient {
+class E2EClient implements GatewayClient, NodeFanout {
   E2EClient(
     this._incoming,
     this._send,
@@ -200,6 +200,7 @@ class E2EClient implements GatewayClient {
   final _handshakes = <String, _PendingHandshake>{};
   final _pending = <String, Completer<Uint8List>>{};
   final _events = StreamController<NodeEvent>.broadcast();
+  final _nodeOpened = StreamController<String>.broadcast();
   int _nextId = 0;
   bool _closed = false;
 
@@ -236,6 +237,16 @@ class E2EClient implements GatewayClient {
   Stream<NodeEvent> get events => _events.stream;
 
   Set<String> get connectedNodeIds => _byNodeId.keys.toSet();
+
+  @override
+  Stream<String> get nodeOpened => _nodeOpened.stream;
+
+  @override
+  Future<List<String>> fanoutNodeIds() => _settledNodeIds();
+
+  @override
+  Future<Object?> callNodeById(String nodeId, String method, [Object? params]) =>
+      _callNodeDecoded(nodeId, method, params);
 
   /// Their sessions are not yet loaded.
   Set<String> get openingNodeIds => _registering.keys.toSet();
@@ -447,6 +458,7 @@ class E2EClient implements GatewayClient {
         return;
       }
       registered.complete();
+      if (!_nodeOpened.isClosed) _nodeOpened.add(desc.id);
       // Record identity pub hex so checkTipConsistency can distinguish
       // "was connected, now offline" from "never connected", then read the
       // node's tip over its authenticated channel (node.identify), declaring
@@ -1506,6 +1518,7 @@ class E2EClient implements GatewayClient {
     if (!_gatewayCtrl.isClosed) _gatewayCtrl.close();
     _failAll(StateError('gateway link closed'));
     if (!_events.isClosed) _events.close();
+    if (!_nodeOpened.isClosed) _nodeOpened.close();
   }
 
   void _failAll(Object e) {
@@ -1531,6 +1544,7 @@ class E2EClient implements GatewayClient {
     if (!_gatewayCtrl.isClosed) await _gatewayCtrl.close();
     _failAll(StateError('client closed'));
     if (!_events.isClosed) await _events.close();
+    if (!_nodeOpened.isClosed) await _nodeOpened.close();
     await _notificationsSub?.cancel();
     final ctrl = _notificationsCtrl;
     if (ctrl != null && !ctrl.isClosed) await ctrl.close();

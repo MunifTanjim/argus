@@ -277,6 +277,9 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
   final testResults = ref.read(connectionTestResultsProvider.notifier);
   final identityStore = ref.read(clientIdentityStoreProvider);
   final chainStore = ref.read(trustChainStoreProvider);
+  // Set on dispose. The old link stays open until the push unregister went out,
+  // so a reconnect or a late event in that window must not touch app state.
+  var disposed = false;
   final manager = ConnectionManager(
     connect: () => connectForCredentials(creds, keyStore, hostKeys),
     clientFactory: (incoming, send, sendBytes) => creds.e2eEnabled
@@ -303,6 +306,7 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
             return client;
           }),
     onConnected: (client) async {
+      if (disposed) return;
       // Not awaited, so an open session subscribes as soon as the link is up
       // instead of after every node's list.
       final gen = ++loadGen;
@@ -315,6 +319,7 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
       unawaited(projects.load(client));
       unawaited(terminals.load(client));
       client.notifications.listen((m) {
+        if (disposed) return;
         dispatchEvent(m, store, onAwaiting: (s) {
           if (!ref.mounted) return;
           prefetchAwaitingSession(
@@ -352,10 +357,12 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
       ? startEquivPoll(manager, equivocation, trustSignature)
       : null;
   ref.onDispose(() {
+    disposed = true;
     equivPoll?.cancel();
     statesSub.cancel();
-    push.unregisterFromCurrentGateway();
-    manager.stop();
+    // Only the active profile notifies: close the link only after the old
+    // nodes were told to drop this device (bounded by a timeout).
+    unawaited(push.unregisterFromCurrentGateway().whenComplete(manager.stop));
     // Riverpod forbids modifying other providers inside onDispose. Defer the
     // resets to a microtask that runs after teardown; both providers are
     // app-level (not autoDispose) so they persist to receive it. Resets the

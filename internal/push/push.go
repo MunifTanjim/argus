@@ -10,6 +10,7 @@ package push
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // Target is a registered device's Web Push subscription. Keys are empty for a
@@ -35,9 +36,15 @@ type Notification struct {
 func (n Notification) SessionID() string { return n.Data["session_id"] }
 
 // ErrGone marks a permanently dead target (HTTP 404/410, or a 403 whose body
-// signals a VAPID-credential mismatch); senders wrap it so the dispatcher prunes
-// the target.
+// signals a VAPID-credential mismatch); senders wrap it so the dispatcher marks
+// the target gone.
 var ErrGone = errors.New("push: target gone")
+
+// ErrNotRegistered marks a device with no registration on this node.
+var ErrNotRegistered = errors.New("push: no registration for device")
+
+// errMarkedGone is ErrGone for a record already marked gone.
+var errMarkedGone = fmt.Errorf("%w: endpoint marked gone", ErrGone)
 
 // Sender delivers one notification to one target.
 type Sender interface {

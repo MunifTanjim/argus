@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform, TargetPlatform;
 import 'package:meta/meta.dart';
 
+import '../e2e/aggregate.dart' show pushGoneCode;
 import '../pairing/gateway_store.dart';
+import '../transport/connection.dart' show expBackoff;
 import '../transport/gateway_client.dart';
+import '../transport/jsonrpc.dart' show RpcError;
 import 'apns_provider.dart';
 import 'apns_source.dart';
 import 'device_id.dart';
@@ -24,10 +27,26 @@ import 'unifiedpush_provider.dart';
 /// distributor, preferred by default when no distributor has been chosen.
 const appPackageName = 'dev.muniftanjim.argus';
 
+/// What the app last told one node: the target it registered and the pause.
+typedef _NodePush = ({PushTarget target, String? pausedUntil});
+
+/// How long a profile switch or disconnect waits for the old nodes to drop the
+/// device before it closes the link.
+const pushUnregisterTimeout = Duration(seconds: 3);
+
+/// The longest wait between retries for nodes that failed to register.
+const pushRetryMaxDelay = Duration(seconds: 60);
+
 /// Coordinates push end to end across backends: UnifiedPush (always) and the
 /// PushPort/FCM provider (when [PushPortConfig.isConfigured]). Keeps [_active] as
-/// the single running provider, (re)registers the device [target] on each
-/// connect, and surfaces tapped notifications as session ids.
+/// the provider the user selected, keeps every node's registration in step with
+/// the device [target] and pause, and surfaces tapped notifications as session
+/// ids.
+///
+/// Each node keeps its own registration, so the state is tracked per node: a
+/// node that fails retries with backoff, a node that opens later registers when
+/// it opens, and a node that reports the endpoint gone makes the provider mint a
+/// fresh one.
 class PushController {
   PushController({
     UnifiedPushProvider? unifiedPush,
@@ -40,13 +59,21 @@ class PushController {
     void Function(String sessionId)? onSessionTap,
     @visibleForTesting
     String? testDeviceId,
+    @visibleForTesting
+    Duration retryBaseDelay = const Duration(seconds: 2),
+    @visibleForTesting
+    Duration unregisterTimeout = pushUnregisterTimeout,
   })  : _unifiedPush = unifiedPush ?? UnifiedPushProvider(),
         _deviceIdStore = deviceIdStore ?? DeviceIdStore(const FlutterSecureKv()),
         _targetStore = targetStore ?? PushTargetStore(const FlutterSecureKv()),
         _pauseStore = pauseStore ?? PausePreferenceStore(const FlutterSecureKv()),
         _providerKv = providerKv ?? const FlutterSecureKv(),
         // ignore: prefer_initializing_formals — private field, public named param.
-        _onSessionTap = onSessionTap {
+        _onSessionTap = onSessionTap,
+        // ignore: prefer_initializing_formals — private field, public named param.
+        _retryBaseDelay = retryBaseDelay,
+        // ignore: prefer_initializing_formals — private field, public named param.
+        _unregisterTimeout = unregisterTimeout {
     _deviceId = testDeviceId;
     _buildProviders(extraProviders);
   }
@@ -58,12 +85,25 @@ class PushController {
   final SecureKv _providerKv;
   static const _kProviderKey = 'push_provider';
   final void Function(String sessionId)? _onSessionTap;
-  final _registrations = StreamController<bool>.broadcast();
+  final Duration _retryBaseDelay;
+  final Duration _unregisterTimeout;
+  final _registrations = StreamController<bool?>.broadcast();
+  final _providerErrors = StreamController<String?>.broadcast();
   late final Map<String, PushProvider> _providers;
   bool? _lastRegistration;
-  PushTarget? _registeredTarget; // target already registered on this connection
-  Future<bool>? _registerInFlight; // the running registration for _registeredTarget
+  String? _providerError;
   Future<void> _pushGate = Future.value(); // serializes register vs setPause on the wire
+  final _applied = <String, _NodePush>{}; // per node, on the current connection
+  final _refused = <String>{}; // nodes that do not take push, on the current connection
+  GatewayClient? _attached; // the connection whose attach sync has started, for nodeOpened
+  Timer? _retryTimer;
+  int _retryAttempt = 0;
+  StreamSubscription<String>? _nodeOpenedSub;
+  Future<void> _ready = Future.value(); // init, which attach waits for
+  Future<void>? _pendingUnregister; // the old connection's unregister
+  Future<bool>? _forceInFlight;
+  Future<void>? _starting; // the running start of _active
+  final _goneRecovered = <PushTarget>{}; // gone targets already replaced once
 
   PushProvider? _active;
   PushTarget? _target;
@@ -125,11 +165,18 @@ class PushController {
   /// why no endpoint was produced.
   Stream<String> get pushFailures => unifiedPushFailures;
 
-  /// Whether each gateway (re)registration attempt succeeded.
-  Stream<bool> get registrations => _registrations.stream;
+  /// Whether every node holds the current registration after each attempt:
+  /// false while a node still fails (it retries), null with no node connected.
+  Stream<bool?> get registrations => _registrations.stream;
 
   /// The most recent registration result, or null if none has been attempted yet.
   bool? get lastRegistration => _lastRegistration;
+
+  /// Why the selected provider cannot deliver, or null when it works.
+  String? get providerError => _providerError;
+
+  /// Changes to [providerError].
+  Stream<String?> get providerErrors => _providerErrors.stream;
 
   /// Whether the connected gateway has a PushPort token configured.
   bool get pushPortAvailable => _pushPortAvailable;
@@ -148,8 +195,15 @@ class PushController {
   }
 
   /// Sets up local notifications, permission, tap routing, and starts UnifiedPush
-  /// (defaulting to the embedded distributor when present).
-  Future<void> init() async {
+  /// (defaulting to the embedded distributor when present). [attach] waits for
+  /// it, so a connection that comes up first does not register without a device
+  /// id. A failure shows as [providerError].
+  Future<void> init() => _ready = _init().catchError((Object e) {
+        debugPrint('push: init failed: $e');
+        _setProviderError('Push setup failed: $e');
+      });
+
+  Future<void> _init() async {
     _deviceId ??= await _deviceIdStore.getOrCreate();
     await Future.wait([loadStoredTarget(), loadPausePreference()]);
     _unifiedPush.preferredDistributor = appPackageName;
@@ -179,12 +233,12 @@ class PushController {
     final savedProvider = saved != null ? _providers[saved] : null;
     if (savedProvider != null) {
       if (_isPushPortProvider(savedProvider)) return;
-      await _activate(savedProvider);
+      await _activateQuietly(savedProvider);
       return;
     }
     if (_defaultProviderName() != null) return;
     if (await _unifiedPush.isAvailable()) {
-      await _activate(_unifiedPush);
+      await _activateQuietly(_unifiedPush);
     }
   }
 
@@ -216,33 +270,37 @@ class PushController {
     await client.call('push.test', {'device_id': _deviceId});
   }
 
-  /// Forces a fresh registration to recover from a stale/missing one. Pass
-  /// [force] when the endpoint is permanently gone.
+  /// Forces a fresh registration on every node to recover from a stale or
+  /// missing one. Pass [force] when the endpoint is permanently gone: the
+  /// provider then mints a new one. Concurrent forced calls share one refresh.
   Future<bool> reregister({bool force = false}) async {
-    _registeredTarget = null;
-    _registerInFlight = null;
     if (force) {
-      await _targetStore.clear();
-      _target = null;
-      if (_active == _unifiedPush) {
-        // UP: force-unregister first so the dead endpoint can't be re-emitted.
-        final fresh = await _unifiedPush.forceFreshTarget();
-        if (fresh == null) return false;
-        _target = fresh;
-        await _targetStore.save(fresh);
-      } else {
-        // Relay providers: a restart also rebuilds the message listeners, which
-        // a plain refresh leaves alone.
-        final provider = _active;
-        if (provider != null) {
-          await provider.stop();
-          await _activate(provider);
-        }
-      }
-    } else {
-      await _active?.refresh();
+      return _forceInFlight ??=
+          _forceRefresh().whenComplete(() => _forceInFlight = null);
     }
-    return _registerIfPossible();
+    await _active?.refresh();
+    return await _sync(forceAll: true) ?? false;
+  }
+
+  Future<bool> _forceRefresh() async {
+    await _targetStore.clear();
+    _target = null;
+    if (_active == _unifiedPush) {
+      // UP: force-unregister first so the dead endpoint can't be re-emitted.
+      final fresh = await _unifiedPush.forceFreshTarget();
+      if (fresh == null) return false;
+      _target = fresh;
+      await _targetStore.save(fresh);
+    } else {
+      // Relay providers: a restart also rebuilds the message listeners, which
+      // a plain refresh leaves alone.
+      final provider = _active;
+      if (provider != null) {
+        await provider.stop();
+        await _activateQuietly(provider);
+      }
+    }
+    return await _sync(forceAll: true) ?? false;
   }
 
   /// Installed UnifiedPush distributor apps detected on the device.
@@ -252,7 +310,9 @@ class PushController {
   Future<String?> currentDistributor() async =>
       (await _unifiedPush.savedDistributor()) ?? _selectedDistributor;
 
-  /// Selects a UnifiedPush distributor and (re)registers it as the active backend.
+  /// Selects a UnifiedPush distributor and (re)registers it as the active
+  /// backend. The choice is saved, so a reconnect does not switch back to a
+  /// PushPort provider.
   Future<void> useDistributor(String distributor) async {
     _selectedDistributor = distributor;
     final client = _client;
@@ -260,63 +320,122 @@ class PushController {
       await _fetchVapidKey(client);
     }
     await _unifiedPush.chooseDistributor(distributor);
-    if (_active != _unifiedPush) await _active?.stop();
+    await _providerKv.write(_kProviderKey, _unifiedPush.name);
+    final old = _active;
+    if (old != null && old != _unifiedPush) await _leave(old);
     await _activate(_unifiedPush);
     await _unifiedPush.register();
   }
 
-  /// Switches to the named provider, stopping the current one. Throws if the
-  /// name is not among the available providers.
+  /// Switches to the named provider. The choice is saved before the provider
+  /// starts, so it stands even when the start fails: the failure shows as
+  /// [providerError] and the next attach (or [retryProvider]) tries the same
+  /// provider again. Never falls back to another provider. Throws if the name is
+  /// not among the available providers, or when the start fails.
   Future<void> useProvider(String name) async {
     final provider = _providers[name];
     if (provider == null) throw ArgumentError('Unknown provider: $name');
-    if (_active == provider) return;
+    if (_active == provider && _providerError == null) return;
+    await _providerKv.write(_kProviderKey, name);
+    final old = _active;
+    if (old != null) await _leave(old);
+    await _activate(provider);
+  }
+
+  /// Starts the selected provider again after it failed.
+  Future<void> retryProvider() async {
+    final provider = _active ?? await _desiredPushPortProvider();
+    if (provider == null) return;
+    if (_isPushPortProvider(provider) && !_pushPortAvailable) {
+      await refreshServerInfo();
+      if (!_pushPortAvailable) {
+        _setProviderError(_noPushPortMessage(provider));
+        return;
+      }
+    }
     await _active?.stop();
     await _activate(provider);
-    await _providerKv.write(_kProviderKey, name);
+  }
+
+  /// Stops [old] and drops its endpoint, which no longer delivers, from the
+  /// device and from every node. Waits at most the unregister timeout for the
+  /// nodes.
+  Future<void> _leave(PushProvider old) async {
+    await old.stop();
+    _active = null;
+    _target = null;
+    await _targetStore.clear();
+    final client = _client;
+    final deviceId = _deviceId;
+    if (client == null || deviceId == null) return;
+    await _serializePushOp(() async {
+      _applied.clear();
+      await unregisterFromGateway(client, deviceId);
+    }).timeout(_unregisterTimeout, onTimeout: () {});
   }
 
   /// Registers the current target once connected, and fetches the gateway's VAPID
   /// key (for the embedded FCM distributor).
   void attach(GatewayClient client) {
     _client = client;
+    _detachNodes();
+    if (client is NodeFanout) {
+      // A node that opens after this point (it joined, or came back) gets the
+      // registration and the pause it missed.
+      _nodeOpenedSub = client.nodeOpened.listen((id) {
+        // Before the attach sync starts, that sync picks the node up.
+        if (_attached == client) unawaited(_sync(force: {id}));
+      });
+    }
     _onAttached(client);
   }
 
   Future<void> _onAttached(GatewayClient client) async {
-    _registeredTarget = null;
-    _registerInFlight = null;
+    await _ready;
+    // Same node through two profiles: the old unregister must land first.
+    final pending = _pendingUnregister;
+    if (pending != null) await pending;
+    if (client != _client) return;
     await Future.wait([_fetchVapidKey(client), refreshServerInfo()]);
     await _syncPushPortActivation();
+    final selected = _active;
+    if (selected != null && _providerError != null && !_isPushPortProvider(selected)) {
+      await _activateQuietly(selected);
+    }
     await _renewIfExpiring();
-    await _registerIfPossible();
+    _attached = client;
+    await _sync();
     final provider = _active;
     if (_target == null && provider != null) await _refreshQuietly(provider);
   }
 
   Future<void> _syncPushPortActivation() async {
+    if (!_providers.values.any(_isPushPortProvider)) return;
+    final desired = await _desiredPushPortProvider();
     if (_pushPortAvailable) {
-      final desired = await _desiredPushPortProvider();
-      if (desired == null || _active == desired) return;
-      try {
-        await _activate(desired);
-      } catch (e) {
-        debugPrint('PushPort activation failed for ${desired.name}: $e');
-        _active = null;
+      if (desired == null) return;
+      final starting = _starting;
+      if (_active == desired && starting != null) {
+        // Already starting, for example from useProvider: do not start twice.
+        await starting.catchError((_) {});
+        return;
       }
+      if (_active == desired && _providerError == null) return;
+      // A failed start keeps the selection; the next attach tries it again.
+      await _activateQuietly(desired);
       return;
     }
+    if (desired != null) _setProviderError(_noPushPortMessage(desired));
     if (!_isPushPortProvider(_active)) return;
-    await _active?.stop();
-    _active = null;
-    _target = null;
-    await _targetStore.clear();
-    final client = _client;
-    final deviceId = _deviceId;
-    if (client != null && deviceId != null) {
-      await unregisterFromGateway(client, deviceId);
-    }
+    await _leave(_active!);
   }
+
+  static const _goneMessage =
+      'The push endpoint is gone and the provider gave no new one. '
+      'Re-register from Push settings.';
+
+  String _noPushPortMessage(PushProvider p) =>
+      'This gateway has no PushPort token, so ${p.name} cannot deliver.';
 
   /// Inside the renewal lead the old endpoint still delivers, so a failed
   /// renewal keeps it. Past expiry it delivers nothing, so it is dropped rather
@@ -353,22 +472,57 @@ class PushController {
     return defaultName != null ? _providers[defaultName] : null;
   }
 
-  /// Tell the currently-connected gateway to stop pushing to this device, then
-  /// detach.
-  Future<void> unregisterFromCurrentGateway() async {
+  /// Tells every node of the current connection to stop pushing to this
+  /// device, then detaches. Completes when the nodes answered, or after
+  /// [timeout], so the caller can close the link only after the unregister went
+  /// out. The next [attach] waits for it too.
+  Future<void> unregisterFromCurrentGateway({
+    Duration timeout = pushUnregisterTimeout,
+  }) {
     final client = _client;
     final deviceId = _deviceId;
     _client = null;
-    _registeredTarget = null;
-    _registerInFlight = null;
-    if (client == null || deviceId == null) return;
-    await unregisterFromGateway(client, deviceId);
+    _detachNodes();
+    if (client == null || deviceId == null) return Future.value();
+    late final Future<void> done;
+    // Queued behind a register still running on the old link, so it cannot
+    // overtake it.
+    done = _serializePushOp(() => unregisterFromGateway(client, deviceId))
+        .timeout(timeout, onTimeout: () {})
+        .whenComplete(() {
+      if (identical(_pendingUnregister, done)) _pendingUnregister = null;
+    });
+    _pendingUnregister = done;
+    return done;
+  }
+
+  /// Timers do not run while the app is in the background, and a link that
+  /// survived is not attached again. So on resume, renew a lease that came due
+  /// and retry the nodes that still fail.
+  Future<void> onResume() async {
+    if (_client == null) return;
+    await _renewIfExpiring();
+    await _sync();
+  }
+
+  /// Forgets the per-node state of the current connection.
+  void _detachNodes() {
+    _nodeOpenedSub?.cancel();
+    _nodeOpenedSub = null;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryAttempt = 0;
+    _applied.clear();
+    _refused.clear();
+    _attached = null;
   }
 
   Future<void> dispose() async {
+    _detachNodes();
     await _tapSub?.cancel();
     await _apnsTapSub?.cancel();
     await _registrations.close();
+    await _providerErrors.close();
   }
 
   /// Fetches `server.info` to update [pushPortAvailable]. Fail-closed: if the
@@ -398,9 +552,11 @@ class PushController {
     if (changed && _active == _unifiedPush) await _unifiedPush.reregister();
   }
 
+  /// Starts [provider] as the selected one. A failure keeps the selection and
+  /// shows as [providerError], then rethrows.
   Future<void> _activate(PushProvider provider) async {
     _active = provider;
-    await provider.start(
+    final start = provider.start(
       onTarget: _setTarget,
       onMessage: PushNotifications.instance.show,
       onOpen: (m) {
@@ -408,38 +564,162 @@ class PushController {
         if (id != null) _emitTap(id);
       },
     );
+    _starting = start;
+    try {
+      await start;
+    } catch (e) {
+      _setProviderError('${provider.name} failed to start: $e');
+      rethrow;
+    } finally {
+      if (identical(_starting, start)) _starting = null;
+    }
+    _setProviderError(null);
+  }
+
+  Future<void> _activateQuietly(PushProvider provider) async {
+    try {
+      await _activate(provider);
+    } catch (e) {
+      debugPrint('push: ${provider.name} failed to start: $e');
+    }
+  }
+
+  void _setProviderError(String? error) {
+    if (_providerError == error) return;
+    _providerError = error;
+    if (!_providerErrors.isClosed) _providerErrors.add(error);
   }
 
   void _setTarget(PushTarget t) {
     _target = t;
     _targetStore.save(t, lease: _active?.lease ?? PushLease.none);
-    _registerIfPossible();
+    unawaited(_sync());
   }
 
   void _emitTap(String sessionId) => _onSessionTap?.call(sessionId);
 
-  Future<bool> _registerIfPossible() async {
+  Future<List<String>> _nodeIds(GatewayClient client) async =>
+      client is NodeFanout ? await client.fanoutNodeIds() : const [''];
+
+  /// A client without per-node channels counts as one node, keyed ''.
+  PushCall _callFor(GatewayClient client, String nodeId) => client is NodeFanout
+      ? (method, params) => client.callNodeById(nodeId, method, params)
+      : client.call;
+
+  /// Brings every node to the current target and pause. A node registers when
+  /// it is in [force] (or [forceAll]) or holds another target, and only gets a
+  /// setPause when the pause alone changed. Failed nodes retry with backoff. A
+  /// node that reports the endpoint gone makes the provider mint a fresh one. A
+  /// node that does not take push ([_isRefusal]) is skipped until it opens again
+  /// or a forced sync. Returns whether every other node holds the current
+  /// state (false when no node takes push), or null with no node connected (a
+  /// node registers when it opens).
+  Future<bool?> _sync({Set<String> force = const {}, bool forceAll = false}) =>
+      _serializePushOp(() => _syncNow(force: force, forceAll: forceAll));
+
+  Future<bool?> _syncNow({required Set<String> force, required bool forceAll}) async {
     final client = _client;
-    final target = _target;
     final deviceId = _deviceId;
-    if (client == null || target == null || deviceId == null) return false;
-    if (target == _registeredTarget) {
-      return _registerInFlight ?? Future.value(true);
+    final target = _target;
+    if (client == null || deviceId == null || target == null) return false;
+    final pause = _pausedUntil;
+    List<String> nodes;
+    try {
+      nodes = await _nodeIds(client);
+    } catch (_) {
+      nodes = const [];
     }
-    _registeredTarget = target;
-    final fut = _register(client, deviceId, target);
-    _registerInFlight = fut;
-    return fut;
+    if (client != _client) return false;
+    var failed = false, gone = false, called = false;
+    await Future.wait(nodes.map((node) async {
+      final forced = forceAll || force.contains(node);
+      if (!forced && _refused.contains(node)) return;
+      final had = _applied[node];
+      final register = forced || had?.target != target;
+      if (!register && had!.pausedUntil == pause) return;
+      called = true;
+      final call = _callFor(client, node);
+      try {
+        if (register) {
+          await registerDevice(call, deviceId, target, pausedUntil: pause);
+        } else {
+          await setPauseOnGateway(call, deviceId, pause);
+        }
+        if (client != _client) return;
+        _applied[node] = (target: target, pausedUntil: pause);
+        _refused.remove(node);
+      } catch (e) {
+        if (e is RpcError && e.code == pushGoneCode) {
+          gone = true;
+          return;
+        }
+        if (client != _client) return;
+        if (e is RpcError && _isRefusal(e)) {
+          debugPrint('push: node $node does not take push: $e');
+          _refused.add(node);
+          _applied.remove(node);
+          return;
+        }
+        failed = true;
+        // A setPause can fail because the node lost the record: register
+        // again on the retry.
+        if (!register) _applied.remove(node);
+      }
+    }));
+    if (client != _client) return false;
+    if (failed) {
+      _scheduleRetry();
+    } else {
+      _retryTimer?.cancel();
+      _retryAttempt = 0;
+    }
+    if (gone) _recoverGone(target);
+    final ok = nodes.isEmpty ? null : !failed && !gone && !nodes.every(_refused.contains);
+    if (ok == true && _providerError == _goneMessage) _setProviderError(null);
+    if (called || ok != _lastRegistration) {
+      _lastRegistration = ok;
+      if (!_registrations.isClosed) _registrations.add(ok);
+    }
+    return ok;
   }
 
-  Future<bool> _register(GatewayClient client, String deviceId, PushTarget target) async {
-    final ok = await _serializePushOp(
-      () => registerWithRetry(client, deviceId, target, pausedUntil: _pausedUntil),
-    );
-    if (!ok) _registeredTarget = null;
-    _lastRegistration = ok;
-    _registrations.add(ok);
-    return ok;
+  /// A node answers -32600 when it has no push store, and -32601 when it has no
+  /// push handler. A retry cannot change either answer.
+  static bool _isRefusal(RpcError e) => e.code == -32600 || e.isMethodNotFound;
+
+  /// Backoff: 2 s, 4 s, 8 s and up to [pushRetryMaxDelay], reset on success.
+  void _scheduleRetry() {
+    _retryTimer?.cancel();
+    final delay = expBackoff(_retryAttempt, _retryBaseDelay, pushRetryMaxDelay);
+    _retryAttempt++;
+    _retryTimer = Timer(delay, () => unawaited(_sync()));
+  }
+
+  /// A node marked [target] gone, so it refuses the endpoint: mint a fresh one.
+  /// Once per target, so a provider that hands back the same dead endpoint
+  /// stops here and reports it in place of a loop.
+  void _recoverGone(PushTarget target) {
+    final inFlight = _forceInFlight;
+    if (inFlight != null) {
+      // The running refresh minted this target; try again once it ends.
+      unawaited(inFlight.then((_) => _recoverGone(target), onError: (_) {}));
+      return;
+    }
+    // A report for a target already replaced needs nothing.
+    if (_target != target) return;
+    if (!_goneRecovered.add(target)) {
+      _setProviderError(_goneMessage);
+      return;
+    }
+    unawaited(reregister(force: true).then(
+      (ok) {
+        if (!ok) _setProviderError(_goneMessage);
+      },
+      onError: (Object e) {
+        debugPrint('push: refresh of a gone endpoint failed: $e');
+        _setProviderError(_goneMessage);
+      },
+    ));
   }
 
   /// Runs [op] after any in-flight register/setPause completes, so a pause toggled
@@ -460,7 +740,8 @@ class PushController {
 
   /// [pausedUntil] is an RFC3339 time (or [pauseIndefinite]); null re-enables.
   /// Persists the preference and, when connected, tells every node so the pause
-  /// holds while the app is closed.
+  /// holds while the app is closed. Throws when a node did not take it; that
+  /// node retries with backoff, and a node that opens later gets it too.
   Future<void> setPause(String? pausedUntil) async {
     _pausedUntil = (pausedUntil != null && pausedUntil.isNotEmpty) ? pausedUntil : null;
     if (_pausedUntil == null) {
@@ -470,8 +751,16 @@ class PushController {
     }
     final client = _client;
     final deviceId = _deviceId;
-    if (client != null && deviceId != null) {
-      await _serializePushOp(() => setPauseOnGateway(client, deviceId, _pausedUntil));
+    if (client == null || deviceId == null) return;
+    if (_target == null) {
+      // No endpoint to register: a best-effort update of what the nodes hold.
+      await _serializePushOp(
+        () => setPauseOnGateway(client.call, deviceId, _pausedUntil),
+      );
+      return;
+    }
+    if (await _sync() == false) {
+      throw StateError('A node did not take the pause; it retries');
     }
   }
 }

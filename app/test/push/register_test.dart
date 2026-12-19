@@ -39,9 +39,9 @@ void main() {
   const target = PushTarget('https://ep.example/x', p256dh: 'pk', auth: 'au');
 
   test('sends push.register with device id and target params', () async {
-    final fut = registerWithRetry(client, 'dev-1', target);
+    final fut = registerDevice(client.call, 'dev-1', target);
     await respond(0);
-    expect(await fut, isTrue);
+    await fut;
     final f = frame(sent.single);
     expect(f['method'], 'push.register');
     expect(f['params'], {
@@ -53,26 +53,26 @@ void main() {
   });
 
   test('includes paused_until when a pause preference is set', () async {
-    final fut = registerWithRetry(client, 'dev-1', target,
+    final fut = registerDevice(client.call, 'dev-1', target,
         pausedUntil: '2026-06-01T13:00:00Z');
     await respond(0);
-    expect(await fut, isTrue);
+    await fut;
     final f = frame(sent.single);
     expect(f['method'], 'push.register');
     expect((f['params'] as Map)['paused_until'], '2026-06-01T13:00:00Z');
   });
 
   test('omits paused_until when there is no pause preference', () async {
-    final fut = registerWithRetry(client, 'dev-1', target);
+    final fut = registerDevice(client.call, 'dev-1', target);
     await respond(0);
-    expect(await fut, isTrue);
+    await fut;
     expect((frame(sent.single)['params'] as Map).containsKey('paused_until'),
         isFalse);
   });
 
   test('setPauseOnGateway sends push.setPause with device id and paused_until',
       () async {
-    final fut = setPauseOnGateway(client, 'dev-1', '2026-06-01T13:00:00Z');
+    final fut = setPauseOnGateway(client.call, 'dev-1', '2026-06-01T13:00:00Z');
     await respond(0);
     await fut;
     final f = frame(sent.single);
@@ -84,7 +84,7 @@ void main() {
   });
 
   test('setPauseOnGateway with an empty value clears the pause', () async {
-    final fut = setPauseOnGateway(client, 'dev-1', '');
+    final fut = setPauseOnGateway(client.call, 'dev-1', '');
     await respond(0);
     await fut;
     final f = frame(sent.single);
@@ -92,23 +92,11 @@ void main() {
     expect(f['params'], {'device_id': 'dev-1'});
   });
 
-  test('retries on failure then succeeds', () async {
-    final fut = registerWithRetry(client, 'dev-1', target,
-        attempts: 3, delay: Duration.zero);
+  test('registerDevice makes one attempt and rethrows a failure', () async {
+    final fut = registerDevice(client.call, 'dev-1', target);
     await respond(0, ok: false);
-    await respond(1, ok: false);
-    await respond(2, ok: true);
-    expect(await fut, isTrue);
-    expect(sent, hasLength(3));
-  });
-
-  test('returns false after exhausting attempts', () async {
-    final fut = registerWithRetry(client, 'dev-1', target,
-        attempts: 2, delay: Duration.zero);
-    await respond(0, ok: false);
-    await respond(1, ok: false);
-    expect(await fut, isFalse);
-    expect(sent, hasLength(2));
+    await expectLater(fut, throwsA(isA<RpcError>()));
+    expect(sent, hasLength(1), reason: 'the controller owns retries');
   });
 
   test('unregisterFromGateway sends push.unregister with the device id', () async {
