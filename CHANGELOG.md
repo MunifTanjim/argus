@@ -1,5 +1,58 @@
 # Changelog
 
+## [0.1.7](https://github.com/MunifTanjim/argus/compare/0.1.6...0.1.7) (2026-12-19)
+
+
+### Features
+
+* **claude:** deliver prompts with images ([5df2e59](https://github.com/MunifTanjim/argus/commit/5df2e590e793fd787243ab7c57b55bb861089f62))
+* **claude:** fold argus messages to one line ([94347cf](https://github.com/MunifTanjim/argus/commit/94347cfb83e775bf278d47e5de423987502db322))
+* **claude:** open one argus message frame with a click ([b9ad64c](https://github.com/MunifTanjim/argus/commit/b9ad64c7d61f322f2f0eccced44046434920b54d))
+* **claude:** summarize Monitor, SendMessage and ScheduleWakeup rows ([8770077](https://github.com/MunifTanjim/argus/commit/8770077410d02721b1e9b24a3db13666189564f4))
+* **cli:** add session open ([223bea4](https://github.com/MunifTanjim/argus/commit/223bea46eda85f6a6fe596a9bdfb96a1880fa96b))
+* **node:** take image attachments on sessions.input ([e278364](https://github.com/MunifTanjim/argus/commit/e27836429aa774c25b57560f7afedffb0c61dbeb))
+* share the app's palettes with the TUI and match the terminal to them ([5fec2a8](https://github.com/MunifTanjim/argus/commit/5fec2a80c7f517217ed3b37e64be8a8aa65073cd))
+* **tui:** add a single-session mode ([4debd44](https://github.com/MunifTanjim/argus/commit/4debd44f8075a9ba1284af35f637f5aa4b09b967))
+* **tui:** add status tiles and Blocked and Waiting sections to home ([a07dd67](https://github.com/MunifTanjim/argus/commit/a07dd67ff0d911df5114247bd67f0754e832e32e))
+* **tui:** add the session header, chips and tasks popup ([632678a](https://github.com/MunifTanjim/argus/commit/632678add82e6ed676ade78afb1b61152505b8f5))
+* **tui:** attach clipboard images ([90b7959](https://github.com/MunifTanjim/argus/commit/90b7959bd25ec91639974c40b775d72427dd70e1))
+* **tui:** border the top bar and footer, drop the live screen box ([46142cb](https://github.com/MunifTanjim/argus/commit/46142cb42a87538204af73d23b759b1e64d5198a))
+* **tui:** derive the theme from the terminal's colors ([9bab86b](https://github.com/MunifTanjim/argus/commit/9bab86be403cdcb42006d343ab6e8bc38ab4a07d))
+* **tui:** draw a rule between markdown table rows ([7c40a4c](https://github.com/MunifTanjim/argus/commit/7c40a4c09242a2aac14bd84286bde3c1cbe621a0))
+* **tui:** draw session cards like the app ([5b5d911](https://github.com/MunifTanjim/argus/commit/5b5d9116e9bedf27cd6be453a47b0a25f7e59a6b))
+* **tui:** draw the live screen box against the dividers ([73b0e3b](https://github.com/MunifTanjim/argus/commit/73b0e3b5ede6b854e52d9b6bb8e4dc060f8bb40d))
+* **tui:** fold agent messages to one line ([bb7c68e](https://github.com/MunifTanjim/argus/commit/bb7c68edd73cf858e1b8bdd5dd79ca59a6cd6cd0))
+* **tui:** fold the status groups of the sessions tab ([9506aae](https://github.com/MunifTanjim/argus/commit/9506aae707f9192104e5535884ab0df7e2cad2f0))
+* **tui:** follow a single session across panes ([52fcd97](https://github.com/MunifTanjim/argus/commit/52fcd972e245f9c447a58f149adabd9e197e117b))
+* **tui:** narrow the transcript gutter and join the rules to the edges ([ee05da7](https://github.com/MunifTanjim/argus/commit/ee05da758fb1a107d8fea38b04d8ab64cab19a24))
+* **tui:** open a sidebar row on one click ([e381999](https://github.com/MunifTanjim/argus/commit/e381999e821e8ce50e645cb19542141b6fe270c0))
+* **tui:** open a transcript row on a double click ([5045bf1](https://github.com/MunifTanjim/argus/commit/5045bf17701793baca947bad15a23bab4936b9bb))
+* **tui:** open sidebar rows from the live screen ([774de1e](https://github.com/MunifTanjim/argus/commit/774de1ed021dfa55c8a4763e8b560d1e66163229))
+* **tui:** prefetch the transcript of a session that awaits input ([1ab6404](https://github.com/MunifTanjim/argus/commit/1ab6404d70db6379224204bd88df4eaa73cc04a0))
+* **tui:** preview more claude tools and show Write as code ([addb8fb](https://github.com/MunifTanjim/argus/commit/addb8fbf90ea489d1de2781d8dce142d9ab8e807))
+* **tui:** redesign the history view ([3e8bb9f](https://github.com/MunifTanjim/argus/commit/3e8bb9fd64a290cf337e4361a11aff454d6cd625))
+* **tui:** redraw transcript rows like the app ([7dd513b](https://github.com/MunifTanjim/argus/commit/7dd513bd501e1e88e673cffec1f6ea72582660dc))
+* **tui:** restyle the sidebar and add a one-cell margin ([3c5ba94](https://github.com/MunifTanjim/argus/commit/3c5ba94a840a47eb7089222b39367e9ef3afe617))
+* **tui:** run the tui on a single session ([6f757b2](https://github.com/MunifTanjim/argus/commit/6f757b29110b9614d403ce5129076ac11f5bae5e))
+* **tui:** show queued prompts at the bottom of the transcript ([b43e98f](https://github.com/MunifTanjim/argus/commit/b43e98fbaa1cd84a5f821baa670879fb020014e8))
+* **tui:** show tool groups as a timeline, with drill-in frames and session info ([a49ba82](https://github.com/MunifTanjim/argus/commit/a49ba82195fc7a2547c04ea19a8e7635cd67921c))
+* **tui:** support hiding session card meta line ([234b045](https://github.com/MunifTanjim/argus/commit/234b045a3667b3d1ad6f1902d38899a2ef667e4c))
+* **tui:** trim key hints and make help follow the focused view ([d818081](https://github.com/MunifTanjim/argus/commit/d8180811c06b3baef8ecf0e83fff12af58c0adb8))
+* **tui:** trim the top bar of a single session ([14b293d](https://github.com/MunifTanjim/argus/commit/14b293d0aed1fc3df6aa72ae57afbbca865be023))
+
+
+### Bug Fixes
+
+* **claude:** color in-process teammate messages ([c8ffca5](https://github.com/MunifTanjim/argus/commit/c8ffca55818abf5af7f15a39f5550a5877e290d2))
+* **claude:** read every teammate message ([f132f50](https://github.com/MunifTanjim/argus/commit/f132f509928a46b2a8f1f2803d8f017d6e072ccf))
+* **client:** reopen a node channel the gateway dropped ([55def40](https://github.com/MunifTanjim/argus/commit/55def40e43991ecdffe9fe2b8248b4adecd6e869))
+* **client:** retry a node open stalled on a replaced uplink ([115b8c3](https://github.com/MunifTanjim/argus/commit/115b8c364dcb5241efcc6c998d3e25382c0f2ae7))
+* **gateway:** reopen channels on a replaced uplink ([52bab13](https://github.com/MunifTanjim/argus/commit/52bab13d5140cbd580c105599eea5ff4e3ce93ee))
+* **gateway:** report a replaced node uplink offline before online ([46dd8f5](https://github.com/MunifTanjim/argus/commit/46dd8f5a2b3d468d16d00ceb469fbff564a5c172))
+* **tui:** drop blank lines after thinking text ([e6ba05f](https://github.com/MunifTanjim/argus/commit/e6ba05fb6d9aa27b09c89a576c3cb3b580552d29))
+* **tui:** keep commas inside question answers ([ea86609](https://github.com/MunifTanjim/argus/commit/ea866098350e38a8c9225c0a6d478262f25f5740))
+* **tui:** keep the transcript following across layout changes ([2996c95](https://github.com/MunifTanjim/argus/commit/2996c957fbbe04ead944d645fcaa47a65b43a8e7))
+
 ## [0.1.6](https://github.com/MunifTanjim/argus/compare/0.1.5...0.1.6) (2026-12-13)
 
 
