@@ -118,15 +118,14 @@ func TestLeftSessionsTabKeys(t *testing.T) {
 		name, want string
 		press      func(model) model
 	}{
-		// Section headers are rows too: the cursor starts on the first session.
-		{"j", "WORKING", typed("j")},
+		// The cursor starts on the first session and skips open section headers.
 		{"j", "n1:b", typed("j")},
-		{"k", "WORKING", typed("k")},
+		{"j", "n1:c", typed("j")},
+		{"k", "n1:b", typed("k")},
 		{"G", "n1:c", typed("G")},
-		{"gg", "WAITING", typed("gg")},
-		{"C-d", "WORKING", ctrl('d')},
-		{"C-u", "WAITING", ctrl('u')},
-		{"j", "n1:a", typed("j")},
+		{"gg", "n1:a", typed("gg")},
+		{"C-d", "n1:b", ctrl('d')},
+		{"C-u", "n1:a", ctrl('u')},
 	} {
 		if m = s.press(m); selName(m.left.sessions.sel) != s.want {
 			t.Fatalf("%s: sel = %q, want %q", s.name, selName(m.left.sessions.sel), s.want)

@@ -39,10 +39,14 @@ type itemLines struct {
 	paint map[int]func() string // items addLazy reserved blank lines for
 }
 
-func (l *itemLines) add(item int, block string) {
+func (l *itemLines) add(item int, block string) { l.addRow(item, block, false) }
+
+// addRow adds item. A lead item is a row that the cursor skips, such as an open
+// section header: scrolling up to the next item shows it, as it shows text.
+func (l *itemLines) addRow(item int, block string, lead bool) {
 	start := len(l.lines)
 	l.lines = append(l.lines, strings.Split(block, "\n")...)
-	l.spans = append(l.spans, rowSpan{index: item, top: start, bottom: len(l.lines)})
+	l.spans = append(l.spans, rowSpan{index: item, top: start, bottom: len(l.lines), lead: lead})
 }
 
 // addLazy adds item as n blank lines that window fills with paint's lines
@@ -71,16 +75,18 @@ func (l itemLines) span(i int) rowSpan {
 	return rowSpan{}
 }
 
-// lead returns the first line of the text between item i and the item before
-// it, such as a section header. Scrolling up to i shows as much of that text as
-// fits.
-func (l itemLines) lead(i int) int {
+// leadTop returns the first line of the text and lead rows between item i and
+// the item before it, such as a section header. Scrolling up to i shows as much
+// of them as fits.
+func (l itemLines) leadTop(i int) int {
 	top := 0
 	for _, s := range l.spans {
 		if s.index == i {
 			return top
 		}
-		top = s.bottom
+		if !s.lead {
+			top = s.bottom
+		}
 	}
 	return top
 }
@@ -89,7 +95,7 @@ func (l itemLines) scroll(c *ctx, cursor, avail int) int {
 	sp := l.span(cursor)
 	start, end := sp.top, sp.bottom
 	if avail > 0 {
-		start = max(l.lead(cursor), min(start, end-avail))
+		start = max(l.leadTop(cursor), min(start, end-avail))
 	}
 	var saved map[string]int
 	if c != nil && c.m != nil {

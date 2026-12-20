@@ -74,8 +74,12 @@ type hitTarget struct {
 	scope string // a status tile's filter scope
 }
 
-// rowSpan is the lines [top, bottom) of item index.
-type rowSpan struct{ index, top, bottom int }
+// rowSpan is the lines [top, bottom) of item index. A lead row is one the
+// cursor skips (see itemLines.addRow).
+type rowSpan struct {
+	index, top, bottom int
+	lead               bool
+}
 
 type hitZone struct {
 	rect   uv.Rectangle

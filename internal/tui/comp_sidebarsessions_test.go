@@ -31,12 +31,12 @@ func TestSidebarSessionsKeys(t *testing.T) {
 	c := sidebarSessionsCtx()
 	var comp component = sidebarSessionsComp{}
 	comp, _, ok := comp.handleKey(c, keyMsg("j"))
-	if s := comp.(sidebarSessionsComp); !ok || selName(s.sel) != "WORKING" {
-		t.Fatalf("j moves to the next section's header: ok=%v sel=%q", ok, selName(s.sel))
+	if s := comp.(sidebarSessionsComp); !ok || selName(s.sel) != "n1:b" {
+		t.Fatalf("j skips the open WORKING header to the second session: ok=%v sel=%q", ok, selName(s.sel))
 	}
-	comp, _, _ = comp.handleKey(c, keyMsg("j"))
-	if s := comp.(sidebarSessionsComp); selName(s.sel) != "n1:b" {
-		t.Fatalf("j moves to the second session: sel=%q", selName(s.sel))
+	comp, _, _ = comp.handleKey(c, keyMsg("k"))
+	if s := comp.(sidebarSessionsComp); selName(s.sel) != "n1:a" {
+		t.Fatalf("k skips the open WORKING header back to the first session: sel=%q", selName(s.sel))
 	}
 	comp, _, _ = comp.handleKey(c, keyMsg("G"))
 	if s := comp.(sidebarSessionsComp); selName(s.sel) != "n1:c" {
@@ -413,8 +413,8 @@ func TestSidebarSessionsCursorReturnsToOpenSession(t *testing.T) {
 	m := openLive(sidebarFilterModel(), "n1:b")
 	m = withFocus(m, leftSidebar)
 	m = typeKeys(m, "k")
-	if got := selName(m.left.sessions.sel); got != "WAITING" {
-		t.Fatalf("k moved the cursor to %q, want the WAITING header", got)
+	if got := selName(m.left.sessions.sel); got != "n1:a" {
+		t.Fatalf("k moved the cursor to %q, want alpha", got)
 	}
 	m, _ = upd(m, keyMsg("esc"))
 	if m.focused != mainPane {
@@ -467,10 +467,10 @@ func TestSidebarSessionsSpawn(t *testing.T) {
 }
 
 // h folds the cursor's section and moves the cursor to its header; l, enter
-// and a header click unfold it again.
+// and a header click unfold it again and move the cursor to its first session.
 func TestSidebarSessionsFold(t *testing.T) {
 	m := withFocus(sidebarFilterModel(), leftSidebar)
-	m = typeKeys(m, "jj") // beta, under WORKING
+	m = typeKeys(m, "j") // beta, under WORKING
 	m = typeKeys(m, "h")
 	if got := sidebarListed(m); !slices.Equal(got, []string{"n1:a", "n1:c"}) {
 		t.Fatalf("h lists %v, want WORKING folded", got)
@@ -487,27 +487,34 @@ func TestSidebarSessionsFold(t *testing.T) {
 	if got := sidebarListed(m); len(got) != 3 {
 		t.Fatalf("l lists %v, want every session", got)
 	}
+	if got := selName(m.left.sessions.sel); got != "n1:b" {
+		t.Fatalf("l moved the cursor to %q, want beta", got)
+	}
 	m = typeKeys(m, "zc")
 	m, _ = upd(m, keyMsg("enter"))
-	if got := sidebarListed(m); len(got) != 3 || m.liveSessionID() != "" {
-		t.Fatalf("enter on a folded header unfolds it and opens nothing: listed=%v live=%q", got, m.liveSessionID())
+	if got := sidebarListed(m); len(got) != 3 || m.liveSessionID() != "" || selName(m.left.sessions.sel) != "n1:b" {
+		t.Fatalf("enter on a folded header unfolds it, opens nothing and moves to beta: listed=%v live=%q sel=%q",
+			got, m.liveSessionID(), selName(m.left.sessions.sel))
 	}
-	m, _ = upd(m, keyMsg("enter"))
-	if got := sidebarListed(m); len(got) != 2 {
-		t.Fatalf("enter on an open header folds it: listed=%v", got)
-	}
+	m = typeKeys(m, "h")
 	c := &ctx{m: &m}
 	comp, _ := m.left.sessions.click(c, hitTarget{kind: hitRow, index: 2}, true)
 	m.left.sessions = comp.(sidebarSessionsComp)
-	if got := sidebarListed(m); len(got) != 3 || len(c.actions) != 0 {
-		t.Fatalf("a header click unfolds and opens nothing: listed=%v actions=%v", got, actionKinds(c))
+	if got := sidebarListed(m); len(got) != 3 || len(c.actions) != 0 || selName(m.left.sessions.sel) != "n1:b" {
+		t.Fatalf("a header click unfolds, opens nothing and moves to beta: listed=%v actions=%v sel=%q",
+			got, actionKinds(c), selName(m.left.sessions.sel))
+	}
+	comp, _ = m.left.sessions.click(c, hitTarget{kind: hitRow, index: 2}, true)
+	m.left.sessions = comp.(sidebarSessionsComp)
+	if got := sidebarListed(m); len(got) != 2 || selName(m.left.sessions.sel) != "WORKING" {
+		t.Fatalf("a click on an open header folds it and selects it: listed=%v sel=%q", got, selName(m.left.sessions.sel))
 	}
 }
 
 // Kill, rename and hover act on sessions only, not on a header.
 func TestSidebarSessionsHeaderHasNoSessionActions(t *testing.T) {
 	c := sidebarSessionsCtx()
-	s := sidebarSessionsComp{sel: sideRowKey{group: "WAITING"}}
+	s := sidebarSessionsComp{sel: sideRowKey{group: "WAITING"}, folded: map[string]bool{"WAITING": true}}
 	if menu := s.menu(c); menu != nil {
 		t.Errorf("menu on a header = %v, want none", menu)
 	}
@@ -621,5 +628,35 @@ func TestSidebarSessionsTabFollowsOpenSession(t *testing.T) {
 	s.left = s.left.setTab(&ctx{m: &s}, leftSessions)
 	if got := selName(s.left.sessions.sel); got != "n1:s1" {
 		t.Errorf("first Sessions tab over the screen: sel=%q, want n1:s1", got)
+	}
+}
+
+// gg and C-u scroll a section's open header back into view, though the
+// cursor skips it.
+func TestSidebarSessionsTopShowsOpenHeader(t *testing.T) {
+	m := withFocus(sidebarFilterModel(), leftSidebar)
+	view := func() string { return ansi.Strip(m.left.sessions.view(&ctx{m: &m}, 34, 4)) }
+	view()
+	m = typeKeys(m, "G")
+	if out := view(); strings.Contains(out, "WAITING") {
+		t.Fatalf("G leaves the WAITING header in view:\n%s", out)
+	}
+	m = typeKeys(m, "gg")
+	if got := selName(m.left.sessions.sel); got != "n1:a" {
+		t.Fatalf("gg moved the cursor to %q, want alpha", got)
+	}
+	if out := view(); !strings.Contains(out, "WAITING") || !strings.Contains(out, "alpha") {
+		t.Fatalf("gg does not show the WAITING header above alpha:\n%s", out)
+	}
+	m = typeKeys(m, "G")
+	view()
+	for _, want := range []struct{ id, header, name string }{{"n1:b", "WORKING", "beta"}, {"n1:a", "WAITING", "alpha"}} {
+		m, _ = upd(m, ctrlKey('u'))
+		if got := selName(m.left.sessions.sel); got != want.id {
+			t.Fatalf("C-u moved the cursor to %q, want %s", got, want.name)
+		}
+		if out := view(); !strings.Contains(out, want.header) || !strings.Contains(out, want.name) {
+			t.Fatalf("C-u does not show the %s header above %s:\n%s", want.header, want.name, out)
+		}
 	}
 }
