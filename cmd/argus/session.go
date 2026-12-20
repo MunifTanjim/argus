@@ -148,14 +148,17 @@ func sessionCmd(dial, human callerFor) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "session",
 		Short: "List, spawn, message and control agent sessions",
-		Long: `List, spawn, message and control agent sessions from inside an agent session.
-open is the exception: it opens one session in the TUI, from a terminal.
+		Long: `List, spawn, message and control agent sessions, inside an agent session
+or from your own terminal. Inside an agent session, spawn, send and kill act for
+that session; from your own terminal they act for you, as the TUI does. whoami,
+reply and respond work only inside an agent session. open opens one session in
+the TUI.
 
 Session IDs have the form <node>:<agent>:<agent session id>, for example
 home:claude:5f1c0e2a-... or home:opencode:ses_01J..., and are printed by list,
 spawn and whoami.
 
-Messages are asynchronous. send and reply return a message ID immediately and
+The rest is for agent sessions. Messages are asynchronous. send and reply return a message ID immediately and
 never wait. The recipient receives the message as a new prompt once it can take
 one, and any reply arrives later as a new prompt in your own session.
 
@@ -265,26 +268,29 @@ func firstLine(s string) string {
 func sessionSpawn(dial, human callerFor) *cobra.Command {
 	var p api.OrchSpawnParams
 	return dualSessionSub(dial, human, "spawn --agent <agent> [--cwd <dir>] [--name <name>] [--model <model>] [--node <id|label>] [--prompt <text>] [--request-id <id>]",
-		"Start a new agent session as your child",
+		"Start a new agent session",
 		`  argus session spawn --agent claude --cwd /path/to/repo --name reviewer --prompt "Review the diff on this branch"`,
 		cobra.NoArgs,
 		func(cmd *cobra.Command) {
-			cmd.Long = `Start a new agent session as your child.
+			cmd.Long = `Start a new agent session and print its session ID.
 
-Prints the child's session ID. With --prompt, the prompt becomes the child's task
-message and a second line "task <id>" prints that message's ID. The child reports
-with argus session reply <task-id> "<result>", and the result arrives in your
-session as a new prompt. Do not wait or poll for it.
+Inside an agent session, the new session is your child. With --prompt, the
+prompt becomes the child's task message and a second line "task <id>" prints
+that message's ID. The child reports with argus session reply <task-id>
+"<result>", and the result arrives in your session as a new prompt. Do not wait
+or poll for it. Prefer your native subagent tool when it can do the task. Use
+spawn when the task needs a different agent, or when the user asks for an argus
+session.
 
-Prefer your native subagent tool when it can do the task. Use spawn when the
-task needs a different agent, or when the user asks for an argus session.`
+From your own terminal, the session starts as it does from the TUI: --prompt is
+its first prompt, and --request-id is not accepted.`
 			f := cmd.Flags()
 			f.StringVar(&p.Agent, "agent", "", "agent to run: claude, codex or opencode")
 			f.StringVar(&p.Cwd, "cwd", "", "working directory (default: the current directory)")
 			f.StringVar(&p.Name, "name", "", "session name")
 			f.StringVar(&p.Model, "model", "", "model to use")
 			f.StringVar(&p.Node, "node", "", "ID or label of the node to start it on (default: this node); cwd refers to that node")
-			f.StringVar(&p.Prompt, "prompt", "", "task for the new session, sent as its task message")
+			f.StringVar(&p.Prompt, "prompt", "", "the new session's task message inside an agent session, else its first prompt")
 			f.StringVar(&p.RequestID, "request-id", "", requestIDUsage)
 			_ = cmd.MarkFlagRequired("agent")
 		},
@@ -429,10 +435,18 @@ const requestIDUsage = "retry key: a repeat with the same id returns the first r
 
 func sessionSend(dial, human callerFor) *cobra.Command {
 	var requestID string
-	return dualSessionSub(dial, human, "send <id> <text> [--request-id <id>]", "Send a message to a session; it arrives as a new prompt",
+	return dualSessionSub(dial, human, "send <id> <text> [--request-id <id>]", "Send a prompt to a session",
 		`  argus session send home:opencode:ses_01J... "Run the tests and report failures"`,
 		cobra.ExactArgs(2),
 		func(cmd *cobra.Command) {
+			cmd.Long = `Send text to a session as a prompt.
+
+Inside an agent session, the text is a message from your session: send prints
+its message ID at once, and the recipient gets it as a new prompt once it can
+take one.
+
+From your own terminal, the text is your prompt, as if you typed it in the
+session. The ID can also be a session name. --request-id is not accepted.`
 			cmd.Flags().StringVar(&requestID, "request-id", "", requestIDUsage)
 		},
 		func(cmd *cobra.Command, call caller, args []string, asJSON bool) error {
@@ -582,8 +596,15 @@ func sessionRename(dial callerFor) *cobra.Command {
 }
 
 func sessionKill(dial, human callerFor) *cobra.Command {
-	return dualSessionSub(dial, human, "kill <id>", "Kill a child session, or your own, with every session below it",
-		"  argus session kill home:claude:5f1c0e2a", cobra.ExactArgs(1), nil,
+	return dualSessionSub(dial, human, "kill <id>", "Kill a session with every session below it",
+		"  argus session kill home:claude:5f1c0e2a", cobra.ExactArgs(1),
+		func(cmd *cobra.Command) {
+			cmd.Long = `Kill a session with every session below it, and print the IDs killed.
+
+Inside an agent session, you can kill your children and your own session. From
+your own terminal, you can kill any session, and the ID can also be a session
+name.`
+		},
 		func(cmd *cobra.Command, call caller, args []string, asJSON bool) error {
 			var res api.OrchKillResult
 			if err := call(api.MethodOrchSessionKill, api.OrchTargetParams{Caller: callerInfo(), SessionID: args[0]}, &res); err != nil {

@@ -467,6 +467,17 @@ func TestSessionKillHumanPrintsKilled(t *testing.T) {
 	}
 }
 
+func TestSessionHelpCoversBothUsers(t *testing.T) {
+	cmd := sessionCmd(nil, nil)
+	if strings.Contains(cmd.Long, "from inside an agent session") || !strings.Contains(cmd.Long, "your own terminal") {
+		t.Errorf("session help:\n%s", cmd.Long)
+	}
+	spawn, _, err := cmd.Find([]string{"spawn"})
+	if err != nil || !strings.Contains(spawn.Long, "first prompt") {
+		t.Errorf("spawn help (err %v):\n%s", err, spawn.Long)
+	}
+}
+
 func TestSessionSpawnHumanDefaultsToLocalNode(t *testing.T) {
 	local := asUser()
 	local.results = map[string]any{api.MethodNodeIdentify: api.IdentifyResult{ID: "n1", Label: "home"}}
