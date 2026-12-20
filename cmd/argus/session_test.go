@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -18,10 +21,36 @@ type sessionFake struct {
 	method string
 	params any
 	result any
+	// results and errs answer by method, ahead of result.
+	results map[string]any
+	errs    map[string]error
+	calls   []string
+	// paramsBy is the last params by method.
+	paramsBy map[string]any
+	// before, when set, runs ahead of each call.
+	before func(method string)
 }
 
 func (f *sessionFake) call(method string, params, out any) error {
+	if f.before != nil {
+		f.before(method)
+	}
 	f.method, f.params = method, params
+	f.calls = append(f.calls, method)
+	if f.paramsBy == nil {
+		f.paramsBy = map[string]any{}
+	}
+	f.paramsBy[method] = params
+	if err := f.errs[method]; err != nil {
+		return err
+	}
+	if r, ok := f.results[method]; ok {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, out)
+	}
 	switch o := out.(type) {
 	case *api.OrchSendResult:
 		*o = f.result.(api.OrchSendResult)
@@ -38,13 +67,121 @@ func (f *sessionFake) call(method string, params, out any) error {
 }
 
 func runSession(t *testing.T, f *sessionFake, args ...string) (string, error) {
-	dial := func(*cobra.Command) (caller, func(), error) { return f.call, func() {}, nil }
-	root := &cobra.Command{Use: "argus"}
-	root.AddCommand(sessionCmd(dial))
-	root.SetArgs(append([]string{"session"}, args...))
+	root := sessionRoot(f, f, nil, args...)
 	var err error
 	out := captureStdout(t, func() { err = root.Execute() })
 	return out, err
+}
+
+// runSessionAs runs the session command with local as the local socket, which
+// fails to dial with localErr when set, and human as the connection a user
+// gets.
+func runSessionAs(t *testing.T, local, human *sessionFake, localErr error, args ...string) (stdout, stderr string, err error) {
+	root := sessionRoot(local, human, localErr, args...)
+	stdout, stderr = captureOutput(t, func() { err = root.Execute() })
+	return stdout, stderr, err
+}
+
+func sessionRoot(local, human *sessionFake, localErr error, args ...string) *cobra.Command {
+	dial := func(*cobra.Command) (caller, func(), error) {
+		if localErr != nil {
+			return nil, nil, localErr
+		}
+		return local.call, func() {}, nil
+	}
+	humanDial := func(*cobra.Command) (caller, func(), error) { return human.call, func() {}, nil }
+	root := &cobra.Command{Use: "argus"}
+	root.AddCommand(sessionCmd(dial, humanDial))
+	root.SetArgs(append([]string{"session"}, args...))
+	return root
+}
+
+// noSocket is the dial error of a local socket no node listens on.
+var noSocket = &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}
+
+// asUser is a local node that finds no agent caller.
+func asUser() *sessionFake {
+	noCaller := &api.RPCError{Code: api.CodeNoCaller, Message: "not running inside an argus agent session"}
+	return &sessionFake{errs: map[string]error{
+		api.MethodOrchSessionSpawn: noCaller,
+		api.MethodOrchMessageSend:  noCaller,
+		api.MethodOrchSessionKill:  noCaller,
+	}}
+}
+
+// spawned is a user connection whose spawn returns res and that lists the
+// session it started.
+func spawned(res api.SpawnResult, more map[string]any) *sessionFake {
+	results := map[string]any{
+		api.MethodSessionSpawn: res,
+		api.MethodSessionsList: []session.Session{{ID: "home:argus:%9", NodeID: "home", Agent: "claude", AgentSessionID: "u1"}},
+	}
+	maps.Copy(results, more)
+	return &sessionFake{results: results}
+}
+
+func TestSessionSpawnHumanUsesSessionsSpawn(t *testing.T) {
+	human := spawned(api.SpawnResult{SessionID: "home:argus:%9", AgentID: "home:claude:u1"}, nil)
+	out, _, err := runSessionAs(t, asUser(), human, nil, "spawn", "--agent", "claude", "--cwd", "/tmp", "--prompt", "hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := human.paramsBy[api.MethodSessionSpawn].(api.SpawnParams)
+	if !ok || p.Prompt != "hi" || p.Cwd != "/tmp" || p.Agent != "claude" {
+		t.Fatalf("calls = %v, spawn params = %+v", human.calls, p)
+	}
+	if out != "home:claude:u1\n" {
+		t.Errorf("out = %q", out)
+	}
+}
+
+func TestSessionSpawnHumanFallsBackToSessionID(t *testing.T) {
+	human := spawned(api.SpawnResult{SessionID: "home:argus:%9"}, nil)
+	out, _, err := runSessionAs(t, asUser(), human, nil, "spawn", "--agent", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "home:argus:%9\n" {
+		t.Errorf("out = %q", out)
+	}
+}
+
+func TestSessionSpawnHumanRejectsRequestID(t *testing.T) {
+	human := &sessionFake{}
+	_, stderr, err := runSessionAs(t, asUser(), human, nil, "spawn", "--agent", "claude", "--request-id", "r1")
+	if err == nil || !strings.Contains(stderr, "--request-id applies only inside an agent session") {
+		t.Fatalf("err = %v, stderr = %q", err, stderr)
+	}
+	if len(human.calls) > 0 {
+		t.Fatalf("human calls = %v", human.calls)
+	}
+}
+
+func TestSessionSpawnHumanNodeLabel(t *testing.T) {
+	human := spawned(api.SpawnResult{SessionID: "home:argus:%9"}, map[string]any{
+		api.MethodNodesList: api.NodesListResult{Nodes: []api.NodeDescriptor{{ID: "n1", Label: "home"}, {ID: "n2", Label: "mini"}}},
+	})
+	if _, _, err := runSessionAs(t, asUser(), human, nil, "spawn", "--agent", "claude", "--node", "mini"); err != nil {
+		t.Fatal(err)
+	}
+	if p := human.paramsBy[api.MethodSessionSpawn].(api.SpawnParams); p.NodeID != "n2" {
+		t.Fatalf("params = %+v", p)
+	}
+	if _, stderr, err := runSessionAs(t, asUser(), human, nil, "spawn", "--agent", "claude", "--node", "nope"); err == nil || !strings.Contains(stderr, "unknown node: nope") {
+		t.Fatalf("err = %v, stderr = %q", err, stderr)
+	}
+}
+
+func TestSessionSpawnAgentNotReadyStaysAgent(t *testing.T) {
+	local := &sessionFake{errs: map[string]error{api.MethodOrchSessionSpawn: &api.RPCError{Code: api.CodeNotReady, Message: "not ready"}}}
+	human := &sessionFake{}
+	_, stderr, err := runSessionAs(t, local, human, nil, "spawn", "--agent", "claude")
+	if err == nil || !strings.Contains(stderr, "not ready") {
+		t.Fatalf("err = %v, stderr = %q", err, stderr)
+	}
+	if len(human.calls) > 0 {
+		t.Fatalf("human calls = %v", human.calls)
+	}
 }
 
 func TestCallerEnvNamesIncludeAgentProcessEnv(t *testing.T) {
@@ -261,5 +398,34 @@ func TestSessionKillWarnsOnNotKilled(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "n2:s9") {
 		t.Fatalf("stderr = %q", stderr)
+	}
+}
+
+func TestSessionSpawnHumanDefaultsToLocalNode(t *testing.T) {
+	local := asUser()
+	local.results = map[string]any{api.MethodNodeIdentify: api.IdentifyResult{ID: "n1", Label: "home"}}
+	human := spawned(api.SpawnResult{SessionID: "home:argus:%9"}, map[string]any{
+		api.MethodNodesList: api.NodesListResult{Nodes: []api.NodeDescriptor{{ID: "n1", Label: "home"}, {ID: "n2", Label: "mini"}}},
+	})
+	if _, stderr, err := runSessionAs(t, local, human, nil, "spawn", "--agent", "claude"); err != nil {
+		t.Fatalf("err = %v, stderr = %q", err, stderr)
+	}
+	if p := human.paramsBy[api.MethodSessionSpawn].(api.SpawnParams); p.NodeID != "n1" {
+		t.Fatalf("params = %+v", p)
+	}
+}
+
+func TestSessionSpawnHumanJSONMatchesAgentShape(t *testing.T) {
+	human := spawned(api.SpawnResult{SessionID: "home:argus:%9", PaneID: "%9", AgentID: "home:claude:u1"}, nil)
+	out, _, err := runSessionAs(t, asUser(), human, nil, "spawn", "--agent", "claude", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("out = %q: %v", out, err)
+	}
+	if want := map[string]any{"session_id": "home:claude:u1"}; !maps.Equal(got, want) {
+		t.Fatalf("json = %v, want %v", got, want)
 	}
 }

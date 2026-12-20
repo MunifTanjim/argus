@@ -199,7 +199,11 @@ var errSilent = errors.New("")
 
 // fail prints a diagnostic prefixed with the command path (e.g. "argus start") and
 // returns errSilent, so callers report once and exit non-zero without cobra re-printing.
+// An errSilent error is already reported and comes back as is.
 func fail(cmd *cobra.Command, err error) error {
+	if errors.Is(err, errSilent) {
+		return err
+	}
 	shell.StdErrF("%s: %v\n", cmd.CommandPath(), err)
 	shell.StdErrF("%s", gatewayAuthHint(err))
 	return errSilent
