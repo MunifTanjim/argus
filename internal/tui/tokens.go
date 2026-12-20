@@ -6,6 +6,8 @@ import (
 
 	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
+
+	"github.com/MunifTanjim/argus/internal/theme"
 )
 
 // themeMode is how much of the theme comes from the terminal's palette.
@@ -58,6 +60,75 @@ type themeTokens struct {
 	pink, teal, indigo color.Color
 
 	syntax syntaxTokens
+
+	// overrides are the curated palette's own colors, nil for a theme
+	// derived from the terminal. The keys without a field above read them in
+	// initTheme (see ov).
+	overrides theme.Overrides
+}
+
+// ov returns the override of the key name, or def when the theme has no such
+// override.
+func (t themeTokens) ov(name string, def color.Color) color.Color {
+	return t.overrides.Or(name, def)
+}
+
+// fieldKeys are the TUI keys that resolve to a themeTokens field.
+// withOverrides applies them. initTheme reads the other TUI keys with ov.
+var fieldKeys = map[string]func(*themeTokens) *color.Color{
+	"surface":               func(t *themeTokens) *color.Color { return &t.surface },
+	"surface_raised":        func(t *themeTokens) *color.Color { return &t.surfaceRaised },
+	"line":                  func(t *themeTokens) *color.Color { return &t.line },
+	"text_secondary":        func(t *themeTokens) *color.Color { return &t.textSecondary },
+	"text_dim":              func(t *themeTokens) *color.Color { return &t.textDim },
+	"text_faint":            func(t *themeTokens) *color.Color { return &t.textMuted },
+	"quiet_title":           func(t *themeTokens) *color.Color { return &t.quietTitle },
+	"accent":                func(t *themeTokens) *color.Color { return &t.accent },
+	"accent_foreground":     func(t *themeTokens) *color.Color { return &t.onAccent },
+	"link":                  func(t *themeTokens) *color.Color { return &t.link },
+	"success":               func(t *themeTokens) *color.Color { return &t.success },
+	"warning":               func(t *themeTokens) *color.Color { return &t.warning },
+	"error":                 func(t *themeTokens) *color.Color { return &t.errorColor },
+	"pink":                  func(t *themeTokens) *color.Color { return &t.pink },
+	"teal":                  func(t *themeTokens) *color.Color { return &t.teal },
+	"indigo":                func(t *themeTokens) *color.Color { return &t.indigo },
+	"status.waiting":        func(t *themeTokens) *color.Color { return &t.waiting },
+	"status.waiting_border": func(t *themeTokens) *color.Color { return &t.waitingBorder },
+	"status.blocked":        func(t *themeTokens) *color.Color { return &t.blocked },
+	"status.blocked_border": func(t *themeTokens) *color.Color { return &t.blockedBorder },
+	"status.working":        func(t *themeTokens) *color.Color { return &t.working },
+	"status.working_badge":  func(t *themeTokens) *color.Color { return &t.workingBadge },
+	"diff.added":            func(t *themeTokens) *color.Color { return &t.diffAdd },
+	"diff.removed":          func(t *themeTokens) *color.Color { return &t.diffRemove },
+	"tool.read":             func(t *themeTokens) *color.Color { return &t.toolRead },
+	"tool.edit":             func(t *themeTokens) *color.Color { return &t.toolEdit },
+	"tool.write":            func(t *themeTokens) *color.Color { return &t.toolWrite },
+	"tool.shell":            func(t *themeTokens) *color.Color { return &t.toolShell },
+	"tool.search":           func(t *themeTokens) *color.Color { return &t.toolSearch },
+	"syntax.comment":        func(t *themeTokens) *color.Color { return &t.syntax.comment },
+	"syntax.tag":            func(t *themeTokens) *color.Color { return &t.syntax.tag },
+	"syntax.keyword":        func(t *themeTokens) *color.Color { return &t.syntax.keyword },
+	"syntax.string":         func(t *themeTokens) *color.Color { return &t.syntax.str },
+	"syntax.number":         func(t *themeTokens) *color.Color { return &t.syntax.number },
+	"syntax.title":          func(t *themeTokens) *color.Color { return &t.syntax.title },
+	"syntax.built_in":       func(t *themeTokens) *color.Color { return &t.syntax.builtIn },
+	"syntax.function":       func(t *themeTokens) *color.Color { return &t.syntax.function },
+	"syntax.variable":       func(t *themeTokens) *color.Color { return &t.syntax.variable },
+	"syntax.meta":           func(t *themeTokens) *color.Color { return &t.syntax.meta },
+	"syntax.inline_code":    func(t *themeTokens) *color.Color { return &t.inlineCode },
+}
+
+// withOverrides returns t with the overrides o: o replaces the fields of
+// fieldKeys, and initTheme reads the other keys. A color that is derived
+// from a replaced field does not change.
+func (t themeTokens) withOverrides(o theme.Overrides) themeTokens {
+	t.overrides = o
+	for name, field := range fieldKeys {
+		if c := o.Get(name); c != nil {
+			*field(&t) = c
+		}
+	}
+	return t
 }
 
 // syntaxTokens are the code highlighting colors.

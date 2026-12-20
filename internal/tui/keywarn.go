@@ -13,6 +13,8 @@ type kittyCheckMsg struct{}
 
 func (m model) withKeymaps(cfg config.TUIConfig, luaPath string) model {
 	km, errs := buildKeymap(cfg.Keymaps, cfg.KeyTimeout, cfg.LeaderKey)
+	// init.lua checks appearance.theme, so the user palettes load first.
+	errs = append(loadUserThemes(luaPath), errs...)
 	rt, luaErrs := loadLua(luaPath)
 	errs = append(errs, luaErrs...)
 	m.keys = km

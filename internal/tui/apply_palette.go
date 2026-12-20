@@ -12,12 +12,12 @@ import (
 var themeGen int
 
 // applyPalette sets the theme from the terminal palette p and the
-// appearance.palette setting, and drops what was drawn with the previous
+// appearance.theme setting, and drops what was drawn with the previous
 // theme. It runs before Bubble Tea starts, on the Bubble Tea goroutine after a
-// palette change, and when argus.set changes appearance.palette.
+// palette change, and when argus.set changes appearance.theme.
 func (m *model) applyPalette(p termPalette) {
 	termProfile = m.profile
-	initTheme(themeFor(p, m.profile, m.appearance.palette))
+	initTheme(themeFor(p, m.profile, m.appearance.theme))
 	initIcons()
 	initStyles()
 	m.render = newRenderCache()

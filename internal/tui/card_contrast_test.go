@@ -14,8 +14,8 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/MunifTanjim/argus/internal/palette"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/theme"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -28,6 +28,7 @@ func themeColors() map[string]*color.Color {
 		"ColorFocus": &ColorFocus, "ColorBlocked": &ColorBlocked, "ColorWaiting": &ColorWaiting,
 		"ColorBorder": &ColorBorder, "ColorUserBg": &ColorUserBg,
 		"ColorSurface": &ColorSurface, "ColorSurfaceRaised": &ColorSurfaceRaised,
+		"ColorCardSurface": &ColorCardSurface, "ColorCardCursor": &ColorCardCursor, "ColorTranscriptCursor": &ColorTranscriptCursor,
 		"ColorWaitingBorder": &ColorWaitingBorder, "ColorBlockedBorder": &ColorBlockedBorder,
 		"ColorQuietTitle":   &ColorQuietTitle,
 		"ColorAssistant":    &ColorAssistant,
@@ -68,7 +69,7 @@ func TestNoIndexedColors(t *testing.T) {
 		themes[name] = deriveTokens(fixture(name), colorprofile.TrueColor)
 		themes[name+" middle"] = deriveTokens(middlePalette(name), colorprofile.TrueColor)
 	}
-	for _, p := range palette.All() {
+	for _, p := range theme.All() {
 		themes[p.Name+" curated"] = curatedTokens(p, p.TerminalBg, p.TerminalFg)
 	}
 	for theme, tk := range themes {
@@ -262,7 +263,7 @@ var curatedCardAllowed = map[string]bool{
 func TestCuratedCardContrast(t *testing.T) {
 	defer setTestTheme()
 	keys := map[string]bool{}
-	for _, p := range palette.All() {
+	for _, p := range theme.All() {
 		for _, c := range cardChecks(curatedTokens(p, p.TerminalBg, p.TerminalFg), p.TerminalFg, p.TerminalBg) {
 			key := p.Name + ": " + c.name
 			keys[key] = true
@@ -299,7 +300,7 @@ func TestPrimaryTextIsTerminalForeground(t *testing.T) {
 // A curated palette draws primary text in the terminal foreground too.
 func TestCuratedPrimaryTextIsTerminalForeground(t *testing.T) {
 	defer setTestTheme()
-	for _, p := range palette.All() {
+	for _, p := range theme.All() {
 		initTheme(curatedTokens(p, p.TerminalBg, p.TerminalFg))
 		for name, c := range map[string]color.Color{"ColorTextPrimary": ColorTextPrimary} {
 			if hexOf(c) != hexOf(p.TerminalFg) {

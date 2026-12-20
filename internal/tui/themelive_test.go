@@ -9,7 +9,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/MunifTanjim/argus/internal/palette"
+	"github.com/MunifTanjim/argus/internal/theme"
 )
 
 // xColor writes c as an X color spec, the way a terminal answers OSC 4.
@@ -258,7 +258,7 @@ func TestLiveSwitchRematches(t *testing.T) {
 	for _, msg := range paletteReplies(fixture("gruvbox-light")) {
 		m, _ = upd(m, msg)
 	}
-	light, ok := palette.Lookup("gruvbox", false)
+	light, ok := theme.Lookup("gruvbox", false)
 	if !ok {
 		t.Fatal("no gruvbox light palette")
 	}

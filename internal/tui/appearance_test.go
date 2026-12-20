@@ -14,7 +14,7 @@ argus.set("appearance.hide_session_card_meta", true)
 	if len(errs) != 0 {
 		t.Fatalf("errs = %v", errs)
 	}
-	want := appearance{statusStyle: styleDot, palette: choiceAuto, hideSessionCardMeta: true}
+	want := appearance{statusStyle: styleDot, theme: choiceAuto, hideSessionCardMeta: true}
 	if rt.appearance != want {
 		t.Errorf("rt.appearance = %+v, want %+v", rt.appearance, want)
 	}
@@ -117,42 +117,60 @@ func TestNewModelStartsWithDefaultAppearance(t *testing.T) {
 	}
 }
 
-func TestSetAppearancePalette(t *testing.T) {
+func TestSetAppearanceTheme(t *testing.T) {
 	for _, tt := range []struct {
 		value string
-		want  paletteChoice
+		want  themeChoice
 	}{
 		{"nord", "nord"},
 		{"tokyoNight", "tokyo-night"},
 		{"derived", choiceDerived},
 		{"auto", choiceAuto},
 	} {
-		rt, errs := loadSrc(t, `argus.set("appearance.palette", "`+tt.value+`")`)
+		rt, errs := loadSrc(t, `argus.set("appearance.theme", "`+tt.value+`")`)
 		if len(errs) != 0 {
 			t.Errorf("%s: errs = %v", tt.value, errs)
 			continue
 		}
-		if rt.appearance.palette != tt.want {
-			t.Errorf("%s: palette = %q, want %q", tt.value, rt.appearance.palette, tt.want)
+		if rt.appearance.theme != tt.want {
+			t.Errorf("%s: theme = %q, want %q", tt.value, rt.appearance.theme, tt.want)
 		}
 	}
 
-	rt, errs := loadSrc(t, `argus.set("appearance.palette", "nord")
-argus.set("appearance.palette", "dracula")`)
+	rt, errs := loadSrc(t, `argus.set("appearance.theme", "nord")
+argus.set("appearance.theme", "dracula")`)
 	if len(errs) != 1 {
 		t.Fatalf("errs = %v, want 1", errs)
 	}
-	for _, w := range []string{"appearance.palette", `invalid value "dracula"`, "auto", "derived", "gruvbox", "catppuccin", "tokyo-night", "nord", "solarized", "kanagawa"} {
+	for _, w := range []string{"appearance.theme", `invalid value "dracula"`, "auto", "derived", "gruvbox", "catppuccin", "tokyo-night", "nord", "solarized", "kanagawa"} {
 		if !strings.Contains(errs[0], w) {
 			t.Errorf("err = %q, want contains %q", errs[0], w)
 		}
 	}
-	if rt.appearance.palette != "nord" {
-		t.Errorf("palette = %q after a bad value, want nord", rt.appearance.palette)
+	if rt.appearance.theme != "nord" {
+		t.Errorf("theme = %q after a bad value, want nord", rt.appearance.theme)
 	}
 }
 
-func TestPaletteSettingReappliesLive(t *testing.T) {
+// appearance.palette is the old name of appearance.theme: it still sets the
+// theme, and the footer shows a deprecation warning, once.
+func TestDeprecatedPaletteKey(t *testing.T) {
+	rt, errs := loadSrc(t, `argus.set("appearance.palette", "nord")
+argus.set("appearance.palette", "gruvbox")`)
+	if rt.appearance.theme != "gruvbox" {
+		t.Errorf("theme = %q, want gruvbox", rt.appearance.theme)
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0], "appearance.palette is deprecated; use appearance.theme") {
+		t.Fatalf("errs = %v, want one deprecation warning", errs)
+	}
+	rt, errs = loadSrc(t, `argus.set("appearance.palette", "nord")
+error("boom")`)
+	if len(errs) != 2 || !strings.Contains(errs[0], "deprecated") || !strings.Contains(errs[1], "boom") {
+		t.Fatalf("errs = %v, want the warning, then the error", errs)
+	}
+}
+
+func TestThemeSettingReappliesLive(t *testing.T) {
 	defer setTestTheme()
 	m := paletteModel()
 	m.applyPalette(userGruvbox())
@@ -160,9 +178,9 @@ func TestPaletteSettingReappliesLive(t *testing.T) {
 		t.Fatalf("surface %s before the change, want #282828", got)
 	}
 	before := themeGen
-	m = runSetOn(t, m, "appearance.palette", "derived")
-	if m.appearance.palette != choiceDerived {
-		t.Fatalf("palette = %q, want derived", m.appearance.palette)
+	m = runSetOn(t, m, "appearance.theme", "derived")
+	if m.appearance.theme != choiceDerived {
+		t.Fatalf("palette = %q, want derived", m.appearance.theme)
 	}
 	if got := hexOf(ColorSurface); got == "#282828" {
 		t.Error("surface is still #282828 after the change to derived")
@@ -179,7 +197,7 @@ func TestOtherSettingKeepsTheme(t *testing.T) {
 	m.applyPalette(userGruvbox())
 	before := themeGen
 	m = runSetOn(t, m, "appearance.status_style", "dot")
-	m = runSetOn(t, m, "appearance.palette", "auto")
+	m = runSetOn(t, m, "appearance.theme", "auto")
 	if themeGen != before {
 		t.Errorf("themeGen = %d, want %d", themeGen, before)
 	}

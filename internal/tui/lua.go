@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,19 @@ type luaRuntime struct {
 	deadline *luaDeadline
 
 	appearance appearance
+	// warnings are the footer lines of problems that did not stop init.lua.
+	warnings []string
+}
+
+// warn shows msg in the footer: after init.lua loads, or at once in an action.
+func (rt *luaRuntime) warn(msg string) {
+	if rt.cur != nil {
+		rt.cur.flash = msg
+		return
+	}
+	if !slices.Contains(rt.warnings, msg) {
+		rt.warnings = append(rt.warnings, msg)
+	}
 }
 
 // luaDeadline is a context that expires luaCallTimeout after it starts, not
@@ -229,9 +243,9 @@ func loadLuaSource(src, dir string) (*luaRuntime, []string) {
 		rt.keys[i].title = rt.actions[k.action].title
 	}
 	if err != nil {
-		return rt, []string{luaErrText(err)}
+		return rt, append(rt.warnings, luaErrText(err))
 	}
-	return rt, nil
+	return rt, rt.warnings
 }
 
 func luaPrint(L *lua.LState) int {

@@ -1,0 +1,581 @@
+# The built-in themes of the argus app and TUI. Each entry is one theme, with
+# a dark variant, a light variant, or both. Overrides at the top of an entry
+# apply to both variants, below the overrides of a variant.
+# app/lib/ui/theme/palettes.g.dart is generated from this file. Comments name
+# the upstream color a value comes from.
+#
+# bg0..bg2 are surfaces, fg0/fg1 text, dim muted text. ansi holds the 16
+# terminal colors in two groups, normal and bright, each with black, red,
+# green, yellow, blue, magenta, cyan and white. overrides are optional per-key
+# colors, written as scoped maps (status: {waiting_border: ...}). The keys are
+# listed in docs/guide/themes.md.
+
+# Gruvbox dark, hard contrast (https://github.com/morhetz/gruvbox).
+- id: gruvbox
+  dark:
+    dart_name: gruvboxDark
+    name: Gruvbox
+    bg0: "#1d2021" # bg0_h
+    bg1: "#282828" # bg0
+    bg2: "#3c3836" # bg1
+    fg0: "#ebdbb2" # fg1
+    fg1: "#d5c4a1" # fg2
+    dim: "#928374" # gray
+    red: "#fb4934"
+    orange: "#fe8019"
+    yellow: "#fabd2f"
+    green: "#b8bb26"
+    aqua: "#8ec07c"
+    blue: "#83a598"
+    purple: "#d3869b" # not in Gruvbox; today's team pink
+    terminal_fg: "#ebdbb2"
+    terminal_bg: "#1d2021"
+    ansi:
+      normal:
+        black: "#282828"
+        red: "#cc241d"
+        green: "#98971a"
+        yellow: "#d79921"
+        blue: "#458588"
+        magenta: "#b16286"
+        cyan: "#689d6a"
+        white: "#a89984"
+      bright:
+        black: "#928374"
+        red: "#fb4934"
+        green: "#b8bb26"
+        yellow: "#fabd2f"
+        blue: "#83a598"
+        magenta: "#d3869b"
+        cyan: "#8ec07c"
+        white: "#ebdbb2"
+    overrides:
+      error_surface: "#3c1f1d"
+      busy: "#d79921" # gruvboxNeutralYellow
+      status:
+        blocked_surface: "#32281d"
+        blocked_border: "#7c5f1e"
+        waiting_surface: "#1f2b2c"
+        waiting_border: "#45707a"
+        working_badge: "#689d6a" # neutral aqua
+      git:
+        change_modified: "#d79921" # gruvboxNeutralYellow
+        commit_hash: "#d79921" # gruvboxNeutralYellow
+      syntax:
+        comment: "#665c54"
+        tag: "#bdae93"
+        meta: "#d65d0e"
+  # Gruvbox light, hard contrast (https://github.com/morhetz/gruvbox).
+  light:
+    dart_name: gruvboxLight
+    name: Gruvbox Light
+    bg0: "#f9f5d7" # light0_hard
+    bg1: "#fbf1c7" # light0
+    bg2: "#ebdbb2" # light1
+    fg0: "#3c3836" # dark1 (fg1)
+    fg1: "#504945" # dark2 (fg2)
+    dim: "#928374" # gray
+    red: "#9d0006" # faded red
+    orange: "#af3a03"
+    yellow: "#b57614"
+    green: "#79740e"
+    aqua: "#427b58"
+    blue: "#076678"
+    purple: "#8f3f71" # not in Gruvbox; faded purple
+    terminal_fg: "#3c3836"
+    terminal_bg: "#f9f5d7"
+    ansi:
+      normal:
+        black: "#fbf1c7"
+        red: "#cc241d"
+        green: "#98971a"
+        yellow: "#d79921"
+        blue: "#458588"
+        magenta: "#b16286"
+        cyan: "#689d6a"
+        white: "#7c6f64"
+      bright:
+        black: "#928374"
+        red: "#9d0006"
+        green: "#79740e"
+        yellow: "#b57614"
+        blue: "#076678"
+        magenta: "#8f3f71"
+        cyan: "#427b58"
+        white: "#3c3836"
+
+# Catppuccin Mocha (https://github.com/catppuccin/palette).
+- id: catppuccin
+  dark:
+    dart_name: catppuccinMocha
+    name: Catppuccin Mocha
+    bg0: "#1e1e2e" # base
+    bg1: "#313244" # surface0
+    bg2: "#45475a" # surface1
+    fg0: "#cdd6f4" # text
+    fg1: "#bac2de" # subtext1
+    dim: "#7f849c" # overlay1
+    red: "#f38ba8"
+    orange: "#fab387" # peach
+    yellow: "#f9e2af"
+    green: "#a6e3a1"
+    aqua: "#94e2d5" # teal
+    blue: "#89b4fa"
+    purple: "#cba6f7" # mauve
+    terminal_fg: "#cdd6f4"
+    terminal_bg: "#1e1e2e"
+    ansi:
+      normal:
+        black: "#45475a"
+        red: "#f38ba8"
+        green: "#a6e3a1"
+        yellow: "#f9e2af"
+        blue: "#89b4fa"
+        magenta: "#f5c2e7"
+        cyan: "#94e2d5"
+        white: "#a6adc8"
+      bright:
+        black: "#585b70"
+        red: "#f37799"
+        green: "#89d88b"
+        yellow: "#ebd391"
+        blue: "#74a8fc"
+        magenta: "#f2aede"
+        cyan: "#6bd7ca"
+        white: "#bac2de"
+    overrides:
+      syntax:
+        comment: "#9399b2" # overlay2
+  # Catppuccin Latte (https://github.com/catppuccin/palette).
+  light:
+    dart_name: catppuccinLatte
+    name: Catppuccin Latte
+    bg0: "#eff1f5" # base
+    bg1: "#e6e9ef" # mantle, Catppuccin's pane color
+    bg2: "#bcc0cc" # surface1
+    fg0: "#4c4f69" # text
+    fg1: "#5c5f77" # subtext1
+    dim: "#8c8fa1" # overlay1
+    red: "#d20f39"
+    orange: "#fe640b" # peach
+    yellow: "#df8e1d"
+    green: "#40a02b"
+    aqua: "#179299" # teal
+    blue: "#1e66f5"
+    purple: "#8839ef" # mauve
+    terminal_fg: "#4c4f69"
+    terminal_bg: "#eff1f5"
+    ansi:
+      normal:
+        black: "#5c5f77"
+        red: "#d20f39"
+        green: "#40a02b"
+        yellow: "#df8e1d"
+        blue: "#1e66f5"
+        magenta: "#ea76cb"
+        cyan: "#179299"
+        white: "#acb0be"
+      bright:
+        black: "#6c6f85"
+        red: "#de293e"
+        green: "#49af3d"
+        yellow: "#eea02d"
+        blue: "#456eff"
+        magenta: "#fe85d8"
+        cyan: "#2d9fa8"
+        white: "#bcc0cc"
+    overrides:
+      text_dim: "#6c6f85" # subtext0
+      syntax:
+        comment: "#7c7f93" # overlay2
+
+# Tokyo Night, night style (https://github.com/folke/tokyonight.nvim).
+- id: tokyo-night
+  dark:
+    dart_name: tokyoNight
+    name: Tokyo Night
+    bg0: "#1a1b26" # bg
+    bg1: "#292e42" # bg_highlight
+    bg2: "#3b4261" # fg_gutter
+    fg0: "#c0caf5" # fg
+    fg1: "#a9b1d6" # fg_dark
+    dim: "#565f89" # comment
+    red: "#f7768e"
+    orange: "#ff9e64"
+    yellow: "#e0af68"
+    green: "#9ece6a"
+    aqua: "#7dcfff" # cyan
+    blue: "#7aa2f7"
+    purple: "#bb9af7" # magenta // magenta2
+    terminal_fg: "#c0caf5"
+    terminal_bg: "#1a1b26"
+    ansi:
+      normal:
+        black: "#15161e"
+        red: "#f7768e"
+        green: "#9ece6a"
+        yellow: "#e0af68"
+        blue: "#7aa2f7"
+        magenta: "#bb9af7"
+        cyan: "#7dcfff"
+        white: "#a9b1d6"
+      bright:
+        black: "#414868"
+        red: "#ff899d"
+        green: "#9fe044"
+        yellow: "#faba4a"
+        blue: "#8db0ff"
+        magenta: "#c7a9ff"
+        cyan: "#a4daff"
+        white: "#c0caf5"
+    overrides:
+      text_dim: "#737aa2" # dark5
+      syntax:
+        keyword: "#9d7cd8" # purple
+  # Tokyo Night, day style (https://github.com/folke/tokyonight.nvim).
+  light:
+    dart_name: tokyoNightDay
+    name: Tokyo Night Day
+    bg0: "#e1e2e7" # bg
+    bg1: "#d0d5e3" # bg_dark, the sidebar and float color
+    bg2: "#a8aecb" # fg_gutter
+    fg0: "#3760bf" # fg
+    fg1: "#6172b0" # fg_dark
+    dim: "#848cb5" # comment
+    red: "#f52a65"
+    orange: "#b15c00"
+    yellow: "#8c6c3e"
+    green: "#587539"
+    aqua: "#007197" # cyan
+    blue: "#2e7de9"
+    purple: "#9854f1" # magenta // magenta2
+    terminal_fg: "#3760bf"
+    terminal_bg: "#e1e2e7"
+    ansi:
+      normal:
+        black: "#b4b5b9"
+        red: "#f52a65"
+        green: "#587539"
+        yellow: "#8c6c3e"
+        blue: "#2e7de9"
+        magenta: "#9854f1"
+        cyan: "#007197"
+        white: "#6172b0"
+      bright:
+        black: "#a1a6c5"
+        red: "#ff4774"
+        green: "#5c8524"
+        yellow: "#a27629"
+        blue: "#358aff"
+        magenta: "#a463ff"
+        cyan: "#007ea8"
+        white: "#3760bf"
+    overrides:
+      text_dim: "#68709a" # dark5
+      syntax:
+        keyword: "#7847bd" # purple
+
+# Nord (https://www.nordtheme.com). The ansi list is Nord's terminal colors
+# (nord-alacritty, nord-iterm2). The syntax overrides are Nord's syntax roles:
+# types nord7, functions nord8, keywords nord9, preprocessor nord10, numbers
+# nord15.
+- id: nord
+  dark:
+    dart_name: nord
+    name: Nord
+    bg0: "#2e3440" # nord0
+    bg1: "#3b4252" # nord1
+    bg2: "#434c5e" # nord2
+    fg0: "#eceff4" # nord6
+    fg1: "#d8dee9" # nord4
+    # nord3 bright, the comment color of Nord's editor ports.
+    dim: "#616e88"
+    red: "#bf616a" # nord11
+    orange: "#d08770" # nord12
+    yellow: "#ebcb8b" # nord13
+    green: "#a3be8c" # nord14
+    aqua: "#88c0d0" # nord8
+    blue: "#81a1c1" # nord9
+    purple: "#b48ead" # not in Nord
+    terminal_fg: "#d8dee9" # nord4
+    terminal_bg: "#2e3440" # nord0
+    ansi:
+      normal:
+        black: "#3b4252" # nord1
+        red: "#bf616a" # nord11
+        green: "#a3be8c" # nord14
+        yellow: "#ebcb8b" # nord13
+        blue: "#81a1c1" # nord9
+        magenta: "#b48ead" # nord15
+        cyan: "#88c0d0" # nord8
+        white: "#e5e9f0" # nord5
+      bright:
+        black: "#4c566a" # nord3
+        red: "#bf616a" # nord11
+        green: "#a3be8c" # nord14
+        yellow: "#ebcb8b" # nord13
+        blue: "#81a1c1" # nord9
+        magenta: "#b48ead" # nord15
+        cyan: "#8fbcbb" # nord7
+        white: "#eceff4" # nord6
+    overrides:
+      syntax:
+        built_in: "#8fbcbb" # nord7
+        function: "#88c0d0" # nord8
+        keyword: "#81a1c1" # nord9
+        meta: "#5e81ac" # nord10
+        number: "#b48ead" # nord15
+  # Nord ships no light theme, and its Frost and Aurora hues are too light to
+  # read on Snow Storm. The OnSnow colors keep each hue and saturation, with the
+  # lightness lowered until the color reaches 3:1 on nord5. nord10 and nord11
+  # already do. The ansi list is ours: black and white swap to Snow Storm and
+  # Polar Night, and the hues use the OnSnow variants. The syntax overrides are
+  # Nord's roles with the OnSnow variants.
+  #
+  # Nord on Snow Storm (https://www.nordtheme.com).
+  light:
+    dart_name: nordLight
+    name: Nord Light
+    bg0: "#eceff4" # nord6
+    bg1: "#e5e9f0" # nord5
+    bg2: "#d8dee9" # nord4
+    fg0: "#2e3440" # nord0
+    fg1: "#3b4252" # nord1
+    dim: "#4c566a" # nord3
+    red: "#bf616a" # nord11
+    orange: "#c66d51" # nord12OnSnow
+    yellow: "#ad7d1e" # nord13OnSnow
+    green: "#6d8e50" # nord14OnSnow
+    aqua: "#418ea4" # nord8OnSnow
+    blue: "#5e81ac" # nord10
+    purple: "#a5779c" # not in Nord
+    terminal_fg: "#2e3440" # nord0
+    terminal_bg: "#eceff4" # nord6
+    ansi:
+      normal:
+        black: "#e5e9f0" # nord5
+        red: "#bf616a" # nord11
+        green: "#6d8e50" # nord14OnSnow
+        yellow: "#ad7d1e" # nord13OnSnow
+        blue: "#5e81ac" # nord10
+        magenta: "#a5779c" # nord15OnSnow
+        cyan: "#418ea4" # nord8OnSnow
+        white: "#4c566a" # nord3
+      bright:
+        black: "#d8dee9" # nord4
+        red: "#bf616a" # nord11
+        green: "#6d8e50" # nord14OnSnow
+        yellow: "#ad7d1e" # nord13OnSnow
+        blue: "#5e81ac" # nord10
+        magenta: "#a5779c" # nord15OnSnow
+        cyan: "#568f8e" # nord7OnSnow
+        white: "#2e3440" # nord0
+    overrides:
+      syntax:
+        built_in: "#568f8e" # nord7OnSnow
+        function: "#418ea4" # nord8OnSnow
+        keyword: "#5e81ac" # nord10
+        meta: "#5e81ac" # nord10
+        number: "#a5779c" # nord15OnSnow
+
+# Solarized dark (https://ethanschoonover.com/solarized/). The ansi list is
+# Solarized's terminal colors, shared by dark and light.
+- id: solarized
+  dark:
+    dart_name: solarizedDark
+    name: Solarized Dark
+    bg0: "#002b36" # base03
+    bg1: "#073642" # base02
+    bg2: "#586e75" # base01
+    fg0: "#93a1a1" # base1
+    fg1: "#839496" # base0
+    dim: "#586e75" # base01
+    red: "#dc322f" # solRed
+    orange: "#cb4b16" # solOrange
+    yellow: "#b58900" # solYellow
+    green: "#859900" # solGreen
+    aqua: "#2aa198" # solCyan
+    blue: "#268bd2" # solBlue
+    purple: "#6c71c4" # solViolet
+    terminal_fg: "#839496" # base0
+    terminal_bg: "#002b36" # base03
+    ansi:
+      normal:
+        black: "#073642" # base02
+        red: "#dc322f" # solRed
+        green: "#859900" # solGreen
+        yellow: "#b58900" # solYellow
+        blue: "#268bd2" # solBlue
+        magenta: "#d33682" # solMagenta
+        cyan: "#2aa198" # solCyan
+        white: "#eee8d5" # base2
+      bright:
+        black: "#002b36" # base03
+        red: "#cb4b16" # solOrange
+        green: "#586e75" # base01
+        yellow: "#657b83" # base00
+        blue: "#839496" # base0
+        magenta: "#6c71c4" # solViolet
+        cyan: "#93a1a1" # base1
+        white: "#fdf6e3" # base3
+    overrides:
+      # Solarized has two background tones; base01 is a content tone, fine for
+      # lines but not as a fill under text.
+      surface_raised: "#073642" # base02
+      syntax:
+        # Solarized vim groups: Statement green, Constant cyan, Type yellow,
+        # Identifier blue.
+        keyword: "#859900" # solGreen
+        string: "#2aa198" # solCyan
+        number: "#2aa198" # solCyan
+        built_in: "#b58900" # solYellow
+        variable: "#268bd2" # solBlue
+  # Solarized light (https://ethanschoonover.com/solarized/).
+  light:
+    dart_name: solarizedLight
+    name: Solarized Light
+    bg0: "#fdf6e3" # base3
+    bg1: "#eee8d5" # base2
+    bg2: "#93a1a1" # base1
+    fg0: "#586e75" # base01
+    fg1: "#657b83" # base00
+    dim: "#93a1a1" # base1
+    red: "#dc322f" # solRed
+    orange: "#cb4b16" # solOrange
+    yellow: "#b58900" # solYellow
+    green: "#859900" # solGreen
+    aqua: "#2aa198" # solCyan
+    blue: "#268bd2" # solBlue
+    purple: "#6c71c4" # solViolet
+    terminal_fg: "#657b83" # base00
+    terminal_bg: "#fdf6e3" # base3
+    ansi:
+      normal:
+        black: "#073642" # base02
+        red: "#dc322f" # solRed
+        green: "#859900" # solGreen
+        yellow: "#b58900" # solYellow
+        blue: "#268bd2" # solBlue
+        magenta: "#d33682" # solMagenta
+        cyan: "#2aa198" # solCyan
+        white: "#eee8d5" # base2
+      bright:
+        black: "#002b36" # base03
+        red: "#cb4b16" # solOrange
+        green: "#586e75" # base01
+        yellow: "#657b83" # base00
+        blue: "#839496" # base0
+        magenta: "#6c71c4" # solViolet
+        cyan: "#93a1a1" # base1
+        white: "#fdf6e3" # base3
+    overrides:
+      surface_raised: "#eee8d5" # base2
+      syntax:
+        # Solarized vim groups: Statement green, Constant cyan, Type yellow,
+        # Identifier blue.
+        keyword: "#859900" # solGreen
+        string: "#2aa198" # solCyan
+        number: "#2aa198" # solCyan
+        built_in: "#b58900" # solYellow
+        variable: "#268bd2" # solBlue
+
+# Kanagawa (https://github.com/rebelot/kanagawa.nvim). Roles follow the wave
+# and lotus themes in lua/kanagawa/themes.lua.
+#
+# Kanagawa wave (https://github.com/rebelot/kanagawa.nvim).
+- id: kanagawa
+  dark:
+    dart_name: kanagawaWave
+    name: Kanagawa Wave
+    bg0: "#1f1f28" # sumiInk3 (bg)
+    bg1: "#2a2a37" # sumiInk4 (bg_p1)
+    bg2: "#363646" # sumiInk5 (bg_p2)
+    fg0: "#dcd7ba" # fujiWhite (fg)
+    fg1: "#c8c093" # oldWhite (fg_dim)
+    dim: "#727169" # fujiGray (comment)
+    red: "#e46876" # waveRed
+    orange: "#ffa066" # surimiOrange
+    yellow: "#e6c384" # carpYellow
+    green: "#98bb6c" # springGreen
+    aqua: "#7aa89f" # waveAqua2
+    blue: "#7e9cd8" # crystalBlue
+    purple: "#957fb8" # oniViolet // sakuraPink
+    terminal_fg: "#dcd7ba"
+    terminal_bg: "#1f1f28"
+    ansi:
+      normal:
+        black: "#16161d" # sumiInk0
+        red: "#c34043" # autumnRed
+        green: "#76946a" # autumnGreen
+        yellow: "#c0a36e" # boatYellow2
+        blue: "#7e9cd8" # crystalBlue
+        magenta: "#957fb8" # oniViolet
+        cyan: "#6a9589" # waveAqua1
+        white: "#c8c093" # oldWhite
+      bright:
+        black: "#727169" # fujiGray
+        red: "#e82424" # samuraiRed
+        green: "#98bb6c" # springGreen
+        yellow: "#e6c384" # carpYellow
+        blue: "#7fb4ca" # springBlue
+        magenta: "#938aa9" # springViolet1
+        cyan: "#7aa89f" # waveAqua2
+        white: "#dcd7ba" # fujiWhite
+    overrides:
+      text_dim: "#717c7c" # katanaGray
+      warning: "#ff9e3b" # roninYellow (diag warning)
+      git:
+        change_added: "#76946a" # autumnGreen (vcs)
+        change_modified: "#dca561" # autumnYellow (vcs)
+        change_deleted: "#c34043" # autumnRed (vcs)
+      syntax:
+        number: "#d27e99" # sakuraPink
+        variable: "#e6c384" # carpYellow (identifier)
+        meta: "#e46876" # waveRed (preproc)
+  # Kanagawa lotus (https://github.com/rebelot/kanagawa.nvim).
+  light:
+    dart_name: kanagawaLotus
+    name: Kanagawa Lotus
+    bg0: "#f2ecbc" # lotusWhite3 (bg)
+    bg1: "#e5ddb0" # lotusWhite2 (bg_m1)
+    bg2: "#d5cea3" # lotusWhite0 (float bg)
+    fg0: "#545464" # lotusInk1 (fg)
+    # lotusGray2 (float border). Upstream fg_dim, lotusInk2, is darker than fg.
+    fg1: "#716e61"
+    dim: "#8a8980" # lotusGray3 (comment)
+    red: "#c84053" # lotusRed
+    orange: "#cc6d00" # lotusOrange
+    yellow: "#77713f" # lotusYellow
+    green: "#6f894e" # lotusGreen
+    aqua: "#597b75" # lotusAqua
+    blue: "#4d699b" # lotusBlue4
+    purple: "#624c83" # lotusViolet4 // lotusPink
+    terminal_fg: "#545464"
+    terminal_bg: "#f2ecbc"
+    ansi:
+      normal:
+        black: "#1f1f28" # sumiInk3
+        red: "#c84053" # lotusRed
+        green: "#6f894e" # lotusGreen
+        yellow: "#77713f" # lotusYellow
+        blue: "#4d699b" # lotusBlue4
+        magenta: "#b35b79" # lotusPink
+        cyan: "#597b75" # lotusAqua
+        white: "#545464" # lotusInk1
+      bright:
+        black: "#8a8980" # lotusGray3
+        red: "#d7474b" # lotusRed2
+        green: "#6e915f" # lotusGreen2
+        yellow: "#836f4a" # lotusYellow2
+        blue: "#6693bf" # lotusTeal2
+        magenta: "#624c83" # lotusViolet4
+        cyan: "#5e857a" # lotusAqua2
+        white: "#43436c" # lotusInk2
+    overrides:
+      git:
+        change_added: "#6e915f" # lotusGreen2 (vcs)
+        change_deleted: "#d7474b" # lotusRed2 (vcs)
+      syntax:
+        number: "#b35b79" # lotusPink
+        variable: "#77713f" # lotusYellow (identifier)
+        meta: "#c84053" # lotusRed (preproc)

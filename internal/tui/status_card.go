@@ -13,7 +13,7 @@ import (
 type cardFrame struct {
 	mark     color.Color // stripe color: sessionColor, or ColorBlocked
 	border   color.Color // filled style only; ColorBorder unless waiting/blocked
-	selected bool        // the cursor's card: raised surface and the cursor bar; the stripe keeps its color
+	selected bool        // the cursor's card: ColorCardCursor and the cursor bar; the stripe keeps its color
 }
 
 func (m model) cardGap() bool { return m.appearance.statusStyle == styleFilled }
@@ -32,6 +32,11 @@ func bgPrefix(c color.Color) string { return sgrPrefix(lipgloss.NewStyle().Backg
 // surfaceBg and raisedBg are bgPrefix of ColorSurface and ColorSurfaceRaised,
 // set by initTheme.
 var surfaceBg, raisedBg string
+
+// cardSurfaceBg, cardCursorBg and transcriptCursorBg are bgPrefix of
+// ColorCardSurface, ColorCardCursor and ColorTranscriptCursor, set by
+// initTheme.
+var cardSurfaceBg, cardCursorBg, transcriptCursorBg string
 
 // sgrReset matches an SGR sequence that starts with a reset: \x1b[m, \x1b[0m
 // or \x1b[0;31m.
@@ -66,9 +71,9 @@ func cardHeight(body []string) int {
 }
 
 func (m model) cardRows(f cardFrame, body []string, cardW int) []string {
-	surface, bg := ColorSurface, surfaceBg
+	surface, bg := ColorCardSurface, cardSurfaceBg
 	if f.selected {
-		surface, bg = ColorSurfaceRaised, raisedBg
+		surface, bg = ColorCardCursor, cardCursorBg
 	}
 	inner := m.cardInnerWidth(cardW)
 	edge := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }

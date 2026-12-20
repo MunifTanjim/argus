@@ -7,34 +7,34 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/lucasb-eyer/go-colorful"
 
-	"github.com/MunifTanjim/argus/internal/palette"
+	"github.com/MunifTanjim/argus/internal/theme"
 )
 
-// paletteChoice is the user's theme setting: auto, derived, or a palette family id.
-type paletteChoice string
+// themeChoice is the user's theme setting: auto, derived, or a theme id.
+type themeChoice string
 
 const (
-	choiceAuto    paletteChoice = "auto"
-	choiceDerived paletteChoice = "derived"
+	choiceAuto    themeChoice = theme.IDAuto
+	choiceDerived themeChoice = theme.IDDerived
 )
 
 // matchThreshold is the largest CIEDE2000 distance at which a terminal color
-// counts as a curated palette's color. It absorbs rounding in the terminal's
+// counts as a curated theme's color. It absorbs rounding in the terminal's
 // color reply.
 const matchThreshold = 2.0
 
-// parsePaletteChoice parses auto, derived, a family id (kebab-case), or the
+// parseThemeChoice parses auto, derived, a family id (kebab-case), or the
 // app's camelCase enum name of a family.
-func parsePaletteChoice(s string) (paletteChoice, bool) {
+func parseThemeChoice(s string) (themeChoice, bool) {
 	switch s {
 	case string(choiceAuto):
 		return choiceAuto, true
 	case string(choiceDerived):
 		return choiceDerived, true
 	}
-	for _, p := range palette.All() {
+	for _, p := range allThemes() {
 		if s == p.ID || s == camelCase(p.ID) {
-			return paletteChoice(p.ID), true
+			return themeChoice(p.ID), true
 		}
 	}
 	return "", false
@@ -59,28 +59,29 @@ func deltaE2000(a, b color.Color) float64 {
 	return ca.DistanceCIEDE2000(cb) * 100
 }
 
-// matchCurated finds the curated palette whose terminal background and
+// matchCurated finds the curated theme whose terminal background and
 // foreground both lie within matchThreshold of p's. The smallest sum of the
-// two distances wins. Only fg and bg are needed.
-func matchCurated(p termPalette) (palette.Palette, bool) {
-	return nearestPalette(p, palette.All())
+// two distances wins. On a tie, a custom theme beats the built-in theme it
+// copies. Only fg and bg are needed.
+func matchCurated(p termPalette) (theme.Theme, bool) {
+	return nearestTheme(p, allThemes())
 }
 
-// nearestPalette is matchCurated over the palettes ps.
-func nearestPalette(p termPalette, ps []palette.Palette) (palette.Palette, bool) {
+// nearestTheme is matchCurated over the themes ts.
+func nearestTheme(p termPalette, ts []theme.Theme) (theme.Theme, bool) {
 	if !p.hasFgBg() {
-		return palette.Palette{}, false
+		return theme.Theme{}, false
 	}
-	var best palette.Palette
+	var best theme.Theme
 	found := false
 	bestSum := 0.0
-	for _, c := range ps {
+	for _, c := range ts {
 		db := deltaE2000(p.bg, c.TerminalBg)
 		df := deltaE2000(p.fg, c.TerminalFg)
 		if db > matchThreshold || df > matchThreshold {
 			continue
 		}
-		if sum := db + df; !found || sum < bestSum {
+		if sum := db + df; !found || sum < bestSum || (sum == bestSum && c.Custom && !best.Custom) {
 			best, bestSum, found = c, sum, true
 		}
 	}
@@ -89,12 +90,13 @@ func nearestPalette(p termPalette, ps []palette.Palette) (palette.Palette, bool)
 
 // themeFor picks the theme tokens for the terminal palette p. Profiles below
 // 256 colors and the derived choice use deriveTokens. A family id forces that
-// family, in the variant that fits the terminal's background. Auto uses a
-// curated palette when the terminal matches one. An unknown choice derives;
-// callers parse it with parsePaletteChoice.
-func themeFor(p termPalette, profile colorprofile.Profile, choice paletteChoice) themeTokens {
+// family, in the variant that fits the terminal's background, or in its only
+// variant. Auto uses a
+// curated theme when the terminal matches one. An unknown choice derives;
+// callers parse it with parseThemeChoice.
+func themeFor(p termPalette, profile colorprofile.Profile, choice themeChoice) themeTokens {
 	if profile < colorprofile.ANSI256 || choice == choiceDerived {
-		return deriveTokens(p, profile)
+		return derivedTheme(p, profile)
 	}
 	switch choice {
 	case choiceAuto:
@@ -103,10 +105,23 @@ func themeFor(p termPalette, profile colorprofile.Profile, choice paletteChoice)
 		}
 	default:
 		if p.hasFgBg() {
-			if m, ok := palette.Lookup(string(choice), relLuminance(p.bg) < 0.5); ok {
+			dark := relLuminance(p.bg) < 0.5
+			m, ok := lookupTheme(string(choice), dark)
+			if !ok {
+				// A theme with one variant uses it on any background.
+				m, ok = lookupTheme(string(choice), !dark)
+			}
+			if ok {
 				return curatedTokens(m, p.bg, p.fg)
 			}
 		}
 	}
-	return deriveTokens(p, profile)
+	return derivedTheme(p, profile)
+}
+
+// derivedTheme is deriveTokens with the overrides of the user's _all and
+// _derived entries.
+func derivedTheme(p termPalette, profile colorprofile.Profile) themeTokens {
+	t := deriveTokens(p, profile)
+	return t.withOverrides(userThemes.Derived(t.dark))
 }

@@ -44,7 +44,7 @@ class SessionCard extends StatelessWidget {
     final s = session;
     final (surface, border) = s.status == SessionStatus.awaitingInput
         ? (context.tokens.waitingSurface, context.tokens.waitingBorder)
-        : (context.tokens.surface, context.tokens.line);
+        : (context.tokens.sessionCardBackground, context.tokens.line);
     final meta = [
       if (showMeta) ...sessionMetaParts(s, context.tokens, agent: false),
     ];
@@ -127,7 +127,7 @@ class SessionCard extends StatelessWidget {
     return StatusCardFrame(
       session: s,
       color: color,
-      surface: t.surface,
+      surface: t.sessionCardBackground,
       vPad: 9,
       onTap: onTap,
       onLongPress: onLongPress,
@@ -250,6 +250,7 @@ class StatusCardFrame extends StatelessWidget {
     return Opacity(
       opacity: session.offline ? 0.5 : 1,
       child: Material(
+        key: const Key('status-card'),
         color: surface,
         shape: shape,
         borderRadius: shape == null ? BorderRadius.circular(t.radius) : null,

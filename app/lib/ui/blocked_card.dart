@@ -42,7 +42,7 @@ class BlockedCard extends StatelessWidget {
     return StatusCardFrame(
       session: s,
       color: t.blocked,
-      surface: filled ? t.blockedSurface : t.surface,
+      surface: filled ? t.blockedSurface : t.sessionCardBackground,
       shape: filled
           ? RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(t.radiusLarge),

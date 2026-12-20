@@ -351,12 +351,31 @@ func gutterBlock(block string, selected, focused bool, w int) string {
 	return selectedBlock(block, focused, w)
 }
 
+// cursorGutter draws a transcript row's cursor column. An unselected block
+// gets detailGutter blank cells. A selected block takes the bar and
+// ColorTranscriptCursor, or only the bar, on its own background, when
+// transcript.cursor_background is none (see transcriptCursorFill).
+func cursorGutter(block string, selected, focused bool, w int) string {
+	switch {
+	case !selected:
+		return gutterBlock(block, false, focused, w)
+	case !transcriptCursorFill():
+		return indentBlock(block, sideMarker(true, focused))
+	}
+	return selectedBlockOn(block, focused, w, ColorTranscriptCursor, transcriptCursorBg)
+}
+
 // selectedBlock draws every line of block as the sidebar's selected row: the
 // bar in the gutter, then the line on the raised fill out to w cells.
 func selectedBlock(block string, focused bool, w int) string {
+	return selectedBlockOn(block, focused, w, ColorSurfaceRaised, raisedBg)
+}
+
+// selectedBlockOn is selectedBlock on the fill c, whose bgPrefix is bg.
+func selectedBlockOn(block string, focused bool, w int, c color.Color, bg string) string {
 	lines := strings.Split(block, "\n")
 	for i, l := range lines {
-		lines[i] = selectedRow(l, focused, w)
+		lines[i] = selectedRowOn(l, focused, w, c, bg)
 	}
 	return strings.Join(lines, "\n")
 }
@@ -388,6 +407,7 @@ func (m tview) entryBlockIn(es []transcript.Entry, r displayRow, expanded, selec
 // line selection (see cardSpan).
 func (m tview) entryLayoutIn(es []transcript.Entry, r displayRow, expanded, selected, focused, full bool, width int) (string, []cardSpan) {
 	e := es[r.entry]
+	fill := transcriptCursorFill()
 	iw := max(width-detailGutter, 10)
 	var body string
 	var spans []cardSpan
@@ -395,8 +415,8 @@ func (m tview) entryLayoutIn(es []transcript.Entry, r displayRow, expanded, sele
 		body, spans = m.argusBand(e, expanded, iw)
 	} else if e.Kind == transcript.EntryUser {
 		bg := ColorUserBg
-		if selected {
-			bg = ColorSurfaceRaised // the raised fill replaces the band's surface
+		if selected && fill {
+			bg = ColorTranscriptCursor // the cursor fill replaces the band's surface
 		}
 		body, spans = userBandOn(e, expanded, iw, bg)
 		if !selected {
@@ -410,7 +430,7 @@ func (m tview) entryLayoutIn(es []transcript.Entry, r displayRow, expanded, sele
 	} else {
 		body, spans = m.entryContent(es, r, expanded, full, iw)
 	}
-	return gutterBlock(body, selected, focused, selectedFill(width)), spans
+	return cursorGutter(body, selected, focused, selectedFill(width)), spans
 }
 
 func (m tview) entryContent(es []transcript.Entry, r displayRow, expanded, full bool, iw int) (string, []cardSpan) {

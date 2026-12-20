@@ -86,16 +86,15 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
     required this.keycapText,
     required this.keycapArmed,
     required this.keycapArmedText,
+    required this.sessionCardBackground,
     required this.scrim,
     required this.success,
     required this.warning,
     required this.alert,
-    required this.caution,
     required this.busy,
     required this.workingBadge,
     required this.taskCompleted,
     required this.taskInProgress,
-    required this.thinking,
     required this.toolRead,
     required this.toolEdit,
     required this.toolWrite,
@@ -133,87 +132,94 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
     Color? accent,
   }) {
     final o = p.overrides;
-    final acc = accent ?? o.accent ?? p.aqua;
-    final canvas = p.bg0;
-    final surface = p.bg1;
+    final canvas = o.canvas ?? p.bg0;
+    final surface = o.surface ?? p.bg1;
     final surfaceRaised = o.surfaceRaised ?? p.bg2;
-    final line = p.bg2;
-    final text = p.fg0;
-    final textSecondary = p.fg1;
+    final line = o.line ?? p.bg2;
+    final text = o.text ?? p.fg0;
+    final textSecondary = o.textSecondary ?? p.fg1;
     final textDim = o.textDim ?? p.dim;
+    final acc = accent ?? o.accent ?? p.aqua;
     // On light palettes the bright hues are too light as text and status
     // marks, so the derived status colors are darkened. Overrides stay.
     Color mark(Color c) => p.brightness == Brightness.light
         ? darkenToMark(c, canvas, surface)
         : c;
-    final link = p.blue;
-    final notice = p.yellow;
-    final error = mark(p.red);
+    final link = o.link ?? p.blue;
+    final notice = o.notice ?? p.yellow;
+    final error = o.error ?? mark(p.red);
     final errorSurface = o.errorSurface ?? _mix(p.bg0, p.red, 0.12);
-    final destructive = p.red;
-    final blocked = mark(p.yellow);
-    final onAccent = moreReadableOn(acc, canvas, text);
+    final destructive = o.destructive ?? p.red;
+    final blocked = o.blocked ?? mark(p.yellow);
+    final onAccent = o.onAccent ?? moreReadableOn(acc, canvas, text);
     final blockedSurface = o.blockedSurface ?? _mix(p.bg0, p.yellow, 0.10);
     final blockedBorder = o.blockedBorder ?? _mix(p.bg0, p.yellow, 0.45);
-    final waiting = mark(p.blue);
+    final waiting = o.waiting ?? mark(p.blue);
     final waitingSurface = o.waitingSurface ?? _mix(p.bg0, p.blue, 0.10);
     final waitingBorder = o.waitingBorder ?? _mix(p.bg0, p.blue, 0.45);
-    final working = mark(p.green);
-    final idle = p.dim;
-    final dead = p.red;
-    final diffAdd = p.green;
-    final diffAddSurface = p.green.withValues(alpha: 0.10);
-    final diffRemove = p.red;
-    final diffRemoveSurface = p.red.withValues(alpha: 0.10);
-    final diffHunk = p.blue;
+    final working = o.working ?? mark(p.green);
+    final idle = o.idle ?? p.dim;
+    final dead = o.dead ?? p.red;
+    final diffAdd = o.diffAdd ?? p.green;
+    final diffAddSurface = (o.diffAddSurface ?? diffAdd).withValues(
+      alpha: 0.10,
+    );
+    final diffRemove = o.diffRemove ?? p.red;
+    final diffRemoveSurface = (o.diffRemoveSurface ?? diffRemove).withValues(
+      alpha: 0.10,
+    );
+    final diffHunk = o.diffHunk ?? p.blue;
     final terminalFg = p.terminalFg;
     final terminalBg = p.terminalBg;
-    final terminalCursor = p.terminalFg.withAlpha(0x80);
-    final terminalSelection = p.terminalFg.withAlpha(0x40);
-    final keycapFill = surfaceRaised;
-    final keycapBorder = line;
-    final keycapText = textSecondary;
-    final keycapArmed = acc;
-    final keycapArmedText = onAccent;
-    final scrim = _scrim;
-    final success = p.green;
+    final terminalCursor = (o.terminalCursor ?? terminalFg).withAlpha(0x80);
+    final terminalSelection = (o.terminalSelection ?? terminalFg).withAlpha(
+      0x40,
+    );
+    final keycapFill = o.keycapFill ?? surfaceRaised;
+    final keycapBorder = o.keycapBorder ?? line;
+    final keycapText = o.keycapText ?? textSecondary;
+    final keycapArmed = o.keycapArmed ?? acc;
+    final keycapArmedText = o.keycapArmedText ?? onAccent;
+    final sessionCardBackground = o.sessionCardBackground ?? surface;
+    final scrim = (o.scrim ?? _scrim).withValues(alpha: _scrim.a);
+    final success = o.success ?? p.green;
     final warning = o.warning ?? p.yellow;
-    final alert = p.orange;
-    final caution = o.caution ?? p.yellow;
+    final alert = o.alert ?? p.orange;
     final busy = o.busy ?? p.yellow;
     final workingBadge = o.workingBadge ?? working;
-    final taskCompleted = p.aqua;
-    final taskInProgress = p.orange;
-    final thinking = o.thinking ?? p.yellow;
-    final toolRead = p.blue;
-    final toolEdit = p.yellow;
-    final toolWrite = p.green;
-    final toolShell = p.orange;
-    final toolSearch = p.purple;
+    final taskCompleted = o.taskCompleted ?? p.aqua;
+    final taskInProgress = o.taskInProgress ?? p.orange;
+    final toolRead = o.toolRead ?? p.blue;
+    final toolEdit = o.toolEdit ?? p.yellow;
+    final toolWrite = o.toolWrite ?? p.green;
+    final toolShell = o.toolShell ?? p.orange;
+    final toolSearch = o.toolSearch ?? p.purple;
     final changeAdded = o.changeAdded ?? p.green;
     final changeModified = o.changeModified ?? p.yellow;
     final changeDeleted = o.changeDeleted ?? p.red;
-    final changeRenamed = p.purple;
-    final changeUntracked = p.blue;
+    final changeRenamed = o.changeRenamed ?? p.purple;
+    final changeUntracked = o.changeUntracked ?? p.blue;
     final commitHash = o.commitHash ?? p.yellow;
     final syntaxComment = o.syntaxComment ?? p.dim;
     final syntaxTag = o.syntaxTag ?? p.fg1;
     final syntaxKeyword = o.syntaxKeyword ?? p.purple;
     final syntaxString = o.syntaxString ?? p.green;
     final syntaxNumber = o.syntaxNumber ?? p.orange;
-    final syntaxTitle = p.yellow;
+    final syntaxTitle = o.syntaxTitle ?? p.yellow;
     final syntaxBuiltIn = o.syntaxBuiltIn ?? p.aqua;
     final syntaxFunction = o.syntaxFunction ?? p.blue;
     final syntaxVariable = o.syntaxVariable ?? p.red;
     final syntaxMeta = o.syntaxMeta ?? p.orange;
     // The TUI ports this in internal/tui/colormath.go (inlineCodeFor).
-    final inlineCode = toMark(
-      syntaxString,
-      surfaceRaised,
-      surfaceRaised,
-      target: math.min(4.5, 0.9 * contrastRatio(text, canvas)),
-      lighten: p.brightness == Brightness.dark,
-    );
+    final inlineCode =
+        o.inlineCode ??
+        toMark(
+          syntaxString,
+          surfaceRaised,
+          surfaceRaised,
+          target: math.min(4.5, 0.9 * contrastRatio(text, canvas)),
+          lighten: p.brightness == Brightness.dark,
+        );
     return ArgusTokens(
       canvas: canvas,
       surface: surface,
@@ -252,16 +258,15 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
       keycapText: keycapText,
       keycapArmed: keycapArmed,
       keycapArmedText: keycapArmedText,
+      sessionCardBackground: sessionCardBackground,
       scrim: scrim,
       success: success,
       warning: warning,
       alert: alert,
-      caution: caution,
       busy: busy,
       workingBadge: workingBadge,
       taskCompleted: taskCompleted,
       taskInProgress: taskInProgress,
-      thinking: thinking,
       toolRead: toolRead,
       toolEdit: toolEdit,
       toolWrite: toolWrite,
@@ -403,6 +408,9 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
   /// Armed modifier key label.
   final Color keycapArmedText;
 
+  /// Fill of a session card.
+  final Color sessionCardBackground;
+
   /// Modal barrier over content.
   final Color scrim;
 
@@ -415,9 +423,6 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
   /// Security alert: trust-log equivocation.
   final Color alert;
 
-  /// Item missing something it needs (dangling profile).
-  final Color caution;
-
   /// Background operation running (workspace setup).
   final Color busy;
 
@@ -429,9 +434,6 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
 
   /// Task in progress.
   final Color taskInProgress;
-
-  /// Thinking-block marker.
-  final Color thinking;
 
   /// Read and web tools.
   final Color toolRead;
@@ -552,16 +554,15 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
     Color? keycapText,
     Color? keycapArmed,
     Color? keycapArmedText,
+    Color? sessionCardBackground,
     Color? scrim,
     Color? success,
     Color? warning,
     Color? alert,
-    Color? caution,
     Color? busy,
     Color? workingBadge,
     Color? taskCompleted,
     Color? taskInProgress,
-    Color? thinking,
     Color? toolRead,
     Color? toolEdit,
     Color? toolWrite,
@@ -625,16 +626,15 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
     keycapText: keycapText ?? this.keycapText,
     keycapArmed: keycapArmed ?? this.keycapArmed,
     keycapArmedText: keycapArmedText ?? this.keycapArmedText,
+    sessionCardBackground: sessionCardBackground ?? this.sessionCardBackground,
     scrim: scrim ?? this.scrim,
     success: success ?? this.success,
     warning: warning ?? this.warning,
     alert: alert ?? this.alert,
-    caution: caution ?? this.caution,
     busy: busy ?? this.busy,
     workingBadge: workingBadge ?? this.workingBadge,
     taskCompleted: taskCompleted ?? this.taskCompleted,
     taskInProgress: taskInProgress ?? this.taskInProgress,
-    thinking: thinking ?? this.thinking,
     toolRead: toolRead ?? this.toolRead,
     toolEdit: toolEdit ?? this.toolEdit,
     toolWrite: toolWrite ?? this.toolWrite,
@@ -705,16 +705,18 @@ class ArgusTokens extends ThemeExtension<ArgusTokens> {
       keycapText: c(keycapText, other.keycapText),
       keycapArmed: c(keycapArmed, other.keycapArmed),
       keycapArmedText: c(keycapArmedText, other.keycapArmedText),
+      sessionCardBackground: c(
+        sessionCardBackground,
+        other.sessionCardBackground,
+      ),
       scrim: c(scrim, other.scrim),
       success: c(success, other.success),
       warning: c(warning, other.warning),
       alert: c(alert, other.alert),
-      caution: c(caution, other.caution),
       busy: c(busy, other.busy),
       workingBadge: c(workingBadge, other.workingBadge),
       taskCompleted: c(taskCompleted, other.taskCompleted),
       taskInProgress: c(taskInProgress, other.taskInProgress),
-      thinking: c(thinking, other.thinking),
       toolRead: c(toolRead, other.toolRead),
       toolEdit: c(toolEdit, other.toolEdit),
       toolWrite: c(toolWrite, other.toolWrite),
