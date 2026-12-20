@@ -124,6 +124,10 @@ func addSocketFlag(f *pflag.FlagSet) {
 // and ping. Defined once so they stay in sync; viper keys live in flagKeys.
 func addClientFlags(f *pflag.FlagSet) {
 	addSocketFlag(f)
+	addGatewayFlags(f)
+}
+
+func addGatewayFlags(f *pflag.FlagSet) {
 	f.String("gateway", "", "remote gateway (the /client route is implicit): ws(s)://host, or ssh://[user@]host[:ssh-port][?port=N]; overrides --socket [$ARGUS_GATEWAY_URL]")
 	f.String("token", "", "bearer token for the gateway [$ARGUS_TOKEN]")
 }

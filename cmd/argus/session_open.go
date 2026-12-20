@@ -60,6 +60,24 @@ resumed under the same agent session id. The argument is a session ID from
 	return cmd
 }
 
+// humanCallerFor connects for the user the way the TUI does, reaching every
+// node that the running argus reaches. A connection error is already
+// reported and comes back as errSilent.
+func humanCallerFor(cmd *cobra.Command) (caller, func(), error) {
+	cfg, err := resolveConfig(cmd)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := applyLogLevel(cfg); err != nil {
+		return nil, nil, err
+	}
+	client, _, err := connectRunning(context.Background(), cmd, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return client.Call, func() { client.Close() }, nil
+}
+
 // pickSession resolves arg against the sessions that client lists.
 func pickSession(client tui.Client, arg string) (session.Session, error) {
 	var ss []session.Session

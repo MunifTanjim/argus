@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,7 +17,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
-func newSessionCmd() *cobra.Command { return sessionCmd(localCallerFor) }
+func newSessionCmd() *cobra.Command { return sessionCmd(localCallerFor, humanCallerFor) }
 
 // callerInfo identifies this process to the node by PID and agent identity variables.
 func callerInfo() api.CallerInfo {
@@ -76,7 +77,73 @@ func sessionSub(dial callerFor, use, short, example string, args cobra.Positiona
 	return cmd
 }
 
-func sessionCmd(dial callerFor) *cobra.Command {
+// dualSessionSub is sessionSub for a command that acts for an agent session
+// when run inside one, through agent, and for the user otherwise, through
+// user over the connection human gives. A non-nil requestID is a
+// --request-id flag, which the user may not pass.
+func dualSessionSub(dial, human callerFor, use, short, example string, args cobra.PositionalArgs, setup func(*cobra.Command), agent, user sessionRun, requestID *string) *cobra.Command {
+	noDial := func(*cobra.Command) (caller, func(), error) { return nil, func() {}, nil }
+	cmd := sessionSub(noDial, use, short, example, args, setup, func(cmd *cobra.Command, _ caller, args []string, asJSON bool) error {
+		if err := runAsAgent(cmd, dial, agent, args, asJSON); !errors.Is(err, errNotAgent) {
+			return err
+		}
+		if requestID != nil {
+			if err := userRequestID(*requestID); err != nil {
+				return err
+			}
+		}
+		call, closeConn, err := human(cmd)
+		if err != nil {
+			return err
+		}
+		defer closeConn()
+		return user(cmd, call, args, asJSON)
+	})
+	addGatewayFlags(cmd.Flags())
+	return cmd
+}
+
+// errNotAgent is runAsAgent's report that the command is not running inside
+// an agent session, so it may act for the user.
+var errNotAgent = errors.New("not inside an agent session")
+
+// runAsAgent runs agent over the local node. It returns errNotAgent when the
+// calling process is not inside an agent session, or when no node listens on
+// the local socket.
+func runAsAgent(cmd *cobra.Command, dial callerFor, agent sessionRun, args []string, asJSON bool) error {
+	call, closeConn, err := dial(cmd)
+	if err == nil {
+		err = agent(cmd, call, args, asJSON)
+		closeConn()
+		if rpcErr, ok := errors.AsType[*api.RPCError](err); !ok || rpcErr.Code != api.CodeNoCaller {
+			return err
+		}
+	} else if !api.SocketAbsent(err) {
+		return err
+	}
+	if err := notUser(); err != nil {
+		return err
+	}
+	return errNotAgent
+}
+
+// notUser refuses to act for the user when an agent's session variable is
+// set: the node cannot see the agent above a process in a sandbox with its
+// own process IDs, and that agent must not act as the user.
+func notUser() error {
+	for _, a := range adapters.All() {
+		ci, ok := a.(adapter.CallerIdentity)
+		if !ok {
+			continue
+		}
+		if name := ci.CallerEnv(); os.Getenv(name) != "" {
+			return fmt.Errorf("%s is set, but argus finds no %s session running this command", name, a.AgentName())
+		}
+	}
+	return nil
+}
+
+func sessionCmd(dial, human callerFor) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "session",
 		Short: "List, spawn, message and control agent sessions",
@@ -105,7 +172,7 @@ and the result arrives in the parent as a new prompt.`,
 		SilenceUsage: true,
 	}
 	cmd.AddCommand(
-		sessionWhoami(dial), sessionList(dial), sessionShow(dial), sessionSpawn(dial),
+		sessionWhoami(dial), sessionList(dial), sessionShow(dial), sessionSpawn(dial, human),
 		sessionSend(dial), sessionReply(dial), sessionRespond(dial),
 		sessionOutput(dial), sessionTranscript(dial), sessionKill(dial), sessionRename(dial),
 		newSessionOpenCmd(),
@@ -194,9 +261,9 @@ func firstLine(s string) string {
 	return line
 }
 
-func sessionSpawn(dial callerFor) *cobra.Command {
+func sessionSpawn(dial, human callerFor) *cobra.Command {
 	var p api.OrchSpawnParams
-	return sessionSub(dial, "spawn --agent <agent> [--cwd <dir>] [--name <name>] [--model <model>] [--node <id|label>] [--prompt <text>] [--request-id <id>]",
+	return dualSessionSub(dial, human, "spawn --agent <agent> [--cwd <dir>] [--name <name>] [--model <model>] [--node <id|label>] [--prompt <text>] [--request-id <id>]",
 		"Start a new agent session as your child",
 		`  argus session spawn --agent claude --cwd /path/to/repo --name reviewer --prompt "Review the diff on this branch"`,
 		cobra.NoArgs,
@@ -221,18 +288,11 @@ task needs a different agent, or when the user asks for an argus session.`
 			_ = cmd.MarkFlagRequired("agent")
 		},
 		func(cmd *cobra.Command, call caller, _ []string, asJSON bool) error {
-			if p.Cwd == "" {
-				wd, err := os.Getwd()
-				if err != nil {
-					return err
-				}
-				p.Cwd = wd
-			}
-			abs, err := filepath.Abs(p.Cwd)
+			cwd, err := filepath.Abs(p.Cwd)
 			if err != nil {
 				return err
 			}
-			p.Cwd = abs
+			p.Cwd = cwd
 			p.Caller = callerInfo()
 			var res api.OrchSpawnResult
 			if err := call(api.MethodOrchSessionSpawn, p, &res); err != nil {
@@ -246,7 +306,92 @@ task needs a different agent, or when the user asks for an argus session.`
 				shell.StdOutF("task %s\n", res.TaskID)
 			}
 			return nil
-		})
+		},
+		func(cmd *cobra.Command, call caller, _ []string, asJSON bool) error {
+			cwd, err := filepath.Abs(p.Cwd)
+			if err != nil {
+				return err
+			}
+			nodeID, err := userNodeID(call, p.Node, func() (string, error) { return localNodeID(cmd, dial) })
+			if err != nil {
+				return err
+			}
+			var res api.SpawnResult
+			sp := api.SpawnParams{NodeID: nodeID, Name: p.Name, Cwd: cwd, Agent: p.Agent, Prompt: p.Prompt, Model: p.Model}
+			if err := call(api.MethodSessionSpawn, sp, &res); err != nil {
+				return err
+			}
+			id := res.AgentID
+			if id == "" {
+				id = res.SessionID
+			}
+			if asJSON {
+				return printJSON(api.OrchSpawnResult{SessionID: id})
+			}
+			shell.StdOutF("%s\n", id)
+			return nil
+		},
+		&p.RequestID)
+}
+
+// localNodeID is the ID of the node on this machine's local socket.
+func localNodeID(cmd *cobra.Command, dial callerFor) (string, error) {
+	call, closeConn, err := dial(cmd)
+	if err != nil {
+		return "", err
+	}
+	defer closeConn()
+	var res api.IdentifyResult
+	if err := call(api.MethodNodeIdentify, nil, &res); err != nil {
+		return "", err
+	}
+	return res.ID, nil
+}
+
+// userRequestID refuses a --request-id from the user: retries by request id
+// are for agent sessions.
+func userRequestID(id string) error {
+	if id != "" {
+		return errors.New("--request-id applies only inside an agent session")
+	}
+	return nil
+}
+
+// userNodeID resolves ref, a node ID or label, against the nodes call
+// reaches. An empty ref is the node local names when call reaches several,
+// else "" for the only node there is.
+func userNodeID(call caller, ref string, local func() (string, error)) (string, error) {
+	var res api.NodesListResult
+	listErr := call(api.MethodNodesList, nil, &res)
+	if ref == "" {
+		if listErr != nil || len(res.Nodes) <= 1 {
+			return "", nil
+		}
+		id, err := local()
+		if err != nil {
+			return "", fmt.Errorf("--node is required: argus reaches several nodes and no node runs on this machine: %w", err)
+		}
+		return id, nil
+	}
+	if listErr != nil {
+		return "", fmt.Errorf("--node needs a gateway: %w", listErr)
+	}
+	var ids []string
+	for _, n := range res.Nodes {
+		if n.ID == ref {
+			return ref, nil
+		}
+		if n.Label == ref {
+			ids = append(ids, n.ID)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", fmt.Errorf("unknown node: %s", ref)
+	case 1:
+		return ids[0], nil
+	}
+	return "", fmt.Errorf("node label %q is ambiguous: %s", ref, strings.Join(ids, ", "))
 }
 
 const requestIDUsage = "retry key: a repeat with the same id returns the first result instead of acting again"

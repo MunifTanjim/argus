@@ -46,6 +46,10 @@ func TestMain(m *testing.M) {
 		main()
 		os.Exit(0)
 	}
+	// Tests run as the user even inside an agent session.
+	for _, name := range callerEnvNames() {
+		_ = os.Unsetenv(name)
+	}
 	os.Exit(m.Run())
 }
 
