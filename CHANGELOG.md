@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.9](https://github.com/MunifTanjim/argus/compare/0.1.8...0.1.9) (2026-12-20)
+
+
+### Bug Fixes
+
+* use stored tmux name for dotted spawn folders ([c485fb0](https://github.com/MunifTanjim/argus/commit/c485fb00e4efc4cf1636767d4aad16fcf55e90a7))
+
 ## [0.1.8](https://github.com/MunifTanjim/argus/compare/0.1.7...0.1.8) (2026-12-20)
 
 
