@@ -106,7 +106,7 @@ func TestResolveCallerNoAgentAncestor(t *testing.T) {
 		chainProc{20, 10, "argus session list"},
 	)
 	_, err := d.resolveCaller(t.Context(), api.CallerInfo{PID: 20})
-	if !errors.Is(err, api.ErrNoCaller) {
+	if rpcErr, ok := errors.AsType[*api.RPCError](err); !ok || rpcErr.Code != api.CodeNoCaller {
 		t.Fatalf("err = %v", err)
 	}
 }

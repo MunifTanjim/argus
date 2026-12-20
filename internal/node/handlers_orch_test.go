@@ -56,8 +56,12 @@ func TestAgentWhoamiNeedsCaller(t *testing.T) {
 	d := homeNode()
 	params, _ := json.Marshal(api.CallerParams{Caller: api.CallerInfo{PID: 5}})
 	_, err := d.handleOrchSessionCurrent(t.Context(), params)
-	if !errors.Is(err, api.ErrNoCaller) {
+	var rpcErr *api.RPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Code != api.CodeNoCaller {
 		t.Fatalf("err = %v", err)
+	}
+	if !strings.Contains(rpcErr.Message, "not running inside an argus agent session") {
+		t.Fatalf("message = %q", rpcErr.Message)
 	}
 }
 
@@ -162,7 +166,7 @@ func TestAgentSpawnNeedsCaller(t *testing.T) {
 	d, fs, caller := spawnNode(t, false)
 	params, _ := json.Marshal(api.OrchSpawnParams{Caller: caller, Agent: "fake", Cwd: t.TempDir(), Prompt: "x"})
 	_, err := d.handleOrchSessionSpawn(t.Context(), params)
-	if !errors.Is(err, api.ErrNoCaller) {
+	if rpcErr, ok := errors.AsType[*api.RPCError](err); !ok || rpcErr.Code != api.CodeNoCaller {
 		t.Fatalf("err = %v", err)
 	}
 	if fs.gotCwd != "" {
@@ -356,6 +360,48 @@ func TestAgentKillByOtherFails(t *testing.T) {
 	}
 	if fd.called {
 		t.Fatal("dismiss called")
+	}
+}
+
+// noCaller makes d see no agent process above the caller it returns.
+func noCaller(d *Node) api.CallerInfo {
+	table := procwalk.Table{
+		1:   {PID: 1, PPID: 0, Args: "/sbin/launchd"},
+		100: {PID: 100, PPID: 1, Args: "zsh"},
+		120: {PID: 120, PPID: 100, Args: "argus session"},
+	}
+	d.procTable = func(context.Context) (procwalk.Table, error) { return table, nil }
+	return api.CallerInfo{PID: 120, Env: map[string]string{}}
+}
+
+func assertNoCaller(t *testing.T, err error) {
+	t.Helper()
+	if rpcErr, ok := errors.AsType[*api.RPCError](err); !ok || rpcErr.Code != api.CodeNoCaller {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAgentKillNeedsCaller(t *testing.T) {
+	d, fd, _ := killNode(t)
+	params, _ := json.Marshal(api.OrchTargetParams{Caller: noCaller(d), SessionID: "home:claude:p2"})
+	_, err := d.handleOrchSessionKill(t.Context(), params)
+	assertNoCaller(t, err)
+	if fd.called {
+		t.Fatal("dismiss called")
+	}
+	if link, _, _ := d.orch.Link(t.Context(), api.Actor{Node: d.id, Key: "claude:p2"}); link.EndedBy != "" {
+		t.Fatalf("link ended by %q", link.EndedBy)
+	}
+}
+
+func TestAgentSendNeedsCaller(t *testing.T) {
+	d, _, _ := spawnNode(t, true)
+	d.addAgentSession("claude", "p2")
+	params, _ := json.Marshal(api.OrchSendParams{Caller: noCaller(d), SessionID: "home:claude:p2", Text: "hi"})
+	_, err := d.handleOrchMessageSend(t.Context(), params)
+	assertNoCaller(t, err)
+	if ms, err := d.orch.List(t.Context(), 10); err != nil || len(ms) != 0 {
+		t.Fatalf("messages = %+v, err = %v", ms, err)
 	}
 }
 
@@ -631,5 +677,20 @@ func TestTranscriptViewHasGroups(t *testing.T) {
 	}
 	if len(tr.Entries) != 2 || tr.Entries[0].Group != nil || tr.Entries[1].Group == nil || tr.Entries[1].Group.Count != 2 {
 		t.Fatalf("orch transcript entries = %+v", tr.Entries)
+	}
+}
+
+// An agent process whose session the registry does not hold is still an
+// agent: it must never read as a process outside any agent session.
+func TestOrchCurrentUnknownAgentSessionIsNotNoCaller(t *testing.T) {
+	d, _, caller := spawnNode(t, true)
+	caller.Env["CLAUDE_CODE_SESSION_ID"] = "unknown"
+	params, _ := json.Marshal(api.CallerParams{Caller: caller})
+	_, err := d.handleOrchSessionCurrent(t.Context(), params)
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if rpcErr, ok := errors.AsType[*api.RPCError](err); ok && rpcErr.Code == api.CodeNoCaller {
+		t.Fatalf("err = %v, want it not coded no-caller", err)
 	}
 }

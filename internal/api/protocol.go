@@ -1144,6 +1144,9 @@ const (
 	CodePushGone = 410
 	// CodeUnknownSession marks a call whose target session the node does not hold.
 	CodeUnknownSession = 4404
+	// CodeNoCaller marks an orch call from a process that is not inside an
+	// argus agent session.
+	CodeNoCaller = 4401
 	// CodeNotReady marks a call that came before the node finished its startup
 	// discovery, so a missing target can still appear. The caller retries.
 	CodeNotReady = 4503
