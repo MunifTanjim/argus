@@ -287,6 +287,14 @@ class Session {
   /// signal for allowing a send.
   final bool canPrompt;
 
+  /// The ID that names the session outside argus: `<agent>:<agent session
+  /// id>`, which stays the same when the session is resumed in another pane,
+  /// else [id] until the agent reports its session id.
+  String get outwardId {
+    final asid = agentSessionId ?? '';
+    return asid.isEmpty ? id : '$agent:$asid';
+  }
+
   const Session({
     required this.id,
     required this.agent,

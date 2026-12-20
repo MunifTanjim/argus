@@ -275,16 +275,16 @@ void main() {
         ),
       );
       await _openSidebarSheet(tester, _long);
-      await tester.ensureVisible(find.text('A:s1'));
+      await tester.ensureVisible(find.text('claude:abc'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('A:s1'));
+      await tester.tap(find.text('claude:abc'));
       await tester.pump();
-      expect(copied, ['A:s1']);
+      expect(copied, ['claude:abc']);
       expect(find.text('Rename'), findsOneWidget);
       expect(find.text('Copied'), findsOneWidget);
       await tester.pumpAndSettle(const Duration(seconds: 2));
       expect(find.text('Copied'), findsNothing);
-      expect(find.text('A:s1'), findsOneWidget);
+      expect(find.text('claude:abc'), findsOneWidget);
     },
   );
 
@@ -304,6 +304,7 @@ final _long = _s(
     'cwd': '/src/a/very/long/path/that/wraps/onto/more/than/one/line/here',
     'branch': 'feat/a-long-branch-name-for-the-sheet',
     'summary': {'task': 'a task that is long enough to wrap onto two lines'},
+    'agent_session_id': 'abc',
   },
 );
 
