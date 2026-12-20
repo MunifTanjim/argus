@@ -44,11 +44,12 @@ type luaRuntime struct {
 	deadline *luaDeadline
 
 	appearance appearance
-	// warnings are the footer lines of problems that did not stop init.lua.
+	// warnings are the problems that did not stop init.lua.
 	warnings []string
 }
 
-// warn shows msg in the footer: after init.lua loads, or at once in an action.
+// warn reports msg: in the config problems popup after init.lua loads, or at
+// once in the footer in an action.
 func (rt *luaRuntime) warn(msg string) {
 	if rt.cur != nil {
 		rt.cur.flash = msg
@@ -152,6 +153,8 @@ func checkScreen(name string) error {
 	return fmt.Errorf("unknown section %q", name)
 }
 
+// loadLua runs init.lua and returns the error that stopped it, if any. The
+// warnings are in rt.warnings.
 func loadLua(path string) (*luaRuntime, []string) {
 	if path == "" {
 		return nil, nil
@@ -243,9 +246,9 @@ func loadLuaSource(src, dir string) (*luaRuntime, []string) {
 		rt.keys[i].title = rt.actions[k.action].title
 	}
 	if err != nil {
-		return rt, append(rt.warnings, luaErrText(err))
+		return rt, []string{luaErrText(err)}
 	}
-	return rt, rt.warnings
+	return rt, nil
 }
 
 func luaPrint(L *lua.LState) int {

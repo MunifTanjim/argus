@@ -184,6 +184,8 @@ colors that the TUI calculates from that color do not change.
 
 If a file is not valid, the TUI skips the full file and shows the error in
 the footer, for example `theme: mine.yaml: ...`. The other files still load.
+The footer can cut a long error. To see every error in full, run
+`argus config validate`.
 These problems make a file invalid:
 
 - A YAML error or an unknown field

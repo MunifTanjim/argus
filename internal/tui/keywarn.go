@@ -12,14 +12,10 @@ import (
 type kittyCheckMsg struct{}
 
 func (m model) withKeymaps(cfg config.TUIConfig, luaPath string) model {
-	km, errs := buildKeymap(cfg.Keymaps, cfg.KeyTimeout, cfg.LeaderKey)
-	// init.lua checks appearance.theme, so the user palettes load first.
-	errs = append(loadUserThemes(luaPath), errs...)
-	rt, luaErrs := loadLua(luaPath)
-	errs = append(errs, luaErrs...)
+	km, rt, problems := loadUserConfig(cfg, luaPath)
 	m.keys = km
 	m = m.withLua(rt)
-	if len(errs) > 0 {
+	if errs := append(problems.errors, problems.warnings...); len(errs) > 0 {
 		m.flash = errs[0]
 		if len(errs) > 1 {
 			m.flash += fmt.Sprintf(" (+%d more)", len(errs)-1)

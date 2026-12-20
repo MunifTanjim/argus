@@ -160,13 +160,19 @@ argus.set("appearance.palette", "gruvbox")`)
 	if rt.appearance.theme != "gruvbox" {
 		t.Errorf("theme = %q, want gruvbox", rt.appearance.theme)
 	}
-	if len(errs) != 1 || !strings.Contains(errs[0], "appearance.palette is deprecated; use appearance.theme") {
-		t.Fatalf("errs = %v, want one deprecation warning", errs)
+	if len(errs) != 0 {
+		t.Fatalf("errs = %v, want none", errs)
+	}
+	if len(rt.warnings) != 1 || !strings.Contains(rt.warnings[0], "appearance.palette is deprecated; use appearance.theme") {
+		t.Fatalf("warnings = %v, want one deprecation warning", rt.warnings)
 	}
 	rt, errs = loadSrc(t, `argus.set("appearance.palette", "nord")
 error("boom")`)
-	if len(errs) != 2 || !strings.Contains(errs[0], "deprecated") || !strings.Contains(errs[1], "boom") {
-		t.Fatalf("errs = %v, want the warning, then the error", errs)
+	if len(errs) != 1 || !strings.Contains(errs[0], "boom") {
+		t.Fatalf("errs = %v, want the error only", errs)
+	}
+	if len(rt.warnings) != 1 || !strings.Contains(rt.warnings[0], "deprecated") {
+		t.Fatalf("warnings = %v, want the warning only", rt.warnings)
 	}
 }
 
