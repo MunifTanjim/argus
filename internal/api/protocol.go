@@ -829,10 +829,12 @@ type SpawnParams struct {
 	Model   string `json:"model,omitempty"`   // a ModelInfo.ID from agent.model.list; blank = the agent's default
 }
 
-// SpawnResult identifies the newly created session.
+// SpawnResult identifies the newly created session. AgentID is its outward ID,
+// "" when the agent session id is not known at spawn.
 type SpawnResult struct {
 	SessionID string `json:"session_id"`
 	PaneID    string `json:"pane_id"`
+	AgentID   string `json:"agent_id,omitempty"`
 }
 
 // ResumeParams asks a node to resume a past session by its agent session id, in
@@ -1121,9 +1123,11 @@ type RPCError struct {
 
 func (e *RPCError) Error() string { return e.Message }
 
-// SessionKillResult lists the descendants on other nodes that could not be
-// reached or killed; the session and its local descendants were killed.
+// SessionKillResult lists the outward IDs of the sessions killed, the session
+// and its local descendants, and the descendants on other nodes that could not
+// be reached or killed.
 type SessionKillResult struct {
+	Killed    []string `json:"killed,omitempty"`
 	NotKilled []string `json:"not_killed,omitempty"`
 }
 

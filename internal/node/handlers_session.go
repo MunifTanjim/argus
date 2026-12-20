@@ -20,6 +20,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/spawn"
 	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/transcript"
+	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )
 
@@ -552,11 +553,48 @@ func (d *Node) handleSessionSpawn(ctx context.Context, params json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
-	res, err := d.spawn(ctx, p, "")
+	// adapterFor falls back to the default agent: a named agent this node does
+	// not run must not start another one.
+	if _, known := d.adapters[p.Agent]; p.Agent != "" && p.Command == "" && !known {
+		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown agent: " + p.Agent}
+	}
+	res, key, err := d.spawnAgent(ctx, d.adapterFor(p.Agent), p)
 	if err != nil {
 		return nil, err
 	}
+	res.AgentID = actorID(api.Actor{Node: d.id, Key: key})
 	return res, nil
+}
+
+// presetsID reports whether a's sessions start under an agent session id argus
+// chooses.
+func presetsID(a adapter.Adapter) bool {
+	ps, ok := a.(adapter.SessionIDPresetter)
+	return ok && ps.PresetsSessionID()
+}
+
+// spawnAgent spawns p with a's agent and returns the key its session lists
+// under: the session id of a headless agent, the agent session key argus
+// chose for one that presets it, else "" when that is not known at spawn.
+func (d *Node) spawnAgent(ctx context.Context, a adapter.Adapter, p api.SpawnParams) (api.SpawnResult, string, error) {
+	_, headless := a.(adapter.Spawner)
+	var presetID string
+	if !headless && p.Command == "" && presetsID(a) {
+		presetID = uuid.NewString()
+	}
+	res, err := d.spawnFn(ctx, p, presetID)
+	switch {
+	case err != nil:
+		return res, "", err
+	case headless:
+		return res, res.SessionID, nil
+	case presetID == "":
+		return res, "", nil
+	}
+	if res.PaneID != "" {
+		d.reg.PresetAgentSession(a.Agent(), session.TmuxServerArgus, res.PaneID, presetID)
+	}
+	return res, registry.AgentSessionKey(a.Agent(), presetID), nil
 }
 
 // spawn starts a session; presetID is the agent session id for an adapter.SessionIDPresetter.
@@ -875,14 +913,14 @@ func (d *Node) handleSessionKill(ctx context.Context, params json.RawMessage) (a
 	if !ok {
 		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown session " + p.SessionID}
 	}
-	_, notKilled, err := d.killTree(ctx, s, "owner")
+	killed, notKilled, err := d.killTree(ctx, s, "owner")
 	if err != nil {
 		return nil, err
 	}
 	if len(notKilled) > 0 {
 		d.log.Warn("orch: owner kill left children on other nodes", "session", s.ID, "not_killed", notKilled)
 	}
-	return api.SessionKillResult{NotKilled: notKilled}, nil
+	return api.SessionKillResult{Killed: killed, NotKilled: notKilled}, nil
 }
 
 func (d *Node) handleSessionDescendantCount(ctx context.Context, params json.RawMessage) (any, error) {

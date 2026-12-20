@@ -17,7 +17,6 @@ import (
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
-	"github.com/google/uuid"
 )
 
 var errOrchDisabled = errors.New("agent sessions are disabled on this node")
@@ -392,23 +391,14 @@ func (d *Node) spawnFor(ctx context.Context, caller callerRef, p api.OrchSpawnPa
 	}
 
 	a := d.adapterFor(p.Agent)
-	var presetID string
-	if ps, ok := a.(adapter.SessionIDPresetter); ok && ps.PresetsSessionID() {
-		presetID = uuid.NewString()
-	}
-	_, headless := a.(adapter.Spawner)
-	if !headless && presetID == "" {
+	if _, headless := a.(adapter.Spawner); !headless && !presetsID(a) {
 		return api.OrchSpawnResult{}, fmt.Errorf("%s cannot be linked to its parent at spawn", p.Agent)
 	}
-	spawned, err := d.spawnFn(ctx, api.SpawnParams{
+	spawned, childKey, err := d.spawnAgent(ctx, a, api.SpawnParams{
 		Agent: p.Agent, Cwd: p.Cwd, Name: p.Name, Model: p.Model, Prompt: prompt,
-	}, presetID)
+	})
 	if err != nil {
 		return api.OrchSpawnResult{}, err
-	}
-	childKey := spawned.SessionID
-	if !headless {
-		childKey = registry.AgentSessionKey(a.Agent(), presetID)
 	}
 
 	child := api.Actor{Node: d.id, Key: childKey}
