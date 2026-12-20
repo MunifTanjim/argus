@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/MunifTanjim/argus/compare/0.1.7...0.1.8) (2026-12-20)
+
+
+### Bug Fixes
+
+* sync push per node and recover gone endpoints ([db3695d](https://github.com/MunifTanjim/argus/commit/db3695df284cd0870eb361f1ed7876a4e30d6e90))
+
 ## [0.1.7](https://github.com/MunifTanjim/argus/compare/0.1.6...0.1.7) (2026-12-19)
 
 
