@@ -73,3 +73,27 @@ func TestSessionNameSkipsReserved(t *testing.T) {
 		t.Fatalf("AvoidReserved(api) = %q, want it unchanged", got)
 	}
 }
+
+// Some tmux versions store '.' and ':' in a session name as '_', so a dotted
+// folder name must be checked against its stored form.
+func TestSessionNameReplacesDotAndColon(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not installed")
+	}
+	ctx := context.Background()
+	c := tmux.New("argus-spawn-dot-test")
+	t.Cleanup(func() { _ = c.KillServer(ctx) })
+	dir := filepath.Join(t.TempDir(), "a.b:c")
+	if got := SessionName(ctx, c, dir); got != "a_b_c" {
+		t.Fatalf("SessionName = %q, want a_b_c", got)
+	}
+	if _, err := c.NewSession(ctx, tmux.NewSessionOpts{Name: "a_b_c", Cwd: t.TempDir()}); err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if got := SessionName(ctx, c, dir); got != "a_b_c-2" {
+		t.Fatalf("SessionName = %q, want a_b_c-2", got)
+	}
+	if got := AvoidReserved(ctx, c, "x.y"); got != "x_y" {
+		t.Fatalf("AvoidReserved(x.y) = %q, want x_y", got)
+	}
+}

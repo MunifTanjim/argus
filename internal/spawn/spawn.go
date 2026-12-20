@@ -22,9 +22,10 @@ func SessionName(ctx context.Context, client *tmux.Client, cwd string) string {
 	return freeName(ctx, client, defaultSessionName(cwd))
 }
 
-// AvoidReserved returns name, or a suffixed free name when name is
-// TerminalSession.
+// AvoidReserved returns name in its stored form, or a suffixed free name when
+// name is TerminalSession.
 func AvoidReserved(ctx context.Context, client *tmux.Client, name string) string {
+	name = storedName(name)
 	if name != TerminalSession {
 		return name
 	}
@@ -38,7 +39,16 @@ func freeName(ctx context.Context, client *tmux.Client, base string) string {
 			taken[p.SessionName] = true
 		}
 	}
-	return uniqueName(base, taken)
+	return uniqueName(storedName(base), taken)
+}
+
+var storedNameReplacer = strings.NewReplacer(".", "_", ":", "_")
+
+// storedName returns name as tmux stores it. Some tmux versions replace '.'
+// and ':' with '_', and a check against the given name then misses the session.
+// The control characters and backslashes that tmux escapes are not handled.
+func storedName(name string) string {
+	return storedNameReplacer.Replace(name)
 }
 
 // defaultSessionName derives a tmux session name from cwd's base (e.g. the repo
