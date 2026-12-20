@@ -5,7 +5,7 @@ import (
 
 	"github.com/charmbracelet/colorprofile"
 
-	"github.com/MunifTanjim/argus/internal/palette"
+	"github.com/MunifTanjim/argus/internal/theme"
 )
 
 func userGruvbox() termPalette {
@@ -105,34 +105,34 @@ func TestLowProfileIsFallback(t *testing.T) {
 }
 
 func TestParsePaletteChoice(t *testing.T) {
-	ok := map[string]paletteChoice{
+	ok := map[string]themeChoice{
 		"auto": choiceAuto, "derived": choiceDerived, "gruvbox": "gruvbox",
 		"tokyo-night": "tokyo-night", "tokyoNight": "tokyo-night",
 	}
 	for in, want := range ok {
-		got, k := parsePaletteChoice(in)
+		got, k := parseThemeChoice(in)
 		if !k || got != want {
 			t.Errorf("parse(%q) = %q %v, want %q", in, got, k, want)
 		}
 	}
 	for _, in := range []string{"dracula", ""} {
-		if _, k := parsePaletteChoice(in); k {
+		if _, k := parseThemeChoice(in); k {
 			t.Errorf("parse(%q) ok", in)
 		}
 	}
 }
 
 func TestNearestPaletteWins(t *testing.T) {
-	mk := func(id, fg, bg string) palette.Palette {
+	mk := func(id, fg, bg string) theme.Theme {
 		q := pal(fg, bg, [16]string{})
-		return palette.Palette{ID: id, TerminalFg: q.fg, TerminalBg: q.bg}
+		return theme.Theme{ID: id, TerminalFg: q.fg, TerminalBg: q.bg}
 	}
 	// Both lie within matchThreshold of the terminal; "near" has the smaller sum.
 	near := mk("near", "#ebdbb2", "#1d2021")
 	far := mk("far", "#ecdbb2", "#1e2021")
 	term := pal("#ebdbb2", "#1d2021", [16]string{})
-	for _, ps := range [][]palette.Palette{{near, far}, {far, near}} {
-		got, ok := nearestPalette(term, ps)
+	for _, ps := range [][]theme.Theme{{near, far}, {far, near}} {
+		got, ok := nearestTheme(term, ps)
 		if !ok || got.ID != "near" {
 			t.Errorf("order %s,%s: got %q %v, want near", ps[0].ID, ps[1].ID, got.ID, ok)
 		}
@@ -140,8 +140,8 @@ func TestNearestPaletteWins(t *testing.T) {
 	// On equal sums the first in registry order wins.
 	a := mk("a", "#ebdbb2", "#1d2021")
 	b := mk("b", "#ebdbb2", "#1d2021")
-	for _, ps := range [][]palette.Palette{{a, b}, {b, a}} {
-		got, ok := nearestPalette(term, ps)
+	for _, ps := range [][]theme.Theme{{a, b}, {b, a}} {
+		got, ok := nearestTheme(term, ps)
 		if !ok || got.ID != ps[0].ID {
 			t.Errorf("tie, order %s,%s: got %q %v, want %s", ps[0].ID, ps[1].ID, got.ID, ok, ps[0].ID)
 		}

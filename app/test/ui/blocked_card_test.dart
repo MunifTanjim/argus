@@ -336,6 +336,28 @@ void main() {
       expect(card(tester).color, t.surface);
     });
 
+    for (final style in [StatusStyle.stripe, StatusStyle.dot]) {
+      testWidgets('${style.name}: the card takes the session card background', (
+        tester,
+      ) async {
+        const cardFill = Color(0xFF123456);
+        final base = buildArgusTheme(prefs: AppearancePrefs(statusStyle: style));
+        final tokens = base.extension<ArgusTokens>()!.copyWith(
+          sessionCardBackground: cardFill,
+        );
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [sessionRepositoryProvider.overrideWithValue(_Repo())],
+            child: MaterialApp(
+              theme: base.copyWith(extensions: [tokens]),
+              home: Scaffold(body: BlockedCard(session: _s(_permission))),
+            ),
+          ),
+        );
+        expect(card(tester).color, cardFill);
+      });
+    }
+
     testWidgets('filled: the tinted card', (tester) async {
       final t = await pumpStyle(tester, StatusStyle.filled);
       expect(find.byKey(const Key('status-stripe')), findsNothing);

@@ -4,6 +4,8 @@ import (
 	"image/color"
 
 	lipgloss "charm.land/lipgloss/v2"
+
+	"github.com/MunifTanjim/argus/internal/theme"
 )
 
 // -- Colors ---------------------------------------------------------------
@@ -36,6 +38,12 @@ var (
 	ColorWaitingBorder color.Color
 	ColorBlockedBorder color.Color
 	ColorQuietTitle    color.Color // an idle or dead session's title: dimmed, but still body text
+	ColorCardSurface   color.Color // a session card's fill
+	ColorCardCursor    color.Color // the fill of the session card under the cursor
+
+	// ColorTranscriptCursor is the fill of the transcript item under the
+	// cursor, or theme.None for no fill (see transcriptCursorFill).
+	ColorTranscriptCursor color.Color
 
 	// Assistant accent (brand/selection markers, footers)
 	ColorAssistant color.Color // red
@@ -132,38 +140,46 @@ func initTheme(t themeTokens) {
 	ColorOnAccent = t.onAccent
 	ColorError = t.errorColor
 	ColorInfo = t.link
-	ColorFocus = t.accent
+	ColorFocus = t.ov("focus", t.accent)
 	ColorBlocked = t.blocked
 	ColorWaiting = t.waiting
 
 	// Surfaces
 	ColorBorder = t.line
-	ColorUserBg = t.surface
+	ColorUserBg = t.ov("transcript.user_message_background", t.surface)
 	ColorSurface = t.surface
 	ColorSurfaceRaised = t.surfaceRaised
 	surfaceBg, raisedBg = bgPrefix(t.surface), bgPrefix(t.surfaceRaised)
+	ColorCardSurface = t.ov("session_card.background", t.surface)
+	ColorCardCursor = t.ov("session_card.cursor_background", t.surfaceRaised)
+	ColorTranscriptCursor = t.ov("transcript.cursor_background", t.surfaceRaised)
+	cardSurfaceBg, cardCursorBg = bgPrefix(ColorCardSurface), bgPrefix(ColorCardCursor)
+	transcriptCursorBg = ""
+	if transcriptCursorFill() {
+		transcriptCursorBg = bgPrefix(ColorTranscriptCursor)
+	}
 	ColorWaitingBorder = t.waitingBorder
 	ColorBlockedBorder = t.blockedBorder
 	ColorQuietTitle = t.quietTitle
 
-	ColorAssistant = t.red
+	ColorAssistant = t.ov("transcript.assistant_marker", t.red)
 
 	ColorOngoing = t.working
 	ColorWorkingBadge = t.workingBadge
 
-	ColorContextOk = t.success
-	ColorContextWarn = t.warning
-	ColorContextCrit = t.errorColor
+	ColorContextOk = t.ov("context.ok", t.success)
+	ColorContextWarn = t.ov("context.warn", t.warning)
+	ColorContextCrit = t.ov("context.critical", t.errorColor)
 
-	ColorPillBypass = t.red
-	ColorPillAcceptEdits = t.purple
-	ColorPillPlan = t.green
+	ColorPillBypass = t.ov("permission_mode.bypass", t.red)
+	ColorPillAcceptEdits = t.ov("permission_mode.accept_edits", t.purple)
+	ColorPillPlan = t.ov("permission_mode.plan", t.green)
 
 	// Search highlight: the text on the yellow is whichever of the canvas
 	// and the text reads better. The middle theme and the fallback do not
 	// know the yellow's RGB, so they use reverse video (see the styles below).
-	ColorSearchHighlightBg = t.yellow
-	ColorSearchHighlightFg = moreReadableOn(t.yellow, t.canvas, t.text)
+	ColorSearchHighlightBg = t.ov("search.highlight_background", t.yellow)
+	ColorSearchHighlightFg = t.ov("search.highlight_foreground", moreReadableOn(ColorSearchHighlightBg, t.canvas, t.text))
 	if t.mode != themeFull {
 		ColorSearchHighlightBg = lipgloss.NoColor{}
 		ColorSearchHighlightFg = lipgloss.NoColor{}
@@ -172,7 +188,7 @@ func initTheme(t themeTokens) {
 	ColorDiffAdd = t.diffAdd
 	ColorDiffDel = t.diffRemove
 
-	ColorGitBranch = t.green
+	ColorGitBranch = t.ov("git.branch", t.green)
 
 	ColorToolRead = t.toolRead
 	ColorToolEdit = t.toolEdit
@@ -180,25 +196,25 @@ func initTheme(t themeTokens) {
 	ColorToolBash = t.toolShell
 	ColorToolGrep = t.toolSearch
 	ColorToolGlob = t.toolSearch
-	ColorToolTask = t.indigo
-	ColorToolSkill = t.purple
-	ColorToolWeb = t.teal
-	ColorToolOther = t.textDim
+	ColorToolTask = t.ov("tool.task", t.indigo)
+	ColorToolSkill = t.ov("tool.skill", t.purple)
+	ColorToolWeb = t.ov("tool.web", t.teal)
+	ColorToolOther = t.ov("tool.other", t.textDim)
 
-	ColorTeamBlue = t.blue
-	ColorTeamGreen = t.green
-	ColorTeamRed = t.red
-	ColorTeamYellow = t.yellow
-	ColorTeamPurple = t.purple
-	ColorTeamCyan = t.teal
-	ColorTeamOrange = t.orange
-	ColorTeamPink = t.pink
+	ColorTeamBlue = t.ov("team.1", t.blue)
+	ColorTeamGreen = t.ov("team.2", t.green)
+	ColorTeamRed = t.ov("team.3", t.red)
+	ColorTeamYellow = t.ov("team.4", t.yellow)
+	ColorTeamPurple = t.ov("team.5", t.purple)
+	ColorTeamCyan = t.ov("team.6", t.teal)
+	ColorTeamOrange = t.ov("team.7", t.orange)
+	ColorTeamPink = t.ov("team.8", t.pink)
 
-	ColorAgentClaude = t.orange
-	ColorAgentCodex = t.green
-	ColorAgentAntigravity = t.blue
-	ColorAgentOpenCode = t.text // monochrome
-	ColorAgentPi = t.purple
+	ColorAgentClaude = t.ov("agent.claude", t.orange)
+	ColorAgentCodex = t.ov("agent.codex", t.green)
+	ColorAgentAntigravity = t.ov("agent.antigravity", t.blue)
+	ColorAgentOpenCode = t.ov("agent.opencode", t.text) // monochrome
+	ColorAgentPi = t.ov("agent.pi", t.purple)
 
 	StylePrimaryBold = lipgloss.NewStyle().Bold(true).Foreground(ColorTextPrimary)
 	StyleSecondary = lipgloss.NewStyle().Foreground(ColorTextSecondary)
@@ -250,3 +266,7 @@ func cardStyles(offline bool) (fg func(color.Color) lipgloss.Style, dim lipgloss
 	}
 	return func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }, StyleDim
 }
+
+// transcriptCursorFill reports whether the transcript item under the cursor
+// takes a fill: transcript.cursor_background is not none.
+func transcriptCursorFill() bool { return !theme.IsNone(ColorTranscriptCursor) }

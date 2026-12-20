@@ -688,21 +688,25 @@ func leftRow(text string, sel, focused bool, w int) string {
 }
 
 func selectedRow(text string, focused bool, w int) string {
+	return selectedRowOn(text, focused, w, ColorSurfaceRaised, raisedBg)
+}
+
+// selectedRowOn is selectedRow on the fill c, whose bgPrefix is bg.
+func selectedRowOn(text string, focused bool, w int, c color.Color, bg string) string {
 	barStyle := StyleDim
 	if focused {
 		barStyle = lipgloss.NewStyle().Foreground(ColorFocus)
 	}
-	fallback := fallbackDim(ColorSurfaceRaised)
+	fallback := fallbackDim(c)
 	if !fallback {
 		// The bar leaves the rest of its cell in the background color; the
-		// raised fill there joins the bar to the row.
-		barStyle = barStyle.Background(ColorSurfaceRaised)
+		// fill there joins the bar to the row.
+		barStyle = barStyle.Background(c)
 	}
 	bar := barStyle.Render(GlyphAccentBarFocused)
 	inner := max(w-1, 0)
 	body := truncateLine(text, inner)
 	body += strings.Repeat(" ", max(inner-lipgloss.Width(body), 0))
-	bg := raisedBg
 	if fallback {
 		bg = sgrPrefix(lipgloss.NewStyle().Reverse(true))
 		// The idle pill is reverse video too, so on the reversed fill it
@@ -712,6 +716,10 @@ func selectedRow(text string, focused bool, w int) string {
 	}
 	return xansi.Truncate(bar+onSurface(body, bg), w, "")
 }
+
+// Plural returns n and noun, with an s on noun unless n is 1: "1 error",
+// "2 errors".
+func Plural(n int, noun string) string { return plural(n, noun) }
 
 func plural(n int, noun string) string {
 	if n == 1 {

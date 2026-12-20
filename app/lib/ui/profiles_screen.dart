@@ -221,7 +221,7 @@ class _ConnectionRow extends StatelessWidget {
   // amber = needs a key; red = last test failed; green = last test passed;
   // grey = untested this session.
   Color _dotColor(ArgusTokens t) {
-    if (dangling) return t.caution;
+    if (dangling) return t.warning;
     if (testOk == false) return t.error;
     if (testOk == true) return t.accent;
     return t.textDim;

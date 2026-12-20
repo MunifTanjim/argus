@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	lipgloss "charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/MunifTanjim/argus/internal/session"
 )
@@ -41,6 +42,29 @@ func TestTranscriptCursorDimsWithoutFocus(t *testing.T) {
 		if strings.Contains(out, bright) || !strings.Contains(out, dim) {
 			t.Errorf("focus on %v: the transcript's cursor should be dim", k)
 		}
+	}
+}
+
+// With transcript.cursor_background set to none, the cursor row keeps the bar
+// but takes no raised fill. The first render caches the raised rows, so the
+// second render also checks that the new theme reaches the cache.
+func TestTranscriptCursorBackgroundNone(t *testing.T) {
+	defer setTestTheme()
+	raisedBar := lipgloss.NewStyle().Foreground(ColorFocus).Background(ColorSurfaceRaised).Render(GlyphAccentBarFocused)
+	plainBar := lipgloss.NewStyle().Foreground(ColorFocus).Render(GlyphAccentBarFocused)
+	m := sessionModel(nil)
+	if out := paneView(m); !strings.Contains(out, raisedBar) || !hasBg(out, ColorSurfaceRaised) {
+		t.Fatal("by default, the cursor row should be raised")
+	}
+	useUserThemes(t, "- id: _all\n  overrides:\n    transcript:\n      cursor_background: none\n")
+	m.profile = colorprofile.TrueColor // setTestTheme's profile
+	m.applyPalette(fixture("xterm-dark"))
+	out := paneView(m)
+	if strings.Contains(out, raisedBar) || hasBg(out, ColorSurfaceRaised) {
+		t.Error("with none, the cursor row should not be raised")
+	}
+	if !strings.Contains(out, plainBar) {
+		t.Error("with none, the cursor row should keep the bar")
 	}
 }
 

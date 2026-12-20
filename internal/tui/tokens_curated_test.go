@@ -10,7 +10,7 @@ import (
 
 	lipgloss "charm.land/lipgloss/v2"
 
-	"github.com/MunifTanjim/argus/internal/palette"
+	"github.com/MunifTanjim/argus/internal/theme"
 )
 
 // tokenHexes lists every color of t as "name=#rrggbb", in field order.
@@ -46,9 +46,9 @@ func tokenHexes(t themeTokens) []string {
 	return out
 }
 
-func mustLookup(t *testing.T, id string, dark bool) palette.Palette {
+func mustLookup(t *testing.T, id string, dark bool) theme.Theme {
 	t.Helper()
-	p, ok := palette.Lookup(id, dark)
+	p, ok := theme.Lookup(id, dark)
 	if !ok {
 		t.Fatalf("no palette %s (dark=%v)", id, dark)
 	}
@@ -168,7 +168,7 @@ func TestCuratedOverrides(t *testing.T) {
 
 func TestCuratedCanvasIsTerminal(t *testing.T) {
 	canvas := lipgloss.Color("#123456")
-	for _, p := range palette.All() {
+	for _, p := range theme.All() {
 		if got := curatedTokens(p, canvas, p.TerminalFg).canvas; got != canvas {
 			t.Errorf("%s: canvas = %v, want the argument %v", p.Name, got, canvas)
 		}
@@ -252,7 +252,7 @@ type contrastPair struct {
 	ratio, floor float64
 }
 
-func curatedPairs(p palette.Palette) []contrastPair {
+func curatedPairs(p theme.Theme) []contrastPair {
 	tk := curatedTokens(p, p.TerminalBg, p.TerminalFg)
 	floors := []struct {
 		name  string
@@ -286,7 +286,7 @@ func curatedPairs(p palette.Palette) []contrastPair {
 }
 
 func TestCuratedContrast(t *testing.T) {
-	ps := palette.All()
+	ps := theme.All()
 	if len(ps) != 12 {
 		t.Fatalf("got %d palettes, want 12", len(ps))
 	}
@@ -355,7 +355,7 @@ func TestCuratedTealIndigo(t *testing.T) {
 // Every token that is a plain palette field or override equals the registry
 // value, for all 12 palettes. The text is the terminal foreground.
 func TestCuratedParity(t *testing.T) {
-	for _, p := range palette.All() {
+	for _, p := range theme.All() {
 		o := p.Overrides
 		fg := p.TerminalFg
 		tk := curatedTokens(p, p.TerminalBg, fg)
@@ -366,11 +366,11 @@ func TestCuratedParity(t *testing.T) {
 			// The terminal foreground passed in.
 			{"text", tk.text, fg},
 			{"surface", tk.surface, p.Bg1},
-			{"surfaceRaised", tk.surfaceRaised, or(o.SurfaceRaised, p.Bg2)},
+			{"surfaceRaised", tk.surfaceRaised, o.Or("surface_raised", p.Bg2)},
 			{"line", tk.line, p.Bg2},
 			{"textSecondary", tk.textSecondary, p.Fg1},
-			{"textDim", tk.textDim, or(o.TextDim, p.Dim)},
-			{"accent", tk.accent, or(o.Accent, p.Aqua)},
+			{"textDim", tk.textDim, o.Or("text_dim", p.Dim)},
+			{"accent", tk.accent, o.Or("accent", p.Aqua)},
 			{"red", tk.red, p.Red},
 			{"orange", tk.orange, p.Orange},
 			{"yellow", tk.yellow, p.Yellow},
@@ -380,7 +380,7 @@ func TestCuratedParity(t *testing.T) {
 			{"purple", tk.purple, p.Purple},
 			{"link", tk.link, p.Blue},
 			{"success", tk.success, p.Green},
-			{"warning", tk.warning, or(o.Warning, p.Yellow)},
+			{"warning", tk.warning, o.Or("warning", p.Yellow)},
 			{"diffAdd", tk.diffAdd, p.Green},
 			{"diffRemove", tk.diffRemove, p.Red},
 			{"toolRead", tk.toolRead, p.Blue},
@@ -388,25 +388,25 @@ func TestCuratedParity(t *testing.T) {
 			{"toolWrite", tk.toolWrite, p.Green},
 			{"toolShell", tk.toolShell, p.Orange},
 			{"toolSearch", tk.toolSearch, p.Purple},
-			{"syntax.comment", tk.syntax.comment, or(o.SyntaxComment, p.Dim)},
-			{"syntax.tag", tk.syntax.tag, or(o.SyntaxTag, p.Fg1)},
-			{"syntax.keyword", tk.syntax.keyword, or(o.SyntaxKeyword, p.Purple)},
-			{"syntax.str", tk.syntax.str, or(o.SyntaxString, p.Green)},
-			{"syntax.number", tk.syntax.number, or(o.SyntaxNumber, p.Orange)},
+			{"syntax.comment", tk.syntax.comment, o.Or("syntax.comment", p.Dim)},
+			{"syntax.tag", tk.syntax.tag, o.Or("syntax.tag", p.Fg1)},
+			{"syntax.keyword", tk.syntax.keyword, o.Or("syntax.keyword", p.Purple)},
+			{"syntax.str", tk.syntax.str, o.Or("syntax.string", p.Green)},
+			{"syntax.number", tk.syntax.number, o.Or("syntax.number", p.Orange)},
 			{"syntax.title", tk.syntax.title, p.Yellow},
-			{"syntax.builtIn", tk.syntax.builtIn, or(o.SyntaxBuiltIn, p.Aqua)},
-			{"syntax.function", tk.syntax.function, or(o.SyntaxFunction, p.Blue)},
-			{"syntax.variable", tk.syntax.variable, or(o.SyntaxVariable, p.Red)},
-			{"syntax.meta", tk.syntax.meta, or(o.SyntaxMeta, p.Orange)},
+			{"syntax.builtIn", tk.syntax.builtIn, o.Or("syntax.built_in", p.Aqua)},
+			{"syntax.function", tk.syntax.function, o.Or("syntax.function", p.Blue)},
+			{"syntax.variable", tk.syntax.variable, o.Or("syntax.variable", p.Red)},
+			{"syntax.meta", tk.syntax.meta, o.Or("syntax.meta", p.Orange)},
 		}
 		for _, ov := range []struct {
 			name      string
 			got, want color.Color
 		}{
-			{"waitingSurface", tk.waitingSurface, o.WaitingSurface},
-			{"waitingBorder", tk.waitingBorder, o.WaitingBorder},
-			{"blockedSurface", tk.blockedSurface, o.BlockedSurface},
-			{"blockedBorder", tk.blockedBorder, o.BlockedBorder},
+			{"waitingSurface", tk.waitingSurface, o.Get("status.waiting_surface")},
+			{"waitingBorder", tk.waitingBorder, o.Get("status.waiting_border")},
+			{"blockedSurface", tk.blockedSurface, o.Get("status.blocked_surface")},
+			{"blockedBorder", tk.blockedBorder, o.Get("status.blocked_border")},
 		} {
 			if ov.want != nil {
 				checks = append(checks, ov)

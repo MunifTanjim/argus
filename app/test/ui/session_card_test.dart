@@ -12,6 +12,38 @@ Session _session(String json) =>
     Session.fromJson(jsonDecode(json) as Map<String, dynamic>);
 
 void main() {
+  const cardFill = Color(0xFF123456);
+  for (final style in StatusStyle.values) {
+    for (final status in ['idle', 'awaiting_input']) {
+      // Only the filled style tints a waiting card with its own fill.
+      final usesCard = style != StatusStyle.filled || status == 'idle';
+      testWidgets(
+        '$style $status: the card fill ${usesCard ? 'is' : 'is not'} the session card background',
+        (tester) async {
+          final s = _session(
+            '{"id":"mac:%1","agent":"claude","status":"$status","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":0,"current_path":"/p"},"repo":"argus"}',
+          );
+          final base = buildArgusTheme(
+            prefs: AppearancePrefs(statusStyle: style),
+          );
+          final tokens = base.extension<ArgusTokens>()!.copyWith(
+            sessionCardBackground: cardFill,
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: base.copyWith(extensions: [tokens]),
+              home: Scaffold(body: SessionCard(session: s)),
+            ),
+          );
+          final fill = tester
+              .widget<Material>(find.byKey(const Key('status-card')))
+              .color;
+          expect(fill, usesCard ? cardFill : isNot(cardFill));
+        },
+      );
+    }
+  }
+
   testWidgets('renders glyph, repo, task and meta; fires onTap', (tester) async {
     var tapped = false;
     final s = _session(

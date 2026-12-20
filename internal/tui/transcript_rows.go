@@ -250,5 +250,5 @@ func controlText(r displayRow, style config.GroupSummaryStyle, w int) string {
 const collapseMarker = "⌃"
 
 func controlBlock(r displayRow, style config.GroupSummaryStyle, selected, focused bool, width, fillW int) string {
-	return gutterBlock(controlText(r, style, max(width-detailGutter, 10)), selected, focused, fillW)
+	return cursorGutter(controlText(r, style, max(width-detailGutter, 10)), selected, focused, fillW)
 }
