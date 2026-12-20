@@ -86,8 +86,8 @@ func useUserThemes(t *testing.T, doc string) {
 func TestUserThemeSelectableFromInitLua(t *testing.T) {
 	luaPath := configDir(t, `argus.set("appearance.theme", "mine")`, map[string]string{"mine.yaml": mineYAML()})
 	m := projectsTestModel().withKeymaps(config.TUIConfig{}, luaPath)
-	if m.flash != "" {
-		t.Fatalf("flash = %q, want none", m.flash)
+	if m.flash != "" || len(m.popups) != 0 {
+		t.Fatalf("flash = %q, popups = %d, want none", m.flash, len(m.popups))
 	}
 	if m.appearance.theme != "mine" {
 		t.Fatalf("theme = %q, want mine", m.appearance.theme)
@@ -100,11 +100,11 @@ func TestUserThemeSelectableFromInitLua(t *testing.T) {
 	}
 }
 
-func TestUserThemeBadFileFlash(t *testing.T) {
+func TestUserThemeBadFileShowsInPopup(t *testing.T) {
 	luaPath := configDir(t, "", map[string]string{"mine.yaml": mineYAML(), "x.yaml": "- id: ["})
 	m := projectsTestModel().withKeymaps(config.TUIConfig{}, luaPath)
-	if !strings.Contains(m.flash, "theme: x.yaml") {
-		t.Fatalf("flash = %q, want the x.yaml error", m.flash)
+	if p := configProblemsOf(t, m); len(p.errors) != 1 || !strings.Contains(p.errors[0], "theme: x.yaml") {
+		t.Fatalf("errors = %q, want the x.yaml error", p.errors)
 	}
 	if _, ok := lookupTheme("mine", true); !ok {
 		t.Fatal("mine did not load next to the bad file")
@@ -128,8 +128,8 @@ func TestUserThemeNoDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := projectsTestModel().withKeymaps(config.TUIConfig{}, luaPath)
-	if m.flash != "" {
-		t.Fatalf("flash = %q, want none", m.flash)
+	if m.flash != "" || len(m.popups) != 0 {
+		t.Fatalf("flash = %q, popups = %d, want none", m.flash, len(m.popups))
 	}
 	if len(allThemes()) != len(theme.All()) {
 		t.Fatalf("len(allThemes()) = %d, want %d", len(allThemes()), len(theme.All()))
@@ -159,8 +159,9 @@ func TestUnknownThemeAfterBadFileFallsBackToAuto(t *testing.T) {
 	if m.appearance.statusStyle != styleDot {
 		t.Errorf("statusStyle = %q, want dot: init.lua stopped at the theme", m.appearance.statusStyle)
 	}
-	if !strings.Contains(m.flash, "theme: mine.yaml") || !strings.Contains(m.flash, "+1 more") {
-		t.Errorf("flash = %q, want the file error and the fallback warning", m.flash)
+	p := configProblemsOf(t, m)
+	if len(p.errors) != 1 || !strings.Contains(p.errors[0], "theme: mine.yaml") || len(p.warnings) != 1 {
+		t.Errorf("problems = %+v, want the file error and the fallback warning", p)
 	}
 }
 

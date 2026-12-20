@@ -277,8 +277,8 @@ modifier, that mapping wins.
   [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
   for example a key with two modifiers. If the terminal does not support it,
   the TUI shows a warning at startup.
-- A bad mapping is skipped, and the other mappings still load. At startup, the
-  footer shows the first error.
+- A bad mapping is skipped, and the other mappings still load. At startup, a
+  popup shows every error.
 
 ### Lua
 

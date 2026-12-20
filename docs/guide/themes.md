@@ -182,10 +182,9 @@ colors that the TUI calculates from that color do not change.
 
 ### Errors
 
-If a file is not valid, the TUI skips the full file and shows the error in
-the footer, for example `theme: mine.yaml: ...`. The other files still load.
-The footer can cut a long error. To see every error in full, run
-`argus config validate`.
+If a file is not valid, the TUI skips the full file. At start, a popup shows
+every error in full, for example `theme: mine.yaml: ...`. The other files
+still load. To check the files without the TUI, run `argus config validate`.
 These problems make a file invalid:
 
 - A YAML error or an unknown field
@@ -198,8 +197,8 @@ These problems make a file invalid:
 - A color with no value, for example an unquoted `#rrggbb`
 
 If a file did not load and `init.lua` sets `appearance.theme` to an id that
-no loaded theme has, the TUI uses `auto`. It shows a warning in the footer,
-and the rest of `init.lua` runs. If all files loaded, an unknown id is an
+no loaded theme has, the TUI uses `auto`. It shows a warning, and the rest of
+`init.lua` runs. If all files loaded, an unknown id is an
 error.
 
 ## Overrides
@@ -236,7 +235,7 @@ overrides:
 
 Every value is a `#rrggbb` color. Some keys also accept `none`, which removes
 the color of the item. The `Meaning` column names these keys. An unknown key
-or a bad value is an error, and the TUI shows the error in the footer.
+or a bad value is an error, and the TUI shows the error at start.
 
 Each client applies the overrides first. Then it computes the defaults marked
 `calc` from the resolved roles. For example, a `surface` override changes the

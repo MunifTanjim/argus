@@ -15,11 +15,8 @@ func (m model) withKeymaps(cfg config.TUIConfig, luaPath string) model {
 	km, rt, problems := loadUserConfig(cfg, luaPath)
 	m.keys = km
 	m = m.withLua(rt)
-	if errs := append(problems.errors, problems.warnings...); len(errs) > 0 {
-		m.flash = errs[0]
-		if len(errs) > 1 {
-			m.flash += fmt.Sprintf(" (+%d more)", len(errs)-1)
-		}
+	if !problems.empty() {
+		m.popups = m.popups.open(configProblemsPopup{problems: problems})
 	}
 	return m
 }
