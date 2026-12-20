@@ -107,6 +107,7 @@ export default defineConfig({
           { text: "Projects & Workspaces", link: "/guide/projects" },
           { text: "TUI", link: "/guide/tui" },
           { text: "Themes", link: "/guide/themes" },
+          { text: "Command Line", link: "/guide/cli" },
           { text: "Mobile App", link: "/guide/mobile-app" },
           { text: "PushPort", link: "/guide/pushport" },
         ],
