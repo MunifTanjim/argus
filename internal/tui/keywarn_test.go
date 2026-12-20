@@ -10,12 +10,25 @@ import (
 	"github.com/MunifTanjim/argus/internal/config"
 )
 
-func TestWithKeymapsShowsTheFirstErrorAndACount(t *testing.T) {
+// configProblemsOf returns the problems in m's config problems popup.
+func configProblemsOf(t *testing.T, m model) configProblems {
+	t.Helper()
+	p, ok := m.popups.front().(configProblemsPopup)
+	if !ok {
+		t.Fatalf("front popup = %T, want the config problems popup", m.popups.front())
+	}
+	return p.problems
+}
+
+func TestWithKeymapsListsEveryErrorInAPopup(t *testing.T) {
 	m := projectsTestModel().withKeymaps(config.TUIConfig{Keymaps: strMaps(map[string]map[string]string{
 		"project-tree": {"a": ":nope<CR>", "b": ":nope2<CR>", "c": ":nope3<CR>"},
 	})}, "")
-	if m.flash != `keymap: project-tree "a": unknown command "nope" (+2 more)` {
-		t.Errorf("flash = %q", m.flash)
+	if m.flash != "" {
+		t.Errorf("flash = %q, want none", m.flash)
+	}
+	if p := configProblemsOf(t, m); len(p.errors) != 3 || p.errors[0] != `keymap: project-tree "a": unknown command "nope"` {
+		t.Errorf("errors = %q", p.errors)
 	}
 	if m.keys == nil || m.keys.timeout <= 0 {
 		t.Error("a zero timeout falls back to 1s")
@@ -24,8 +37,8 @@ func TestWithKeymapsShowsTheFirstErrorAndACount(t *testing.T) {
 
 func TestNoKeymapsKeepsTheDefaults(t *testing.T) {
 	m := projectsTestModel().withKeymaps(config.TUIConfig{}, "")
-	if m.flash != "" {
-		t.Errorf("no keymaps must not produce a flash: %q", m.flash)
+	if m.flash != "" || len(m.popups) != 0 {
+		t.Errorf("no keymaps must not produce a flash or a popup: %q, %d popups", m.flash, len(m.popups))
 	}
 	m = typeKeys(m, "z.")
 	if !m.left.tree.showHidden {
@@ -58,16 +71,19 @@ func TestNoKittyWarningWithTheProtocol(t *testing.T) {
 	}
 }
 
-func TestEmptyHomeFooterShowsTheWarningAndPendingKeys(t *testing.T) {
+func TestEmptyHomeShowsTheProblemsPopupAndPendingKeys(t *testing.T) {
 	m := homeTestModel()
 	m.order = nil
 	m = m.withKeymaps(config.TUIConfig{Keymaps: strMaps(map[string]map[string]string{
 		"home": {"a": ":nope<CR>"}, "global": {"gr": ":refresh<CR>"},
 	})}, "")
-	if f := ansi.Strip(m.View().Content); !strings.Contains(f, `keymap: home "a": unknown command "nope"`) {
-		t.Errorf("the empty home list should show the keymap warning:\n%s", f)
+	if f := ansi.Strip(m.View().Content); !strings.Contains(f, `keymap: home "a": unknown command "nope"`) || !strings.Contains(f, "Config problems") {
+		t.Errorf("the empty home list should show the problems popup:\n%s", f)
 	}
-	m.flash = ""
+	m, _ = upd(m, keyMsg("esc"))
+	if len(m.popups) != 0 {
+		t.Fatalf("esc should close the problems popup")
+	}
 	m, _ = upd(m, keyMsg("g"))
 	if f := ansi.Strip(m.View().Content); !strings.Contains(f, "g…") {
 		t.Errorf("the empty home list should show the pending keys:\n%s", f)

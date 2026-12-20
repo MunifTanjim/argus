@@ -289,8 +289,8 @@ func TestWithKeymapsShowsLuaError(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := model{}.withKeymaps(config.TUIConfig{}, path)
-	if !strings.Contains(m.flash, "boom") {
-		t.Errorf("flash = %q", m.flash)
+	if p := configProblemsOf(t, m); len(p.errors) != 1 || !strings.Contains(p.errors[0], "boom") {
+		t.Errorf("problems = %+v", p)
 	}
 	if m.lua == nil {
 		t.Errorf("lua runtime not wired")

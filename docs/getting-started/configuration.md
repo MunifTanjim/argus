@@ -26,7 +26,7 @@ argus config dir
 `argus config validate` loads `config.yaml` (with `tui.keymap`), the theme
 files, and `init.lua` the way the TUI does. It prints every error and warning
 in full. It exits 1 if there is an error. Warnings alone do not change the exit
-code. The TUI shows only the first problem in its footer.
+code. At start, the TUI shows the same errors and warnings in a popup.
 
 ```sh
 argus config validate
@@ -94,7 +94,7 @@ nothing happens.
 The TUI is the only client that loads `init.lua`. `argus` and `argus view` load
 it.
 
-The file runs once when the TUI starts. If it fails, the footer shows the error
+The file runs once when the TUI starts. If it fails, a popup shows the error
 and the TUI starts without the bindings that the file did not register. The
 standard library is available, and `require` finds modules next to `init.lua`.
 The
@@ -275,7 +275,7 @@ key so that one `init.lua` can set the app's corner radius too.
 `appearance.theme` picks the TUI's colors. See [Themes](/guide/themes). It
 also accepts the app's names, such as `tokyoNight`. A change inside a bound
 function applies at once. `appearance.palette` is the old name of this key. It
-still works, but the TUI shows a deprecation warning in the footer.
+still works, but the TUI shows a deprecation warning.
 
 `appearance.hide_session_card_meta` hides the line with the agent, model,
 context, and tokens on session cards. A context of 80% or more moves to the
