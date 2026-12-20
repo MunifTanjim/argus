@@ -37,6 +37,16 @@ curl -fsSL https://argus.muniftanjim.dev/install.sh | INSTALL_DIR=/usr/local/bin
 
 Make sure the install directory is on your `PATH`.
 
+### Verify the Binary
+
+Each release binary has a build provenance attestation. The attestation proves
+that the GitHub Actions workflow of this repository built the binary. To verify
+a binary with the [GitHub CLI](https://cli.github.com/), run:
+
+```sh
+gh attestation verify ~/.local/bin/argus --repo MunifTanjim/argus
+```
+
 ## Compile from Source
 
 Requires [Go](https://go.dev/) 1.26 or later.

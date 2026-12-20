@@ -12,7 +12,9 @@ jobs:
   publish:
     name: publish
     permissions:
+      attestations: write
       contents: write
+      id-token: write
     strategy:
       matrix:
         include:
@@ -53,6 +55,10 @@ jobs:
           else
             shasum -a 256 "${asset}" > "${asset}.sha256"
           fi
+      - name: Attest Build Provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: build/argus-${{ inputs.tag }}-${{ matrix.goos }}-${{ matrix.goarch }}
       - name: Upload Release Asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
