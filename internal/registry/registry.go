@@ -21,6 +21,11 @@ import (
 // the rescan that hook triggers would otherwise rediscover the pane immediately.
 const defaultEndedGrace = 5 * time.Second
 
+// presetGrace is how long a preset waits for its pane to show up in a scan. A
+// spawned agent that dies before that leaves a preset no scan clears, and tmux
+// reuses pane ids once its server restarts.
+const presetGrace = time.Minute
+
 // now is the registry's clock. A var so tests can fix it.
 var now = time.Now
 
@@ -89,6 +94,16 @@ type Registry struct {
 	// decisions are pending decisions by session id, laid over the stored
 	// session by view.
 	decisions map[string]*decisionQueue
+	// presets are agent session ids argus chose at spawn, by pane key, for a
+	// pane whose agent has not reported its own yet (see PresetAgentSession).
+	presets map[string]preset
+}
+
+// preset is an agent session id argus chose at spawn for agent's pane.
+type preset struct {
+	agent string
+	id    string
+	at    time.Time
 }
 
 // New returns an empty Registry.
@@ -107,6 +122,7 @@ func New() *Registry {
 		procStart:     make(map[string]time.Time),
 		held:          make(map[string]heldTurnEnd),
 		decisions:     make(map[string]*decisionQueue),
+		presets:       make(map[string]preset),
 	}
 }
 
@@ -259,8 +275,14 @@ func (r *Registry) ReconcileSessions(agent string, found []DiscoveredSession) {
 			paneK = PaneKey(f.Server, f.PaneID)
 			seenPane[paneK] = true
 		}
-		if f.AgentSessionID != "" {
-			seenAgentSession[f.AgentSessionID] = true
+		agentSessionID := f.AgentSessionID
+		if agentSessionID != "" {
+			delete(r.presets, paneK)
+		} else if p, ok := r.presets[paneK]; ok && p.agent == agent {
+			agentSessionID = p.id
+		}
+		if agentSessionID != "" {
+			seenAgentSession[agentSessionID] = true
 		}
 
 		var s *session.Session
@@ -269,20 +291,20 @@ func (r *Registry) ReconcileSessions(agent string, found []DiscoveredSession) {
 				s = r.sessions[id]
 			}
 		}
-		if s == nil && f.AgentSessionID != "" {
-			if id, ok := r.index.findByAgentSession(f.AgentSessionID); ok {
+		if s == nil && agentSessionID != "" {
+			if id, ok := r.index.findByAgentSession(agentSessionID); ok {
 				s = r.sessions[id]
 			}
 		}
 
 		created := false
 		if s == nil {
-			if r.recentlyEnded(paneK) || r.recentlyEnded(f.AgentSessionID) {
+			if r.recentlyEnded(paneK) || r.recentlyEnded(agentSessionID) {
 				continue
 			}
 			id := paneK
 			if id == "" {
-				id = AgentSessionKey(agent, f.AgentSessionID)
+				id = AgentSessionKey(agent, agentSessionID)
 			}
 			id = r.freeID(id)
 			s = &session.Session{
@@ -303,7 +325,7 @@ func (r *Registry) ReconcileSessions(agent string, found []DiscoveredSession) {
 			s.Tmux.WindowIndex = f.WindowIndex
 			s.Tmux.CurrentPath = f.CurrentPath
 		}
-		r.reindexAgentSession(s, f.AgentSessionID)
+		r.reindexAgentSession(s, agentSessionID)
 
 		// A pane is always tmux; otherwise adopt the discovered frontend only while
 		// still paneless. Never downgrade.
@@ -367,6 +389,32 @@ func (r *Registry) ReconcileSessions(agent string, found []DiscoveredSession) {
 		if !alive {
 			r.remove(id, pk, session.StatusDead)
 		}
+	}
+	for pk, p := range r.presets {
+		if p.agent == agent && !seenPane[pk] && now().Sub(p.at) > presetGrace {
+			delete(r.presets, pk)
+		}
+	}
+}
+
+// PresetAgentSession records id, the agent session id argus chose when it
+// spawned the agent on server's pane paneID, so that the session lists under
+// it before the agent reports its own: a Claude at its startup prompts has not
+// yet.
+func (r *Registry) PresetAgentSession(agent string, server session.TmuxServer, paneID, id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	paneK := PaneKey(server, paneID)
+	p := preset{agent: agent, id: id, at: now()}
+	sid, found := r.index.findByPane(paneK)
+	if !found {
+		r.presets[paneK] = p
+		return
+	}
+	if s := r.sessions[sid]; s != nil && s.Agent == agent && s.AgentSessionID == "" {
+		r.presets[paneK] = p
+		r.reindexAgentSession(s, id)
+		r.publish(EventUpdated, s)
 	}
 }
 
@@ -585,6 +633,9 @@ func (r *Registry) remove(id, paneK string, finalStatus session.Status) {
 	delete(r.workflows, id)
 	delete(r.procStart, id)
 	delete(r.held, id)
+	if paneK != "" {
+		delete(r.presets, paneK)
+	}
 	r.index.clear(paneK, s.AgentSessionID)
 	r.publish(EventRemoved, s)
 }

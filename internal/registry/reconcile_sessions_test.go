@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/MunifTanjim/argus/internal/session"
 )
@@ -402,5 +403,80 @@ func TestReconcileSessionsKeepsExistingTranscript(t *testing.T) {
 	r.ReconcileSessions("claude", disc(other))
 	if s, _ := r.Get("default:%0"); s.TranscriptPath != other {
 		t.Fatalf("existing guess must apply: %q", s.TranscriptPath)
+	}
+}
+
+func TestPresetAgentSessionNamesPaneOnlySession(t *testing.T) {
+	r := New()
+	r.PresetAgentSession("claude", session.TmuxServerArgus, "%9", "u1")
+	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
+	if s, ok := r.FindByAgentSession("claude", "u1"); !ok || s.ID != "argus:%9" {
+		t.Fatalf("FindByAgentSession = %+v, %v", s, ok)
+	}
+	// The agent reporting its own id takes over.
+	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("u2", "%9", "a", session.TmuxServerArgus)})
+	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
+	if s, _ := r.Get("argus:%9"); s.AgentSessionID != "u2" {
+		t.Fatalf("agent session id = %q, want u2", s.AgentSessionID)
+	}
+}
+
+func TestPresetAgentSessionAppliesToRegisteredPane(t *testing.T) {
+	r := New()
+	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
+	r.PresetAgentSession("claude", session.TmuxServerArgus, "%9", "u1")
+	if s, ok := r.FindByAgentSession("claude", "u1"); !ok || s.ID != "argus:%9" {
+		t.Fatalf("FindByAgentSession = %+v, %v", s, ok)
+	}
+	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
+	if _, ok := r.FindByAgentSession("claude", "u1"); !ok {
+		t.Fatal("preset lost on the next scan")
+	}
+}
+
+func TestPresetAgentSessionEndsWithPane(t *testing.T) {
+	r := New()
+	r.PresetAgentSession("claude", session.TmuxServerArgus, "%9", "u1")
+	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
+	r.ReconcileSessions("claude", nil)
+	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
+	if s, _ := r.Get("argus:%9"); s.AgentSessionID != "" {
+		t.Fatalf("agent session id = %q after the pane ended", s.AgentSessionID)
+	}
+}
+
+func TestPresetAgentSessionOnlyForItsAgent(t *testing.T) {
+	r := New()
+	r.PresetAgentSession("claude", session.TmuxServerArgus, "%9", "u1")
+	r.ReconcileSessions("codex", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
+	if s, _ := r.Get("argus:%9"); s.AgentSessionID != "" {
+		t.Fatalf("codex pane took claude's preset %q", s.AgentSessionID)
+	}
+}
+
+func TestPresetAgentSessionExpiresUnseen(t *testing.T) {
+	clock := time.Unix(1000, 0)
+	old := now
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = old })
+
+	r := New()
+	r.PresetAgentSession("claude", session.TmuxServerArgus, "%9", "u1")
+	r.ReconcileSessions("claude", nil)
+	clock = clock.Add(presetGrace + time.Second)
+	r.ReconcileSessions("claude", nil)
+	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
+	if s, _ := r.Get("argus:%9"); s.AgentSessionID != "" {
+		t.Fatalf("expired preset applied: %q", s.AgentSessionID)
+	}
+}
+
+func TestPresetAgentSessionWaitsForPane(t *testing.T) {
+	r := New()
+	r.PresetAgentSession("claude", session.TmuxServerArgus, "%9", "u1")
+	r.ReconcileSessions("claude", nil)
+	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
+	if s, _ := r.Get("argus:%9"); s.AgentSessionID != "u1" {
+		t.Fatalf("agent session id = %q, want u1", s.AgentSessionID)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/transcript"
 	"github.com/google/uuid"
 )
@@ -680,6 +682,50 @@ func TestTranscriptViewHasGroups(t *testing.T) {
 	}
 }
 
+func sessionSpawn(t *testing.T, d *Node, p api.SpawnParams) api.SpawnResult {
+	t.Helper()
+	params, _ := json.Marshal(p)
+	out, err := d.handleSessionSpawn(t.Context(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(api.SpawnResult)
+}
+
+func TestSessionSpawnPresetsClaudeAgentID(t *testing.T) {
+	d, _, _ := spawnNode(t, false)
+	preset := fakePaneSpawn(d, nil)
+	res := sessionSpawn(t, d, api.SpawnParams{Agent: "claude", Cwd: t.TempDir()})
+	if _, err := uuid.Parse(*preset); err != nil {
+		t.Fatalf("preset = %q: %v", *preset, err)
+	}
+	if res.AgentID != "home:claude:"+*preset {
+		t.Fatalf("agent id = %q", res.AgentID)
+	}
+	// Before Claude reports its id, the pane lists under the preset one.
+	d.reg.ReconcileSessions("claude", []registry.DiscoveredSession{{HasPane: true, Server: session.TmuxServerArgus, PaneID: "%9"}})
+	if s, ok := d.reg.FindByAgentSession("claude", *preset); !ok || s.ID != "argus:%9" {
+		t.Fatalf("FindByAgentSession = %+v, %v", s, ok)
+	}
+}
+
+func TestSessionSpawnCommandHasNoPreset(t *testing.T) {
+	d, _, _ := spawnNode(t, false)
+	preset := fakePaneSpawn(d, nil)
+	res := sessionSpawn(t, d, api.SpawnParams{Agent: "claude", Command: "claude --foo", Cwd: t.TempDir()})
+	if *preset != "" || res.AgentID != "" {
+		t.Fatalf("preset = %q, agent id = %q; want neither", *preset, res.AgentID)
+	}
+}
+
+func TestSessionSpawnHeadlessAgentID(t *testing.T) {
+	d, _, _ := spawnNode(t, false)
+	res := sessionSpawn(t, d, api.SpawnParams{Agent: "fake", Cwd: t.TempDir()})
+	if res.AgentID != "home:fake:ses_x" {
+		t.Fatalf("agent id = %q", res.AgentID)
+	}
+}
+
 // An agent process whose session the registry does not hold is still an
 // agent: it must never read as a process outside any agent session.
 func TestOrchCurrentUnknownAgentSessionIsNotNoCaller(t *testing.T) {
@@ -692,5 +738,47 @@ func TestOrchCurrentUnknownAgentSessionIsNotNoCaller(t *testing.T) {
 	}
 	if rpcErr, ok := errors.AsType[*api.RPCError](err); ok && rpcErr.Code == api.CodeNoCaller {
 		t.Fatalf("err = %v, want it not coded no-caller", err)
+	}
+}
+
+// sessions.kill lists each session killed under its outward ID, else its
+// session ID while the agent has not reported its own.
+func TestSessionKillReturnsKilled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hook registry.HookUpdate
+		want func(session.Session) string
+	}{
+		{"agent id", registry.HookUpdate{AgentSessionID: "ses_1"}, func(session.Session) string { return "home:opencode:ses_1" }},
+		{"session id", registry.HookUpdate{Server: session.TmuxServerDefault, PaneID: "%7"}, func(s session.Session) string { return s.ID }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newNode(map[session.TmuxServer]*tmux.Client{})
+			d.SetIdentity("home", "")
+			d.adapters["opencode"] = &fakeDismisser{}
+			tc.hook.Agent, tc.hook.Status = "opencode", session.StatusIdle
+			s, _ := d.reg.ApplyHook(tc.hook)
+			params, _ := json.Marshal(api.SessionRef{SessionID: s.ID})
+			out, err := d.handleSessionKill(t.Context(), params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res := out.(api.SessionKillResult); !slices.Equal(res.Killed, []string{tc.want(s)}) {
+				t.Fatalf("killed = %q, want [%s]", res.Killed, tc.want(s))
+			}
+		})
+	}
+}
+
+func TestSessionSpawnRejectsUnknownAgent(t *testing.T) {
+	d, _, _ := spawnNode(t, false)
+	preset := fakePaneSpawn(d, nil)
+	params, _ := json.Marshal(api.SpawnParams{Agent: "claud", Cwd: t.TempDir()})
+	_, err := d.handleSessionSpawn(t.Context(), params)
+	if err == nil || !strings.Contains(err.Error(), "unknown agent: claud") {
+		t.Fatalf("err = %v", err)
+	}
+	if *preset != "" {
+		t.Fatal("spawner was called")
 	}
 }

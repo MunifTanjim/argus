@@ -156,7 +156,11 @@ func (d *Node) killTree(ctx context.Context, target session.Session, by string) 
 			return
 		}
 		d.orchEnded(ctx, s, by)
-		killed = append(killed, d.agentID(s))
+		id := d.agentID(s)
+		if id == "" {
+			id = s.ID
+		}
+		killed = append(killed, id)
 	}
 	for _, t := range below {
 		if t.live {
