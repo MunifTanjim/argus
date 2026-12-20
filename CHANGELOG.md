@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.10](https://github.com/MunifTanjim/argus/compare/0.1.9...0.1.10) (2026-12-20)
+
+
+### Features
+
+* add custom themes ([e26e3b8](https://github.com/MunifTanjim/argus/commit/e26e3b8f6375f0f19975bf826fba51c7fe051be8))
+* **cli:** add config validate command ([c934848](https://github.com/MunifTanjim/argus/commit/c934848b4a903c5b92f7ce007743da382558f0bc))
+* **cli:** send and kill sessions as the user ([4744f13](https://github.com/MunifTanjim/argus/commit/4744f13b3c3837c0cef0933b527342b20dc6532a))
+* **cli:** spawn sessions as the user ([41b5cff](https://github.com/MunifTanjim/argus/commit/41b5cff9d3e5ef3a2c1c74eb3e41630f8aa07fb6))
+* **node:** code for no-caller session current ([684edcc](https://github.com/MunifTanjim/argus/commit/684edccdd40ff6211279020bf044413d064dfe39))
+* **node:** return outward ids from spawn and kill ([fac64d1](https://github.com/MunifTanjim/argus/commit/fac64d134df59d9df8ace475f2d7eae53765ac1a))
+* **tui:** show agent-facing id as session id ([73fed14](https://github.com/MunifTanjim/argus/commit/73fed14df3bd2e0e3b2779869e23f6a25613e295))
+* **tui:** show config problems in a popup ([e7f046e](https://github.com/MunifTanjim/argus/commit/e7f046e0d66d0d6e2458c8d753a160ac53f4d827))
+* **tui:** skip expanded group headers in session sidebar cursor ([769ec12](https://github.com/MunifTanjim/argus/commit/769ec1265d4386066992353787a01e49b3accda1))
+
 ## [0.1.9](https://github.com/MunifTanjim/argus/compare/0.1.8...0.1.9) (2026-12-20)
 
 
