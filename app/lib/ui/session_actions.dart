@@ -155,6 +155,6 @@ Iterable<(String, String)> _fields(Session s) {
     ('agent', agentLabel(s.agent)),
     ('dir', s.cwd ?? ''),
     ('tmux', tmux),
-    ('id', s.id),
+    ('id', s.outwardId),
   ].where((f) => f.$2.isNotEmpty);
 }

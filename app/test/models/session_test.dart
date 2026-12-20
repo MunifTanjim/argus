@@ -33,6 +33,15 @@ void main() {
     expect(s.offline, isFalse);
   });
 
+  test('outwardId is the agent-facing id, else the session id', () {
+    final m = jsonDecode(_sessionJson) as Map<String, dynamic>;
+    expect(Session.fromJson(m).outwardId, 'macbook:%3');
+    expect(
+      Session.fromJson({...m, 'agent_session_id': 'abc'}).outwardId,
+      'claude:abc',
+    );
+  });
+
   test('parses a minimal session (omitted optionals)', () {
     final s = Session.fromJson(jsonDecode(
         '{"id":"x:%1","agent":"claude","status":"idle","source":"hooked","tmux":{"server":"argus","pane_id":"%1","session_name":"s","window_index":1,"current_path":"/p"}}'));
