@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -401,6 +402,71 @@ func TestSessionKillWarnsOnNotKilled(t *testing.T) {
 	}
 }
 
+// userSessions is a user connection that lists one live session.
+func userSessions(more map[string]any) *sessionFake {
+	results := map[string]any{api.MethodSessionsList: []session.Session{{
+		ID: "home:argus:%3", NodeID: "home", Name: "fix-login", Agent: "claude", AgentSessionID: "p1",
+	}}}
+	maps.Copy(results, more)
+	return &sessionFake{results: results}
+}
+
+func TestSessionSendHumanTypesPrompt(t *testing.T) {
+	human := userSessions(nil)
+	out, _, err := runSessionAs(t, asUser(), human, nil, "send", "fix-login", "run tests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := human.params.(api.InputParams)
+	if human.method != api.MethodSessionInput || !ok || p.SessionID != "home:argus:%3" || p.Text != "run tests" || !p.Submit || !p.Prepare {
+		t.Fatalf("call = %s %+v", human.method, human.params)
+	}
+	if out != "" {
+		t.Errorf("out = %q", out)
+	}
+}
+
+func TestSessionSendHumanByOutwardID(t *testing.T) {
+	human := userSessions(nil)
+	if _, _, err := runSessionAs(t, asUser(), human, nil, "send", "home:claude:p1", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if p := human.params.(api.InputParams); p.SessionID != "home:argus:%3" {
+		t.Fatalf("params = %+v", p)
+	}
+}
+
+func TestSessionSendHumanUnknown(t *testing.T) {
+	_, stderr, err := runSessionAs(t, asUser(), userSessions(nil), nil, "send", "nope", "x")
+	if err == nil || !strings.Contains(stderr, `no session matches "nope"`) {
+		t.Fatalf("err = %v, stderr = %q", err, stderr)
+	}
+}
+
+func TestSessionSendHumanRejectsRequestID(t *testing.T) {
+	human := userSessions(nil)
+	_, stderr, err := runSessionAs(t, asUser(), human, nil, "send", "fix-login", "x", "--request-id", "r1")
+	if err == nil || !strings.Contains(stderr, "--request-id applies only inside an agent session") || len(human.calls) > 0 {
+		t.Fatalf("err = %v, stderr = %q, calls = %v", err, stderr, human.calls)
+	}
+}
+
+func TestSessionKillHumanPrintsKilled(t *testing.T) {
+	human := userSessions(map[string]any{api.MethodSessionKill: api.SessionKillResult{
+		Killed: []string{"home:claude:p1", "home:claude:c1"}, NotKilled: []string{"n2:claude:c2"},
+	}})
+	out, stderr, err := runSessionAs(t, asUser(), human, nil, "kill", "fix-login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := human.params.(api.SessionRef); human.method != api.MethodSessionKill || !ok || p.SessionID != "home:argus:%3" {
+		t.Fatalf("call = %s %+v", human.method, human.params)
+	}
+	if out != "home:claude:p1\nhome:claude:c1\n" || !strings.Contains(stderr, "n2:claude:c2") {
+		t.Errorf("out = %q, stderr = %q", out, stderr)
+	}
+}
+
 func TestSessionSpawnHumanDefaultsToLocalNode(t *testing.T) {
 	local := asUser()
 	local.results = map[string]any{api.MethodNodeIdentify: api.IdentifyResult{ID: "n1", Label: "home"}}
@@ -427,5 +493,106 @@ func TestSessionSpawnHumanJSONMatchesAgentShape(t *testing.T) {
 	}
 	if want := map[string]any{"session_id": "home:claude:u1"}; !maps.Equal(got, want) {
 		t.Fatalf("json = %v, want %v", got, want)
+	}
+}
+
+func TestSessionSpawnHumanWaitsForID(t *testing.T) {
+	human := spawned(api.SpawnResult{SessionID: "home:argus:%9", AgentID: "home:claude:u1"}, nil)
+	listed := human.results[api.MethodSessionsList]
+	lists := 0
+	human.before = func(method string) {
+		if method != api.MethodSessionsList {
+			return
+		}
+		// Claude reports its id on the third look.
+		if lists++; lists < 3 {
+			human.results[api.MethodSessionsList] = []session.Session{{ID: "home:argus:%9", NodeID: "home", Agent: "claude"}}
+		} else {
+			human.results[api.MethodSessionsList] = listed
+		}
+	}
+	setSpawnWait(t, time.Second)
+	out, _, err := runSessionAs(t, asUser(), human, nil, "spawn", "--agent", "claude")
+	if err != nil || out != "home:claude:u1\n" || lists != 3 {
+		t.Fatalf("err = %v, out = %q, lists = %d", err, out, lists)
+	}
+}
+
+func TestSessionSpawnHumanGivesUpWaiting(t *testing.T) {
+	human := spawned(api.SpawnResult{SessionID: "home:argus:%9", AgentID: "home:claude:u2"}, nil)
+	setSpawnWait(t, 20*time.Millisecond)
+	out, stderr, err := runSessionAs(t, asUser(), human, nil, "spawn", "--agent", "claude")
+	if err == nil || out != "home:claude:u2\n" || !strings.Contains(stderr, "session home:claude:u2 started but did not show up") {
+		t.Fatalf("err = %v, out = %q, stderr = %q", err, out, stderr)
+	}
+}
+
+func setSpawnWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+	prevWait, prevPoll := spawnWait, spawnPoll
+	spawnWait, spawnPoll = wait, time.Millisecond
+	t.Cleanup(func() { spawnWait, spawnPoll = prevWait, prevPoll })
+}
+
+func TestSessionAgentVarRefusesUserPath(t *testing.T) {
+	t.Setenv("CODEX_THREAD_ID", "t1")
+	for _, tc := range []struct {
+		name     string
+		localErr error
+		args     []string
+	}{
+		{"spawn", nil, []string{"spawn", "--agent", "claude"}},
+		{"send", nil, []string{"send", "fix-login", "x"}},
+		{"kill", nil, []string{"kill", "fix-login"}},
+		{"kill without a local node", noSocket, []string{"kill", "fix-login"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			human := userSessions(nil)
+			_, stderr, err := runSessionAs(t, asUser(), human, tc.localErr, tc.args...)
+			if err == nil || !strings.Contains(stderr, "CODEX_THREAD_ID is set, but argus finds no Codex session") {
+				t.Fatalf("err = %v, stderr = %q", err, stderr)
+			}
+			if len(human.calls) > 0 {
+				t.Fatalf("human calls = %v", human.calls)
+			}
+		})
+	}
+}
+
+func TestSessionNoLocalNodeIsHuman(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		human *sessionFake
+		want  string
+	}{
+		{[]string{"spawn", "--agent", "claude"}, spawned(api.SpawnResult{SessionID: "home:argus:%9"}, nil), api.MethodSessionSpawn},
+		{[]string{"send", "fix-login", "x"}, userSessions(nil), api.MethodSessionInput},
+		{[]string{"kill", "fix-login"}, userSessions(nil), api.MethodSessionKill},
+	} {
+		t.Run(tc.args[0], func(t *testing.T) {
+			if _, stderr, err := runSessionAs(t, &sessionFake{}, tc.human, noSocket, tc.args...); err != nil {
+				t.Fatalf("err = %v, stderr = %q", err, stderr)
+			}
+			if !slices.Contains(tc.human.calls, tc.want) {
+				t.Fatalf("human calls = %v", tc.human.calls)
+			}
+		})
+	}
+}
+
+func TestSessionSendKillAgentCallerStaysAgent(t *testing.T) {
+	local := &sessionFake{results: map[string]any{
+		api.MethodOrchMessageSend: api.OrchSendResult{MessageID: "m-1"},
+		api.MethodOrchSessionKill: api.OrchKillResult{Killed: []string{"n1:claude:c1"}},
+	}}
+	human := &sessionFake{}
+	if _, stderr, err := runSessionAs(t, local, human, nil, "send", "n1:claude:c1", "x"); err != nil {
+		t.Fatalf("send: err = %v, stderr = %q", err, stderr)
+	}
+	if _, stderr, err := runSessionAs(t, local, human, nil, "kill", "n1:claude:c1"); err != nil {
+		t.Fatalf("kill: err = %v, stderr = %q", err, stderr)
+	}
+	if !slices.Contains(local.calls, api.MethodOrchMessageSend) || !slices.Contains(local.calls, api.MethodOrchSessionKill) || len(human.calls) > 0 {
+		t.Fatalf("local calls = %v, human calls = %v", local.calls, human.calls)
 	}
 }

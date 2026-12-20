@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -173,8 +174,8 @@ and the result arrives in the parent as a new prompt.`,
 	}
 	cmd.AddCommand(
 		sessionWhoami(dial), sessionList(dial), sessionShow(dial), sessionSpawn(dial, human),
-		sessionSend(dial), sessionReply(dial), sessionRespond(dial),
-		sessionOutput(dial), sessionTranscript(dial), sessionKill(dial), sessionRename(dial),
+		sessionSend(dial, human), sessionReply(dial), sessionRespond(dial),
+		sessionOutput(dial), sessionTranscript(dial), sessionKill(dial, human), sessionRename(dial),
 		newSessionOpenCmd(),
 	)
 	return cmd
@@ -325,13 +326,43 @@ task needs a different agent, or when the user asks for an argus session.`
 			if id == "" {
 				id = res.SessionID
 			}
+			// The session started, so print its ID even when the wait fails:
+			// a caller that retries on failure would start another.
+			waitErr := awaitSession(call, id)
 			if asJSON {
-				return printJSON(api.OrchSpawnResult{SessionID: id})
+				if err := printJSON(api.OrchSpawnResult{SessionID: id}); err != nil {
+					return err
+				}
+			} else {
+				shell.StdOutF("%s\n", id)
 			}
-			shell.StdOutF("%s\n", id)
-			return nil
+			return waitErr
 		},
 		&p.RequestID)
+}
+
+// spawnWait bounds how long a spawn from the user waits for its session to
+// show up under the printed ID; spawnPoll is the gap between looks.
+var spawnWait, spawnPoll = 30 * time.Second, 250 * time.Millisecond
+
+// awaitSession waits until id names a live session, so that the next command
+// can use the ID spawn prints. A Claude session lists under its ID only once
+// Claude reports it.
+func awaitSession(call caller, id string) error {
+	deadline := time.Now().Add(spawnWait)
+	for {
+		_, err := pickSession(call, id)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, errNoSessionMatch) {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("session %s started but did not show up within %s", id, spawnWait)
+		}
+		time.Sleep(spawnPoll)
+	}
 }
 
 // localNodeID is the ID of the node on this machine's local socket.
@@ -396,9 +427,9 @@ func userNodeID(call caller, ref string, local func() (string, error)) (string, 
 
 const requestIDUsage = "retry key: a repeat with the same id returns the first result instead of acting again"
 
-func sessionSend(dial callerFor) *cobra.Command {
+func sessionSend(dial, human callerFor) *cobra.Command {
 	var requestID string
-	return sessionSub(dial, "send <id> <text> [--request-id <id>]", "Send a message to a session; it arrives as a new prompt",
+	return dualSessionSub(dial, human, "send <id> <text> [--request-id <id>]", "Send a message to a session; it arrives as a new prompt",
 		`  argus session send home:opencode:ses_01J... "Run the tests and report failures"`,
 		cobra.ExactArgs(2),
 		func(cmd *cobra.Command) {
@@ -411,7 +442,23 @@ func sessionSend(dial callerFor) *cobra.Command {
 				return err
 			}
 			return printMessageID(res, asJSON)
-		})
+		},
+		func(cmd *cobra.Command, call caller, args []string, asJSON bool) error {
+			s, err := pickSession(call, args[0])
+			if err != nil {
+				return err
+			}
+			var res api.InputResult
+			if err := call(api.MethodSessionInput, api.InputParams{SessionID: s.ID, Text: args[1], Submit: true, Prepare: true}, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(res)
+			}
+			warn(res.Warning)
+			return nil
+		},
+		&requestID)
 }
 
 func sessionReply(dial callerFor) *cobra.Command {
@@ -534,8 +581,8 @@ func sessionRename(dial callerFor) *cobra.Command {
 		})
 }
 
-func sessionKill(dial callerFor) *cobra.Command {
-	return sessionSub(dial, "kill <id>", "Kill a child session, or your own, with every session below it",
+func sessionKill(dial, human callerFor) *cobra.Command {
+	return dualSessionSub(dial, human, "kill <id>", "Kill a child session, or your own, with every session below it",
 		"  argus session kill home:claude:5f1c0e2a", cobra.ExactArgs(1), nil,
 		func(cmd *cobra.Command, call caller, args []string, asJSON bool) error {
 			var res api.OrchKillResult
@@ -545,12 +592,31 @@ func sessionKill(dial callerFor) *cobra.Command {
 			if asJSON {
 				return printJSON(res)
 			}
-			for _, id := range res.Killed {
-				shell.StdOutF("%s\n", id)
-			}
-			if len(res.NotKilled) > 0 {
-				warn("not killed, unreachable or failed: " + strings.Join(res.NotKilled, ", "))
-			}
+			printKilled(res.Killed, res.NotKilled)
 			return nil
-		})
+		},
+		func(cmd *cobra.Command, call caller, args []string, asJSON bool) error {
+			s, err := pickSession(call, args[0])
+			if err != nil {
+				return err
+			}
+			var res api.SessionKillResult
+			if err := call(api.MethodSessionKill, api.SessionRef{SessionID: s.ID}, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(res)
+			}
+			printKilled(res.Killed, res.NotKilled)
+			return nil
+		}, nil)
+}
+
+func printKilled(killed, notKilled []string) {
+	for _, id := range killed {
+		shell.StdOutF("%s\n", id)
+	}
+	if len(notKilled) > 0 {
+		warn("not killed, unreachable or failed: " + strings.Join(notKilled, ", "))
+	}
 }
