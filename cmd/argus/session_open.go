@@ -174,11 +174,7 @@ func completeSessionArg(cmd *cobra.Command, args []string, _ string) ([]string, 
 	}
 	comps := make([]string, 0, len(ss))
 	for _, s := range ss {
-		id := registry.SessionAgentKey(s)
-		if id == "" {
-			id = s.ID
-		}
-		comps = append(comps, id+"\t"+s.Name)
+		comps = append(comps, registry.SessionOutwardKey(s)+"\t"+s.Name)
 	}
 	return comps, cobra.ShellCompDirectiveNoFileComp
 }

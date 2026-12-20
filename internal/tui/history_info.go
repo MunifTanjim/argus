@@ -8,6 +8,7 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
+	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
@@ -157,7 +158,7 @@ func (p histSessionPopup) handleKey(c *ctx, msg tea.KeyPressMsg) (popup, tea.Cmd
 		c.closePopup()
 		c.runNamed(cmd)
 	case cmd == infoCopy.name:
-		return p, copyText(c, s.SessionID, "copied the session id")
+		return p, copyText(c, historyOutwardID(s), "copied the session id")
 	}
 	return p, nil
 }
@@ -211,7 +212,17 @@ func historySessionFields(s session.HistorySession, p session.HistoryProject) []
 	if t, ok := sessionTime(s); ok {
 		at = dayLabel(t, clockNow()) + " " + hhmm(t)
 	}
-	return nonEmptyFields([][2]string{{"last active", at}, {"dir", p.Cwd}, {"id", s.SessionID}})
+	return nonEmptyFields([][2]string{{"last active", at}, {"dir", p.Cwd}, {"id", historyOutwardID(s)}})
+}
+
+// historyOutwardID is past session s's outward ID, as registry.SessionOutwardKey is
+// a live session's: <agent>:<agent session id>, else the bare id when the node did
+// not say which agent owns it.
+func historyOutwardID(s session.HistorySession) string {
+	if s.Agent == "" {
+		return s.SessionID
+	}
+	return registry.AgentSessionKey(s.Agent, s.SessionID)
 }
 
 // histProjectPopup is past folder key's details; it reads the folder on each

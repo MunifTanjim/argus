@@ -132,6 +132,16 @@ func SessionAgentKey(s session.Session) string {
 	return AgentSessionKey(s.Agent, s.AgentSessionID)
 }
 
+// SessionOutwardKey is the key that names s outside argus: its SessionAgentKey,
+// which stays the same when the session is resumed in another pane, else its
+// ID until the agent reports its session id.
+func SessionOutwardKey(s session.Session) string {
+	if key := SessionAgentKey(s); key != "" {
+		return key
+	}
+	return s.ID
+}
+
 // FindByAgentSession returns the session of agent whose agent session id is agentSessionID.
 func (r *Registry) FindByAgentSession(agent, agentSessionID string) (session.Session, bool) {
 	r.mu.Lock()

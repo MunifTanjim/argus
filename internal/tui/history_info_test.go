@@ -58,7 +58,7 @@ func TestHistorySessionPopup(t *testing.T) {
 		"“please fix the login",
 		"last active Today 09:05",
 		"dir         /repo",
-		"id          h1",
+		"id          claude:h1",
 		"R resume · E export · y copy id · esc close",
 	} {
 		if !hasLine(lines, want) {
@@ -91,7 +91,7 @@ func TestHistorySessionPopup(t *testing.T) {
 func TestHistorySessionFields(t *testing.T) {
 	pinClock(t, time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC))
 	got := historySessionFields(headerSession, headerProj)
-	want := [][2]string{{"last active", "Today 09:05"}, {"dir", "/repo"}, {"id", "h1"}}
+	want := [][2]string{{"last active", "Today 09:05"}, {"dir", "/repo"}, {"id", "claude:h1"}}
 	if !slices.Equal(got, want) {
 		t.Fatalf("fields = %q, want %q", got, want)
 	}
@@ -206,7 +206,7 @@ func TestHistoryPopupKeys(t *testing.T) {
 	m := typeKeys(historySessionsModel(), "i")
 	m, cmd := typeKeysCmd(m, "y")
 	runAll(m, cmd)
-	if _, ok := sessionPopupOf(m); !ok || len(*got) != 1 || (*got)[0] != "h1" {
+	if _, ok := sessionPopupOf(m); !ok || len(*got) != 1 || (*got)[0] != "claude:h1" {
 		t.Fatalf("y: clipboard = %q, popup open = %v; want the session ID copied", *got, ok)
 	}
 
@@ -276,7 +276,7 @@ func TestHistorySessionPopupShortPane(t *testing.T) {
 	for m.height = 10; m.mainRect().Dy() < 13; m.height++ {
 	}
 	lines := sessionPopupLines(m, resumableSession(), headerProj, false)
-	if !hasLine(lines, "id          h1") || hasLinePrefix(lines, "“") {
+	if !hasLine(lines, "id          claude:h1") || hasLinePrefix(lines, "“") {
 		t.Fatalf("short pane: want the fields and no first message:\n%s", strings.Join(lines, "\n"))
 	}
 }
@@ -293,7 +293,7 @@ func TestHistoryPopupKeysFollowRemaps(t *testing.T) {
 	got := captureClipboard(t)
 	m, cmd := typeKeysCmd(m, "Y")
 	runAll(m, cmd)
-	if len(*got) != 1 || (*got)[0] != "h1" {
+	if len(*got) != 1 || (*got)[0] != "claude:h1" {
 		t.Fatalf("Y (mapped to copy): clipboard = %q", *got)
 	}
 	rc := &recordingClient{}

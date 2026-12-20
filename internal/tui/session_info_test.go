@@ -31,6 +31,19 @@ func TestInfoFields(t *testing.T) {
 	}
 }
 
+func TestInfoFieldsOutwardID(t *testing.T) {
+	s := session.Session{ID: "n1:%3", Agent: "claude", AgentSessionID: "abc"}
+	got := infoFields(s)
+	if want := ([2]string{"id", "claude:abc"}); got[len(got)-1] != want {
+		t.Errorf("id row = %q, want %q", got[len(got)-1], want)
+	}
+	s.AgentSessionID = ""
+	got = infoFields(s)
+	if want := ([2]string{"id", "n1:%3"}); got[len(got)-1] != want {
+		t.Errorf("id row without an agent session id = %q, want %q", got[len(got)-1], want)
+	}
+}
+
 func TestInfoFieldsDropEmpty(t *testing.T) {
 	s := session.Session{ID: "n1:s1", Status: session.StatusIdle, Agent: "codex", Tmux: session.TmuxLocation{SessionName: "argus"}}
 	for _, f := range infoFields(s) {

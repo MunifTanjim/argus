@@ -8,6 +8,7 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
+	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
@@ -89,7 +90,7 @@ func (p infoPopup) handleKey(c *ctx, msg tea.KeyPressMsg) (popup, tea.Cmd) {
 		p.killing = true
 		return p, m.armKill(s.ID)
 	case infoCopy.name:
-		return p, copyText(c, s.ID, "copied the session id")
+		return p, copyText(c, registry.SessionOutwardKey(s), "copied the session id")
 	}
 	return p, nil
 }
@@ -240,7 +241,7 @@ func infoFields(s session.Session) [][2]string {
 		}
 		tmux = strings.Join(parts, " · ")
 	}
-	return nonEmptyFields([][2]string{{"status", status}, {"agent", agent}, {"dir", s.Cwd}, {"tmux", tmux}, {"id", s.ID}})
+	return nonEmptyFields([][2]string{{"status", status}, {"agent", agent}, {"dir", s.Cwd}, {"tmux", tmux}, {"id", registry.SessionOutwardKey(s)}})
 }
 
 // syncInfo closes every info popup whose session is gone.
