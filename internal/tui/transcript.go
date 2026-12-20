@@ -351,6 +351,16 @@ func gutterBlock(block string, selected, focused bool, w int) string {
 	return selectedBlock(block, focused, w)
 }
 
+// cursorGutter is gutterBlock for a transcript row. Without fill (see
+// transcriptCursorFill), a selected block takes only the bar, on its own
+// background.
+func cursorGutter(block string, selected, focused, fill bool, w int) string {
+	if selected && !fill {
+		return indentBlock(block, sideMarker(true, focused))
+	}
+	return gutterBlock(block, selected, focused, w)
+}
+
 // selectedBlock draws every line of block as the sidebar's selected row: the
 // bar in the gutter, then the line on the raised fill out to w cells.
 func selectedBlock(block string, focused bool, w int) string {
@@ -365,7 +375,7 @@ func selectedBlock(block string, focused bool, w int) string {
 func (m tview) renderRow(r displayRow, selected bool) string {
 	if r.isControl() {
 		w := m.c.m.transcriptWidth()
-		return controlBlock(r, m.c.m.groupSummary, selected, m.c.m.mainFocused(), w, selectedFill(w))
+		return controlBlock(r, m.c.m.groupSummary, selected, m.c.m.mainFocused(), m.c.m.appearance.transcriptCursorFill(), w, selectedFill(w))
 	}
 	return m.renderEntryRow(r, selected)
 }
@@ -388,6 +398,7 @@ func (m tview) entryBlockIn(es []transcript.Entry, r displayRow, expanded, selec
 // line selection (see cardSpan).
 func (m tview) entryLayoutIn(es []transcript.Entry, r displayRow, expanded, selected, focused, full bool, width int) (string, []cardSpan) {
 	e := es[r.entry]
+	fill := m.c.m.appearance.transcriptCursorFill()
 	iw := max(width-detailGutter, 10)
 	var body string
 	var spans []cardSpan
@@ -395,7 +406,7 @@ func (m tview) entryLayoutIn(es []transcript.Entry, r displayRow, expanded, sele
 		body, spans = m.argusBand(e, expanded, iw)
 	} else if e.Kind == transcript.EntryUser {
 		bg := ColorUserBg
-		if selected {
+		if selected && fill {
 			bg = ColorSurfaceRaised // the raised fill replaces the band's surface
 		}
 		body, spans = userBandOn(e, expanded, iw, bg)
@@ -410,7 +421,7 @@ func (m tview) entryLayoutIn(es []transcript.Entry, r displayRow, expanded, sele
 	} else {
 		body, spans = m.entryContent(es, r, expanded, full, iw)
 	}
-	return gutterBlock(body, selected, focused, selectedFill(width)), spans
+	return cursorGutter(body, selected, focused, fill, selectedFill(width)), spans
 }
 
 func (m tview) entryContent(es []transcript.Entry, r displayRow, expanded, full bool, iw int) (string, []cardSpan) {
@@ -867,6 +878,7 @@ type rowKey struct {
 	width                       int
 	theme                       int
 	selected, focused, expanded bool
+	fill                        bool         // a selected row takes the raised fill (see transcriptCursorFill)
 	timeline                    bool         // a group member, drawn as a timeline row
 	slot                        timelineSlot // the member's place in its group
 	group                       *transcript.Group
@@ -955,6 +967,7 @@ func (m tview) layoutEntries() (lines []string, first, ends []int) {
 func (m tview) layoutRows() (lines []string, first, ends []int, rows []displayRow) {
 	bodyW, containerW := m.c.m.bodyWidth(), m.c.m.containerWidth()
 	focused := m.c.m.mainFocused()
+	fill := m.c.m.appearance.transcriptCursorFill()
 	rows = m.displayRows()
 	first, ends = make([]int, len(rows)), make([]int, len(rows))
 	lines, m.transcript.headerText, _ = m.streamHeaderRows() // not cached in rows
@@ -970,7 +983,7 @@ func (m tview) layoutRows() (lines []string, first, ends []int, rows []displayRo
 		}
 		first[i] = len(lines)
 		selected := i == m.transcript.cursor
-		key := rowKey{width: bodyW, theme: themeGen, selected: selected, focused: focused}
+		key := rowKey{width: bodyW, theme: themeGen, selected: selected, focused: focused, fill: selected && fill}
 		if dr.isControl() {
 			key.group, key.style = dr.group.group, m.c.m.groupSummary
 		} else {

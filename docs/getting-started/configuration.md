@@ -292,6 +292,7 @@ error at load, and leaves the setting unchanged.
 | `appearance.radius` | any | — |
 | `appearance.palette` | `auto`, `derived`, `gruvbox`, `catppuccin`, `tokyo-night`, `nord`, `solarized`, `kanagawa` | `auto` |
 | `appearance.hide_session_card_meta` | `true`, `false` | `false` |
+| `appearance.transcript.cursor_background` | `raised`, `none` | `raised` |
 
 The TUI draws square corners and ignores `appearance.radius`. It accepts the
 key so that one `init.lua` can set the app's corner radius too.
@@ -304,6 +305,11 @@ function applies at once.
 context, and tokens on session cards. A context of 80% or more moves to the
 right edge of the first line. In the `stripe` and `dot` styles, if the list
 shows more than one agent, the agent name moves beside the repo.
+
+`appearance.transcript.cursor_background` sets the background of the
+transcript item under the cursor. `raised` fills the item with the raised
+surface color of the palette. `none` keeps the item's own background and shows
+only the cursor bar in the gutter.
 
 ```lua
 argus.set("appearance.status_style", "dot")

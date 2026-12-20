@@ -249,6 +249,6 @@ func controlText(r displayRow, style config.GroupSummaryStyle, w int) string {
 // collapseMarker ends an expanded group's foot row.
 const collapseMarker = "⌃"
 
-func controlBlock(r displayRow, style config.GroupSummaryStyle, selected, focused bool, width, fillW int) string {
-	return gutterBlock(controlText(r, style, max(width-detailGutter, 10)), selected, focused, fillW)
+func controlBlock(r displayRow, style config.GroupSummaryStyle, selected, focused, fill bool, width, fillW int) string {
+	return cursorGutter(controlText(r, style, max(width-detailGutter, 10)), selected, focused, fill, fillW)
 }

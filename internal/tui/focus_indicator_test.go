@@ -44,6 +44,26 @@ func TestTranscriptCursorDimsWithoutFocus(t *testing.T) {
 	}
 }
 
+// With appearance.transcript.cursor_background set to none, the cursor row
+// keeps the bar but takes no raised fill. The first render caches the raised
+// rows, so the second render also checks that the setting reaches the cache.
+func TestTranscriptCursorBackgroundNone(t *testing.T) {
+	raisedBar := lipgloss.NewStyle().Foreground(ColorFocus).Background(ColorSurfaceRaised).Render(GlyphAccentBarFocused)
+	plainBar := lipgloss.NewStyle().Foreground(ColorFocus).Render(GlyphAccentBarFocused)
+	m := sessionModel(nil)
+	if out := paneView(m); !strings.Contains(out, raisedBar) || !hasBg(out, ColorSurfaceRaised) {
+		t.Fatal("by default, the cursor row should be raised")
+	}
+	m.appearance.transcriptCursorBg = cursorBgNone
+	out := paneView(m)
+	if strings.Contains(out, raisedBar) || hasBg(out, ColorSurfaceRaised) {
+		t.Error("with none, the cursor row should not be raised")
+	}
+	if !strings.Contains(out, plainBar) {
+		t.Error("with none, the cursor row should keep the bar")
+	}
+}
+
 func TestSessionCardSelectionKeepsStatusStripe(t *testing.T) {
 	m := homeTestModel()
 	s := session.Session{ID: "s1", Status: session.StatusIdle}

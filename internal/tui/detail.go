@@ -615,7 +615,7 @@ func (m tview) frameLayout(f *detailFrame, width int) (lines []string, first, en
 		first[i] = len(lines)
 		var block string
 		if r.isControl() {
-			block = controlBlock(r, m.c.m.groupSummary, i == f.cursor, true, width, selectedFill(width))
+			block = controlBlock(r, m.c.m.groupSummary, i == f.cursor, true, m.c.m.appearance.transcriptCursorFill(), width, selectedFill(width))
 		} else {
 			block = m.entryBlockIn(f.items, r, f.isExpanded(r.entry), i == f.cursor, true, f.focused, width)
 		}
