@@ -7,7 +7,7 @@
 const pushGoneCode = 410;
 
 /// Methods sent to every connected node channel. Each node holds its own device
-/// store, so register/unregister/test must reach all of them. push.vapidKey stays
+/// store, so these calls must reach all of them. push.vapidKey stays
 /// a gateway passthrough (the subscription is created once; nodes store the target).
 const Set<String> pushFanoutMethods = {
   'push.register',

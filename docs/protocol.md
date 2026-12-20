@@ -683,8 +683,7 @@ The client picks the node for each call:
 | Rule | Methods |
 | ---- | ------- |
 | All nodes; merge results | `sessions.list`, `sessions.refresh`, `sessions.historyProjects`, `project.list`, `terminal.list` |
-| All nodes; success if one node succeeds | `push.unregister`, `push.test` |
-| Each node on its own; the app retries a node that fails | `push.register`, `push.setPause` |
+| All nodes; success if one node succeeds | `push.register`, `push.unregister`, `push.test`, `push.setPause` |
 | Node from composite `session_id` | `sessions.transcriptView`, `sessions.toolDetail`, `sessions.capture`, `sessions.input`, `file.upload`, `sessions.key`, `sessions.respond`, `sessions.kill`, `session.descendant.count`, `sessions.focus`, `session.rename`, `session.prompt.complete`, `sessions.tasks`, `sessions.workflow`, `sessions.changedFiles`, `sessions.fileDiff`, `sessions.commits`, `sessions.commitFiles`, `transcript.subscribe`, `terminal.open` with `session_id` |
 | Node from composite `terminal_id` | `terminal.kill`, `terminal.rename`, `terminal.open` with `terminal_id` |
 | Node from composite `workspace_id` | `workspace.changedFiles`, `workspace.diff`, `workspace.listDir`, `workspace.readFile`, `workspace.commits`, `workspace.commitFiles`, `workspace.remove`, `workspace.setTarget`, `workspace.runSetup`, `workspace.setupLog` |
@@ -693,6 +692,10 @@ The client picks the node for each call:
 | Node that owns the `sub_id` or `term_id` | `transcript.unsubscribe`, `terminal.input`, `terminal.resize`, `terminal.close` |
 | Node from `node_id` param, or the gateway when `node_id` is empty | `server.checkUpgrade`, `server.upgrade`, `server.restart` |
 | The gateway | `ping`, `server.info`, `nodes.list`, `relay.open`, `relay.close`, `trustlog.sync`, `push.vapidKey`, `clients.*`, `pushport.setToken` |
+
+The app does not use this routing for `push.register` and `push.setPause`. It
+sends these calls to each node on its own and retries a node that fails. See
+[Push notifications](#push-notifications).
 
 The client removes the node prefix before it sends an id to a node. The Go
 client uses these error texts:
