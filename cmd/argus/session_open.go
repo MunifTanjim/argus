@@ -45,7 +45,7 @@ resumed under the same agent session id. The argument is a session ID from
 			if err != nil {
 				return err
 			}
-			s, err := pickSession(client, args[0])
+			s, err := pickSession(client.Call, args[0])
 			if err != nil {
 				client.Close()
 				return fail(cmd, err)
@@ -78,10 +78,10 @@ func humanCallerFor(cmd *cobra.Command) (caller, func(), error) {
 	return client.Call, func() { client.Close() }, nil
 }
 
-// pickSession resolves arg against the sessions that client lists.
-func pickSession(client tui.Client, arg string) (session.Session, error) {
+// pickSession resolves arg against the sessions that call lists.
+func pickSession(call caller, arg string) (session.Session, error) {
 	var ss []session.Session
-	if err := client.Call(api.MethodSessionsList, nil, &ss); err != nil {
+	if err := call(api.MethodSessionsList, nil, &ss); err != nil {
 		return session.Session{}, err
 	}
 	return resolveSessionArg(arg, ss)
