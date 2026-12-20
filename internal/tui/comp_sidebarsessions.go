@@ -176,7 +176,7 @@ func (s sidebarSessionsComp) titleSuffix(c *ctx) string {
 
 // index is the cursor's row: the selected row's, its section's header while
 // its section is folded, or its last place, clamped, once it has left. With no
-// selection yet, it is the first session's.
+// selection yet, it is the first session's. It is never an open header.
 func (s sidebarSessionsComp) index(l sidebarList) int {
 	if s.sel == (sideRowKey{}) {
 		return histFirstItem(l.rows)
@@ -188,16 +188,31 @@ func (s sidebarSessionsComp) index(l sidebarList) int {
 			group = l.titles[item]
 		}
 	}
-	if i := histRowOf(l.rows, item, group); i >= 0 {
-		return i
+	i := histRowOf(l.rows, item, group)
+	if i < 0 {
+		i = max(0, min(s.at, len(l.rows)-1))
 	}
-	return max(0, min(s.at, len(l.rows)-1))
+	return s.land(l, i, false)
 }
 
-func (s sidebarSessionsComp) moveTo(l sidebarList, i int) sidebarSessionsComp {
+// land is row i, or the row next to it when i is the header of an unfolded
+// section, which the cursor skips. back moves up, unless i is the first row.
+func (s sidebarSessionsComp) land(l sidebarList, i int, back bool) int {
+	if i >= len(l.rows) || l.rows[i].kind != histHeader || !histOpen(l.rows[i].group, s.folded, s.query != "") {
+		return i
+	}
+	if back && i > 0 {
+		return i - 1
+	}
+	return i + 1
+}
+
+// moveTo puts the cursor on row i, as land places it.
+func (s sidebarSessionsComp) moveTo(l sidebarList, i int, back bool) sidebarSessionsComp {
 	if len(l.rows) == 0 {
 		return s
 	}
+	i = s.land(l, i, back)
 	s.sel, s.at = l.key(i), i
 	return s
 }
@@ -214,18 +229,19 @@ func (s sidebarSessionsComp) follow(c *ctx, id string) sidebarSessionsComp {
 		s.folded = withFold(s.folded, t, false)
 		l = s.list(c)
 	}
-	return s.moveTo(l, histItemAt(l.rows, i))
+	return s.moveTo(l, histItemAt(l.rows, i), false)
 }
 
 // fold folds or unfolds the section of row i; folding moves the cursor to the
-// section's header. A filter keeps every section open.
+// section's header, and unfolding moves it off the header to the section's
+// first session. A filter keeps every section open.
 func (s sidebarSessionsComp) fold(c *ctx, l sidebarList, i int, fold bool) sidebarSessionsComp {
 	if s.query != "" {
 		c.setFlash("a filter shows every section")
 		return s
 	}
 	s.folded, i = histFold(l.rows, i, s.folded, fold)
-	return s.moveTo(l, i)
+	return s.moveTo(s.list(c), i, false)
 }
 
 func (s sidebarSessionsComp) toggle(c *ctx, l sidebarList, i int) sidebarSessionsComp {
@@ -288,17 +304,17 @@ func (s sidebarSessionsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, 
 			c.setFlash("showing the open session's workspace")
 		}
 	case m.matches(msg, k.Up):
-		s = s.moveTo(l, cursorUp(i))
+		s = s.moveTo(l, cursorUp(i), true)
 	case m.matches(msg, k.Down):
-		s = s.moveTo(l, cursorDown(i, n))
+		s = s.moveTo(l, cursorDown(i, n), false)
 	case m.matches(msg, k.Top):
-		s = s.moveTo(l, 0)
+		s = s.moveTo(l, 0, false)
 	case m.matches(msg, k.Bottom):
-		s = s.moveTo(l, cursorBottom(n))
+		s = s.moveTo(l, cursorBottom(n), false)
 	case m.matches(msg, k.HalfUp):
-		s = s.moveTo(l, cursorBy(i, -s.pageStep(c), n))
+		s = s.moveTo(l, cursorBy(i, -s.pageStep(c), n), true)
 	case m.matches(msg, k.HalfDown):
-		s = s.moveTo(l, cursorBy(i, s.pageStep(c), n))
+		s = s.moveTo(l, cursorBy(i, s.pageStep(c), n), false)
 	case m.matches(msg, k.Left):
 		s = s.fold(c, l, i, true)
 	case m.matches(msg, k.Right):
@@ -333,18 +349,19 @@ func (s sidebarSessionsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, 
 	return s, nil, true
 }
 
-// click selects the row. A click on a header also folds or unfolds its
-// section. A click on a session also opens it if open is true.
+// click selects a session, and also opens it if open is true. A click on a
+// header folds or unfolds its section instead.
 func (s sidebarSessionsComp) click(c *ctx, h hitTarget, open bool) (component, tea.Cmd) {
 	l := s.list(c)
 	if h.index >= len(l.rows) {
 		return s, nil
 	}
-	s = s.moveTo(l, h.index)
-	switch r := l.rows[h.index]; {
-	case r.kind == histHeader:
-		s = s.toggle(c, l, h.index)
-	case open:
+	r := l.rows[h.index]
+	if r.kind == histHeader {
+		return s.toggle(c, l, h.index), nil
+	}
+	s = s.moveTo(l, h.index, false)
+	if open {
 		c.openSession(l.ids[r.item])
 	}
 	return s, nil
@@ -352,7 +369,7 @@ func (s sidebarSessionsComp) click(c *ctx, h hitTarget, open bool) (component, t
 
 func (s sidebarSessionsComp) wheel(c *ctx, d int) (component, tea.Cmd) {
 	l := s.list(c)
-	return s.moveTo(l, cursorBy(s.index(l), d, len(l.rows))), nil
+	return s.moveTo(l, cursorBy(s.index(l), d, len(l.rows)), d < 0), nil
 }
 
 // view draws the list under the tab strip.
@@ -385,7 +402,7 @@ func (s sidebarSessionsComp) view(c *ctx, w, h int) string {
 		if folded {
 			badge = m.sessionsBadge(l.members(r.group))
 		}
-		lines.add(i, leftRow(foldHeader("", r.group, folded, -1, badge, w), i == cur, focused, w))
+		lines.addRow(i, leftRow(foldHeader("", r.group, folded, -1, badge, w), i == cur, focused, w), !folded)
 	}
 	return strings.Join(lines.window(c, cur, max(1, h)), "\n")
 }
