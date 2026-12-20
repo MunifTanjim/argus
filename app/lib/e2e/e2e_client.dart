@@ -979,10 +979,12 @@ class E2EClient implements GatewayClient, NodeFanout {
     return compositeResult(method, res, nodeId);
   }
 
-  /// Fans out a push.register/unregister/test call to every connected node channel.
+  /// Fans out a [pushFanoutMethods] call to every connected node channel.
   /// Succeeds (at-least-one) if any node accepts. For push.test, returns
   /// [pushGoneCode] only when every node reported gone. If no nodes are connected,
-  /// falls back to the gateway so a plain-RPC connection still works.
+  /// falls back to the gateway so a plain-RPC connection still works. The push
+  /// controller sends register and setPause to each node itself, to track and
+  /// retry each one.
   Future<Object?> _fanoutPush(String method, Object? params) async {
     final nodeIds = await _settledNodeIds();
     if (nodeIds.isEmpty) return _gateway.call(method, params);

@@ -578,7 +578,7 @@ func (m *E2EClient) forget(id uint64) {
 
 // Call routes a client RPC over the E2E channels: fanout+stamp for lists,
 // composite-split for session-addressed, node_id routing for node-addressed,
-// handle routing for terminal calls, per-node fanout for push register/unregister/test,
+// handle routing for terminal calls, per-node fanout for push.* except push.vapidKey,
 // and passthrough for gateway-native methods (server.info/nodes.list/push.vapidKey/clients.*).
 func (m *E2EClient) Call(method string, params, out any) error {
 	if terminalHandleAddressed[method] {
@@ -875,7 +875,7 @@ func (m *E2EClient) fanoutProjects(raw json.RawMessage, out any) error {
 	return assign(out, api.ProjectListResult{Projects: merged})
 }
 
-// fanoutPush fans out a push.register/unregister/test call to every connected
+// fanoutPush fans out a push.register/unregister/test/setPause call to every connected
 // node channel (each node holds its own device store). Succeeds if at least one
 // node accepted; returns an aggregated error if all fail. For push.test,
 // surfaces CodePushGone only when every node reported gone.
