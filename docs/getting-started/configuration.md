@@ -23,6 +23,15 @@ path is an error.
 argus config dir
 ```
 
+`argus config validate` loads `config.yaml` (with `tui.keymap`), the theme
+files, and `init.lua` the way the TUI does. It prints every error and warning
+in full. It exits 1 if there is an error. Warnings alone do not change the exit
+code. The TUI shows only the first problem in its footer.
+
+```sh
+argus config validate
+```
+
 A minimal example:
 
 ```yaml

@@ -1,15 +1,21 @@
 package main
 
 import (
+	"fmt"
+	"image/color"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 
 	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/shell"
+	"github.com/MunifTanjim/argus/internal/tui"
 )
 
 func newConfigCmd() *cobra.Command {
@@ -17,8 +23,60 @@ func newConfigCmd() *cobra.Command {
 		Use:   "config",
 		Short: "Inspect argus configuration",
 	}
-	cmd.AddCommand(newConfigDirCmd())
+	cmd.AddCommand(newConfigDirCmd(), newConfigValidateCmd())
 	return cmd
+}
+
+func newConfigValidateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "validate",
+		Short: "Check config.yaml, the theme files, and init.lua",
+		Long: `Loads config.yaml (with tui.keymap), the theme files, and init.lua the way
+the TUI does, and prints every error and warning in full. Exits 1 if there is
+an error. Warnings alone do not change the exit code.`,
+		Args:          cobra.NoArgs,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := resolveTUIConfig(cmd)
+			if err != nil {
+				return fail(cmd, err)
+			}
+			errs, warnings := tui.ValidateConfig(cfg.TUI, cfg.LuaPath)
+			stderr := cmd.ErrOrStderr()
+			printProblems(stderr, "Errors", lipgloss.Red, errs)
+			printProblems(stderr, "Warnings", lipgloss.Yellow, warnings)
+			if len(errs) > 0 {
+				summary := tui.Plural(len(errs), "error")
+				if len(warnings) > 0 {
+					summary += ", " + tui.Plural(len(warnings), "warning")
+				}
+				lipgloss.Fprintln(stderr, lipgloss.NewStyle().Bold(true).Render("config is not valid: "+summary))
+				return errSilent
+			}
+			msg := "config is valid"
+			if len(warnings) > 0 {
+				msg += ", with " + tui.Plural(len(warnings), "warning")
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), msg)
+			return nil
+		},
+	}
+}
+
+// printProblems prints a section of problems: a colored title with the
+// count, then one bullet for each problem, with its later lines indented. It
+// prints nothing for no problems, and a blank line after the section.
+func printProblems(w io.Writer, title string, c color.Color, problems []string) {
+	if len(problems) == 0 {
+		return
+	}
+	lipgloss.Fprintln(w, lipgloss.NewStyle().Bold(true).Foreground(c).Render(fmt.Sprintf("%s (%d)", title, len(problems))))
+	bullet := lipgloss.NewStyle().Foreground(c).Render("•")
+	for _, p := range problems {
+		lipgloss.Fprintf(w, "  %s %s\n", bullet, strings.ReplaceAll(p, "\n", "\n    "))
+	}
+	fmt.Fprintln(w)
 }
 
 func newConfigDirCmd() *cobra.Command {
