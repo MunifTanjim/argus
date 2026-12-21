@@ -242,6 +242,10 @@ func (d *discoverer) applySessionUpdated(data json.RawMessage) {
 		return
 	}
 	info := p.Info
+	d.learnParent(info.ID, info.ParentID)
+	if d.isChild(info.ID) {
+		return
+	}
 
 	d.mu.Lock()
 	e, tracked := d.presence[info.ID]
