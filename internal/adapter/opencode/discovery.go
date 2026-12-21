@@ -51,13 +51,20 @@ type discoverer struct {
 	reconcileMu sync.Mutex   // serializes pane reconcile passes (concurrent scans must not interleave)
 
 	mu       sync.Mutex
-	presence map[string]*presenceEntry                     // opencode session id -> entry
-	panes    map[string]string                             // opencode session id -> adopted pane id (argus server)
-	pendPerm map[string]string                             // sessionID -> permissionID (SSE → Respond)
-	pendForm map[string]*pendingForm                       // sessionID -> pending question form (SSE → Respond)
-	parents  map[string]string                             // child session id -> parent session id
-	titles   map[string]string                             // child session id -> title
-	running  map[string]map[string]session.RunningSubagent // root id -> child id -> running subagent
+	presence map[string]*presenceEntry          // opencode session id -> entry
+	panes    map[string]string                  // opencode session id -> adopted pane id (argus server)
+	pendPerm map[string]string                  // sessionID -> permissionID (SSE → Respond)
+	pendForm map[string]*pendingForm            // sessionID -> pending question form (SSE → Respond)
+	parents  map[string]string                  // child session id -> parent session id
+	titles   map[string]string                  // child session id -> title
+	running  map[string]session.RunningSubagent // child id -> running subagent (root resolved on read)
+	// showMu serializes showHead and bare Working upserts (read the head, then
+	// write the registry). pushSubagents uses pushMu instead. Order: showMu,
+	// then pushMu, then mu.
+	showMu    sync.Mutex
+	pushMu    sync.Mutex               // serializes pushSubagents (read the list, then write the registry)
+	prompts   map[string]*queuedPrompt // OpenCode request id -> open prompt, for the per-root queue
+	promptSeq uint64
 }
 
 type pendingForm struct {
@@ -86,7 +93,8 @@ func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.
 		pendForm:  map[string]*pendingForm{},
 		parents:   map[string]string{},
 		titles:    map[string]string{},
-		running:   map[string]map[string]session.RunningSubagent{},
+		running:   map[string]session.RunningSubagent{},
+		prompts:   map[string]*queuedPrompt{},
 		wake:      make(chan struct{}, 1),
 	}
 	d.dial = func() (*client, bool) {
@@ -113,15 +121,25 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
+	// One paginated list (vs N getSession) so it runs every scan. It does not
+	// depend on the active set, so fetch both at once.
+	var sessions []ocSession
+	var lerr error
+	listed := make(chan struct{})
+	go func() {
+		defer close(listed)
+		sessions, lerr = c.listSessions(ctx)
+	}()
 	active, err := c.listActive(ctx)
+	<-listed
 	if err == nil {
 		// Learn parents before anything below touches an active id, so a child
 		// never reaches the registry as a root.
-		sessions, lerr := c.listSessions(ctx)
 		if lerr == nil {
 			for _, s := range sessions {
 				d.learnSession(s)
 			}
+			d.pruneChildren(sessions)
 		}
 		// Adopt argus-spawned terminal panes first, so a pane-backed session surfaces
 		// already controllable rather than appearing paneless until the next scan.
@@ -140,7 +158,7 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 			// Working upsert here would clear the pending prompt (mergeInteraction drops
 			// a rich interaction for a nil one). reconcilePending has already set the
 			// pend entry for such a session, so skip it here.
-			if d.hasPendingPrompt(id) {
+			if d.holdAtPrompt(id) {
 				continue
 			}
 			ids = append(ids, id)
@@ -161,9 +179,8 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 		}
 		_ = g.Wait()
 		d.stopInactiveChildren(active)
-		// One paginated list (vs N getSession) so it runs every scan; seeding
-		// stays once so dismissed sessions aren't resurrected, and refreshKnown
-		// only touches tracked ids.
+		// Seeding stays once so dismissed sessions aren't resurrected, and
+		// refreshKnown only touches tracked ids.
 		if lerr == nil {
 			if !d.seeded.Load() {
 				d.seedIdle(sessions)
@@ -177,12 +194,33 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 }
 
 func (d *discoverer) upsert(id string, st session.Status, in *session.Interaction) {
+	var becameChild bool
+	if st == session.StatusWorking && in == nil {
+		// A bare Working update must not replace a prompt that showHead wrote
+		// after the caller's holdAtPrompt check: check again under showMu.
+		d.showMu.Lock()
+		if !d.holdAtPrompt(id) {
+			becameChild = d.upsertRoot(id, st, in)
+		}
+		d.showMu.Unlock()
+	} else {
+		becameChild = d.upsertRoot(id, st, in)
+	}
+	if becameChild {
+		d.adoptPrompts(id)
+	}
+}
+
+// upsertRoot is upsert without the follow-up for a session that hydration
+// reveals as a child: it reports that case so the caller moves the child's
+// prompts (adoptPrompts) once it holds no lock. showHead calls it under showMu.
+func (d *discoverer) upsertRoot(id string, st session.Status, in *session.Interaction) (becameChild bool) {
 	if id == "" {
-		return
+		return false
 	}
 	if d.isChild(id) {
 		d.childUpsert(id, st, in)
-		return
+		return false
 	}
 	d.mu.Lock()
 	e, existed := d.presence[id]
@@ -195,10 +233,10 @@ func (d *discoverer) upsert(id string, st session.Status, in *session.Interactio
 	if needHydrate {
 		if c, ok := d.dial(); ok {
 			if s, err := c.getSession(d.ctx, id); err == nil {
-				if s.ParentID != "" {
-					d.learnSession(s)
+				if s.ParentID != "" && s.ParentID != id {
+					d.learnLink(s)
 					d.childUpsert(id, st, in)
-					return
+					return true
 				}
 				hs = &s
 			}
@@ -218,6 +256,9 @@ func (d *discoverer) upsert(id string, st session.Status, in *session.Interactio
 		e.hydrated = true
 	}
 	paneID := d.panes[id]
+	// A root first tracked while its children already run gets its chip after
+	// the row exists; later changes come from setChildRunning.
+	needChip := !existed && len(d.subagentsLocked(id)) > 0
 	d.mu.Unlock()
 
 	u := registry.HookUpdate{
@@ -243,6 +284,10 @@ func (d *discoverer) upsert(id string, st session.Status, in *session.Interactio
 		u.Summary = summaryFor(*hs)
 	}
 	d.reg.ApplyHook(u)
+	if needChip {
+		d.pushSubagents(id)
+	}
+	return false
 }
 
 // refreshKnown never creates sessions (dismissed ids stay gone) and only
@@ -332,6 +377,7 @@ func (d *discoverer) seedIdle(sessions []ocSession) {
 			status:       session.StatusAwaitingInput,
 			hydrated:     true,
 		}
+		needChip := len(d.subagentsLocked(s.ID)) > 0
 		d.mu.Unlock()
 
 		d.reg.ApplyHook(registry.HookUpdate{
@@ -348,6 +394,9 @@ func (d *discoverer) seedIdle(sessions []ocSession) {
 			Interaction:        &session.Interaction{Kind: session.InteractionIdle},
 			ReplaceInteraction: true,
 		})
+		if needChip {
+			d.pushSubagents(s.ID)
+		}
 	}
 }
 
@@ -509,10 +558,7 @@ func (d *discoverer) reconcileSession(ctx context.Context, c *client, id string)
 	_, hadForm := d.pendForm[id]
 	d.mu.Unlock()
 	if hadForm {
-		d.mu.Lock()
-		delete(d.pendForm, id)
-		d.mu.Unlock()
-		d.upsert(id, session.StatusAwaitingInput, &session.Interaction{Kind: session.InteractionIdle})
+		d.clearForm(id, "")
 	}
 
 	perms, err := c.listPermissions(ctx, id)
@@ -537,21 +583,33 @@ func (d *discoverer) reconcileSession(ctx context.Context, c *client, id string)
 	_, hadPerm := d.pendPerm[id]
 	d.mu.Unlock()
 	if hadPerm {
-		d.mu.Lock()
-		delete(d.pendPerm, id)
-		d.mu.Unlock()
-		d.upsert(id, session.StatusAwaitingInput, &session.Interaction{Kind: session.InteractionIdle})
+		d.clearPerm(id, "")
 	}
 }
 
-// hasPendingPrompt reports whether the session waits on a user reply to a form or
-// permission prompt.
-func (d *discoverer) hasPendingPrompt(id string) bool {
+// hasPendingPromptLocked reports whether the session, or any session in its
+// root's family, waits on a user reply to a form or permission prompt. Caller
+// holds d.mu.
+func (d *discoverer) hasPendingPromptLocked(id string) bool {
+	if _, form := d.pendForm[id]; form {
+		return true
+	}
+	if _, perm := d.pendPerm[id]; perm {
+		return true
+	}
+	return d.headLocked(d.rootOfLocked(id)) != nil
+}
+
+// holdAtPrompt reports whether a root waits on a prompt (its own or a child's),
+// so a bare activity update must not replace the prompt it shows. A child's
+// activity only feeds the running list, so it is never held.
+func (d *discoverer) holdAtPrompt(id string) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	_, form := d.pendForm[id]
-	_, perm := d.pendPerm[id]
-	return form || perm
+	if _, child := d.parents[id]; child {
+		return false
+	}
+	return d.hasPendingPromptLocked(id)
 }
 
 // dismiss stops the session's running turn before it drops the session: the
@@ -571,13 +629,7 @@ func (d *discoverer) remove(id string) {
 		d.forgetChild(id)
 		return
 	}
-	d.mu.Lock()
-	delete(d.presence, id)
-	delete(d.panes, id)
-	delete(d.pendPerm, id)
-	delete(d.pendForm, id)
-	d.mu.Unlock()
-	d.reg.ApplyHook(registry.HookUpdate{Agent: Agent, AgentSessionID: id, Status: session.StatusDead})
+	d.unregister(id)
 }
 
 func (d *discoverer) sweepIdle() {
@@ -585,14 +637,14 @@ func (d *discoverer) sweepIdle() {
 	var stale []string
 	d.mu.Lock()
 	for id, e := range d.presence {
-		// A session with an unanswered permission (awaitingPermission) or question
-		// (pendForm) prompt waits on the user, not the agent, and must not age out.
+		// A session with an unanswered permission (awaitingPermission) or a prompt
+		// open in it or a child waits on the user, not the agent, and must not age out.
 		// Since the ScanOnce guard stops refreshing its lastActivity, without this it
 		// would be swept after the idle TTL, and remove() would drop its pendForm.
 		if e.awaitingPermission {
 			continue
 		}
-		if _, formPending := d.pendForm[id]; formPending {
+		if d.hasPendingPromptLocked(id) {
 			continue
 		}
 		if _, hasPane := d.panes[id]; hasPane {
