@@ -29,6 +29,7 @@ func newTestDiscoverer(reg *registry.Registry, c *client) *discoverer {
 		panes:    map[string]string{},
 		pendPerm: map[string]string{},
 		pendForm: map[string]*pendingForm{},
+		parents:  map[string]string{},
 		wake:     make(chan struct{}, 1),
 	}
 	d.dial = func() (*client, bool) {

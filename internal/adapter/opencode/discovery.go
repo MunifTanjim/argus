@@ -55,6 +55,7 @@ type discoverer struct {
 	panes    map[string]string         // opencode session id -> adopted pane id (argus server)
 	pendPerm map[string]string         // sessionID -> permissionID (SSE → Respond)
 	pendForm map[string]*pendingForm   // sessionID -> pending question form (SSE → Respond)
+	parents  map[string]string         // child session id -> parent session id
 }
 
 type pendingForm struct {
@@ -81,6 +82,7 @@ func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.
 		panes:     map[string]string{},
 		pendPerm:  map[string]string{},
 		pendForm:  map[string]*pendingForm{},
+		parents:   map[string]string{},
 		wake:      make(chan struct{}, 1),
 	}
 	d.dial = func() (*client, bool) {
@@ -109,6 +111,14 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 	}
 	active, err := c.listActive(ctx)
 	if err == nil {
+		// Learn parents before anything below touches an active id, so a child
+		// never reaches the registry as a root.
+		sessions, lerr := c.listSessions(ctx)
+		if lerr == nil {
+			for _, s := range sessions {
+				d.learnParent(s.ID, s.ParentID)
+			}
+		}
 		// Adopt argus-spawned terminal panes first, so a pane-backed session surfaces
 		// already controllable rather than appearing paneless until the next scan.
 		if bound, ok := d.scanPanes(ctx); ok {
@@ -149,7 +159,7 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 		// One paginated list (vs N getSession) so it runs every scan; seeding
 		// stays once so dismissed sessions aren't resurrected, and refreshKnown
 		// only touches tracked ids.
-		if sessions, lerr := c.listSessions(ctx); lerr == nil {
+		if lerr == nil {
 			if !d.seeded.Load() {
 				d.seedIdle(sessions)
 				d.seeded.Store(true)
@@ -162,11 +172,31 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 }
 
 func (d *discoverer) upsert(id string, st session.Status, in *session.Interaction) {
-	if id == "" {
+	if id == "" || d.isChild(id) {
 		return
 	}
 	d.mu.Lock()
 	e, existed := d.presence[id]
+	needHydrate := !existed || !e.hydrated
+	d.mu.Unlock()
+
+	// Hydrate before the first registry update: the session may turn out to be
+	// a child, which must never be registered.
+	var hs *ocSession
+	if needHydrate {
+		if c, ok := d.dial(); ok {
+			if s, err := c.getSession(d.ctx, id); err == nil {
+				if s.ParentID != "" {
+					d.learnParent(id, s.ParentID)
+					return
+				}
+				hs = &s
+			}
+		}
+	}
+
+	d.mu.Lock()
+	e, existed = d.presence[id]
 	if !existed {
 		e = &presenceEntry{}
 		d.presence[id] = e
@@ -174,7 +204,9 @@ func (d *discoverer) upsert(id string, st session.Status, in *session.Interactio
 	e.lastActivity = time.Now()
 	e.status = st
 	e.awaitingPermission = in != nil && in.Kind == session.InteractionPermission
-	needHydrate := !e.hydrated
+	if hs != nil {
+		e.hydrated = true
+	}
 	paneID := d.panes[id]
 	d.mu.Unlock()
 
@@ -194,20 +226,11 @@ func (d *discoverer) upsert(id string, st session.Status, in *session.Interactio
 		u.Interaction = in
 		u.ReplaceInteraction = true
 	}
-	if needHydrate {
-		if c, ok := d.dial(); ok {
-			if s, err := c.getSession(d.ctx, id); err == nil {
-				u.Name = s.Title
-				u.Cwd = s.Location.Directory
-				u.Repo = gittree.RepoName(s.Location.Directory)
-				u.Summary = summaryFor(s)
-				d.mu.Lock()
-				if e, ok := d.presence[id]; ok {
-					e.hydrated = true
-				}
-				d.mu.Unlock()
-			}
-		}
+	if hs != nil {
+		u.Name = hs.Title
+		u.Cwd = hs.Location.Directory
+		u.Repo = gittree.RepoName(hs.Location.Directory)
+		u.Summary = summaryFor(*hs)
 	}
 	d.reg.ApplyHook(u)
 }
@@ -216,7 +239,7 @@ func (d *discoverer) upsert(id string, st session.Status, in *session.Interactio
 // applies on change, to avoid spamming subscribers with EventUpdated.
 func (d *discoverer) refreshKnown(sessions []ocSession) {
 	for _, s := range sessions {
-		if s.ID == "" {
+		if s.ID == "" || s.ParentID != "" {
 			continue
 		}
 		d.mu.Lock()
@@ -282,7 +305,7 @@ func (d *discoverer) refreshKnown(sessions []ocSession) {
 func (d *discoverer) seedIdle(sessions []ocSession) {
 	cutoff := time.Now().Add(-sessionIdleTTL)
 	for _, s := range sessions {
-		if s.ID == "" || s.Time.Archived != 0 {
+		if s.ID == "" || s.ParentID != "" || s.Time.Archived != 0 {
 			continue
 		}
 		updated := time.UnixMilli(s.Time.Updated)
