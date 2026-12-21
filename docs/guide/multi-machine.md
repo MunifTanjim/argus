@@ -13,6 +13,8 @@ argus start --gateway wss://gateway.argus --token <TOKEN>
 argus --gateway wss://gateway.argus --token <TOKEN>
 ```
 
+<figure class="shot-single"><img src="/screenshots/tui-multi-machine.webp" alt="The TUI with sessions from the machines studio and devbox in one list" loading="lazy"><figcaption>sessions from two machines, studio and devbox, in one TUI</figcaption></figure>
+
 ## Roles
 
 `argus start` picks its role from its flags:

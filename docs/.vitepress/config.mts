@@ -1,6 +1,7 @@
 import { copyFileSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
+import { gruvboxDark, gruvboxLight } from "./gruvbox";
 
 const hostname = "https://argus.muniftanjim.dev";
 
@@ -12,6 +13,11 @@ const installScriptPath = fileURLToPath(
 export default defineConfig({
   cleanUrls: true,
   lastUpdated: true,
+  appearance: "dark",
+
+  markdown: {
+    theme: { light: gruvboxLight, dark: gruvboxDark },
+  },
 
   // Local Superpowers scratch (brainstorm/plan notes); not part of the docs site.
   srcExclude: ["superpowers/**"],
