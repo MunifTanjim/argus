@@ -27,6 +27,7 @@ type fakeOC struct {
 	forms    map[string]string // session id -> JSON array of pending forms
 	failGet  map[string]bool   // session ids whose GET /api/session/<id> returns 500
 	posts    []string
+	onPost   func() // runs after a POST is recorded, outside f.mu
 }
 
 func newFakeOC() *fakeOC {
@@ -70,14 +71,20 @@ func (f *fakeOC) postedPaths() []string {
 }
 
 func (f *fakeOC) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	if r.Method == http.MethodPost {
 		_, _ = io.Copy(io.Discard, r.Body)
+		f.mu.Lock()
 		f.posts = append(f.posts, r.URL.Path)
+		hook := f.onPost
+		f.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		_, _ = w.Write([]byte("true"))
 		return
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	path := r.URL.Path
 	switch {
 	case path == "/api/session/active":
@@ -222,8 +229,8 @@ func TestLateParentRemovesRegisteredChild(t *testing.T) {
 
 func TestGrandchildResolvesToTopRoot(t *testing.T) {
 	d, _ := startFake(t, newFakeOC())
-	d.learnParent("ses_c1", "ses_root")
-	d.learnParent("ses_c2", "ses_c1")
+	d.learnLink(ocSession{ID: "ses_c1", ParentID: "ses_root"})
+	d.learnLink(ocSession{ID: "ses_c2", ParentID: "ses_c1"})
 
 	d.mu.Lock()
 	got := d.rootOfLocked("ses_c2")
@@ -322,5 +329,178 @@ func TestChildActivityDoesNotResurrectDismissedRoot(t *testing.T) {
 	d.applyEvent(frame("session.execution.started", `{"sessionID":"ses_child"}`))
 	if ids := agentIDs(reg); len(ids) != 0 {
 		t.Fatalf("registry = %v, want empty", ids)
+	}
+}
+
+func TestChipPublishedWhenRootTrackedAfterChild(t *testing.T) {
+	f := newFakeOC()
+	f.add("ses_root", "", "Root")
+	f.add("ses_child", "ses_root", "Survey home dir")
+	d, reg := startFake(t, f)
+	d.learnSession(ocSession{ID: "ses_child", ParentID: "ses_root", Title: "Survey home dir"})
+	d.setChildRunning("ses_child", true) // root not tracked yet
+
+	d.upsert("ses_root", session.StatusWorking, nil)
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 1 || ids[0] != "ses_child" {
+		t.Fatalf("subagents = %v, want ses_child once the root is tracked", ids)
+	}
+}
+
+func TestGrandchildMovesToTopRootChip(t *testing.T) {
+	_, d, reg := rootWithChild(t)
+	d.learnSession(ocSession{ID: "ses_g", ParentID: "ses_mid", Title: "G"})
+	d.setChildRunning("ses_g", true) // ses_mid -> ses_root not known yet
+	d.learnSession(ocSession{ID: "ses_mid", ParentID: "ses_root", Title: "Mid"})
+
+	d.setChildRunning("ses_g", true)
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 1 || ids[0] != "ses_g" {
+		t.Fatalf("subagents = %v, want ses_g on the top root", ids)
+	}
+	d.setChildRunning("ses_g", false)
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 0 {
+		t.Fatalf("subagents = %v, want empty", ids)
+	}
+	d.mu.Lock()
+	n := len(d.running)
+	d.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("running = %d roots, want no leftover entries", n)
+	}
+}
+
+func TestDeletedMiddleChildLeavesNoGhostChip(t *testing.T) {
+	_, d, reg := rootWithChild(t)
+	d.learnSession(ocSession{ID: "ses_g", ParentID: "ses_child", Title: "G"})
+	d.setChildRunning("ses_g", true)
+	d.applyEvent(frame("session.deleted", `{"sessionID":"ses_child"}`))
+
+	d.setChildRunning("ses_g", false)
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 0 {
+		t.Fatalf("subagents = %v, want no ghost entry", ids)
+	}
+}
+
+func TestSiblingStartsWhileChildPromptOpen(t *testing.T) {
+	f, d, reg := rootWithChild(t)
+	f.add("ses_b", "ses_root", "Sibling")
+	d.learnSession(ocSession{ID: "ses_b", ParentID: "ses_root", Title: "Sibling"})
+	d.applyEvent(permAsked("ses_child", "perm_c"))
+
+	d.applyEvent(frame("session.execution.started", `{"sessionID":"ses_b"}`))
+	ids := subagentIDs(t, reg, "ses_root")
+	if len(ids) != 2 {
+		t.Fatalf("subagents = %v, want ses_child and ses_b", ids)
+	}
+}
+
+func (f *fakeOC) drop(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.sessions, id)
+	for i, o := range f.order {
+		if o == id {
+			f.order = append(f.order[:i], f.order[i+1:]...)
+			break
+		}
+	}
+}
+
+func TestChipDescFollowsLateTitle(t *testing.T) {
+	_, d, reg := rootWithChild(t)
+	d.mu.Lock()
+	delete(d.titles, "ses_child") // title not known when the child starts
+	d.mu.Unlock()
+	d.setChildRunning("ses_child", true)
+
+	d.applyEvent(frame("session.updated", `{"info":{"id":"ses_child","parentID":"ses_root","title":"Late title"}}`))
+	subs := sessionOf(t, reg, "ses_root").Subagents
+	if len(subs) != 1 || subs[0].Desc != "Late title" {
+		t.Fatalf("root subagents = %+v, want Desc from the late title", subs)
+	}
+}
+
+func TestDeletedMiddleChildKeepsGrandchildOnRoot(t *testing.T) {
+	f, d, reg := rootWithChild(t)
+	f.add("ses_g", "ses_child", "G")
+	d.learnSession(ocSession{ID: "ses_g", ParentID: "ses_child", Title: "G"})
+	d.applyEvent(frame("session.deleted", `{"sessionID":"ses_child"}`))
+
+	d.applyEvent(permAsked("ses_g", "perm_g"))
+	if ids := agentIDs(reg); len(ids) != 1 || ids[0] != "ses_root" {
+		t.Fatalf("registry = %v, want only ses_root", ids)
+	}
+	if ix := sessionOf(t, reg, "ses_root").Interaction; ix == nil || ix.RequestID != "perm_g" {
+		t.Fatalf("root interaction = %+v, want the grandchild prompt", ix)
+	}
+}
+
+func TestScanPrunesVanishedChildren(t *testing.T) {
+	f, d, _ := rootWithChild(t)
+	f.add("ses_busy", "ses_root", "Busy")
+	f.setActive("ses_root", "ses_busy")
+	_ = d.ScanOnce(context.Background())
+	if !d.isChild("ses_child") || !d.isChild("ses_busy") {
+		t.Fatal("children not learned")
+	}
+
+	f.drop("ses_child")
+	f.drop("ses_busy") // still running: must be kept
+	_ = d.ScanOnce(context.Background())
+	if d.isChild("ses_child") {
+		t.Fatal("a child gone from the session list must be pruned")
+	}
+	if !d.isChild("ses_busy") {
+		t.Fatal("a running child must be kept")
+	}
+}
+
+func TestPruneKeepsGrandchildOnRoot(t *testing.T) {
+	f, d, reg := rootWithChild(t)
+	f.add("ses_g", "ses_child", "G")
+	f.setActive("ses_root", "ses_g")
+	_ = d.ScanOnce(context.Background())
+
+	f.drop("ses_child") // middle child gone from the list; its child still runs
+	_ = d.ScanOnce(context.Background())
+	if d.isChild("ses_child") {
+		t.Fatal("the vanished middle child must be pruned")
+	}
+	if got := d.rootOf("ses_g"); got != "ses_root" {
+		t.Fatalf("rootOf(ses_g) = %q, want ses_root", got)
+	}
+	d.applyEvent(permAsked("ses_g", "perm_g"))
+	if ids := agentIDs(reg); len(ids) != 1 || ids[0] != "ses_root" {
+		t.Fatalf("registry = %v, want the grandchild prompt on ses_root only", ids)
+	}
+}
+
+func TestConcurrentSiblingsAllShowInChip(t *testing.T) {
+	for iter := 0; iter < 200; iter++ {
+		_, d, reg := rootWithChild(t)
+		const n = 8
+		for i := 0; i < n; i++ {
+			d.learnLink(ocSession{ID: fmt.Sprintf("ses_s%d", i), ParentID: "ses_root"})
+		}
+		var wg sync.WaitGroup
+		for i := 0; i < n; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				d.setChildRunning(fmt.Sprintf("ses_s%d", i), true)
+			}(i)
+		}
+		wg.Wait()
+		if ids := subagentIDs(t, reg, "ses_root"); len(ids) != n {
+			t.Fatalf("iteration %d: subagents = %v, want all %d siblings", iter, ids, n)
+		}
+	}
+}
+
+func TestChildTurnEndKeepsItRunningWhilePromptOpen(t *testing.T) {
+	_, d, reg := rootWithChild(t)
+	d.applyEvent(permAsked("ses_child", "perm_c"))
+	d.applyEvent(frame("session.execution.succeeded", `{"sessionID":"ses_child"}`))
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 1 {
+		t.Fatalf("subagents = %v, want the prompting child kept", ids)
 	}
 }

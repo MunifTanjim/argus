@@ -172,13 +172,19 @@ func (d *discoverer) applyEvent(frame sseFrame) {
 		// pending prompt (mergeInteraction drops a rich interaction for a nil one). The
 		// session waits on the user, not the agent, so hold it at the prompt until the
 		// reply event clears the pending entry.
-		if d.hasPendingPrompt(id) {
+		if d.holdAtPrompt(id) {
 			return
 		}
 		d.upsert(id, session.StatusWorking, nil)
 
 	case "session.execution.succeeded", "session.execution.failed":
-		d.upsert(sessionIDFrom(frame.Data), session.StatusAwaitingInput, &session.Interaction{Kind: session.InteractionIdle})
+		id := sessionIDFrom(frame.Data)
+		// The root's turn ended, but a child prompt still waits: keep it shown.
+		if d.childPromptOpen(id) {
+			d.showHead(id)
+			return
+		}
+		d.upsert(id, session.StatusAwaitingInput, &session.Interaction{Kind: session.InteractionIdle})
 
 	case "permission.asked":
 		var p struct {
@@ -204,10 +210,10 @@ func (d *discoverer) applyEvent(frame sseFrame) {
 			SessionID string `json:"sessionID"`
 		}
 		_ = json.Unmarshal(frame.Data, &p)
-		d.mu.Lock()
-		delete(d.pendPerm, p.SessionID)
-		d.mu.Unlock()
-		d.upsert(p.SessionID, session.StatusAwaitingInput, &session.Interaction{Kind: session.InteractionIdle})
+		if p.SessionID == "" {
+			return
+		}
+		d.clearPerm(p.SessionID, "")
 
 	case "form.created":
 		d.applyFormCreated(frame.Data)
@@ -217,10 +223,7 @@ func (d *discoverer) applyEvent(frame sseFrame) {
 		if sid == "" {
 			return
 		}
-		d.mu.Lock()
-		delete(d.pendForm, sid)
-		d.mu.Unlock()
-		d.upsert(sid, session.StatusAwaitingInput, &session.Interaction{Kind: session.InteractionIdle})
+		d.clearForm(sid, "")
 
 	case "session.deleted":
 		d.remove(sessionIDFrom(frame.Data))
@@ -338,14 +341,11 @@ func (d *discoverer) applyFormCreated(data json.RawMessage) {
 // applyPermission is shared by the permission.asked event and the scan reconcile
 // path, so both surface an identical permission interaction.
 func (d *discoverer) applyPermission(sessionID, requestID, action, sourceType string) {
-	d.mu.Lock()
-	d.pendPerm[sessionID] = requestID
-	d.mu.Unlock()
 	toolName := action
 	if toolName == "" {
 		toolName = sourceType
 	}
-	d.upsert(sessionID, session.StatusAwaitingInput, &session.Interaction{
+	d.setPerm(sessionID, requestID, session.Interaction{
 		Kind:     session.InteractionPermission,
 		ToolName: toolName,
 		Options: []session.DecisionOption{
@@ -392,11 +392,7 @@ func (d *discoverer) applyForm(info *formInfo) {
 		})
 	}
 
-	d.mu.Lock()
-	d.pendForm[info.SessionID] = pf
-	d.mu.Unlock()
-
-	d.upsert(info.SessionID, session.StatusAwaitingInput, &session.Interaction{
+	d.setForm(info.SessionID, pf, session.Interaction{
 		Kind:      session.InteractionQuestion,
 		Message:   info.Title,
 		Questions: questions,
