@@ -51,11 +51,13 @@ type discoverer struct {
 	reconcileMu sync.Mutex   // serializes pane reconcile passes (concurrent scans must not interleave)
 
 	mu       sync.Mutex
-	presence map[string]*presenceEntry // opencode session id -> entry
-	panes    map[string]string         // opencode session id -> adopted pane id (argus server)
-	pendPerm map[string]string         // sessionID -> permissionID (SSE → Respond)
-	pendForm map[string]*pendingForm   // sessionID -> pending question form (SSE → Respond)
-	parents  map[string]string         // child session id -> parent session id
+	presence map[string]*presenceEntry                     // opencode session id -> entry
+	panes    map[string]string                             // opencode session id -> adopted pane id (argus server)
+	pendPerm map[string]string                             // sessionID -> permissionID (SSE → Respond)
+	pendForm map[string]*pendingForm                       // sessionID -> pending question form (SSE → Respond)
+	parents  map[string]string                             // child session id -> parent session id
+	titles   map[string]string                             // child session id -> title
+	running  map[string]map[string]session.RunningSubagent // root id -> child id -> running subagent
 }
 
 type pendingForm struct {
@@ -83,6 +85,8 @@ func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.
 		pendPerm:  map[string]string{},
 		pendForm:  map[string]*pendingForm{},
 		parents:   map[string]string{},
+		titles:    map[string]string{},
+		running:   map[string]map[string]session.RunningSubagent{},
 		wake:      make(chan struct{}, 1),
 	}
 	d.dial = func() (*client, bool) {
@@ -116,7 +120,7 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 		sessions, lerr := c.listSessions(ctx)
 		if lerr == nil {
 			for _, s := range sessions {
-				d.learnParent(s.ID, s.ParentID)
+				d.learnSession(s)
 			}
 		}
 		// Adopt argus-spawned terminal panes first, so a pane-backed session surfaces
@@ -156,6 +160,7 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 			})
 		}
 		_ = g.Wait()
+		d.stopInactiveChildren(active)
 		// One paginated list (vs N getSession) so it runs every scan; seeding
 		// stays once so dismissed sessions aren't resurrected, and refreshKnown
 		// only touches tracked ids.
@@ -172,7 +177,11 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 }
 
 func (d *discoverer) upsert(id string, st session.Status, in *session.Interaction) {
-	if id == "" || d.isChild(id) {
+	if id == "" {
+		return
+	}
+	if d.isChild(id) {
+		d.childUpsert(id, st, in)
 		return
 	}
 	d.mu.Lock()
@@ -187,7 +196,8 @@ func (d *discoverer) upsert(id string, st session.Status, in *session.Interactio
 		if c, ok := d.dial(); ok {
 			if s, err := c.getSession(d.ctx, id); err == nil {
 				if s.ParentID != "" {
-					d.learnParent(id, s.ParentID)
+					d.learnSession(s)
+					d.childUpsert(id, st, in)
 					return
 				}
 				hs = &s
@@ -557,6 +567,10 @@ func (d *discoverer) dismiss(ctx context.Context, id string) error {
 }
 
 func (d *discoverer) remove(id string) {
+	if d.isChild(id) {
+		d.forgetChild(id)
+		return
+	}
 	d.mu.Lock()
 	delete(d.presence, id)
 	delete(d.panes, id)

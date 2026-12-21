@@ -242,7 +242,7 @@ func (d *discoverer) applySessionUpdated(data json.RawMessage) {
 		return
 	}
 	info := p.Info
-	d.learnParent(info.ID, info.ParentID)
+	d.learnSession(info)
 	if d.isChild(info.ID) {
 		return
 	}
