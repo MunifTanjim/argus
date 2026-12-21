@@ -235,3 +235,92 @@ func TestGrandchildResolvesToTopRoot(t *testing.T) {
 		t.Fatal("isChild mismatch")
 	}
 }
+
+func subagentIDs(t *testing.T, reg *registry.Registry, root string) []string {
+	t.Helper()
+	var ids []string
+	for _, sa := range sessionOf(t, reg, root).Subagents {
+		ids = append(ids, sa.ID)
+	}
+	return ids
+}
+
+// rootWithChild serves ses_root (active) and its child ses_child, and runs one scan.
+func rootWithChild(t *testing.T) (*fakeOC, *discoverer, *registry.Registry) {
+	t.Helper()
+	f := newFakeOC()
+	f.add("ses_root", "", "Root")
+	f.add("ses_child", "ses_root", "Survey home dir")
+	f.setActive("ses_root")
+	d, reg := startFake(t, f)
+	if err := d.ScanOnce(context.Background()); err != nil {
+		t.Fatalf("ScanOnce: %v", err)
+	}
+	return f, d, reg
+}
+
+func TestActiveChildShowsInRootSubagents(t *testing.T) {
+	f, d, reg := rootWithChild(t)
+	f.setActive("ses_root", "ses_child")
+	if err := d.ScanOnce(context.Background()); err != nil {
+		t.Fatalf("ScanOnce: %v", err)
+	}
+	subs := sessionOf(t, reg, "ses_root").Subagents
+	if len(subs) != 1 || subs[0].ID != "ses_child" || subs[0].Desc != "Survey home dir" {
+		t.Fatalf("root subagents = %+v", subs)
+	}
+}
+
+func TestChildExecutionEndsRemovesSubagent(t *testing.T) {
+	_, d, reg := rootWithChild(t)
+	d.applyEvent(frame("session.execution.started", `{"sessionID":"ses_child"}`))
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 1 {
+		t.Fatalf("after start: subagents = %v", ids)
+	}
+	d.applyEvent(frame("session.execution.succeeded", `{"sessionID":"ses_child"}`))
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 0 {
+		t.Fatalf("after end: subagents = %v", ids)
+	}
+}
+
+func TestChildLeavesActiveRemovesSubagent(t *testing.T) {
+	f, d, reg := rootWithChild(t)
+	f.setActive("ses_root", "ses_child")
+	_ = d.ScanOnce(context.Background())
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 1 {
+		t.Fatalf("while active: subagents = %v", ids)
+	}
+	f.setActive("ses_root")
+	_ = d.ScanOnce(context.Background())
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 0 {
+		t.Fatalf("subagents = %v, want empty", ids)
+	}
+}
+
+func TestChildDeletedRemovesSubagent(t *testing.T) {
+	_, d, reg := rootWithChild(t)
+	d.applyEvent(frame("session.execution.started", `{"sessionID":"ses_child"}`))
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 1 {
+		t.Fatalf("after start: subagents = %v", ids)
+	}
+	d.applyEvent(frame("session.deleted", `{"sessionID":"ses_child"}`))
+	if ids := subagentIDs(t, reg, "ses_root"); len(ids) != 0 {
+		t.Fatalf("subagents = %v, want empty", ids)
+	}
+	if ids := agentIDs(reg); len(ids) != 1 || ids[0] != "ses_root" {
+		t.Fatalf("registry = %v, want root untouched", ids)
+	}
+}
+
+func TestChildActivityDoesNotResurrectDismissedRoot(t *testing.T) {
+	f, d, reg := rootWithChild(t)
+	f.setActive()
+	a := &ocAdapter{disc: d}
+	if err := a.Dismiss(context.Background(), session.Session{Agent: Agent, AgentSessionID: "ses_root"}); err != nil {
+		t.Fatalf("Dismiss: %v", err)
+	}
+	d.applyEvent(frame("session.execution.started", `{"sessionID":"ses_child"}`))
+	if ids := agentIDs(reg); len(ids) != 0 {
+		t.Fatalf("registry = %v, want empty", ids)
+	}
+}

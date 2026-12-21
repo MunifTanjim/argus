@@ -30,6 +30,8 @@ func newTestDiscoverer(reg *registry.Registry, c *client) *discoverer {
 		pendPerm: map[string]string{},
 		pendForm: map[string]*pendingForm{},
 		parents:  map[string]string{},
+		titles:   map[string]string{},
+		running:  map[string]map[string]session.RunningSubagent{},
 		wake:     make(chan struct{}, 1),
 	}
 	d.dial = func() (*client, bool) {
