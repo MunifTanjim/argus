@@ -3,6 +3,12 @@
 The TUI and the app share a set of themes. In the TUI, you can pick a theme,
 add your own themes, and change single colors of any theme.
 
+<div class="shot-row">
+<figure><a href="/screenshots/theme-gruvbox.webp" target="_blank"><img src="/screenshots/theme-gruvbox.webp" alt="The TUI in Gruvbox dark" loading="lazy"></a><figcaption>gruvbox</figcaption></figure>
+<figure><a href="/screenshots/theme-catppuccin.webp" target="_blank"><img src="/screenshots/theme-catppuccin.webp" alt="The TUI in Catppuccin Mocha" loading="lazy"></a><figcaption>catppuccin</figcaption></figure>
+<figure><a href="/screenshots/theme-tokyo-night.webp" target="_blank"><img src="/screenshots/theme-tokyo-night.webp" alt="The TUI in Tokyo Night" loading="lazy"></a><figcaption>tokyo-night</figcaption></figure>
+</div>
+
 ## Pick a theme
 
 The TUI uses the colors of your terminal theme. At startup it asks the
