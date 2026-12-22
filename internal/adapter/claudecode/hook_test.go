@@ -415,8 +415,7 @@ func TestFrontendFor(t *testing.T) {
 
 func TestProcessHookVSCodeIgnoresInheritedPane(t *testing.T) {
 	dir := t.TempDir()
-	claudeSessionsDirOverride = dir
-	t.Cleanup(func() { claudeSessionsDirOverride = "" })
+	t.Cleanup(SetSessionsDirForTest(dir))
 	if err := os.WriteFile(filepath.Join(dir, "111.json"),
 		[]byte(`{"pid":111,"sessionId":"vs-1","entrypoint":"claude-vscode"}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -450,8 +449,7 @@ func TestProcessHookVSCodeIgnoresInheritedPane(t *testing.T) {
 
 func TestProcessHookCLIKeepsPane(t *testing.T) {
 	dir := t.TempDir()
-	claudeSessionsDirOverride = dir
-	t.Cleanup(func() { claudeSessionsDirOverride = "" })
+	t.Cleanup(SetSessionsDirForTest(dir))
 	if err := os.WriteFile(filepath.Join(dir, "222.json"),
 		[]byte(`{"pid":222,"sessionId":"cli-1","entrypoint":"cli"}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -473,8 +471,7 @@ func TestProcessHookCLIKeepsPane(t *testing.T) {
 
 func TestProcessHookUnknownEntrypointTrustsPane(t *testing.T) {
 	dir := t.TempDir()
-	claudeSessionsDirOverride = dir
-	t.Cleanup(func() { claudeSessionsDirOverride = "" })
+	t.Cleanup(SetSessionsDirForTest(dir))
 	// No proc-session file for this session id.
 
 	reg := registry.New()

@@ -50,8 +50,7 @@ func TestCaptureAndInputEndToEnd(t *testing.T) {
 	}
 
 	procDir := t.TempDir()
-	claudecode.SetSessionsDirForTest(procDir)
-	t.Cleanup(func() { claudecode.SetSessionsDirForTest("") })
+	t.Cleanup(claudecode.SetSessionsDirForTest(procDir))
 	if err := os.WriteFile(filepath.Join(procDir, "4242.json"),
 		[]byte(`{"pid":4242,"sessionId":"sh-1","cwd":"/repo","entrypoint":"cli"}`), 0o644); err != nil {
 		t.Fatal(err)

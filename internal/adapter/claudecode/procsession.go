@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // Claude Code writes a live status file per process at ~/.claude/sessions/
@@ -64,14 +65,14 @@ func transcriptIDByPrefix(projDir, prefix string) (string, bool) {
 	return strings.TrimSuffix(filepath.Base(matches[0]), ".jsonl"), true
 }
 
-// claudeSessionsDirOverride lets tests point the reader at a temp directory; empty
-// means use ~/.claude/sessions.
-var claudeSessionsDirOverride string
+// sessionsDirOverride lets tests point the reader at a temp directory; unset
+// means use ~/.claude/sessions. Atomic for the same reason as psOverride.
+var sessionsDirOverride atomic.Pointer[string]
 
 // claudeSessionsDir returns the directory holding the per-process session files.
 func claudeSessionsDir() string {
-	if claudeSessionsDirOverride != "" {
-		return claudeSessionsDirOverride
+	if dir := sessionsDirOverride.Load(); dir != nil {
+		return *dir
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

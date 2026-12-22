@@ -37,16 +37,13 @@ func TestScanOnceAttachesPaneFromProcSession(t *testing.T) {
 	tty := normalizeTTY(pane.TTY)
 
 	dir := t.TempDir()
-	claudeSessionsDirOverride = dir
-	t.Cleanup(func() { claudeSessionsDirOverride = "" })
+	t.Cleanup(SetSessionsDirForTest(dir))
 	if err := os.WriteFile(filepath.Join(dir, "4242.json"),
 		[]byte(`{"pid":4242,"sessionId":"c1","cwd":"/repo","name":"n","entrypoint":"cli"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	orig := runPS
-	t.Cleanup(func() { runPS = orig })
-	runPS = func() (string, error) { return "  4242 " + tty + " S+ claude", nil }
+	t.Cleanup(SetRunPSForTest(func() (string, error) { return "  4242 " + tty + " S+ claude", nil }))
 
 	reg := registry.New()
 	d := NewDiscoverer(reg, map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: client})
@@ -65,8 +62,7 @@ func TestScanOnceAttachesPaneFromProcSession(t *testing.T) {
 
 func TestScanOnceDiscoversAndPrunesVSCode(t *testing.T) {
 	dir := t.TempDir()
-	claudeSessionsDirOverride = dir
-	t.Cleanup(func() { claudeSessionsDirOverride = "" })
+	t.Cleanup(SetSessionsDirForTest(dir))
 	write := func(name, content string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
@@ -75,13 +71,10 @@ func TestScanOnceDiscoversAndPrunesVSCode(t *testing.T) {
 	write("777.json", `{"pid":777,"sessionId":"vs-1","cwd":"/repo","name":"n1","entrypoint":"claude-vscode"}`)
 	write("888.json", `{"pid":888,"sessionId":"cli-1","cwd":"/repo","entrypoint":"cli"}`)
 
-	orig := runPS
-	t.Cleanup(func() { runPS = orig })
-
 	// VSCode claude 777 alive (ttyless), a shell on 888.
-	runPS = func() (string, error) {
+	t.Cleanup(SetRunPSForTest(func() (string, error) {
 		return "  777 ?? S /opt/homebrew/bin/claude\n  888 ttys001 S+ -zsh", nil
-	}
+	}))
 
 	reg := registry.New()
 	d := NewDiscoverer(reg, nil) // no tmux servers; only the vscode pass runs
@@ -101,7 +94,7 @@ func TestScanOnceDiscoversAndPrunesVSCode(t *testing.T) {
 	}
 
 	// 777 gone → next scan prunes it.
-	runPS = func() (string, error) { return "  888 ttys001 S+ -zsh", nil }
+	SetRunPSForTest(func() (string, error) { return "  888 ttys001 S+ -zsh", nil })
 	if err := d.ScanOnce(context.Background()); err != nil {
 		t.Fatalf("ScanOnce: %v", err)
 	}
@@ -110,17 +103,36 @@ func TestScanOnceDiscoversAndPrunesVSCode(t *testing.T) {
 	}
 }
 
+// A cancelled scan stops before reading transcripts and leaves the registry
+// alone: a stopped node must not keep parsing every live session's transcript.
+func TestScanOnceStopsWhenCancelled(t *testing.T) {
+	dir := t.TempDir()
+	t.Cleanup(SetSessionsDirForTest(dir))
+	if err := os.WriteFile(filepath.Join(dir, "777.json"),
+		[]byte(`{"pid":777,"sessionId":"vs-1","cwd":"/repo","entrypoint":"claude-vscode"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(SetRunPSForTest(func() (string, error) { return "  777 ?? S /opt/homebrew/bin/claude", nil }))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	reg := registry.New()
+	if err := NewDiscoverer(reg, nil).ScanOnce(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ScanOnce = %v, want context.Canceled", err)
+	}
+	if _, ok := reg.Get("claude:vs-1"); ok {
+		t.Error("a cancelled scan must not reconcile")
+	}
+}
+
 func TestScanOnceVSCodeNoPruneOnPSError(t *testing.T) {
 	dir := t.TempDir()
-	claudeSessionsDirOverride = dir
-	t.Cleanup(func() { claudeSessionsDirOverride = "" })
+	t.Cleanup(SetSessionsDirForTest(dir))
 
 	reg := registry.New()
 	reg.ReconcileSessions(Agent, []registry.DiscoveredSession{{AgentSessionID: "vs-1", Frontend: session.FrontendVSCode}})
 
-	orig := runPS
-	t.Cleanup(func() { runPS = orig })
-	runPS = func() (string, error) { return "", errors.New("ps blew up") }
+	t.Cleanup(SetRunPSForTest(func() (string, error) { return "", errors.New("ps blew up") }))
 
 	d := NewDiscoverer(reg, nil)
 	_ = d.ScanOnce(context.Background()) // ps error is returned; reconcile is skipped
@@ -266,12 +278,9 @@ func TestScanOnceSurfacesStuckPaneThenUpgrades(t *testing.T) {
 	tty := normalizeTTY(pane.TTY)
 
 	dir := t.TempDir()
-	claudeSessionsDirOverride = dir
-	t.Cleanup(func() { claudeSessionsDirOverride = "" })
+	t.Cleanup(SetSessionsDirForTest(dir))
 
-	orig := runPS
-	t.Cleanup(func() { runPS = orig })
-	runPS = func() (string, error) { return "  4242 " + tty + " S+ claude", nil }
+	t.Cleanup(SetRunPSForTest(func() (string, error) { return "  4242 " + tty + " S+ claude", nil }))
 
 	reg := registry.New()
 	d := NewDiscoverer(reg, map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: client})
