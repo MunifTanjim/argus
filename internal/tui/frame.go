@@ -30,7 +30,7 @@ type frameLayout struct {
 	leftBar, rightBar int
 }
 
-func (m model) layout() frameLayout {
+func (m *model) layout() frameLayout {
 	full := m.topFull()
 	if full == fullTerminal {
 		return frameLayout{full: true, bare: true, w: m.width, h: m.height, dockW: m.width}
@@ -85,14 +85,14 @@ func (m model) layout() frameLayout {
 // its left, or against the terminal edge with no left sidebar.
 type dividerJoiner interface{ joinsDivider() }
 
-func (m model) joinsDivider() bool {
+func (m *model) joinsDivider() bool {
 	_, ok := m.main.top().(dividerJoiner)
 	return ok
 }
 
-func (m model) topFull() fullLevel { return m.main.top().fullScreen(&ctx{m: &m}) }
+func (m *model) topFull() fullLevel { return m.main.top().fullScreen(&ctx{m: m}) }
 
-func (m model) framedHeight() int { return max(1, m.height-2) }
+func (m *model) framedHeight() int { return max(1, m.height-2) }
 
 // screenMargin is the blank cell at each side of the frame, so content never
 // touches the terminal edge and nothing shifts when the sidebar toggles. A
@@ -105,7 +105,7 @@ const screenMargin = 1
 const markerCells = 1
 
 // frameWidth is the width between the frame's margins.
-func (m model) frameWidth() int { return max(1, m.width-2*screenMargin) }
+func (m *model) frameWidth() int { return max(1, m.width-2*screenMargin) }
 
 // footerRows is the height a pinned footer takes: a blank row and the footer.
 const footerRows = 2
@@ -127,7 +127,7 @@ func (m model) View() tea.View {
 
 // screenCursor shows the live screen program's cursor while the screen has the
 // keys, and marks the cursor end of a visual selection.
-func (m model) screenCursor() *tea.Cursor {
+func (m *model) screenCursor() *tea.Cursor {
 	if m.focused != mainPane || len(m.popups) > 0 || m.helpShown() {
 		return nil
 	}
@@ -190,7 +190,7 @@ func (m model) withScreenClose(right string) (_ string, x int) {
 	return right, end - lipgloss.Width(right)
 }
 
-func (m model) mainRect() uv.Rectangle {
+func (m *model) mainRect() uv.Rectangle {
 	l := m.layout()
 	h := max(1, l.h-footerRows)
 	if l.bare {
@@ -202,7 +202,7 @@ func (m model) mainRect() uv.Rectangle {
 
 // A flow opened from the tree or over a row's pane stays in front of the help
 // overlay.
-func (m model) helpShown() bool {
+func (m *model) helpShown() bool {
 	f, ok := m.main.top().(flow)
 	return m.showHelp && !(ok && (m.onRowPane() || f.backFocus() == leftSidebar))
 }
@@ -245,7 +245,7 @@ func (m model) dockRows() int {
 	return dockH
 }
 
-func (m model) dockDrawn() bool {
+func (m *model) dockDrawn() bool {
 	return !m.paneCovered() && m.dockShown()
 }
 
@@ -371,8 +371,8 @@ func (m model) hitPaneTitle(x, w int) {
 // titleTranscript is the transcript the top bar's pane header names: a past
 // one on top of the pane once its header scrolls out (see paneTitle), else
 // the context's.
-func (m model) titleTranscript() (transcriptComp, bool) {
-	if t, ok := m.baseComp().(transcriptComp); ok && !t.live && t.bind(&ctx{m: &m}).headerScrolledOut() {
+func (m *model) titleTranscript() (transcriptComp, bool) {
+	if t, ok := m.baseComp().(transcriptComp); ok && !t.live && t.bind(&ctx{m: m}).headerScrolledOut() {
 		return t, true
 	}
 	t, ok := m.contextComp().(transcriptComp)
@@ -436,7 +436,7 @@ func fitHeader(header string, detail []string, w int) string {
 }
 
 // paneCovered is true while the spawn flow covers the pane and its chrome.
-func (m model) paneCovered() bool {
+func (m *model) paneCovered() bool {
 	top := m.main.top()
 	return top == nil || top.layer() == overLayer
 }
@@ -489,7 +489,7 @@ func (m model) hitTitleSpan(x, w, icon int) {
 }
 
 // sidebarIcons ends the title row, so the zones sit at the frame's right edge.
-func (m model) sidebarIcons() string {
+func (m *model) sidebarIcons() string {
 	icon := func(on bool, shown, hidden string) string {
 		if on {
 			return shown
@@ -533,8 +533,8 @@ type footerTexter interface {
 	footerText(c *ctx) string
 }
 
-func (m model) currentFooter() string {
-	c := &ctx{m: &m}
+func (m *model) currentFooter() string {
+	c := &ctx{m: m}
 	comp := m.focusedComp()
 	if p, ok := comp.(footerPrompter); ok {
 		if s := p.footerPrompt(c); s != "" {
@@ -616,11 +616,11 @@ func (m model) wsListRows(ws string) int {
 func (m model) listPageStep() int { return cardPageStep(m.paneRows() - 2) }
 
 // The help overlay covers every component, so nothing spins under it.
-func (m model) spinShown() bool {
+func (m *model) spinShown() bool {
 	if m.helpShown() {
 		return false
 	}
-	c := &ctx{m: &m}
+	c := &ctx{m: m}
 	if p := m.popups.front(); p != nil && p.spins(c) {
 		return true
 	}

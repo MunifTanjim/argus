@@ -11,12 +11,12 @@ import (
 type keyTimeoutMsg struct{ gen int }
 
 // keysRaw reports whether keys skip the keymaps and go to the handlers as typed.
-func (m model) keysRaw() bool {
-	return m.keysModal() || m.focusedComp().raw(&ctx{m: &m})
+func (m *model) keysRaw() bool {
+	return m.keysModal() || m.focusedComp().raw(&ctx{m: m})
 }
 
 // keysModal reports whether a live screen, a popup, or the help takes every key.
-func (m model) keysModal() bool {
+func (m *model) keysModal() bool {
 	return m.topScreen() >= 0 || len(m.popups) > 0 || m.showHelp
 }
 

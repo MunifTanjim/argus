@@ -415,7 +415,7 @@ func TestFileOverAWorkspaceLeavesTheTreeKeys(t *testing.T) {
 		m := pressKeys(base(), ks...)
 		tree := m.left.tree
 		if !m.hasOpenFile() || fileOf(m).log || spawnOpen(m) || m.focused != mainPane || tree.inputMode != pmNone ||
-			tree.showHidden || tree.showGone || m.projectsLeftW() != base().projectsLeftW() ||
+			tree.showHidden || tree.showGone || m.projectsLeftW() != ref(base()).projectsLeftW() ||
 			viewOf(m) != viewTree || paneOf(m).killID != "" || m.flash != "" {
 			t.Errorf("%q over the file acted: file open=%v focus=%v flash=%q", keyTexts(ks), m.hasOpenFile(), m.focused, m.flash)
 		}

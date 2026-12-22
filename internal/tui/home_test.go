@@ -318,7 +318,7 @@ func TestLeaderOWorksOutsideTheTree(t *testing.T) {
 
 	s := homeTestModel()
 	ss, _ := s.enterSession("n1:s1") // opened from Home: returns to viewHome
-	if typeKeys(ss, " o").sidebarVisible() {
+	if ref(typeKeys(ss, " o")).sidebarVisible() {
 		t.Error("␣o in a session opened from Home should hide the sidebar")
 	}
 }

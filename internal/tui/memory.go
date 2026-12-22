@@ -311,7 +311,7 @@ func (m model) homePane() homeComp {
 	return m.memory.home.home
 }
 
-func (m model) onRowPane() bool { return isRowPane(m.baseComp()) }
+func (m *model) onRowPane() bool { return isRowPane(m.baseComp()) }
 
 // isRowPane reports whether comp is the pane of a tree row other than Home.
 func isRowPane(comp component) bool {

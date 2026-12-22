@@ -105,7 +105,7 @@ func (m model) topFlow() int {
 }
 
 // flowAt is the index of the topmost flow, or -1.
-func (m model) flowAt() int {
+func (m *model) flowAt() int {
 	for i := len(m.main) - 1; i >= 0; i-- {
 		if _, ok := m.main[i].(flow); ok {
 			return i
@@ -577,7 +577,7 @@ func (m model) baseTop() int {
 	return i
 }
 
-func (m model) baseComp() component {
+func (m *model) baseComp() component {
 	if i := m.baseTop(); i > 0 {
 		return m.main[i-1]
 	}

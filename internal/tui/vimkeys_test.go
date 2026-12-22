@@ -15,6 +15,9 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
+// ref addresses a model value, for the pointer-receiver accessors.
+func ref(m model) *model { return &m }
+
 func typeKeys(m model, s string) model {
 	m, _ = typeKeysCmd(m, s)
 	return m

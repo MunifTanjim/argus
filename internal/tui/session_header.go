@@ -71,7 +71,7 @@ func (m model) textColumnWidth() int { return max(m.transcriptWidth()-detailGutt
 
 // textColumn places lines, each at most textColumnWidth wide, in the
 // transcript rows' text column: past the gutter, centered in the pane.
-func (m model) textColumn(lines []string) []string {
+func (m *model) textColumn(lines []string) []string {
 	gutter := strings.Repeat(" ", detailGutter)
 	out := make([]string, len(lines))
 	for i, l := range lines {

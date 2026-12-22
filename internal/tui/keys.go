@@ -71,7 +71,7 @@ func (m tview) dispatch(msg tea.KeyPressMsg, table []keyTableEntry) (tea.Cmd, bo
 	return nil, false
 }
 
-func (m model) matches(msg tea.KeyPressMsg, bs ...binding) bool {
+func (m *model) matches(msg tea.KeyPressMsg, bs ...binding) bool {
 	sk := m.keymap().screenKeys(m.screen())
 	if strictScreens {
 		for _, b := range bs {

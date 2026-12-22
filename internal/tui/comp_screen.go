@@ -222,7 +222,7 @@ func (s screenComp) footerPrompt(c *ctx) string {
 	return dimStyle.Render("keys go to the "+target+" · ") + c.m.footer(s.footer(c)...)
 }
 
-func (m model) liveScreen() (screenComp, bool) {
+func (m *model) liveScreen() (screenComp, bool) {
 	s, ok := m.main.top().(screenComp)
 	return s, ok
 }

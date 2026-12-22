@@ -669,7 +669,7 @@ func (h historyComp) sessionsView(c *ctx, w, ht int) string {
 	return centerBlock(title+"\n\n"+body, cardW, w)
 }
 
-func (m model) historyAt() int {
+func (m *model) historyAt() int {
 	for i := len(m.main) - 1; i >= 0; i-- {
 		if _, ok := m.main[i].(historyComp); ok {
 			return i
@@ -725,7 +725,7 @@ func (h historyComp) row() string {
 
 // contextComp is the component that owns the pane's row context: the History
 // that a past session's transcript was opened from, else the base component.
-func (m model) contextComp() component {
+func (m *model) contextComp() component {
 	b := m.baseComp()
 	if t, ok := b.(transcriptComp); ok && !t.live {
 		if i := m.historyAt(); i >= 0 {
