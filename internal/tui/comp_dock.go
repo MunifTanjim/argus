@@ -208,7 +208,7 @@ func (d dockComp) footer(c *ctx) []binding {
 
 // dockShown reports whether the session region shows: the main pane shows a
 // live session, under an open file or not, and that session still exists.
-func (m model) dockShown() bool {
+func (m *model) dockShown() bool {
 	if !m.inSession() {
 		return false
 	}

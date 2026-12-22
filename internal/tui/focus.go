@@ -14,7 +14,7 @@ import (
 // the help takes it, no sequence is pending,
 // and the component has commands.
 
-func (m model) focusedComp() component {
+func (m *model) focusedComp() component {
 	if s, ok := m.liveScreen(); ok {
 		return s
 	}
@@ -146,8 +146,8 @@ func (m model) focusKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-func (m model) offered(b binding) bool {
-	return offersKey(m.focusedComp().offers(&ctx{m: &m}), b)
+func (m *model) offered(b binding) bool {
+	return offersKey(m.focusedComp().offers(&ctx{m: m}), b)
 }
 
 func offersKey(bs []binding, b binding) bool {
@@ -259,7 +259,7 @@ func (m model) repairFocus() model {
 	return m
 }
 
-func (m model) treeReachable() bool {
+func (m *model) treeReachable() bool {
 	return !m.bare() && m.sidebarVisible() && m.topFull() != fullFrame
 }
 
@@ -320,11 +320,11 @@ func (m model) focusContainer(k container) model {
 	return m
 }
 
-func (m model) filesReachable() bool {
+func (m *model) filesReachable() bool {
 	return m.filesVisible() && m.currentWorkspace() != ""
 }
 
-func (m model) focusCommands() []binding {
+func (m *model) focusCommands() []binding {
 	pk, k := paneKeys, projectsKeys
 	var out []binding
 	if m.focused == rightSidebar || m.focused == mainPane && m.treeReachable() {

@@ -32,7 +32,7 @@ const (
 )
 
 // containerWidth is the content column's width: the whole body.
-func (m model) containerWidth() int { return containerWidthOf(m.bodyWidth()) }
+func (m *model) containerWidth() int { return containerWidthOf(m.bodyWidth()) }
 
 func containerWidthOf(w int) int {
 	if w < 24 {
@@ -44,7 +44,7 @@ func containerWidthOf(w int) int {
 // transcriptWidth is the content column width, gutter included: the
 // container, less the one blank cell a bare frame keeps off the terminal's
 // edge. In a frame, the right divider's blank cell keeps the text off the bar.
-func (m model) transcriptWidth() int {
+func (m *model) transcriptWidth() int {
 	w := m.containerWidth()
 	if m.layout().bare {
 		w--

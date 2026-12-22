@@ -287,7 +287,7 @@ func TestSessionDockShownWhenPending(t *testing.T) {
 	if !strings.Contains(out, "Allow Bash?") {
 		t.Errorf("collapsed dock not rendered:\n%s", out)
 	}
-	if !sessionModel(nil).dockShown() {
+	if !ref(sessionModel(nil)).dockShown() {
 		t.Error("region hidden with nothing pending")
 	}
 }

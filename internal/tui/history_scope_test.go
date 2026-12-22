@@ -153,13 +153,13 @@ func TestWorkspaceHistoryTabWithoutTerminals(t *testing.T) {
 func TestWorkspaceHistoryTabClicks(t *testing.T) {
 	m := homeTestModel()
 	m.nodeInfo = []api.NodeInfo{{ID: "n1"}}
-	if b, ok := clickTab(t, workspacePane(m), 1).baseComp().(historyComp); !ok || b.ws != "n1:w1" {
+	if b, ok := ref(clickTab(t, workspacePane(m), 1)).baseComp().(historyComp); !ok || b.ws != "n1:w1" {
 		t.Errorf("click 1 without Terminals: base = %T, want n1:w1's History", b)
 	}
-	if b, ok := clickTab(t, workspacePane(homeTestModel()), 2).baseComp().(terminalsComp); !ok || b.ws != "n1:w1" {
+	if b, ok := ref(clickTab(t, workspacePane(homeTestModel()), 2)).baseComp().(terminalsComp); !ok || b.ws != "n1:w1" {
 		t.Errorf("click 2: base = %T, want n1:w1's Terminals", b)
 	}
-	if b, ok := clickTab(t, wsHistory(t, histFolder("n1", "/repo")), 0).baseComp().(workspaceComp); !ok || b.ws != "n1:w1" {
+	if b, ok := ref(clickTab(t, wsHistory(t, histFolder("n1", "/repo")), 0)).baseComp().(workspaceComp); !ok || b.ws != "n1:w1" {
 		t.Errorf("click 0 on History: base = %T, want n1:w1's Sessions", b)
 	}
 }
@@ -169,7 +169,7 @@ func TestWorkspaceHistoryFollowsTheTreeAndItsRemoval(t *testing.T) {
 	m.left.tree.data[0].Workspaces = m.left.tree.data[0].Workspaces[1:]
 	_ = mainView(m)
 	mm, _ := m.updateHistory(histProjectsMsg{projects: []session.HistoryProject{histFolder("n1", "/repo")}})
-	if h := mm.(model).baseComp().(historyComp); len(h.projects) != 0 {
+	if h := ref(mm.(model)).baseComp().(historyComp); len(h.projects) != 0 {
 		t.Errorf("a removed workspace still lists folders: %v", h.projects)
 	}
 }
@@ -218,7 +218,7 @@ func TestProjectHistoryDrillAndBack(t *testing.T) {
 	if out := ansi.Strip(mainView(m)); !strings.Contains(out, "Workspaces  History") || !strings.Contains(out, "project · argus › repo  /repo") {
 		t.Errorf("a folder's sessions lack the project tabs or the folder's name:\n%s", out)
 	}
-	if b, ok := typeKeys(m, "gT").baseComp().(summaryComp); !ok || b.id != "n1:p1" {
+	if b, ok := ref(typeKeys(m, "gT")).baseComp().(summaryComp); !ok || b.id != "n1:p1" {
 		t.Errorf("gT on a folder's sessions: base = %T, want n1:p1's summary", b)
 	}
 	m = pressKeys(m, keyMsg("esc"))
@@ -244,14 +244,14 @@ func TestProjectHistoryTabs(t *testing.T) {
 	if out := ansi.Strip(mainView(m)); !strings.Contains(out, "Workspaces  History") {
 		t.Errorf("project summary lacks its tabs:\n%s", out)
 	}
-	if b, ok := clickTab(t, m, 1).baseComp().(historyComp); !ok || b.projectID != "n1:p1" {
+	if b, ok := ref(clickTab(t, m, 1)).baseComp().(historyComp); !ok || b.projectID != "n1:p1" {
 		t.Errorf("click 1 on the summary: base = %T, want n1:p1's History", b)
 	}
 	m = projectHistory(t, histFolder("n1", "/repo"))
-	if b, ok := clickTab(t, m, 0).baseComp().(summaryComp); !ok || b.id != "n1:p1" {
+	if b, ok := ref(clickTab(t, m, 0)).baseComp().(summaryComp); !ok || b.id != "n1:p1" {
 		t.Errorf("click 0 on History: base = %T, want n1:p1's summary", b)
 	}
-	if b, ok := typeKeys(m, "gT").baseComp().(summaryComp); !ok || b.id != "n1:p1" {
+	if b, ok := ref(typeKeys(m, "gT")).baseComp().(summaryComp); !ok || b.id != "n1:p1" {
 		t.Errorf("gT on History: base = %T, want n1:p1's summary", b)
 	}
 }
@@ -284,7 +284,7 @@ func TestWorkspaceHistoryRefreshes(t *testing.T) {
 		t.Fatalf("gr on workspace History: cmd=%v all=%v inProject=%v, want a fresh folder fetch", cmd != nil, h.all, h.inProject)
 	}
 	mm, _ := m.updateHistory(histProjectsMsg{projects: []session.HistoryProject{histFolder("n1", "/repo")}})
-	if h := mm.(model).baseComp().(historyComp); !h.inProject || h.project.Cwd != "/repo" {
+	if h := ref(mm.(model)).baseComp().(historyComp); !h.inProject || h.project.Cwd != "/repo" {
 		t.Errorf("after the refresh: inProject=%v folder=%q, want /repo's sessions again", h.inProject, h.project.Cwd)
 	}
 }
@@ -377,7 +377,7 @@ func TestProjectHistoryRefreshReopensTheFolder(t *testing.T) {
 		t.Fatalf("gr on a folder's sessions: cmd=%v all=%v, want a fresh folder fetch", cmd != nil, h.all)
 	}
 	mm, _ := m.updateHistory(histProjectsMsg{projects: folders})
-	if h := mm.(model).baseComp().(historyComp); !h.inProject || h.project.Cwd != "/repo-feat" || !h.loading {
+	if h := ref(mm.(model)).baseComp().(historyComp); !h.inProject || h.project.Cwd != "/repo-feat" || !h.loading {
 		t.Errorf("after the refresh: inProject=%v folder=%q loading=%v, want /repo-feat's sessions again", h.inProject, h.project.Cwd, h.loading)
 	}
 }
@@ -388,7 +388,7 @@ func TestProjectHistoryRefreshWithTheFolderGone(t *testing.T) {
 	m = pressKeys(m, keyMsg("enter"))
 	m = typeKeys(m, "gr")
 	mm, _ := m.updateHistory(histProjectsMsg{projects: []session.HistoryProject{histFolder("n1", "/repo")}})
-	if h := mm.(model).baseComp().(historyComp); h.inProject || h.reopen {
+	if h := ref(mm.(model)).baseComp().(historyComp); h.inProject || h.reopen {
 		t.Errorf("refresh without the folder: inProject=%v reopen=%v, want the folder list", h.inProject, h.reopen)
 	}
 }

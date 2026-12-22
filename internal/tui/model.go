@@ -233,7 +233,7 @@ func newModel(client Client, logs *logbuf.Buffer) model {
 
 // bare reports a TUI with no navigation around its one transcript: the
 // offline viewer, or a single live session.
-func (m model) bare() bool { return m.viewer || m.single != "" }
+func (m *model) bare() bool { return m.viewer || m.single != "" }
 
 func (m model) sessionInteraction() *session.Interaction {
 	return m.sessions[m.liveSessionID()].Interaction
@@ -242,7 +242,7 @@ func (m model) sessionInteraction() *session.Interaction {
 // liveSessionID is the session of the topmost live transcript on the main pane:
 // the one the header, the dock, the right sidebar, and the attach act on. It is
 // derived, not stored, so every pop restores it.
-func (m model) liveSessionID() string {
+func (m *model) liveSessionID() string {
 	if i := m.transcriptAt(isLive); i >= 0 {
 		return m.main[i].(transcriptComp).sessionID
 	}

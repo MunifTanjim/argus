@@ -160,10 +160,10 @@ func TestPopupGetsReplies(t *testing.T) {
 }
 
 func TestPopupKeySectionIsTheScreen(t *testing.T) {
-	if got := withPopup(wideWorkspace(), fakePopup{name: "f", section: "project-tree"}).screen(); got != "project-tree" {
+	if got := ref(withPopup(wideWorkspace(), fakePopup{name: "f", section: "project-tree"})).screen(); got != "project-tree" {
 		t.Errorf("screen = %q", got)
 	}
-	if got := withPopup(wideWorkspace(), fakePopup{name: "f"}).screen(); got != "" {
+	if got := ref(withPopup(wideWorkspace(), fakePopup{name: "f"})).screen(); got != "" {
 		t.Errorf("screen with no key section = %q", got)
 	}
 }
@@ -249,7 +249,7 @@ func TestPopupFooterShowsOnlyTheFlash(t *testing.T) {
 }
 
 func TestPopupSpinsTheFrame(t *testing.T) {
-	if !withPopup(wideWorkspace(), fakePopup{name: "f", spin: true}).spinShown() {
+	if !ref(withPopup(wideWorkspace(), fakePopup{name: "f", spin: true})).spinShown() {
 		t.Error("a spinning popup does not arm the spinner")
 	}
 }

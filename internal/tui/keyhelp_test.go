@@ -328,7 +328,7 @@ func TestTreeFooterFollowsTheRow(t *testing.T) {
 		if i < 0 {
 			t.Fatalf("no row of kind %v", tc.kind)
 		}
-		f := ansi.Strip(selectRow(m, rows[i].id).currentFooter())
+		f := ansi.Strip(ref(selectRow(m, rows[i].id)).currentFooter())
 		if !strings.Contains(f, tc.want) || strings.Contains(f, tc.not) {
 			t.Errorf("row %v: footer = %q, want %q and no %q", tc.kind, f, tc.want, tc.not)
 		}

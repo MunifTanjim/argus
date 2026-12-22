@@ -239,7 +239,7 @@ var screenNames = func() map[string]map[string]bool {
 
 func screenHas(screen, name string) bool { return screenNames[screen][name] }
 
-func (m model) screen() string {
+func (m *model) screen() string {
 	if p := m.popups.front(); p != nil {
 		return p.keySection()
 	}

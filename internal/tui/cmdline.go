@@ -25,7 +25,7 @@ func cmdMsg(name string) tea.KeyPressMsg {
 // commandSet is the commands that act on the focused component now: its own,
 // its container's, the focus manager's moves that go somewhere, and the help
 // and quit it offers.
-func (m model) commandSet() []binding {
+func (m *model) commandSet() []binding {
 	l := sectionLists[m.screen()]
 	if len(l.focus) == 0 {
 		return nil
@@ -41,7 +41,7 @@ func (m model) commandSet() []binding {
 			out = append(out, b)
 		}
 	}
-	add(m.focusedComp().commands(&ctx{m: &m})...)
+	add(m.focusedComp().commands(&ctx{m: m})...)
 	add(l.container...)
 	add(m.focusCommands()...)
 	for _, b := range []binding{projectsKeys.Help, listKeys.Quit} {
@@ -54,7 +54,7 @@ func (m model) commandSet() []binding {
 
 // applies reports whether b acts now. On the tree, a command that acts on one
 // kind of row applies on that kind of row only.
-func (m model) applies(b binding) bool {
+func (m *model) applies(b binding) bool {
 	r, ok := m.left.tree.cursorRow()
 	return m.actsOnRows(b, func(acts func(projectsRow) bool) bool { return ok && acts(r) })
 }

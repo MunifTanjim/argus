@@ -64,7 +64,7 @@ func assertRunsLikeItsKey(t *testing.T, run func(m model, name string) (model, t
 		}
 		byTok := map[string][]string{}
 		var toks []string
-		for _, b := range st.build().commandSet() {
+		for _, b := range ref(st.build()).commandSet() {
 			if f := b.defaultTokens(); len(f) > 0 {
 				if byTok[f[0]] == nil {
 					toks = append(toks, f[0])
@@ -122,12 +122,12 @@ func TestCommandSetIsTheFocusedComponents(t *testing.T) {
 	if !has(homeTestModel(), listKeys.Quit.name) {
 		t.Error("Home offers quit")
 	}
-	for _, b := range wideWorkspace().commandSet() {
+	for _, b := range ref(wideWorkspace()).commandSet() {
 		if textInputOnly(b.name) {
 			t.Errorf("the set has the text input command %s", b.name)
 		}
 	}
-	if len(withFocus(waitingSession(), sessionDock).commandSet()) != 0 {
+	if len(ref(withFocus(waitingSession(), sessionDock)).commandSet()) != 0 {
 		t.Error("the dock takes raw keys and has no command set")
 	}
 }
@@ -561,7 +561,7 @@ func TestSelectedRowIsReversed(t *testing.T) {
 func TestCommandLineKeepsTheScreenUnderIt(t *testing.T) {
 	m := wideWorkspace()
 	want := m.screen()
-	if got := typeKeys(m, ":").screen(); got != want {
+	if got := ref(typeKeys(m, ":")).screen(); got != want {
 		t.Errorf("screen with the command line open = %q, want %q", got, want)
 	}
 }

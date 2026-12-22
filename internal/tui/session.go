@@ -27,12 +27,12 @@ func (m tview) historyBody() string {
 
 // sessionLayout returns the history and region heights; the region expands to
 // its content only when focused.
-func (m model) sessionLayout() (historyH, dockH int) {
+func (m *model) sessionLayout() (historyH, dockH int) {
 	avail := m.sessionRows()
 	if !m.dockShown() {
 		return avail, 0
 	}
-	dockH = m.dock.dockHeight(&ctx{m: &m}, avail)
+	dockH = m.dock.dockHeight(&ctx{m: m}, avail)
 	return max(1, avail-dockH), dockH
 }
 

@@ -88,7 +88,7 @@ func TestSequenceStartingWithSpace(t *testing.T) {
 	m := seqModel()
 	m, _ = upd(m, keyMsg(" "))
 	m, _ = upd(m, keyMsg("x"))
-	if m.sidebarVisible() == seqModel().sidebarVisible() {
+	if m.sidebarVisible() == ref(seqModel()).sidebarVisible() {
 		t.Error("<Space>x should toggle the left sidebar")
 	}
 }

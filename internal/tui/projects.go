@@ -231,18 +231,18 @@ func (m model) hereOrTreeKey(b binding) string {
 // collapses (compact mode), mirroring Crush's breakpoint behavior.
 const sidebarMinWidth = 80
 
-func (m model) projectsLeftW() int { return clampWidth(m.rawLeftW(), 20, m.leftMaxW()) }
+func (m *model) projectsLeftW() int { return clampWidth(m.rawLeftW(), 20, m.leftMaxW()) }
 
-func (m model) rawLeftW() int { return m.left.rawWidth() }
+func (m *model) rawLeftW() int { return m.left.rawWidth() }
 
-func (m model) rawFilesW() int { return m.right.rawWidth() }
+func (m *model) rawFilesW() int { return m.right.rawWidth() }
 
 // minPaneWidth is the room the center pane keeps however wide the sidebars get.
 const minPaneWidth = 30
 
 // leftMaxW and filesMaxW bound each sidebar so that, with the other one at its
 // own width, the pane keeps minPaneWidth columns.
-func (m model) leftMaxW() int {
+func (m *model) leftMaxW() int {
 	w := m.frameWidth() - dividerWidth - minPaneWidth
 	if m.filesVisible() {
 		w -= m.rawFilesW() + dividerWidth
@@ -250,7 +250,7 @@ func (m model) leftMaxW() int {
 	return w
 }
 
-func (m model) filesMaxW() int {
+func (m *model) filesMaxW() int {
 	w := m.frameWidth() - dividerWidth - minPaneWidth
 	if m.sidebarVisible() {
 		w -= m.rawLeftW() + dividerWidth
@@ -274,7 +274,7 @@ func (m *model) toggleFiles() {
 	m.right.hidden = !m.right.hidden
 }
 
-func (m model) sidebarVisible() bool {
+func (m *model) sidebarVisible() bool {
 	return !m.left.hidden && m.width >= sidebarMinWidth
 }
 
@@ -728,18 +728,18 @@ func plural(n int, noun string) string {
 	return strconv.Itoa(n) + " " + noun + "s"
 }
 
-func (m model) bodyWidth() int { return m.layout().w }
+func (m *model) bodyWidth() int { return m.layout().w }
 
 // bodyHeight includes the main pane's footer rows.
-func (m model) bodyHeight() int { return m.layout().h }
+func (m *model) bodyHeight() int { return m.layout().h }
 
 // bodyWidthFor takes a leftW of -dividerWidth when no left panel shows.
-func (m model) bodyWidthFor(leftW int) int {
+func (m *model) bodyWidthFor(leftW int) int {
 	return max(1, m.frameWidth()-leftW-dividerWidth-m.rightCols())
 }
 
 // rightCols is the right sidebar and its divider, inside the frame margins.
-func (m model) rightCols() int {
+func (m *model) rightCols() int {
 	if !m.filesVisible() {
 		return 0
 	}
@@ -751,20 +751,20 @@ const (
 	filesDefaultW = 34
 )
 
-func (m model) filesVisible() bool {
+func (m *model) filesVisible() bool {
 	return !m.right.hidden && m.width >= filesMinWidth && m.topFull() < fullFrame
 }
 
-func (m model) projectsFilesW() int { return clampWidth(m.rawFilesW(), 20, m.filesMaxW()) }
+func (m *model) projectsFilesW() int { return clampWidth(m.rawFilesW(), 20, m.filesMaxW()) }
 
 type workspaceView interface {
 	workspace(c *ctx) string
 }
 
 // currentWorkspace is the workspace the right sidebar shows.
-func (m model) currentWorkspace() string {
+func (m *model) currentWorkspace() string {
 	if v, ok := m.contextComp().(workspaceView); ok {
-		return v.workspace(&ctx{m: &m})
+		return v.workspace(&ctx{m: m})
 	}
 	return ""
 }

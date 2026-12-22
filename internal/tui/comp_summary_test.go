@@ -44,7 +44,7 @@ func TestSummaryKeysActOnTheTree(t *testing.T) {
 		return withFocus(selectRow(m, "n1"), mainPane)
 	}
 	for section, base := range map[string]func() model{"project": project, "node": node} {
-		if got := base().screen(); got != section {
+		if got := ref(base()).screen(); got != section {
 			t.Fatalf("%s summary: screen %q", section, got)
 		}
 		cases := []struct {
@@ -55,8 +55,8 @@ func TestSummaryKeysActOnTheTree(t *testing.T) {
 			{"/", []tea.KeyPressMsg{keyMsg("/")}, func(m model) bool { return m.focused == leftSidebar && m.left.tree.inputMode == pmFilter }},
 			{"z.", []tea.KeyPressMsg{keyMsg("z"), keyMsg(".")}, func(m model) bool { return m.left.tree.showHidden }},
 			{"zx", []tea.KeyPressMsg{keyMsg("z"), keyMsg("x")}, func(m model) bool { return m.left.tree.showGone }},
-			{"<C-w>>", cw('>'), func(m model) bool { return m.projectsLeftW() == base().projectsLeftW()+4 }},
-			{"<C-w><lt>", cw('<'), func(m model) bool { return m.projectsLeftW() == base().projectsLeftW()-4 }},
+			{"<C-w>>", cw('>'), func(m model) bool { return m.projectsLeftW() == ref(base()).projectsLeftW()+4 }},
+			{"<C-w><lt>", cw('<'), func(m model) bool { return m.projectsLeftW() == ref(base()).projectsLeftW()-4 }},
 			{"<Esc>", []tea.KeyPressMsg{keyMsg("esc")}, func(m model) bool { return m.focused == leftSidebar }},
 			{"<C-w>h", cw('h'), func(m model) bool { return m.focused == leftSidebar }},
 			{"<C-w>l", cw('l'), func(model) bool { return true }}, // a summary has no workspace for the right sidebar
