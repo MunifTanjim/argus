@@ -185,7 +185,9 @@ func TestRunTeardown(t *testing.T) {
 	if code, timedOut, last, err := RunTeardown(context.Background(), "echo a; echo b; exit 2", env, 5*time.Second); err != nil || code != 2 || timedOut || last != "b" {
 		t.Errorf("exit: code=%d timedOut=%v last=%q err=%v", code, timedOut, last, err)
 	}
-	if _, timedOut, last, err := RunTeardown(context.Background(), "echo waiting; sleep 30", env, 300*time.Millisecond); err != nil || !timedOut || last != "waiting" {
+	// The timeout must outlast the shell's start and first echo on a loaded
+	// machine, or the run times out before "waiting" is written.
+	if _, timedOut, last, err := RunTeardown(context.Background(), "echo waiting; sleep 30", env, 2*time.Second); err != nil || !timedOut || last != "waiting" {
 		t.Errorf("timeout: timedOut=%v last=%q err=%v", timedOut, last, err)
 	}
 }

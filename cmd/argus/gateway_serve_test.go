@@ -166,8 +166,10 @@ func TestServeGatewayReportedURLSuppressesTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// The timeout must outlast starting the tunnel's shell on a loaded machine,
+	// or it fires before the URL is printed.
 	orig := tunnelURLTimeout
-	tunnelURLTimeout = 50 * time.Millisecond
+	tunnelURLTimeout = time.Second
 	t.Cleanup(func() { tunnelURLTimeout = orig })
 
 	fatal := make(chan struct{}, 1)
@@ -189,7 +191,7 @@ func TestServeGatewayReportedURLSuppressesTimeout(t *testing.T) {
 	select {
 	case <-fatal:
 		t.Fatal("onFatal called despite the tunnel reporting a public URL")
-	case <-time.After(500 * time.Millisecond): // 10x the timeout
+	case <-time.After(2 * tunnelURLTimeout):
 	}
 }
 

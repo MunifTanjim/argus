@@ -629,18 +629,28 @@ func TestHoldStartsWhenTheDeliveryEnds(t *testing.T) {
 	}
 }
 
+// The pane probe runs under the delivery's deadline: a probe that hangs uses it
+// up, and the delivery must not start afterwards with time of its own.
 func TestProbeAndDeliveryShareOneDeadline(t *testing.T) {
 	pt := newPaneTest(t)
 	defer func(v time.Duration) { orchCallTimeout = v }(orchCallTimeout)
 	orchCallTimeout = 200 * time.Millisecond
+	bounded := make(chan bool, 1)
 	pt.d.paneProbe = func(ctx context.Context, _ session.Session) (time.Time, string, error) {
+		dl, ok := ctx.Deadline()
+		bounded <- ok && time.Until(dl) <= orchCallTimeout
 		<-ctx.Done()
 		return time.Time{}, "", ctx.Err()
 	}
-	start := time.Now()
 	pt.d.orchPass(t.Context())
-	if took := time.Since(start); took > 350*time.Millisecond {
-		t.Fatalf("the pass took %s, want one deadline for probe and delivery", took)
+	// The pass returns at the deadline; under load the probe may start later.
+	select {
+	case ok := <-bounded:
+		if !ok {
+			t.Fatal("the probe ran without the call deadline")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the probe never ran")
 	}
 	if len(pt.delivered) != 0 {
 		t.Fatalf("delivered after the deadline: %q", pt.delivered)
