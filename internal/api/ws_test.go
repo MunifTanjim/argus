@@ -244,7 +244,9 @@ func TestWSAcceptsFullSizeFrames(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Two 16 MiB frames take seconds under -race on a loaded machine, so this
+	// bounds only a hang, not the speed.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	raw, _, err := websocket.Dial(ctx, wsURL(ts.URL), nil)
 	if err != nil {
@@ -285,7 +287,7 @@ func TestWSAcceptsFullSizeFrames(t *testing.T) {
 			if n.Enc != want {
 				t.Fatalf("frame %d Enc = %v, want %v", i, n.Enc, want)
 			}
-		case <-time.After(5 * time.Second):
+		case <-ctx.Done():
 			t.Fatalf("full-size frame %d not received", i)
 		}
 	}

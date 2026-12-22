@@ -545,8 +545,10 @@ func TestScreenCloseButtonLeavesTheScreen(t *testing.T) {
 }
 
 func TestHeldFrameSchedulesARepaint(t *testing.T) {
+	// The hold must outlast the update and the first view on a loaded machine,
+	// or the frame expires before the held checks run.
 	old := syncFrameTimeout
-	syncFrameTimeout = 10 * time.Millisecond
+	syncFrameTimeout = 500 * time.Millisecond
 	t.Cleanup(func() { syncFrameTimeout = old })
 
 	m, _ := liveSession(t)
@@ -568,7 +570,7 @@ func TestHeldFrameSchedulesARepaint(t *testing.T) {
 			t.Fatalf("cmd returned a batch %T; want the repaint tick", msg)
 		}
 		m, _ = upd(m, msg)
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("repaint never fired")
 	}
 	if !strings.Contains(m.View().Content, "partial") {

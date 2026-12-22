@@ -156,19 +156,21 @@ func TestModAnswerBetweenWaitsIsKept(t *testing.T) {
 }
 
 // An answer given late in the lease still reaches a mod that re-polls after
-// the lease would have run out.
+// the lease would have run out. The margins are wide so scheduling delays
+// under load do not push the answer past the first lease.
 func TestModAnswerRenewsLease(t *testing.T) {
 	old := modDecisionLease
-	modDecisionLease = 300 * time.Millisecond
+	modDecisionLease = 2 * time.Second
 	t.Cleanup(func() { modDecisionLease = old })
 	d, srv := modTestNode(t)
 	id, sid := askPermission(t, d, srv, "Bash", bashLs)
-	time.Sleep(200 * time.Millisecond)
+	leaseEnd := time.Now().Add(modDecisionLease) // the lease started inside askPermission
+	time.Sleep(modDecisionLease / 2)
 	params, _ := json.Marshal(map[string]any{"session_id": sid, "option_value": "deny", "reason": "no"})
 	if _, err := d.handleSessionRespond(context.Background(), params); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond) // past the first lease
+	time.Sleep(time.Until(leaseEnd) + 300*time.Millisecond) // past the first lease
 	var out modDecisionResult
 	modPost(t, context.Background(), srv.URL+"/claude/decision", map[string]any{"requestId": id}, &out)
 	if !out.Done || !strings.Contains(out.Output, `"behavior":"deny"`) {
