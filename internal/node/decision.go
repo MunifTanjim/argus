@@ -12,11 +12,21 @@ import (
 
 var errRequestGone = errors.New("the request was already answered or withdrawn")
 
+// errRequestNotParked: the session shows the request, but no blocking hook
+// waits on it yet, so argus has no way to answer it.
+var errRequestNotParked = errors.New("argus cannot answer this request yet; answer it in the session")
+
 // pendingDecision is a parked PermissionRequest awaiting the user's answer. The
 // blocked hook handler waits on ch; MethodSessionRespond sends the user's response.
 type pendingDecision struct {
 	id, sessionID string
 	ch            chan api.RespondParams
+}
+
+func (d *Node) isParked(id string) bool {
+	d.pendingMu.Lock()
+	defer d.pendingMu.Unlock()
+	return d.pending[id] != nil
 }
 
 func (d *Node) park(pd *pendingDecision) {

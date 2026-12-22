@@ -780,7 +780,7 @@ func (d *Node) respond(ctx context.Context, caller callerRef, p api.OrchRespondP
 	if !ok || caller.Actor.Key == "" || link.Parent != caller.Actor {
 		return fmt.Errorf("only the parent of %s can answer its prompts", d.agentID(child))
 	}
-	if pendingSig(child) == "" || pendingSig(child) != interactionSig(n.Interaction) {
+	if sig := pendingSig(child); sig == "" || !sameSig(sig, interactionSig(n.Interaction)) {
 		return answered
 	}
 	if !d.canRespond(child) {

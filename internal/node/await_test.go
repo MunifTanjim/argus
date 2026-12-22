@@ -49,7 +49,7 @@ func parkRequest(t *testing.T, d *Node, sid, id string, ev claudecode.HookEvent)
 		select {
 		case e := <-events:
 			if e.Session.ID == sid && overlaid(d, sid) {
-				if !pendingHas(d, id) {
+				if !d.isParked(id) {
 					t.Fatalf("%s queued but not parked", id)
 				}
 				return c
@@ -58,12 +58,6 @@ func parkRequest(t *testing.T, d *Node, sid, id string, ev claudecode.HookEvent)
 			t.Fatalf("%s was never queued", id)
 		}
 	}
-}
-
-func pendingHas(d *Node, id string) bool {
-	d.pendingMu.Lock()
-	defer d.pendingMu.Unlock()
-	return d.pending[id] != nil
 }
 
 func head(d *Node, sid string) *session.Interaction {
@@ -100,7 +94,7 @@ func TestAwaitDecisionAnsweredAndCtxCancel(t *testing.T) {
 	if ix := head(d, sid); ix != nil {
 		t.Errorf("ctx cancel: session still shows %+v", ix)
 	}
-	if pendingHas(d, "r1") {
+	if d.isParked("r1") {
 		t.Error("ctx cancel: request still parked")
 	}
 }
@@ -118,7 +112,7 @@ func TestRespondByRequestIDWhileAnotherArrives(t *testing.T) {
 	if ix := head(d, sid); ix == nil || ix.RequestID != "r2" {
 		t.Errorf("head = %+v, want r2", ix)
 	}
-	if !pendingHas(d, "r2") {
+	if !d.isParked("r2") {
 		t.Error("r2 must stay parked")
 	}
 }
@@ -138,7 +132,7 @@ func TestRespondWithoutRequestIDAnswersOldest(t *testing.T) {
 		t.Errorf("r2 answered too: %q", got)
 	default:
 	}
-	if !pendingHas(d, "r2") {
+	if !d.isParked("r2") {
 		t.Error("r2 must stay parked")
 	}
 	if ix := head(d, sid); ix == nil || ix.RequestID != "r2" {
@@ -206,8 +200,63 @@ func TestCancelFromNilBaseSurfacesIdle(t *testing.T) {
 	}
 }
 
+const colorQuestion = `{"questions":[{"question":"Which color?","options":[{"label":"Red"},{"label":"Blue"}]}]}`
+
 func hookEvent(event, payload string) claudecode.HookEvent {
 	return claudecode.HookEvent{Event: event, TmuxPane: "%9", Payload: json.RawMessage(payload)}
+}
+
+// Claude's PermissionRequest has no tool_use_id. Argus parks it under the id of
+// the PreToolUse prompt of the same call, so the prompt keeps one sig, and an
+// answer by its RequestID reaches the parked hook.
+func TestQuestionHookFlowKeepsOnePrompt(t *testing.T) {
+	d, sid := awaitNode(t)
+	d.applyHook(context.Background(), d.adapterFor(""), hookEvent("PreToolUse",
+		`{"session_id":"s1","tool_name":"AskUserQuestion","tool_use_id":"toolu_1","tool_input":`+colorQuestion+`}`))
+	if ix := head(d, sid); ix == nil || ix.RequestID != "toolu_1" {
+		t.Fatalf("head = %+v, want toolu_1", ix)
+	}
+	s, _ := d.reg.Get(sid)
+	before := pendingSig(s)
+	if err := respond(t, d, api.RespondParams{SessionID: sid, RequestID: "toolu_1"}); !errors.Is(err, errRequestNotParked) {
+		t.Fatalf("respond before park = %v, want errRequestNotParked", err)
+	}
+
+	raw, _ := json.Marshal(hookEvent("PermissionRequest", `{"session_id":"s1","tool_name":"AskUserQuestion","tool_input":`+colorQuestion+`}`))
+	out := make(chan any, 1)
+	go func() {
+		res, _ := d.handleHook(context.Background(), raw)
+		out <- res
+	}()
+	waitFor(t, func() bool { return d.isParked("toolu_1") })
+	s, _ = d.reg.Get(sid)
+	if after := pendingSig(s); after != before {
+		t.Fatalf("sig = %q after park, want %q", after, before)
+	}
+
+	if err := respond(t, d, api.RespondParams{SessionID: sid, RequestID: "toolu_1", Answers: map[string]any{"Which color?": "Red"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case res := <-out:
+		if hr, ok := res.(api.HookResult); !ok || hr.Output == "" {
+			t.Fatalf("hook result = %+v, want a decision", res)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the parked hook got no answer")
+	}
+}
+
+func TestDecisionIDSkipsParkedID(t *testing.T) {
+	d, sid := awaitNode(t)
+	a := d.adapterFor("")
+	parkRequest(t, d, sid, "toolu_1", bashPermission(""))
+	d.applyHook(context.Background(), a, hookEvent("PreToolUse",
+		`{"session_id":"s1","tool_name":"AskUserQuestion","tool_use_id":"toolu_1","tool_input":`+colorQuestion+`}`))
+	ev := hookEvent("PermissionRequest", `{"session_id":"s1","tool_name":"AskUserQuestion","tool_input":`+colorQuestion+`}`)
+	if id := d.decisionID(a, ev); id == "toolu_1" || id == "" {
+		t.Fatalf("decision id = %q, want a new id", id)
+	}
 }
 
 func TestPermissionPromptNotificationThenCancelLeavesWorking(t *testing.T) {

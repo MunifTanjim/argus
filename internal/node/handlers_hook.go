@@ -25,9 +25,20 @@ func (d *Node) handleHook(ctx context.Context, params json.RawMessage) (any, err
 	}
 	s, alive := d.applyHook(ctx, a, ev)
 	if alive && a.ShouldBlock(ev) {
-		return api.HookResult{Output: d.awaitDecision(ctx, a, s.ID, newID(), ev)}, nil
+		return api.HookResult{Output: d.awaitDecision(ctx, a, s.ID, d.decisionID(a, ev), ev)}, nil
 	}
 	return api.HookResult{}, nil
+}
+
+// decisionID names the request a blocking hook parks: the adapter's id when an
+// earlier hook showed the prompt with it, else a new one.
+func (d *Node) decisionID(a adapter.Adapter, ev adapter.HookEvent) string {
+	if r, ok := a.(adapter.DecisionIDer); ok {
+		if id := r.DecisionID(ev); id != "" && !d.isParked(id) {
+			return id
+		}
+	}
+	return newID()
 }
 
 // applyHook never waits on a decision.
@@ -93,6 +104,10 @@ func (d *Node) handleSessionRespond(ctx context.Context, params json.RawMessage)
 		}
 	}
 	if p.RequestID != "" {
+		if ok && s.Interaction != nil && s.Interaction.RequestID == p.RequestID {
+			d.log.Warn("respond to a request not parked yet", "session", p.SessionID, "request", p.RequestID)
+			return nil, errRequestNotParked
+		}
 		d.log.Warn("respond to a request no longer parked", "session", p.SessionID, "request", p.RequestID)
 		return nil, errRequestGone
 	}
