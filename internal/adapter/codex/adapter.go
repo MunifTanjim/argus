@@ -80,24 +80,24 @@ func (cxAdapter) CollectSessionFiles(transcriptPath string) ([]adapter.BundledFi
 	return collectSessionFiles(transcriptPath)
 }
 
-func (cxAdapter) ReadTranscriptView(path string) (transcript.TranscriptView, error) {
-	return ReadTranscriptView(path)
+func (a *cxAdapter) ReadTranscriptView(path string) (transcript.TranscriptView, error) {
+	return readTranscriptView(a.disc, path, false)
 }
 
-func (cxAdapter) ReadSubagentView(rootPath, agentID string) (transcript.TranscriptView, bool, error) {
-	return ReadSubagentView(rootPath, agentID)
+func (a *cxAdapter) ReadSubagentView(rootPath, agentID string) (transcript.TranscriptView, bool, error) {
+	return readSubagentView(a.disc, rootPath, agentID)
 }
 
-func (cxAdapter) FindToolDetail(path, agentID, toolID string) (transcript.ToolDetail, bool, error) {
-	return FindToolDetail(path, agentID, toolID)
+func (a *cxAdapter) FindToolDetail(path, agentID, toolID string) (transcript.ToolDetail, bool, error) {
+	return findToolDetail(a.disc, path, agentID, toolID)
 }
 
-func (cxAdapter) NewStreamingTranscript(path, rootPath string, isSubagent bool) adapter.StreamingTranscript {
-	return NewStreamingTranscript(path, rootPath, isSubagent)
+func (a *cxAdapter) NewStreamingTranscript(path, rootPath string, _ bool) adapter.StreamingTranscript {
+	return newStreamingTranscript(a.disc, path, rootPath)
 }
 
-func (cxAdapter) SubagentFilePath(rootPath, agentID string) (string, bool) {
-	return SubagentFilePath(rootPath, agentID)
+func (a *cxAdapter) SubagentFilePath(rootPath, agentID string) (string, bool) {
+	return subagentFilePath(a.disc, rootPath, agentID)
 }
 
 func (cxAdapter) ListHistoryProjects() ([]session.HistoryProject, error) {
@@ -108,16 +108,16 @@ func (cxAdapter) ListHistorySessions(projectDir string, limit, offset int) (sess
 	return ListHistorySessions(projectDir, limit, offset)
 }
 
-func (cxAdapter) ReadHistoryTranscript(path string) (transcript.TranscriptView, error) {
-	return ReadHistoryTranscript(path)
+func (a *cxAdapter) ReadHistoryTranscript(path string) (transcript.TranscriptView, error) {
+	return readHistoryTranscript(a.disc, path)
 }
 
 func (cxAdapter) ReadHistorySubagentView(path, agentID string) (transcript.TranscriptView, bool, error) {
 	return ReadHistorySubagentView(path, agentID)
 }
 
-func (cxAdapter) FindHistoryToolDetail(path, agentID, toolID string) (transcript.ToolDetail, bool, error) {
-	return FindHistoryToolDetail(path, agentID, toolID)
+func (a *cxAdapter) FindHistoryToolDetail(path, agentID, toolID string) (transcript.ToolDetail, bool, error) {
+	return findHistoryToolDetail(a.disc, path, agentID, toolID)
 }
 
 func (cxAdapter) PrepareTextInput(ctx context.Context, pc adapter.PaneController, paneID string) error {

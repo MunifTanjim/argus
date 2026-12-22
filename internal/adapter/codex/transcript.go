@@ -8,31 +8,29 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
-func ReadTranscriptView(path string) (transcript.TranscriptView, error) {
-	return readTranscriptView(path, false)
-}
-
-func readTranscriptView(path string, finished bool) (transcript.TranscriptView, error) {
+// The readers take the owning node's discoverer, whose daemon answers subagent
+// lookups first; nil reads Codex's state DB and rollout files only.
+func readTranscriptView(daemon *discoverer, path string, finished bool) (transcript.TranscriptView, error) {
 	lines, err := scanRollout(path)
 	if err != nil {
 		return transcript.TranscriptView{}, err
 	}
 	entries := foldRollout(lines, loadModelNames(), finished)
-	stampSubagents(entries, lines, sessionsRootFrom(path), rolloutThreadID(path))
+	stampSubagents(daemon, entries, lines, sessionsRootFrom(path), rolloutThreadID(path))
 	return transcript.TranscriptView{Entries: entries}, nil
 }
 
 // stampSubagents links each spawn_agent entry to its child thread. threadID is
 // the spawning thread, which scopes v2 agent paths (unique only within a session).
-func stampSubagents(entries []transcript.Entry, lines []rolloutLine, sessionsRoot, threadID string) {
-	l := subagentLinker{parent: threadID, sessionsRoot: sessionsRoot, turns: spawnTurns(lines)}
+func stampSubagents(daemon *discoverer, entries []transcript.Entry, lines []rolloutLine, sessionsRoot, threadID string) {
+	l := subagentLinker{daemon: daemon, parent: threadID, sessionsRoot: sessionsRoot, turns: spawnTurns(lines)}
 	defer l.close()
 	l.stamp(entries)
 }
 
-func ReadSubagentView(rootPath, agentID string) (transcript.TranscriptView, bool, error) {
+func readSubagentView(daemon *discoverer, rootPath, agentID string) (transcript.TranscriptView, bool, error) {
 	sessionsRoot := sessionsRootFrom(rootPath)
-	path := subagentRollout(sessionsRoot, agentID)
+	path := subagentRollout(daemon, sessionsRoot, agentID)
 	if path == "" {
 		return transcript.TranscriptView{}, false, nil
 	}
@@ -41,13 +39,13 @@ func ReadSubagentView(rootPath, agentID string) (transcript.TranscriptView, bool
 		return transcript.TranscriptView{}, false, err
 	}
 	entries := foldRollout(lines, loadModelNames(), false)
-	stampSubagents(entries, lines, sessionsRoot, agentID) // nested spawns link one level deeper
+	stampSubagents(daemon, entries, lines, sessionsRoot, agentID) // nested spawns link one level deeper
 	return transcript.TranscriptView{Entries: entries}, true, nil
 }
 
-func FindToolDetail(path, agentID, toolID string) (transcript.ToolDetail, bool, error) {
+func findToolDetail(daemon *discoverer, path, agentID, toolID string) (transcript.ToolDetail, bool, error) {
 	if agentID != "" {
-		if p := subagentRollout(sessionsRootFrom(path), agentID); p != "" {
+		if p := subagentRollout(daemon, sessionsRootFrom(path), agentID); p != "" {
 			path = p
 		} else {
 			return transcript.ToolDetail{}, false, nil
@@ -61,8 +59,8 @@ func FindToolDetail(path, agentID, toolID string) (transcript.ToolDetail, bool, 
 	return d, ok, nil
 }
 
-func SubagentFilePath(rootPath, agentID string) (string, bool) {
-	if p := subagentRollout(sessionsRootFrom(rootPath), agentID); p != "" {
+func subagentFilePath(daemon *discoverer, rootPath, agentID string) (string, bool) {
+	if p := subagentRollout(daemon, sessionsRootFrom(rootPath), agentID); p != "" {
 		return p, true
 	}
 	return "", false
@@ -71,6 +69,7 @@ func SubagentFilePath(rootPath, agentID string) (string, bool) {
 // streamingTranscript tails a growing rollout: a byte cursor reads only newly
 // appended lines, which accumulate and re-fold in memory each Refresh.
 type streamingTranscript struct {
+	daemon       *discoverer
 	path         string
 	sessionsRoot string
 	offset       int64
@@ -104,17 +103,17 @@ func (s *streamingTranscript) Refresh() ([]transcript.Entry, error) {
 		s.models = loadModelNames()
 	}
 	entries := foldRollout(s.lines, s.models, false)
-	stampSubagents(entries, s.lines, s.sessionsRoot, rolloutThreadID(s.path))
+	stampSubagents(s.daemon, entries, s.lines, s.sessionsRoot, rolloutThreadID(s.path))
 	s.entries = entries
 	return s.entries, nil
 }
 
-func NewStreamingTranscript(path, rootPath string, isSubagent bool) adapter.StreamingTranscript {
+func newStreamingTranscript(daemon *discoverer, path, rootPath string) adapter.StreamingTranscript {
 	root := sessionsRootFrom(rootPath)
 	if root == "" {
 		root = sessionsRootFrom(path)
 	}
-	return &streamingTranscript{path: path, sessionsRoot: root}
+	return &streamingTranscript{daemon: daemon, path: path, sessionsRoot: root}
 }
 
 func ListHistoryProjects() ([]session.HistoryProject, error) { return listHistoryProjects() }
@@ -123,22 +122,22 @@ func ListHistorySessions(cwd string, limit, offset int) (session.HistorySessionP
 	return listHistorySessions(cwd, limit, offset)
 }
 
-func ReadHistoryTranscript(path string) (transcript.TranscriptView, error) {
+func readHistoryTranscript(daemon *discoverer, path string) (transcript.TranscriptView, error) {
 	clean, err := safeSessionsPath(path)
 	if err != nil {
 		return transcript.TranscriptView{}, err
 	}
-	return readTranscriptView(clean, true)
+	return readTranscriptView(daemon, clean, true)
 }
 
 func ReadHistorySubagentView(string, string) (transcript.TranscriptView, bool, error) {
 	return transcript.TranscriptView{}, false, nil
 }
 
-func FindHistoryToolDetail(path, agentID, toolID string) (transcript.ToolDetail, bool, error) {
+func findHistoryToolDetail(daemon *discoverer, path, agentID, toolID string) (transcript.ToolDetail, bool, error) {
 	clean, err := safeSessionsPath(path)
 	if err != nil {
 		return transcript.ToolDetail{}, false, err
 	}
-	return FindToolDetail(clean, agentID, toolID)
+	return findToolDetail(daemon, clean, agentID, toolID)
 }

@@ -70,7 +70,7 @@ func TestSubagentFilePathRootRelative(t *testing.T) {
 	bundleHome := t.TempDir()
 	parent := seedParentWithChild(t, bundleHome)
 
-	p, ok := SubagentFilePath(parent, subagentChildID)
+	p, ok := subagentFilePath(nil, parent, subagentChildID)
 	if !ok {
 		t.Fatal("SubagentFilePath should resolve child from the bundle root")
 	}
@@ -79,7 +79,7 @@ func TestSubagentFilePathRootRelative(t *testing.T) {
 	}
 
 	// Empty root falls back to the live home, which lacks the child.
-	if _, ok := SubagentFilePath("", subagentChildID); ok {
+	if _, ok := subagentFilePath(nil, "", subagentChildID); ok {
 		t.Fatal("empty root must not resolve against the (childless) live home")
 	}
 }
@@ -117,7 +117,7 @@ func TestOfflineSubagentResolution(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 
 	entryPath := filepath.Join(dest, filepath.FromSlash(m.Entry))
-	if _, ok, err := ReadSubagentView(entryPath, subagentChildID); err != nil || !ok {
+	if _, ok, err := readSubagentView(nil, entryPath, subagentChildID); err != nil || !ok {
 		t.Fatalf("offline subagent view: ok=%v err=%v", ok, err)
 	}
 }

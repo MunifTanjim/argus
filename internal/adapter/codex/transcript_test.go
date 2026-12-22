@@ -91,7 +91,7 @@ func TestStreamingRefreshIncrementalEqualsWholeFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st := NewStreamingTranscript(path, "", false)
+	st := newStreamingTranscript(nil, path, "")
 	if _, err := st.Refresh(); err != nil {
 		t.Fatalf("first Refresh: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestStreamingRefreshIncrementalEqualsWholeFile(t *testing.T) {
 		t.Fatalf("second Refresh: %v", err)
 	}
 
-	want, err := ReadTranscriptView(path)
+	want, err := readTranscriptView(nil, path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestStreamingRefreshTruncationReset(t *testing.T) {
 	if err := os.WriteFile(path, []byte(big), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st := NewStreamingTranscript(path, "", false)
+	st := newStreamingTranscript(nil, path, "")
 	if _, err := st.Refresh(); err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestStreamingRefreshTruncationReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := ReadTranscriptView(path)
+	want, err := readTranscriptView(nil, path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestStreamingRefreshTruncationReset(t *testing.T) {
 }
 
 func TestReadTranscriptViewStampsSubagent(t *testing.T) {
-	view, err := ReadTranscriptView("testdata/rollout-parent.jsonl")
+	view, err := readTranscriptView(nil, "testdata/rollout-parent.jsonl", false)
 	if err != nil {
 		t.Fatalf("ReadTranscriptView: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestStreamingRefreshReturnsFullList(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	st := NewStreamingTranscript(path, "", false)
+	st := newStreamingTranscript(nil, path, "")
 
 	entries1, err := st.Refresh()
 	if err != nil {
@@ -194,7 +194,7 @@ func TestStreamingRefreshReturnsFullList(t *testing.T) {
 }
 
 func TestFindToolDetail(t *testing.T) {
-	view, err := ReadTranscriptView("testdata/rollout-parent.jsonl")
+	view, err := readTranscriptView(nil, "testdata/rollout-parent.jsonl", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestFindToolDetail(t *testing.T) {
 	if toolID == "" {
 		t.Fatal("no update_plan tool id")
 	}
-	det, ok, err := FindToolDetail("testdata/rollout-parent.jsonl", "", toolID)
+	det, ok, err := findToolDetail(nil, "testdata/rollout-parent.jsonl", "", toolID)
 	if err != nil || !ok {
 		t.Fatalf("FindToolDetail ok=%v err=%v", ok, err)
 	}
@@ -236,7 +236,7 @@ func TestFindToolDetailSkill(t *testing.T) {
 	if err := os.WriteFile(p, append(line, '\n'), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	view, err := ReadTranscriptView(p)
+	view, err := readTranscriptView(nil, p, false)
 	if err != nil {
 		t.Fatalf("ReadTranscriptView: %v", err)
 	}
@@ -249,7 +249,7 @@ func TestFindToolDetailSkill(t *testing.T) {
 	if toolID == "" {
 		t.Fatal("no skill item toolID found")
 	}
-	det, ok, err := FindToolDetail(p, "", toolID)
+	det, ok, err := findToolDetail(nil, p, "", toolID)
 	if err != nil || !ok {
 		t.Fatalf("FindToolDetail ok=%v err=%v", ok, err)
 	}
