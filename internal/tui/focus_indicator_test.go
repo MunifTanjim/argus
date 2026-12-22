@@ -21,13 +21,10 @@ func paintedOn(s, glyph string, c, bg color.Color) bool {
 	return strings.Contains(s, lipgloss.NewStyle().Foreground(c).Background(bg).Render(glyph))
 }
 
-// cursorBar reports whether s draws the card cursor bar in color c: col0's
-// left half, as the background behind the stripe or the dot style's bar.
-func cursorBar(s string, c color.Color) bool {
-	r := lipgloss.NewStyle().Background(c).Render("x")
-	params := r[2:strings.Index(r, "m")] // "48;5;51"
-	return strings.Contains(s, ";"+params+"m▐") || strings.Contains(s, "["+params+"m▐") ||
-		paintedOn(s, "┌", c, ColorSurface) || paintedOn(s, "┌", c, ColorSurfaceRaised)
+// cursorBorder reports whether s draws the filled style's card border in the
+// cursor color c.
+func cursorBorder(s string, c color.Color) bool {
+	return paintedOn(s, "┌", c, ColorSurface) || paintedOn(s, "┌", c, ColorSurfaceRaised)
 }
 
 func TestTranscriptCursorDimsWithoutFocus(t *testing.T) {
@@ -72,8 +69,8 @@ func TestSessionCardSelectionKeepsStatusStripe(t *testing.T) {
 	m := homeTestModel()
 	s := session.Session{ID: "s1", Status: session.StatusIdle}
 	card := m.sessionCard(s, true, 40, false, false)
-	if !painted(card, "▗", ColorTextDim) || !cursorBar(card, ColorFocus) || !hasBg(card, ColorSurfaceRaised) {
-		t.Fatal("a selected card should be raised, with the status stripe and the cursor bar")
+	if !painted(card, "▄", ColorTextDim) || !painted(card, "█", ColorTextDim) || !hasBg(card, ColorSurfaceRaised) {
+		t.Fatal("a selected card should be raised, with a full-width status stripe")
 	}
 	if card := m.sessionCard(s, false, 40, false, false); hasBg(card, ColorSurfaceRaised) {
 		t.Fatal("an unselected card is not raised")
@@ -83,14 +80,17 @@ func TestSessionCardSelectionKeepsStatusStripe(t *testing.T) {
 func TestHomeCardSelectionFollowsFocus(t *testing.T) {
 	m := homeTestModel()
 	m.width = 160
+	// The stripe style marks the cursor with a full-width stripe, not a
+	// focus color, so the filled style shows the focus.
+	m.appearance = appearance{statusStyle: styleFilled}
 	main := func(m model) string { return m.mainColumn(&ctx{m: &m}, m.layout()) }
-	for k, bar := range map[container]color.Color{mainPane: ColorFocus, leftSidebar: ColorTextDim} {
+	for k, border := range map[container]color.Color{mainPane: ColorFocus, leftSidebar: ColorTextDim} {
 		out := main(withFocus(m, k))
-		if !cursorBar(out, bar) || !hasBg(out, ColorSurfaceRaised) {
-			t.Fatalf("focus on %v: the selected card should be raised, with the cursor bar in %v", k, bar)
+		if !cursorBorder(out, border) || !hasBg(out, ColorSurfaceRaised) {
+			t.Fatalf("focus on %v: the selected card should be raised, with the border in %v", k, border)
 		}
-		if k != mainPane && cursorBar(out, ColorFocus) {
-			t.Fatalf("focus on %v: the cursor bar should not be bright", k)
+		if k != mainPane && cursorBorder(out, ColorFocus) {
+			t.Fatalf("focus on %v: the border should not be bright", k)
 		}
 	}
 }

@@ -13,7 +13,7 @@ import (
 type cardFrame struct {
 	mark     color.Color // stripe color: sessionColor, or ColorBlocked
 	border   color.Color // filled style only; ColorBorder unless waiting/blocked
-	selected bool        // the cursor's card: ColorCardCursor and the cursor bar; the stripe keeps its color
+	selected bool        // the cursor's card: ColorCardCursor and the cursor color (filled: border, dot: bar, stripe: full-width stripe, dim without focus)
 }
 
 func (m model) cardGap() bool { return m.appearance.statusStyle == styleFilled }
@@ -98,13 +98,19 @@ func (m model) cardRows(f cardFrame, body []string, cardW int) []string {
 		return sb.String()
 	}
 
-	// The selected card gets the cursor bar at its left edge, as the sidebar
-	// trees do: bright while the main pane has focus, dim otherwise.
+	// The selected card gets the cursor color, as the sidebar trees do:
+	// bright while the main pane has focus, dim otherwise. The filled style
+	// draws its border in it and the dot style a bar at the left edge. The
+	// stripe style keeps the status color while focused and goes dim
+	// otherwise.
 	var cursor color.Color
+	mark := f.mark
 	if f.selected {
 		cursor = ColorTextDim
 		if m.mainFocused() {
 			cursor = ColorFocus
+		} else {
+			mark = cursor
 		}
 	}
 
@@ -130,25 +136,28 @@ func (m model) cardRows(f cardFrame, body []string, cardW int) []string {
 
 	top, bot := strings.Repeat("▄", cardW), strings.Repeat("▀", cardW)
 	topRow, botRow := edge(surface).Render(top), edge(surface).Render(bot)
-	col0 := bg + " " + "\x1b[m"
-	if cursor != nil {
-		col0 = edge(cursor).Background(surface).Render("▌")
-	}
-	if m.appearance.statusStyle == styleStripe {
+	var col0 string
+	switch {
+	case m.appearance.statusStyle == styleStripe:
 		// The stripe is the right half of col0, on the terminal background,
 		// so the surface starts in the next cell. Each cell then holds two
 		// colors only, and the stripe runs through the edge rows to span the
 		// card's whole height.
-		// The cursor bar takes col0's left half on the text rows. The corner
-		// cells already hold two colors, so the bar stops short of them.
-		col0 = fgStyle(f.mark).Render("▐")
-		if cursor != nil {
-			col0 = fgStyle(f.mark).Background(cursor).Render("▐")
+		// The selected card's stripe fills all of col0 instead.
+		bar, topCorner, botCorner := "▐", "▗", "▝"
+		if f.selected {
+			bar, topCorner, botCorner = "█", "▄", "▀"
 		}
+		stripe := fgStyle(mark)
+		col0 = stripe.Render(bar)
 		if cardW > 0 {
-			topRow = fgStyle(f.mark).Render("▗") + edge(surface).Render(strings.Repeat("▄", cardW-1))
-			botRow = fgStyle(f.mark).Render("▝") + edge(surface).Render(strings.Repeat("▀", cardW-1))
+			topRow = stripe.Render(topCorner) + edge(surface).Render(strings.Repeat("▄", cardW-1))
+			botRow = stripe.Render(botCorner) + edge(surface).Render(strings.Repeat("▀", cardW-1))
 		}
+	case cursor != nil:
+		col0 = edge(cursor).Background(surface).Render("▌")
+	default:
+		col0 = bg + " " + "\x1b[m"
 	}
 	pad := fill.Render(" ")
 	if cardW < 2 {
