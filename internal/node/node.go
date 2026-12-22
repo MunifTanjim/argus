@@ -197,6 +197,9 @@ func (d *Node) SetLogger(l *slog.Logger) {
 // scan rescans discovery, logging any failure.
 func (d *Node) scan(ctx context.Context) {
 	for _, disc := range d.discs {
+		if ctx.Err() != nil {
+			return
+		}
 		if err := disc.ScanOnce(ctx); err != nil {
 			d.log.Warn("discovery scan failed", "err", err)
 		}

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode/parser"
@@ -23,15 +24,22 @@ import (
 // Agent is the adapter's coding-agent identifier, stored on every session it owns.
 const Agent = "claude"
 
-// runPS snapshots all processes as "<pid> <tty> <stat> <args...>" lines. A
-// package var so tests can stub it. Claude Code disguises its process name as a
-// version string, so tmux's pane_current_command is unreliable; the real
-// foreground process per tty is authoritative.
-var runPS = func() (string, error) {
+// runPS snapshots all processes as "<pid> <tty> <stat> <args...>" lines. Claude
+// Code disguises its process name as a version string, so tmux's
+// pane_current_command is unreliable; the real foreground process per tty is
+// authoritative.
+func runPS() (string, error) {
+	if fn := psOverride.Load(); fn != nil {
+		return (*fn)()
+	}
 	cmd := shell.NewCommand("ps", "-ax", "-o", "pid=", "-o", "tty=", "-o", "stat=", "-o", "args=")
 	err := cmd.Run()
 	return cmd.StdOut().String(), err
 }
+
+// psOverride stubs runPS in tests. Atomic because a scan another test left
+// running may read it while a test swaps it.
+var psOverride atomic.Pointer[func() (string, error)]
 
 // normalizeTTY strips a leading "/dev/" so tmux's "/dev/ttys002" matches ps's
 // "ttys002".
@@ -257,6 +265,10 @@ func (d *Discoverer) ScanOnce(ctx context.Context) error {
 
 	found := buildDiscovered(procs, paneByTTY, listProcSessions(claudeSessionsDir()))
 	for i := range found {
+		// Reading a transcript can take seconds; a stopped node must not go on.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		found[i].Summary, found[i].StatusHint = d.cachedTranscript(found[i].TranscriptPath)
 	}
 	d.reg.ReconcileSessions(Agent, found)
@@ -268,14 +280,16 @@ func (d *Discoverer) ScanOnce(ctx context.Context) error {
 // NormalizeTTYForTest exposes normalizeTTY to external test packages.
 func NormalizeTTYForTest(tty string) string { return normalizeTTY(tty) }
 
-// SetSessionsDirForTest overrides the proc-session dir ("" restores default).
-func SetSessionsDirForTest(dir string) { claudeSessionsDirOverride = dir }
+// SetSessionsDirForTest overrides the proc-session dir and returns a restore func.
+func SetSessionsDirForTest(dir string) (restore func()) {
+	prev := sessionsDirOverride.Swap(&dir)
+	return func() { sessionsDirOverride.Store(prev) }
+}
 
 // SetRunPSForTest swaps the ps command and returns a restore func.
 func SetRunPSForTest(fn func() (string, error)) (restore func()) {
-	prev := runPS
-	runPS = fn
-	return func() { runPS = prev }
+	prev := psOverride.Swap(&fn)
+	return func() { psOverride.Store(prev) }
 }
 
 // transcriptPathFor returns sid's transcript: projDir's file, else a unique match in
