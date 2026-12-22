@@ -186,6 +186,23 @@ func TestIsFocusedNoServer(t *testing.T) {
 	}
 }
 
+// listPanesWithPath lists the panes once every one reports a current path:
+// tmux reads it from the pane's foreground process, which a just-started pane
+// may not have yet.
+func listPanesWithPath(t *testing.T, c *Client) []Pane {
+	t.Helper()
+	var panes []Pane
+	var err error
+	waitFor(func() bool {
+		panes, err = c.ListPanes(context.Background())
+		return err == nil && len(panes) > 0 && !slices.ContainsFunc(panes, func(p Pane) bool { return p.CurrentPath == "" })
+	})
+	if err != nil {
+		t.Fatalf("ListPanes: %v", err)
+	}
+	return panes
+}
+
 // testClient returns a Client on a throwaway tmux socket, killed at test end.
 // Skips if tmux is not installed.
 func testClient(t *testing.T) *Client {
@@ -193,7 +210,7 @@ func testClient(t *testing.T) *Client {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
-	socket := "argus-test-" + t.Name()
+	socket := t.Name()
 	c := New(socket)
 	t.Cleanup(func() {
 		// Best effort; ignore error if the server is already gone.
@@ -330,10 +347,7 @@ func TestNewSessionAndListPanes(t *testing.T) {
 		t.Fatalf("want pane id like %%N, got %q", paneID)
 	}
 
-	panes, err := c.ListPanes(ctx)
-	if err != nil {
-		t.Fatalf("ListPanes: %v", err)
-	}
+	panes := listPanesWithPath(t, c)
 	if len(panes) != 1 {
 		t.Fatalf("want 1 pane, got %d: %+v", len(panes), panes)
 	}
@@ -412,10 +426,7 @@ func TestNewSessionCwdAndKillPane(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	panes, err := c.ListPanes(ctx)
-	if err != nil {
-		t.Fatalf("ListPanes: %v", err)
-	}
+	panes := listPanesWithPath(t, c)
 	// macOS prefixes TMPDIR paths with /private; allow suffix match.
 	if len(panes) != 1 || !endsWith(panes[0].CurrentPath, baseOf(dir)) {
 		t.Fatalf("cwd not honored: %+v (want under %s)", panes, dir)
