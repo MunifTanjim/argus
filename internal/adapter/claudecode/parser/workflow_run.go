@@ -26,8 +26,8 @@ type WorkflowRun struct {
 
 // WorkflowAgentTraces returns the ids of the run's agents that have a
 // transcript (subagents/workflows/<runID>/agent-<agentID>.jsonl). Results are
-// cached until the run directory's entries change, so live polls only stat
-// it. Callers must not modify the map.
+// cached until the run directory's entries change, so polls of a settled run
+// only stat it. Callers must not modify the map.
 func WorkflowAgentTraces(rootPath, runID string) map[string]bool {
 	dir := filepath.Join(subagentsDir(rootPath), "workflows", runID)
 	st, err := stampOf(dir)
@@ -99,7 +99,7 @@ func ReadWorkflowRun(rootPath, runID string, ended bool) (WorkflowRun, bool, err
 		return WorkflowRun{}, false, nil
 	}
 	key := summaryPath + "\x00" + strconv.FormatBool(ended)
-	stamp := [2]fileStamp{ss, js}
+	stamp := stampPair{ss, js}
 	if run, ok := runCache.get(key, stamp); ok {
 		return run, true, nil
 	}
@@ -162,7 +162,7 @@ func ReadWorkflowFinal(rootPath, runID string) (string, error) {
 
 var (
 	finalCache  = newStampCache[fileStamp, string](stampCacheMax)
-	runCache    = newStampCache[[2]fileStamp, WorkflowRun](stampCacheMax)
+	runCache    = newStampCache[stampPair, WorkflowRun](stampCacheMax)
 	tracesCache = newStampCache[fileStamp, map[string]bool](stampCacheMax)
 )
 

@@ -279,8 +279,13 @@ func TestReadWorkflowRunSummaryEndedMarksRunningFailed(t *testing.T) {
 	}
 }
 
+// testStamp is settled unless negative.
+type testStamp int
+
+func (s testStamp) settled() bool { return s >= 0 }
+
 func TestStampCacheBounded(t *testing.T) {
-	c := newStampCache[int, int](2)
+	c := newStampCache[testStamp, int](2)
 	c.put("a", 1, 10)
 	c.put("b", 1, 20)
 	c.put("b", 2, 21) // replacing a key does not count toward the bound
@@ -296,5 +301,9 @@ func TestStampCacheBounded(t *testing.T) {
 	}
 	if v, ok := c.get("c", 1); !ok || v != 30 {
 		t.Errorf("c: %v %v", v, ok)
+	}
+	c.put("c", -1, 31)
+	if _, ok := c.get("c", -1); ok {
+		t.Error("a value under an unsettled stamp must not be cached")
 	}
 }
