@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/transcript"
@@ -39,22 +38,21 @@ func isLiveRoot(sessionsRoot string) bool {
 	return err == nil && filepath.Clean(sessionsRoot) == filepath.Join(dir, "sessions")
 }
 
-// activeDiscoverer is the live daemon client, if any; subagent lookups ask the
-// daemon before Codex's state DB.
-var activeDiscoverer atomic.Pointer[discoverer]
-
 const daemonLookupTimeout = time.Second
 
-func daemonConn() *rpcConn {
-	if d := activeDiscoverer.Load(); d != nil {
-		return d.conn()
+// daemonConn is the discoverer's daemon client, if any; subagent lookups ask
+// the daemon before Codex's state DB. A nil discoverer has none.
+func (d *discoverer) daemonConn() *rpcConn {
+	if d == nil {
+		return nil
 	}
-	return nil
+	return d.conn()
 }
 
 // subagentLinker resolves spawn_agent entries of one thread to their children.
 // It opens Codex's state DB at most once and only when the daemon cannot answer.
 type subagentLinker struct {
+	daemon       *discoverer // the owning node's discoverer; nil reads files only
 	parent       string
 	sessionsRoot string
 	turns        map[string]string // spawn call id -> turn id, for the daemon lookup
@@ -154,7 +152,7 @@ func (l *subagentLinker) child(callID, childID, output string) (childThread, boo
 // daemonChildID finds the child of a v2 spawn from the subAgentActivity item
 // the daemon records for the spawn call (its id is the call id).
 func (l *subagentLinker) daemonChildID(callID string) string {
-	c, turn := daemonConn(), l.turns[callID]
+	c, turn := l.daemon.daemonConn(), l.turns[callID]
 	if c == nil || turn == "" || !isLiveRoot(l.sessionsRoot) {
 		return ""
 	}
@@ -184,15 +182,15 @@ func (l *subagentLinker) childByID(id string) (childThread, bool) {
 	if !isLiveRoot(l.sessionsRoot) {
 		return childThread{}, false
 	}
-	if c, ok := daemonThread(id); ok {
+	if c, ok := daemonThread(l.daemon, id); ok {
 		return c, true
 	}
 	return dbChildByID(l.stateDB(), id)
 }
 
 // daemonThread reads a thread's rollout path and nickname from the daemon.
-func daemonThread(id string) (childThread, bool) {
-	c := daemonConn()
+func daemonThread(d *discoverer, id string) (childThread, bool) {
+	c := d.daemonConn()
 	if c == nil {
 		return childThread{}, false
 	}
@@ -213,7 +211,7 @@ func daemonThread(id string) (childThread, bool) {
 
 // subagentRollout finds a subagent's rollout: cached, then the daemon, then the
 // state DB, then a search of sessionsRoot.
-func subagentRollout(sessionsRoot, id string) string {
+func subagentRollout(daemon *discoverer, sessionsRoot, id string) string {
 	key := threadKey{sessionsRoot, id}
 	linkMu.Lock()
 	p := rolloutByID[key]
@@ -221,7 +219,7 @@ func subagentRollout(sessionsRoot, id string) string {
 	if p != "" {
 		return p
 	}
-	l := subagentLinker{sessionsRoot: sessionsRoot}
+	l := subagentLinker{daemon: daemon, sessionsRoot: sessionsRoot}
 	defer l.close()
 	if c, ok := l.childByID(id); ok {
 		p = c.rollout

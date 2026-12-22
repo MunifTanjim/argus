@@ -126,7 +126,7 @@ func hasProject(ps []session.HistoryProject, cwd string) bool {
 func TestCodexHistoryTranscriptPathGuard(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)
-	if _, err := ReadHistoryTranscript("/etc/passwd"); err == nil {
+	if _, err := readHistoryTranscript(nil, "/etc/passwd"); err == nil {
 		t.Error("expected error reading path outside codex sessions root")
 	}
 }

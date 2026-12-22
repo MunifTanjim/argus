@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"os"
@@ -64,7 +63,7 @@ func writeV2Fixture(t *testing.T) (parentPath string) {
 }
 
 func TestV2SpawnLinksChildByAgentPath(t *testing.T) {
-	view, err := ReadTranscriptView(writeV2Fixture(t))
+	view, err := readTranscriptView(nil, writeV2Fixture(t), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +85,7 @@ func TestV2SpawnLinksChildByAgentPath(t *testing.T) {
 }
 
 func TestV2SubagentViewSkipsForkedParentHistory(t *testing.T) {
-	view, ok, err := ReadSubagentView(writeV2Fixture(t), v2Child)
+	view, ok, err := readSubagentView(nil, writeV2Fixture(t), v2Child)
 	if err != nil || !ok {
 		t.Fatalf("ReadSubagentView: ok=%v err=%v", ok, err)
 	}
@@ -101,10 +100,11 @@ func TestV2SubagentViewSkipsForkedParentHistory(t *testing.T) {
 	}
 }
 
-// The daemon answers before the state DB: with no DB at all, the spawn still
-// links through the daemon's subAgentActivity item and thread record.
-func TestV2SpawnLinksThroughDaemon(t *testing.T) {
-	childRollout := ""
+// connectV2Daemon connects d to a fake daemon that knows the v2 fixture's
+// spawn: its subAgentActivity item and the child's thread record, whose rollout
+// path is read from *childRollout.
+func connectV2Daemon(t *testing.T, d *discoverer, childRollout *string) {
+	t.Helper()
 	st := &daemonState{threads: map[string]map[string]any{}}
 	f := newFakeDaemon(t, func(method string, params json.RawMessage) (any, *rpcError) {
 		switch method {
@@ -114,17 +114,14 @@ func TestV2SpawnLinksThroughDaemon(t *testing.T) {
 				"agentThreadId": v2Child, "agentPath": "/root/sleep_demo"}}}}, nil
 		case "thread/read":
 			if requestThreadID(params) == v2Child {
-				return map[string]any{"thread": map[string]any{"id": v2Child, "path": childRollout, "agentNickname": "Newton"}}, nil
+				return map[string]any{"thread": map[string]any{"id": v2Child, "path": *childRollout, "agentNickname": "Newton"}}, nil
 			}
 		}
 		return st.handle(method, params)
 	})
-	d := newDiscoverer(registry.New(), nil)
 	d.sockPath = func() (string, error) { return f.sock, nil }
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	d.ctx = ctx
-	go d.runPump(ctx)
+	t.Cleanup(d.Close)
+	d.startPump()
 	deadline := time.Now().Add(3 * time.Second)
 	for d.conn() == nil {
 		if time.Now().After(deadline) {
@@ -132,16 +129,22 @@ func TestV2SpawnLinksThroughDaemon(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
 
-	parent := writeV2Fixture(t)
-	childRollout = filepath.Join(filepath.Dir(parent), "rollout-2026-10-10T03-09-17-"+v2Child+".jsonl")
+// writeV2FixtureNoDB writes the v2 fixture without Codex's state DB, so only the
+// daemon can link the spawn, and returns the parent and child rollout paths.
+func writeV2FixtureNoDB(t *testing.T) (parent, child string) {
+	t.Helper()
+	parent = writeV2Fixture(t)
+	child = filepath.Join(filepath.Dir(parent), "rollout-2026-10-10T03-09-17-"+v2Child+".jsonl")
 	if err := os.Remove(filepath.Join(os.Getenv("CODEX_HOME"), "state_5.sqlite")); err != nil {
 		t.Fatal(err)
 	}
-	view, err := ReadTranscriptView(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	return parent, child
+}
+
+func assertDaemonLinked(t *testing.T, view transcript.TranscriptView) {
+	t.Helper()
 	for _, e := range view.Entries {
 		if baseToolName(e.ToolName) == "spawn_agent" {
 			if s := e.Subagents[0]; s.ID != v2Child || s.Name != "Newton" || !s.HasTrace {
@@ -151,6 +154,35 @@ func TestV2SpawnLinksThroughDaemon(t *testing.T) {
 		}
 	}
 	t.Fatal("no spawn_agent entry")
+}
+
+// The daemon answers before the state DB: with no DB at all, the spawn still
+// links through the daemon's subAgentActivity item and thread record.
+func TestV2SpawnLinksThroughDaemon(t *testing.T) {
+	parent, child := writeV2FixtureNoDB(t)
+	d := newDiscoverer(registry.New(), nil)
+	connectV2Daemon(t, d, &child)
+	view, err := readTranscriptView(d, parent, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDaemonLinked(t, view)
+}
+
+// Each node's adapter asks its own discoverer's daemon: closing another node's
+// discoverer, even one created later, leaves this one's subagent links intact.
+func TestV2SpawnLinksThroughOwnDaemonAfterOtherCloses(t *testing.T) {
+	parent, child := writeV2FixtureNoDB(t)
+	a := New().(*cxAdapter)
+	connectV2Daemon(t, a.NewDiscoverer(registry.New(), nil).(*discoverer), &child)
+	b := New().(*cxAdapter)
+	b.NewDiscoverer(registry.New(), nil).(*discoverer).Close()
+
+	view, err := a.ReadTranscriptView(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertDaemonLinked(t, view)
 }
 
 // The parent rollout's SubAgentActivity items link a v2 spawn by call id and give
@@ -170,7 +202,7 @@ func TestV2SubagentStatusFromActivity(t *testing.T) {
 	}
 	f.Close()
 	status := func() string {
-		view, err := ReadTranscriptView(parent)
+		view, err := readTranscriptView(nil, parent, false)
 		if err != nil {
 			t.Fatal(err)
 		}
