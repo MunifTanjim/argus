@@ -23,27 +23,25 @@ String transcriptKey(String sessionId, String? agentSessionId) =>
 /// Opens (or re-opens) a subscription and seeds the store with the catch-up
 /// delta. Sends have_entries = current cached length (0 for disk-restored
 /// entries) so the server can send a minimal catch-up after a reconnect.
-/// Returns the subscription id.
-Future<String> subscribeTranscript(
+Future<void> subscribeTranscript(
   GatewayClient client,
   TranscriptNotifier store, {
   required String sessionId,
   String? agentId,
+  required String subId,
 }) async {
-  final sub = newSubId();
-  store.setSubId(sub);
+  store.setSubId(subId);
   try {
     final result = await client.call('transcript.subscribe', {
-      'sub_id': sub,
+      'sub_id': subId,
       'session_id': sessionId,
       if (agentId != null && agentId.isNotEmpty) 'agent_id': agentId,
       'have_entries': store.haveEntries,
     });
     store.applyDelta(TranscriptDelta.fromJson(result as Map<String, dynamic>));
   } catch (e) {
-    store.setError(sub, e);
+    store.setError(subId, e);
   }
-  return sub;
 }
 
 /// Brings [store] up to date with one catch-up and no live stream, so the
@@ -57,7 +55,8 @@ Future<void> prefetchTranscript(
   if (store.streaming || store.prefetching) return;
   store.beginPrefetch();
   try {
-    final sub = await subscribeTranscript(client, store, sessionId: sessionId);
+    final sub = newSubId();
+    await subscribeTranscript(client, store, sessionId: sessionId, subId: sub);
     unsubscribeTranscript(client, sub);
   } finally {
     store.endPrefetch();
@@ -100,17 +99,22 @@ class TranscriptController implements TranscriptSubscription {
 
   StreamSubscription<RpcMessage>? _sub;
 
+  // This controller's own subscription. A screen that replaces this one can
+  // subscribe the same store before this one is disposed, so the store's
+  // current sub id can belong to the replacement.
+  final String _subId = newSubId();
+
   void start() {
     store.attach();
     _sub = client.notifications.listen((m) => dispatchDelta(m, store));
-    subscribeTranscript(client, store, sessionId: sessionId, agentId: agentId);
+    subscribeTranscript(client, store,
+        sessionId: sessionId, agentId: agentId, subId: _subId);
   }
 
   @override
   void dispose() {
     store.detach();
     _sub?.cancel();
-    final sub = store.currentSubId;
-    if (sub != null) unsubscribeTranscript(client, sub);
+    unsubscribeTranscript(client, _subId);
   }
 }

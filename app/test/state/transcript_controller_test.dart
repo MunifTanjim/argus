@@ -20,7 +20,8 @@ void main() {
     addTearDown(container.dispose);
     final store = container.read(transcriptProvider('sess').notifier);
 
-    final fut = subscribeTranscript(client, store, sessionId: 'sess');
+    final fut = subscribeTranscript(client, store,
+        sessionId: 'sess', subId: 'sub1');
     final req = jsonDecode(sent.single.trim()) as Map;
     expect(req['method'], 'transcript.subscribe');
     expect((req['params'] as Map)['session_id'], 'sess');
@@ -48,7 +49,8 @@ void main() {
       const Entry(id: 'b', kind: EntryKind.user, text: 'b'),
     ]);
 
-    final fut = subscribeTranscript(client, store, sessionId: 'sess');
+    final fut = subscribeTranscript(client, store,
+        sessionId: 'sess', subId: 'sub1');
     final req = jsonDecode(sent.single.trim()) as Map;
     expect((req['params'] as Map)['have_entries'], 0);
     final id = req['id'] as String;
@@ -204,5 +206,41 @@ void main() {
     final state = container.read(transcriptProvider('sess'));
     expect(state.error, isNull);
     expect(state.entries.single.id, 'screen');
+  });
+
+  test('a screen that closes after its replacement opened keeps the new stream',
+      () async {
+    final incoming = StreamController<RpcMessage>.broadcast();
+    final sent = <String>[];
+    final client = RpcClient(incoming: incoming.stream, sendFrame: sent.add);
+    addTearDown(client.close);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final store = container.read(transcriptProvider('sess').notifier);
+    String subOf(int i) =>
+        ((jsonDecode(sent[i].trim()) as Map)['params'] as Map)['sub_id']
+            as String;
+
+    final old =
+        TranscriptController(client: client, store: store, sessionId: 'sess')
+          ..start();
+    final replacement =
+        TranscriptController(client: client, store: store, sessionId: 'sess')
+          ..start();
+    addTearDown(replacement.dispose);
+    final oldSub = subOf(0), newSub = subOf(1);
+    sent.clear();
+
+    old.dispose();
+    final unsub = jsonDecode(sent.single.trim()) as Map;
+    expect(unsub['method'], 'transcript.unsubscribe');
+    expect((unsub['params'] as Map)['sub_id'], oldSub);
+    expect(store.streaming, isTrue);
+
+    incoming.add(RpcMessage.fromJson(jsonDecode(
+        '{"jsonrpc":"2.0","method":"transcript.delta","params":{"sub_id":'
+        '"$newSub","from_index":0,"entries":[$_chunk]}}')));
+    await pumpEventQueue();
+    expect(container.read(transcriptProvider('sess')).entries.single.id, 'c1');
   });
 }

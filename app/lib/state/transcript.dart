@@ -127,10 +127,6 @@ class TranscriptNotifier extends Notifier<TranscriptState> {
 
   void endPrefetch() => _prefetching = false;
 
-  /// Public reads for the controller, which lives outside the notifier and so
-  /// cannot touch the protected [state] directly.
-  String? get currentSubId => state.subId;
-
   /// Entries the node may assume we hold: none for disk-restored entries,
   /// since the first catch-up replaces them.
   int get haveEntries => state.fromDisk ? 0 : state.entries.length;
