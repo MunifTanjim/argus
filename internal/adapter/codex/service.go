@@ -59,6 +59,8 @@ type discoverer struct {
 	retry    time.Duration
 
 	pumpOnce   sync.Once
+	pumpDone   chan struct{} // closed once the pump has ended, or by Close when it never started
+	stop       context.CancelFunc
 	settleOnce sync.Once
 	settled    chan struct{}
 
@@ -92,10 +94,13 @@ type discoverer struct {
 }
 
 func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) *discoverer {
+	ctx, stop := context.WithCancel(context.Background())
 	d := &discoverer{
 		reg:      reg,
 		sockPath: daemonSocketPath,
-		ctx:      context.Background(),
+		ctx:      ctx,
+		stop:     stop,
+		pumpDone: make(chan struct{}),
 		retry:    3 * time.Second,
 		settled:  make(chan struct{}),
 		threads:  map[string]*threadEntry{},
@@ -169,7 +174,20 @@ func (d *discoverer) setConn(c *rpcConn) {
 }
 
 func (d *discoverer) startPump() {
-	d.pumpOnce.Do(func() { go d.runPump(d.ctx) })
+	d.pumpOnce.Do(func() {
+		go func() {
+			defer close(d.pumpDone)
+			d.runPump(d.ctx)
+		}()
+	})
+}
+
+// Close stops the daemon pump and waits for it to end. A pump that never
+// started never will.
+func (d *discoverer) Close() {
+	d.pumpOnce.Do(func() { close(d.pumpDone) })
+	d.stop()
+	<-d.pumpDone
 }
 
 // daemonDown reports whether err means no daemon listens on the socket. That is

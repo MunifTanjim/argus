@@ -41,7 +41,7 @@ func (d *Node) applyHook(ctx context.Context, a adapter.Adapter, ev adapter.Hook
 	// Rescan only for lifecycle events; per-tool-call hooks come from known
 	// sessions and scanning is pure churn.
 	if a.RescanOnHook(ev) {
-		go d.scan(context.Background())
+		d.bg.Go(d.scan)
 	}
 	return s, alive
 }

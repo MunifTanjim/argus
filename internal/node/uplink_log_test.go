@@ -84,7 +84,7 @@ func TestRunLogsServingLocalAPI(t *testing.T) {
 	sock := shortSocket(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = d.Run(ctx, sock) }()
+	serveNode(t, ctx, d, sock)
 
 	waitFor(t, func() bool { return strings.Contains(logs.String(), "serving local API") })
 }

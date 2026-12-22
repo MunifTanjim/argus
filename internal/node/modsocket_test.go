@@ -456,7 +456,7 @@ func TestRunServesModSocket(t *testing.T) {
 	defer cancel()
 	d := newNode(map[session.TmuxServer]*tmux.Client{})
 	socket := shortSocket(t)
-	go func() { _ = d.Run(ctx, socket) }()
+	serveNode(t, ctx, d, socket)
 
 	client := modSocketClient(socket)
 	var res *http.Response

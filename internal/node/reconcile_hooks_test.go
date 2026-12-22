@@ -88,7 +88,7 @@ func TestReconcileHooksReloadsCodexMCPServers(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go func() { _ = d.Run(ctx, shortSocket(t)) }()
+	serveNode(t, ctx, d, shortSocket(t))
 	timeout := time.After(5 * time.Second)
 	for {
 		select {

@@ -72,7 +72,7 @@ func TestPermissionRequestParksWithoutViewer(t *testing.T) {
 
 	d := newNode(map[session.TmuxServer]*tmux.Client{})
 	socket := shortSocket(t)
-	go func() { _ = d.Run(ctx, socket) }()
+	serveNode(t, ctx, d, socket)
 
 	// The hook subprocess and the TUI are distinct connections; neither ever pings.
 	hookClient := dialWithRetry(t, socket)
@@ -121,7 +121,7 @@ func TestPermissionRequestUnblocksOnHookDisconnect(t *testing.T) {
 
 	d := newNode(map[session.TmuxServer]*tmux.Client{})
 	socket := shortSocket(t)
-	go func() { _ = d.Run(ctx, socket) }()
+	serveNode(t, ctx, d, socket)
 
 	hookClient := dialWithRetry(t, socket)
 	go func() {

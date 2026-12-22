@@ -49,6 +49,7 @@ type Node struct {
 	adapters    map[string]adapter.Adapter
 	procTable   func(context.Context) (procwalk.Table, error)
 	discs       []adapter.Discoverer
+	bg          background // rescans and other work that must end with the node
 	server      *api.Server
 	clients     map[session.TmuxServer]*tmux.Client
 
@@ -191,6 +192,16 @@ func (d *Node) SetLogger(l *slog.Logger) {
 	if l != nil {
 		d.log = l
 		d.server.SetLogger(l) // also turn on per-request logging
+	}
+}
+
+// closeDiscoverers stops the discoverers' background work, so a stopped node
+// leaves none running.
+func (d *Node) closeDiscoverers() {
+	for _, disc := range d.discs {
+		if c, ok := disc.(adapter.Closer); ok {
+			c.Close()
+		}
 	}
 }
 
@@ -649,6 +660,8 @@ func (d *Node) Run(ctx context.Context, socketPath string) error {
 	if err != nil {
 		return err
 	}
+	defer d.closeDiscoverers()
+	defer d.bg.Stop() // before the discoverers close: rescans use them
 	defer d.scripts.Close()
 	defer d.dropAllTerms()
 	d.log.Info("serving local API", "socket", socketPath)
@@ -693,12 +706,12 @@ func (d *Node) Run(ctx context.Context, socketPath string) error {
 	go d.uploads.run(ctx, uploadSweepInterval)
 
 	// Subsequent scans are on demand (client refresh, hook events, spawn/kill).
-	go func() {
-		d.scan(ctx)
+	d.bg.Go(func(bgCtx context.Context) {
+		d.scan(bgCtx)
 		if d.orch != nil {
-			d.orchSettle(ctx)
+			d.orchSettle(bgCtx)
 		}
-	}()
+	})
 
 	// Detach any live terminal whose session ends, so a viewer never lands on the
 	// bare shell the agent leaves behind.

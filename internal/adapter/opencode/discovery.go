@@ -43,7 +43,9 @@ type discoverer struct {
 	wake   chan struct{}      // signals the event pump to dial now instead of after its retry delay
 
 	pumpOnce    sync.Once
-	pumpStarted atomic.Bool // set when the event pump goroutine has been launched
+	pumpStarted atomic.Bool   // set when the event pump goroutine has been launched
+	pumpDone    chan struct{} // closed once the pump has ended, or by Close when it never started
+	stop        context.CancelFunc
 	seeded      atomic.Bool // idle-seed done (set only after a successful seed, so a transient error retries)
 	ctx         context.Context
 
@@ -83,10 +85,13 @@ type pendingField struct {
 // clients supplies the argus tmux server, used only to adopt spawned terminal
 // panes; the live session list itself stays presence-driven, not pane-driven.
 func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) *discoverer {
+	ctx, stop := context.WithCancel(context.Background())
 	d := &discoverer{
 		reg:       reg,
 		argusTmux: clients[session.TmuxServerArgus],
-		ctx:       context.Background(),
+		ctx:       ctx,
+		stop:      stop,
+		pumpDone:  make(chan struct{}),
 		presence:  map[string]*presenceEntry{},
 		panes:     map[string]string{},
 		pendPerm:  map[string]string{},
@@ -107,6 +112,14 @@ func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.
 	return d
 }
 
+// Close stops the event pump and waits for it to end. A pump that never
+// started never will.
+func (d *discoverer) Close() {
+	d.pumpOnce.Do(func() { close(d.pumpDone) })
+	d.stop()
+	<-d.pumpDone
+}
+
 func (d *discoverer) ScanOnce(ctx context.Context) error {
 	// Start the live event pump on the first scan, before the dial check. The pump
 	// retries its own connection, so it must not depend on the service being
@@ -115,7 +128,10 @@ func (d *discoverer) ScanOnce(ctx context.Context) error {
 	// when a later scan backfills them.
 	d.pumpOnce.Do(func() {
 		d.pumpStarted.Store(true)
-		go d.runEventPump(d.ctx)
+		go func() {
+			defer close(d.pumpDone)
+			d.runEventPump(d.ctx)
+		}()
 	})
 	c, ok := d.dial()
 	if !ok {

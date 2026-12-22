@@ -34,7 +34,7 @@ func TestMCPListenerServesTools(t *testing.T) {
 	}
 	port := d.mcpListener.Addr().(*net.TCPAddr).Port
 	socket := shortSocket(t)
-	go func() { _ = d.Run(ctx, socket) }()
+	serveNode(t, ctx, d, socket)
 	dialWithRetry(t, socket).Close()
 
 	resp, err := postToolsList(port, "tok")
@@ -82,7 +82,7 @@ func TestMCPPortInUseKeepsNodeRunning(t *testing.T) {
 		t.Fatal("a failed bind left a listener")
 	}
 	socket := shortSocket(t)
-	go func() { _ = d.Run(ctx, socket) }()
+	serveNode(t, ctx, d, socket)
 	c := dialWithRetry(t, socket)
 	defer c.Close()
 }

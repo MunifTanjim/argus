@@ -103,6 +103,13 @@ type Discoverer interface {
 	ScanOnce(ctx context.Context) error
 }
 
+// Closer is a Discoverer with background work, such as an event pump, that
+// must stop when its node does. Close stops that work and waits for it to end;
+// the Discoverer does no background work after it.
+type Closer interface {
+	Close()
+}
+
 // Settler is a Discoverer that registers sessions in the background. Settled is
 // closed once its first sync has finished or failed.
 type Settler interface {
