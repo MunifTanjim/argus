@@ -106,7 +106,7 @@ func TestSessionCardSelectionUsesRaisedSurface(t *testing.T) {
 		Tmux: session.TmuxLocation{SessionName: "api-refactor", PaneID: "%3"},
 	}
 	selected := m.sessionCard(s, true, 78, false, false)
-	if !painted(selected, "▗", sessionColor(s)) || !hasBg(selected, ColorSurfaceRaised) {
+	if !painted(selected, "▄", sessionColor(s)) || !hasBg(selected, ColorSurfaceRaised) {
 		t.Errorf("selected card should be raised with the status stripe:\n%q", selected)
 	}
 	plain := m.sessionCard(s, false, 78, false, false)

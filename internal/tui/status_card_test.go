@@ -68,14 +68,14 @@ func TestStatusCardSurface(t *testing.T) {
 	}
 }
 
-// The selection raises the surface and adds the cursor bar; the stripe keeps its color,
-// so the status stays readable on the cursor's card.
+// The selection raises the surface and widens the stripe to the full cell; the
+// stripe keeps its color, so the status stays readable on the cursor's card.
 func TestStatusCardSelection(t *testing.T) {
 	m := cardModel(styleStripe)
 	f := cardFrame{mark: ColorAccent, selected: true}
 	out := m.statusCard(f, []string{"a"}, 12)
-	if !painted(out, "▗", ColorAccent) || !cursorBar(out, ColorFocus) {
-		t.Error("selected: the stripe should keep the mark color, with the cursor bar")
+	if !painted(out, "▄", ColorAccent) || !painted(out, "█", ColorAccent) || !painted(out, "▀", ColorAccent) {
+		t.Error("selected: the stripe should fill col0 in the mark color")
 	}
 	if !hasBg(out, ColorSurfaceRaised) {
 		t.Error("selected: the surface should be raised")
@@ -84,6 +84,25 @@ func TestStatusCardSelection(t *testing.T) {
 	f = cardFrame{mark: ColorAccent, border: ColorBorder, selected: true}
 	if out := m.statusCard(f, []string{"a"}, 12); !paintedOn(out, "┌", ColorFocus, ColorSurfaceRaised) || !paintedOn(out, "│", ColorFocus, ColorSurfaceRaised) || !paintedOn(out, "┐", ColorFocus, ColorSurfaceRaised) || !paintedOn(out, "┘", ColorFocus, ColorSurfaceRaised) {
 		t.Error("filled selected: the whole border should take the cursor color")
+	}
+}
+
+// While the main pane does not have focus, or a popup takes it, the selected
+// card's whole stripe takes the dim cursor color.
+func TestStatusCardStripeDimsWithoutFocus(t *testing.T) {
+	f := cardFrame{mark: ColorAccent, selected: true}
+	dim := ColorTextDim
+	focused := cardModel(styleStripe).statusCard(f, []string{"a"}, 12)
+	if !painted(focused, "█", ColorAccent) || painted(focused, "█", dim) {
+		t.Error("focused: the stripe should take the full mark color")
+	}
+	popup := cardModel(styleStripe)
+	popup.popups = append(popup.popups, nil)
+	for name, m := range map[string]model{"sidebar": withFocus(cardModel(styleStripe), leftSidebar), "popup": popup} {
+		blurred := m.statusCard(f, []string{"a"}, 12)
+		if !painted(blurred, "█", dim) || !painted(blurred, "▄", dim) || !painted(blurred, "▀", dim) || painted(blurred, "█", ColorAccent) {
+			t.Errorf("%s: the whole stripe should take the dim color", name)
+		}
 	}
 }
 
@@ -253,7 +272,7 @@ func TestStatusCardStripeSpansHeightAndPads(t *testing.T) {
 	}
 	f.selected = true
 	rows = strings.Split(m.statusCard(f, []string{"a"}, 12), "\n")
-	if !painted(rows[0], "▗", ColorAccent) || !painted(rows[2], "▝", ColorAccent) {
+	if !painted(rows[0], "▄", ColorAccent) || !painted(rows[2], "▀", ColorAccent) {
 		t.Error("the selected card's stripe does not reach the edge rows")
 	}
 }

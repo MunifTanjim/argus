@@ -210,7 +210,7 @@ func TestHomeWindowWithTiles(t *testing.T) {
 		t.Fatalf("the last card is not on screen:\n%s", strings.Join(lines, "\n"))
 	}
 	for _, l := range lines[name:] {
-		if strings.Contains(l, "▝") {
+		if strings.Contains(l, "▀▀") {
 			return
 		}
 	}
@@ -318,7 +318,7 @@ func TestWorkspaceWindowWithTiles(t *testing.T) {
 		t.Fatalf("the last card is not on screen:\n%s", strings.Join(lines, "\n"))
 	}
 	for _, l := range lines[name:] {
-		if strings.Contains(l, "▝") {
+		if strings.Contains(l, "▀▀") {
 			return
 		}
 	}

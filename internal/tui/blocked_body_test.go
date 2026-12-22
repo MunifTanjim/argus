@@ -155,7 +155,11 @@ func TestBlockedQuietPreviewIsInset(t *testing.T) {
 	for _, selected := range []bool{false, true} {
 		m := cardModel(styleStripe)
 		card := m.sessionCard(blockedPerm(), selected, 50, false, false)
-		if !painted(card, "▗", ColorBlocked) {
+		corner := "▗"
+		if selected {
+			corner = "▄"
+		}
+		if !painted(card, corner, ColorBlocked) {
 			t.Errorf("selected=%v: stripe is not painted ColorBlocked", selected)
 		}
 		inner := m.cardInnerWidth(50)

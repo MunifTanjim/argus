@@ -4,9 +4,9 @@
                                     │
  󰋜 Home                          3  │ ▐ 0  BLOCKED                ▐ 0  WAITING               ▐ 0  WORKING              
  HOME                             ⌄ │  ╭────────────────────────────────────────────────────────────────────────────╮
- ⌄ argus                            │ ▗│ Target for repo                                                            │▄▄
-▎  󰉋 repo                  main  2  │ ▐│                                                                            │  
-    repo-feat          feature  1  │ ▝│ filter:                                                                    │▀▀
+ ⌄ argus                            │ ▄│ Target for repo                                                            │▄▄
+▎  󰉋 repo                  main  2  │ █│                                                                            │  
+    repo-feat          feature  1  │ ▀│ filter:                                                                    │▀▀
                                     │ ▗│                                                                            │▄▄
                                     │ ▐│ ▎ main                                                                     │  
                                     │ ▝│   feature                                                                  │▀▀
