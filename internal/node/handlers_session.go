@@ -650,7 +650,7 @@ func (d *Node) spawn(ctx context.Context, p api.SpawnParams, presetID string) (a
 	// ps — which can lag the pane's creation. Retry with backoff so the session shows
 	// up without a manual refresh, stopping early once it's registered.
 	sid := string(session.TmuxServerArgus) + ":" + paneID
-	go d.rescanUntilRegistered(sid)
+	d.bg.Go(func(ctx context.Context) { d.rescanUntilRegistered(ctx, sid) })
 	return api.SpawnResult{SessionID: sid, PaneID: paneID}, nil
 }
 
@@ -691,20 +691,35 @@ func (d *Node) cwdError(action, cwd string) error {
 	}
 }
 
-// rescanUntilRegistered rescans discovery with backoff until the given session id
-// appears in the registry or the attempts are exhausted. Covers the window between a
-// spawned pane existing and the agent process becoming visible to discovery's ps probe.
-func (d *Node) rescanUntilRegistered(id string) {
-	// Leading 0 scans immediately (Sleep(0) is a no-op) to catch the fast case, then
-	// backs off while waiting for the process to appear in ps.
+// rescanUntilRegistered rescans discovery until the given session id appears in
+// the registry or the attempts are exhausted.
+func (d *Node) rescanUntilRegistered(ctx context.Context, id string) {
+	d.rescanUntil(ctx, func() bool {
+		_, ok := d.reg.Get(id)
+		return ok
+	})
+}
+
+// rescanUntil rescans discovery with backoff until done reports true, the
+// attempts are exhausted or ctx ends, and returns done's last answer. Covers the
+// window between a spawned pane existing and the agent process becoming visible
+// to discovery's ps probe.
+func (d *Node) rescanUntil(ctx context.Context, done func() bool) bool {
+	// Leading 0 scans immediately to catch the fast case, then backs off while
+	// waiting for the process to appear in ps.
 	backoffs := []time.Duration{0, 250 * time.Millisecond, 500 * time.Millisecond, 750 * time.Millisecond, 1500 * time.Millisecond, 2 * time.Second}
 	for _, wait := range backoffs {
-		time.Sleep(wait)
-		d.scan(context.Background())
-		if _, ok := d.reg.Get(id); ok {
-			return
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(wait):
+		}
+		d.scan(ctx)
+		if done() {
+			return true
 		}
 	}
+	return false
 }
 
 // spawnEnv returns extra environment assignments for a spawned command. An
@@ -731,7 +746,7 @@ func (d *Node) launchPane(ctx context.Context, sessionName, command string, args
 	if err != nil {
 		return "", err
 	}
-	go d.scan(context.Background())
+	d.bg.Go(d.scan)
 	return paneID, nil
 }
 
@@ -863,27 +878,24 @@ func (d *Node) spawnAndAdopt(ctx context.Context, agent, agentSessionID, cwd, ex
 	// Release before the wait so an unrelated launch is not blocked behind it.
 	unlock()
 
-	live, ok := d.waitControllable(sid, agent, agentSessionID)
+	live, ok := d.waitControllable(ctx, sid, agent, agentSessionID)
 	if !ok {
 		return "", &api.RPCError{Code: api.CodeInvalidRequest, Message: "session is starting; try again in a moment"}
 	}
 	return live, nil
 }
 
-// waitControllable rescans discovery with backoff until the session has adopted
-// its spawned pane (Controllable), covering the lag between the pane existing and
-// the agent process appearing in ps. It returns the id of the controllable record,
-// or false if none adopts in time.
-func (d *Node) waitControllable(id, agent, agentSessionID string) (string, bool) {
-	backoffs := []time.Duration{0, 250 * time.Millisecond, 500 * time.Millisecond, 750 * time.Millisecond, 1500 * time.Millisecond, 2 * time.Second}
-	for _, wait := range backoffs {
-		time.Sleep(wait)
-		d.scan(context.Background())
-		if live, ok := d.controllableFor(id, agent, agentSessionID); ok {
-			return live, true
-		}
-	}
-	return "", false
+// waitControllable rescans discovery until the session has adopted its spawned
+// pane (Controllable). It returns the id of the controllable record, or false if
+// none adopts in time.
+func (d *Node) waitControllable(ctx context.Context, id, agent, agentSessionID string) (string, bool) {
+	var live string
+	ok := d.rescanUntil(ctx, func() bool {
+		var ok bool
+		live, ok = d.controllableFor(id, agent, agentSessionID)
+		return ok
+	})
+	return live, ok
 }
 
 // controllableFor finds the controllable record for a launch: id itself, or the
@@ -966,7 +978,7 @@ func (d *Node) killSession(ctx context.Context, s session.Session) error {
 		return err
 	}
 	d.clearResuming(s)
-	go d.scan(context.Background())
+	d.bg.Go(d.scan)
 	return nil
 }
 

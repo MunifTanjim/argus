@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,4 +23,16 @@ func TestMain(m *testing.M) {
 	os.RemoveAll(dir)
 	cleanupTmux()
 	os.Exit(code)
+}
+
+// serveNode runs d until ctx ends and makes the test wait for it to stop, so
+// its rescans never overlap a later test's package-level seams.
+func serveNode(t *testing.T, ctx context.Context, d *Node, socket string) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = d.Run(ctx, socket)
+	}()
+	t.Cleanup(func() { <-done })
 }

@@ -65,7 +65,7 @@ func TestCaptureAndInputEndToEnd(t *testing.T) {
 	d.reg.SetInputPolicy(claudecode.Agent, nil)
 
 	socket := shortSocket(t)
-	go func() { _ = d.Run(ctx, socket) }()
+	serveNode(t, ctx, d, socket)
 
 	client := dialWithRetry(t, socket)
 	defer client.Close()
@@ -183,7 +183,7 @@ func TestSpawnAndKillEndToEnd(t *testing.T) {
 
 	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: tmuxClient})
 	socket := shortSocket(t)
-	go func() { _ = d.Run(ctx, socket) }()
+	serveNode(t, ctx, d, socket)
 	client := dialWithRetry(t, socket)
 	defer client.Close()
 
@@ -243,7 +243,7 @@ func TestRunRefusesWhenAlreadyRunning(t *testing.T) {
 
 	socket := shortSocket(t)
 	d1 := New()
-	go func() { _ = d1.Run(ctx, socket) }()
+	serveNode(t, ctx, d1, socket)
 	dialWithRetry(t, socket).Close() // wait until d1 is listening
 
 	d2 := New()

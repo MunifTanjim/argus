@@ -22,19 +22,7 @@ import (
 // newTestDiscoverer constructs a discoverer with the given registry and an
 // injected dial function returning c (ok=true) or (nil,false) when c is nil.
 func newTestDiscoverer(reg *registry.Registry, c *client) *discoverer {
-	d := &discoverer{
-		reg:      reg,
-		ctx:      context.Background(),
-		presence: map[string]*presenceEntry{},
-		panes:    map[string]string{},
-		pendPerm: map[string]string{},
-		pendForm: map[string]*pendingForm{},
-		parents:  map[string]string{},
-		titles:   map[string]string{},
-		running:  map[string]session.RunningSubagent{},
-		prompts:  map[string]*queuedPrompt{},
-		wake:     make(chan struct{}, 1),
-	}
+	d := newDiscoverer(reg, nil)
 	d.dial = func() (*client, bool) {
 		if c == nil {
 			return nil, false

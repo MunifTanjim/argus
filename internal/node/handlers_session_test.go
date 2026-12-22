@@ -254,7 +254,7 @@ func TestRescanUntilRegisteredStopsWhenFound(t *testing.T) {
 	}}
 	d.discs = []adapter.Discoverer{fd}
 
-	d.rescanUntilRegistered(id)
+	d.rescanUntilRegistered(context.Background(), id)
 
 	if _, ok := d.reg.Get(id); !ok {
 		t.Fatalf("session %s should be registered after retries", id)

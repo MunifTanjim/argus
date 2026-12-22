@@ -94,7 +94,7 @@ func TestModPeerPID(t *testing.T) {
 		return "", "", errors.New("not looked up in this test")
 	}
 	socket := shortSocket(t)
-	go func() { _ = d.Run(ctx, socket) }()
+	serveNode(t, ctx, d, socket)
 
 	client := modSocketClient(socket)
 	body := `{"event":"UserPromptSubmit","tmuxPane":"%0","payload":{"session_id":"s1"}}`
