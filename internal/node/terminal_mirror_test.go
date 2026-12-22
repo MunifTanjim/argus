@@ -30,7 +30,7 @@ func newTestClientSocket(t *testing.T) (*tmux.Client, string) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
 	}
-	socket := fmt.Sprintf("argus-test-%s-%d", strings.ReplaceAll(t.Name(), "/", "-"), testSocketSeq.Add(1))
+	socket := fmt.Sprintf("%s-%d", strings.ReplaceAll(t.Name(), "/", "-"), testSocketSeq.Add(1))
 	c := tmux.New(socket)
 	t.Cleanup(func() {
 		_ = c.KillServer(context.Background())

@@ -18,9 +18,10 @@ func baseOf(p string) string {
 	return p
 }
 
-// waitFor polls cond up to ~2s, returning true as soon as it passes.
+// waitFor polls cond up to 10s, returning true as soon as it passes. The bound
+// only catches a hang: a pane's shell can take seconds to start under load.
 func waitFor(cond func() bool) bool {
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return true
