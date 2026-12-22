@@ -177,6 +177,11 @@ type Pane struct {
 	InMode         bool // in copy/choose mode; input is intercepted
 }
 
+// panePathFormat is a pane's working directory. tmux reads it from the pane's
+// process, which may not have started yet; until then, the directory the pane
+// was opened in (pane_start_path, tmux 3.3+).
+const panePathFormat = "#{?pane_current_path,#{pane_current_path},#{pane_start_path}}"
+
 // paneFormat lists the fields requested, in order, joined by fieldSep.
 var paneFormat = strings.Join([]string{
 	"#{pane_id}",
@@ -185,7 +190,7 @@ var paneFormat = strings.Join([]string{
 	"#{pane_index}",
 	"#{pane_pid}",
 	"#{pane_current_command}",
-	"#{pane_current_path}",
+	panePathFormat,
 	"#{pane_tty}",
 	"#{pane_active}",
 	"#{pane_dead}",
@@ -734,7 +739,7 @@ var windowFormat = strings.Join([]string{
 	"#{window_index}",
 	"#{window_name}",
 	"#{automatic-rename}",
-	"#{pane_current_path}",
+	panePathFormat,
 	"#{pane_current_command}",
 	"#{" + workspaceIDOption + "}",
 }, fieldSep)

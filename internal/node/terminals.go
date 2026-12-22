@@ -130,6 +130,11 @@ func (d *Node) handleTerminalCreate(ctx context.Context, params json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
+	// Before tmux 3.3 a pane whose process has not started yet has no path;
+	// the window opened in dir.
+	if w.CurrentPath == "" {
+		w.CurrentPath = dir
+	}
 	return d.terminalOf(w, home), nil
 }
 
