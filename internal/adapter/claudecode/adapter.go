@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode/parser"
@@ -20,17 +21,22 @@ import (
 type ccAdapter struct {
 	bridge   *modbridge.Bridge
 	toolUses *toolUseMap
+	// promptUses links PermissionRequest to the PreToolUse prompt of the same call.
+	promptUses *toolUseMap
 	// switches holds the sessions argus just sent "/model <name>" to.
 	switches *switchExpect
 }
 
-func New() adapter.Adapter { return &ccAdapter{toolUses: &toolUseMap{}, switches: &switchExpect{}} }
+func New() adapter.Adapter {
+	return &ccAdapter{toolUses: &toolUseMap{}, promptUses: &toolUseMap{}, switches: &switchExpect{}}
+}
 
 var _ adapter.Adapter = (*ccAdapter)(nil)
 var _ adapter.TaskSource = (*ccAdapter)(nil)
 var _ adapter.WorkflowSource = (*ccAdapter)(nil)
 var _ adapter.Prompter = (*ccAdapter)(nil)
 var _ adapter.ModBridged = (*ccAdapter)(nil)
+var _ adapter.DecisionIDer = (*ccAdapter)(nil)
 var _ adapter.Dismisser = (*ccAdapter)(nil)
 var _ adapter.ModelLister = (*ccAdapter)(nil)
 var _ adapter.AsideAsker = (*ccAdapter)(nil)
@@ -93,9 +99,11 @@ func (ccAdapter) ResumeCommand(agentSessionID string) (string, []string, bool) {
 
 func (a ccAdapter) ProcessHook(reg *registry.Registry, ev adapter.HookEvent) (session.Session, bool) {
 	p := decodeHook(ev)
-	if eventOf(ev, p) == "PreToolUse" {
+	event := eventOf(ev, p)
+	if event == "PreToolUse" {
 		a.toolUses.record(p)
 	}
+	observePrompt(a.promptUses, event, p, time.Now())
 	return processHook(reg, ev, p)
 }
 

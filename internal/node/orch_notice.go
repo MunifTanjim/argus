@@ -15,7 +15,8 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
-// interactionSig identifies a pending interaction across registry updates.
+// interactionSig identifies a pending interaction across registry updates, as
+// a hash of its content, "/", and its RequestID. Compare two sigs with sameSig.
 func interactionSig(i *session.Interaction) string {
 	if i == nil {
 		return ""
@@ -29,11 +30,20 @@ func interactionSig(i *session.Interaction) string {
 		ToolName  string
 		ToolInput string
 		Plan      string
-		RequestID string
 		Questions []string
-	}{i.Kind, i.ToolName, i.ToolInput, i.Plan, i.RequestID, questions})
+	}{i.Kind, i.ToolName, i.ToolInput, i.Plan, questions})
 	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:8])
+	return hex.EncodeToString(sum[:8]) + "/" + i.RequestID
+}
+
+// sameSig reports whether two sigs name one interaction. The RequestIDs count
+// only when both sigs have one: a prompt can show first without an id and then
+// with one, for example a hook payload without tool_use_id, or a notice stored
+// before prompts had ids.
+func sameSig(a, b string) bool {
+	ac, ar, _ := strings.Cut(a, "/")
+	bc, br, _ := strings.Cut(b, "/")
+	return ac == bc && (ar == "" || br == "" || ar == br)
 }
 
 func pendingSig(s session.Session) string {
@@ -144,14 +154,14 @@ func (d *Node) interactionMessages(ctx context.Context, s session.Session, link 
 	}
 	covered := false
 	for _, n := range open {
-		if cur != "" && interactionSig(n.Interaction) == cur {
+		if cur != "" && sameSig(interactionSig(n.Interaction), cur) {
 			covered = true
 			continue
 		}
 		d.withdrawInteraction(ctx, n, fmt.Sprintf("The interaction %s of %s (%s) was answered outside argus.",
 			n.ID, sessionLabel(s), d.agentID(s)))
 	}
-	if cur == "" || covered || cur == seen {
+	if cur == "" || covered || sameSig(cur, seen) {
 		return cur
 	}
 	id := orch.NewID(d.id)

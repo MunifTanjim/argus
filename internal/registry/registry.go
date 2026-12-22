@@ -158,7 +158,8 @@ func SessionOutwardKey(s session.Session) string {
 	return s.ID
 }
 
-// FindByAgentSession returns the session of agent whose agent session id is agentSessionID.
+// FindByAgentSession returns the session of agent whose agent session id is
+// agentSessionID, with its pending decision shown, as Get does.
 func (r *Registry) FindByAgentSession(agent, agentSessionID string) (session.Session, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -170,7 +171,7 @@ func (r *Registry) FindByAgentSession(agent, agentSessionID string) (session.Ses
 	if !ok || s.Agent != agent {
 		return session.Session{}, false
 	}
-	return *s, true
+	return r.view(s), true
 }
 
 // Get returns a copy of the session with the given ID and whether it exists.

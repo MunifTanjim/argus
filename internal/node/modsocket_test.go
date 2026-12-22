@@ -304,6 +304,21 @@ func overlaid(d *Node, sid string) bool {
 	return s.Interaction != nil && s.Interaction.RequestID != ""
 }
 
+// Through the mod, a question's PermissionRequest parks under the tool use id
+// of its PreToolUse prompt.
+func TestModQuestionParksUnderToolUseID(t *testing.T) {
+	d, srv := modTestNode(t)
+	question := map[string]any{"questions": []any{map[string]any{"question": "Which color?", "options": []any{map[string]any{"label": "Red"}}}}}
+	postToolEvent(t, srv, "PreToolUse", "AskUserQuestion", question)
+	_, sid := askPermission(t, d, srv, "AskUserQuestion", question)
+	if !d.isParked("t1") {
+		t.Fatal("decision not parked under the tool use id t1")
+	}
+	if s, _ := d.reg.Get(sid); s.Interaction == nil || s.Interaction.RequestID != "t1" {
+		t.Fatalf("interaction = %+v, want RequestID t1", s.Interaction)
+	}
+}
+
 func TestModPermissionEndsOnMatchingPostToolUse(t *testing.T) {
 	d, srv := modTestNode(t)
 	id, sid := askPermission(t, d, srv, "Bash", bashLs)

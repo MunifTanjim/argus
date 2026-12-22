@@ -52,7 +52,9 @@ func (d *Node) startModPermission(a adapter.Adapter, s session.Session, ev adapt
 	d.modPermsMu.Unlock()
 	go func() {
 		// awaitDecision clears the prompt on every exit; a cancelled ctx ends it empty.
-		p.out <- d.awaitDecision(ctx, a, s.ID, p.id, ev)
+		// The decision id can differ from p.id: p.id is the mod's handle,
+		// and the decision id is the RequestID the prompt shows.
+		p.out <- d.awaitDecision(ctx, a, s.ID, d.decisionID(a, ev), ev)
 		cancel()
 		// An answer given between waits gets a full lease for the mod to collect it.
 		d.modPermsMu.Lock()

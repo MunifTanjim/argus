@@ -200,6 +200,13 @@ type Responder interface {
 	Respond(ctx context.Context, sess session.Session, p api.RespondParams) error
 }
 
+// DecisionIDer gives the request id to park a blocking hook under, when an
+// earlier hook already showed the same prompt with that id. It returns "" when
+// it knows none, and the node then makes a new id.
+type DecisionIDer interface {
+	DecisionID(ev HookEvent) string
+}
+
 // InteractionOwner is implemented by a Responder that updates the session's
 // interaction itself after Respond; the node then skips ClearInteraction.
 type InteractionOwner interface {

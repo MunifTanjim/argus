@@ -86,13 +86,20 @@ func isToolEvent(event string) bool {
 func interactionFor(event string, p hookPayload, autoMode bool) *session.Interaction {
 	switch event {
 	case "PreToolUse":
+		// The tool use id is the RequestID that PermissionRequest parks under
+		// (see observePrompt), so both hooks show one prompt. Keep these cases
+		// in step with promptTool.
+		var ix *session.Interaction
 		switch p.ToolName {
 		case "AskUserQuestion":
-			return parseQuestion(p.ToolInput)
+			ix = parseQuestion(p.ToolInput)
 		case "ExitPlanMode":
-			return parsePlan(p.ToolInput, autoMode)
+			ix = parsePlan(p.ToolInput, autoMode)
 		}
-		return nil
+		if ix != nil {
+			ix.RequestID = p.ToolUseID
+		}
+		return ix
 	case "Notification", "Stop":
 		// Both resolve to an idle "waiting for input" prompt.
 		return classifyNotification(p)

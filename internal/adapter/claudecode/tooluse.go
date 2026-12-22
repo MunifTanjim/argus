@@ -21,19 +21,20 @@ const (
 )
 
 type toolUseEntry struct {
-	sessionID string
-	at        time.Time
+	value string
+	at    time.Time
 }
 
-// toolUseMap links a Claude tool use id to the session whose PreToolUse hook
-// announced it.
+// toolUseMap is a string map whose entries expire after toolUseTTL and are
+// read once. The MCP lookup maps a tool use id to its session; promptUses maps
+// a prompt call to its tool use id.
 type toolUseMap struct {
 	mu      sync.Mutex
 	entries map[string]toolUseEntry
 	sweptAt time.Time
 }
 
-func (m *toolUseMap) put(toolUseID, sessionID string, now time.Time) {
+func (m *toolUseMap) put(key, value string, now time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.entries == nil {
@@ -41,27 +42,36 @@ func (m *toolUseMap) put(toolUseID, sessionID string, now time.Time) {
 	}
 	if now.Sub(m.sweptAt) > toolUseSweepGap {
 		m.sweptAt = now
-		for id, e := range m.entries {
+		for k, e := range m.entries {
 			if now.Sub(e.at) > toolUseTTL {
-				delete(m.entries, id)
+				delete(m.entries, k)
 			}
 		}
 	}
-	m.entries[toolUseID] = toolUseEntry{sessionID: sessionID, at: now}
+	m.entries[key] = toolUseEntry{value: value, at: now}
 }
 
-func (m *toolUseMap) take(toolUseID string, now time.Time) (string, bool) {
+func (m *toolUseMap) take(key string, now time.Time) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	e, ok := m.entries[toolUseID]
+	e, ok := m.entries[key]
 	if !ok {
 		return "", false
 	}
-	delete(m.entries, toolUseID)
+	delete(m.entries, key)
 	if now.Sub(e.at) > toolUseTTL {
 		return "", false
 	}
-	return e.sessionID, true
+	return e.value, true
+}
+
+// drop removes key only while it still holds value, so a newer entry stays.
+func (m *toolUseMap) drop(key, value string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e, ok := m.entries[key]; ok && e.value == value {
+		delete(m.entries, key)
+	}
 }
 
 func (m *toolUseMap) record(p hookPayload) {

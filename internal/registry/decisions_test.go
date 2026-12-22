@@ -43,6 +43,15 @@ func TestDecisionOverlaysBase(t *testing.T) {
 	}
 }
 
+func TestFindByAgentSessionShowsDecision(t *testing.T) {
+	r := New()
+	r.PushDecision(newWorkingSession(t, r), permission("r1"))
+	s, ok := r.FindByAgentSession("claude", "s1")
+	if !ok || s.Status != session.StatusAwaitingInput || s.Interaction == nil || s.Interaction.RequestID != "r1" {
+		t.Fatalf("session = %+v, want the r1 decision", s)
+	}
+}
+
 func TestDecisionStatusSinceIsFirstPush(t *testing.T) {
 	clock := time.Date(2026, 10, 23, 9, 0, 0, 0, time.UTC)
 	old := now

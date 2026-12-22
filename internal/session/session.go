@@ -158,7 +158,9 @@ type Interaction struct {
 	// left unanswered (Codex).
 	AllowUnanswered bool `json:"allow_unanswered,omitempty"`
 	// RequestID identifies the pending request this interaction shows, for agents
-	// that queue several (Codex). Clients echo it in RespondParams.RequestID.
+	// that queue several (Codex). Claude shows a prompt tool's PreToolUse with
+	// its tool use id before the request parks under that id. Clients echo it in
+	// RespondParams.RequestID.
 	RequestID string `json:"request_id,omitempty"`
 }
 

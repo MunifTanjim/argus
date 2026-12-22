@@ -275,6 +275,64 @@ func TestInteractionWithdrawnWhenAnsweredElsewhere(t *testing.T) {
 	}
 }
 
+// Claude shows a question first from PreToolUse, then again from
+// PermissionRequest with a request id. The parent gets one notice, and its
+// answer goes to the parked request.
+func TestQuestionGainsRequestIDKeepsNotice(t *testing.T) {
+	d, parent, resp := noticeNode(t)
+	p := parentSession(d, session.StatusIdle)
+	child := apiSession(d, "c", session.StatusAwaitingInput, approvable("ls"))
+	d.orchPass(t.Context())
+	n := onlyNotice(t, d)
+	if !parent.called {
+		t.Fatal("notice not delivered")
+	}
+	ix := approvable("ls")
+	ix.RequestID = "r1"
+	d.reg.PushDecision(child.ID, *ix)
+	d.orchPass(t.Context())
+	if n2 := onlyNotice(t, d); n2.ID != n.ID {
+		t.Fatalf("notice = %s, want %s", n2.ID, n.ID)
+	}
+	if st := msgState(t, d, n.ID); st != api.MessageDelivered {
+		t.Fatalf("state = %s", st)
+	}
+	if got := messagesOf(t, d, api.MessageInteractionEnded); len(got) != 0 {
+		t.Fatalf("ended notices = %+v", got)
+	}
+	if err := d.respond(t.Context(), d.localCallerRef(p), api.OrchRespondParams{MessageID: n.ID, Answers: proceed}); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.got) != 1 || resp.got[0].RequestID != "r1" {
+		t.Fatalf("responder got %+v", resp.got)
+	}
+}
+
+func TestSameSig(t *testing.T) {
+	sig := func(rid, question string) string {
+		ix := approvable("ls")
+		ix.Questions[0].Question = question
+		ix.RequestID = rid
+		return interactionSig(ix)
+	}
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{sig("", "Proceed?"), sig("r1", "Proceed?"), true},
+		{sig("r1", "Proceed?"), sig("", "Proceed?"), true},
+		{sig("r1", "Proceed?"), sig("r1", "Proceed?"), true},
+		{sig("r1", "Proceed?"), sig("r2", "Proceed?"), false},
+		{sig("", "Proceed?"), sig("", "Stop?"), false},
+		{sig("r1", "Proceed?"), "", false},
+		{"", "", true},
+	} {
+		if got := sameSig(c.a, c.b); got != c.want {
+			t.Errorf("sameSig(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+	}
+}
+
 func TestInteractionEndedAfterDelivery(t *testing.T) {
 	d, parent, _ := noticeNode(t)
 	parentSession(d, session.StatusIdle)
