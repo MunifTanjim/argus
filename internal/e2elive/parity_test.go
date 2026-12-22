@@ -23,7 +23,7 @@ func TestAgentIsVisibleOnItsOwnNodeOnlyPlaintext(t *testing.T) {
 	waitChannels(t, cl, "node-a", "node-b")
 
 	found := waitSessions(t, cl, "node-a session to appear", func(ss []session.Session) bool {
-		return len(ss) > 0
+		return len(ss) > 0 && identified(ss)
 	})
 
 	if len(found) != 1 {
@@ -53,7 +53,7 @@ func TestEachNodeReportsItsOwnAgentPlaintext(t *testing.T) {
 	waitChannels(t, cl, "node-a", "node-b")
 
 	found := waitSessions(t, cl, "both sessions to appear", func(ss []session.Session) bool {
-		return len(ss) == 2
+		return len(ss) == 2 && identified(ss)
 	})
 
 	byNode := map[string]string{}
@@ -143,7 +143,7 @@ func runSessionScenario(t *testing.T, c *Cluster) []sessionEntry {
 	waitChannels(t, cl, "node-a", "node-b")
 
 	found := waitSessions(t, cl, "both sessions to appear", func(ss []session.Session) bool {
-		return len(ss) == 2
+		return len(ss) == 2 && identified(ss)
 	})
 	return sessionEntries(found)
 }

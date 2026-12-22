@@ -25,7 +25,6 @@ import (
 func TestLockDisablePropagatesAndStopsEnforcement(t *testing.T) {
 	node.SetTrustSyncIntervalForTest(50 * time.Millisecond)
 	client.SetTrustSyncIntervalForTest(50 * time.Millisecond)
-	client.SetHandshakeTimeoutForTest(300 * time.Millisecond)
 	t.Cleanup(func() {
 		node.SetTrustSyncIntervalForTest(5 * time.Minute)
 		client.SetTrustSyncIntervalForTest(5 * time.Minute)
@@ -143,9 +142,16 @@ func TestLockDisablePropagatesAndStopsEnforcement(t *testing.T) {
 		return api.DialWSConn(ctx, wsURL(ts.URL, "/client"), "", nil)
 	}
 
+	// A refused handshake blocks Connect for the whole handshake timeout, so
+	// refused connects use a short one. Served connects keep the default: a
+	// handshake that times out under load is not retried.
+	refusedHandshakes := func() { client.SetHandshakeTimeoutForTest(300 * time.Millisecond) }
+	servedHandshakes := func() { client.SetHandshakeTimeoutForTest(10 * time.Second) }
+
 	// REFUSED: clientKP is not authorized. The node drops the Noise handshake (no
 	// msg2); Connect() returns nil, but byNode is empty so any node-addressed call
 	// fails with "no channel to node".
+	refusedHandshakes()
 	cUnauth, err := client.NewReconnectingE2EClientLocked(ctx, dial, initRes.Tip, clientKP, "")
 	if err != nil {
 		t.Fatalf("Connect should succeed even for unauthorized client: %v", err)
@@ -197,6 +203,7 @@ func TestLockDisablePropagatesAndStopsEnforcement(t *testing.T) {
 	// SERVED: a fresh locked client using the same unsigned clientKP now connects
 	// because enforcement is off: the node skips the authorization check and the
 	// client-side opens channels to all nodes (Disabled() is true on both sides).
+	servedHandshakes()
 	cPost, err := client.NewReconnectingE2EClientLocked(ctx, dial, initRes.Tip, clientKP, "")
 	if err != nil {
 		t.Fatalf("post-disable client should connect: %v", err)
@@ -243,6 +250,7 @@ func TestLockDisablePropagatesAndStopsEnforcement(t *testing.T) {
 		return st.DeviceAuthorized(idA) && !st.Disabled()
 	})
 
+	refusedHandshakes()
 	cReinit, err := client.NewReconnectingE2EClientLocked(ctx, dial, reinitRes.Tip, clientKP, "")
 	if err != nil {
 		t.Fatalf("Connect should succeed even for unauthorized client: %v", err)
@@ -260,6 +268,7 @@ func TestLockDisablePropagatesAndStopsEnforcement(t *testing.T) {
 	if err := ac.Call(api.MethodLockSign, api.LockDeviceParams{Device: clientKP.Public}, &signRes); err != nil {
 		t.Fatalf("lock.sign after re-init: %v", err)
 	}
+	servedHandshakes()
 	cSigned, err := client.NewReconnectingE2EClientLocked(ctx, dial, reinitRes.Tip, clientKP, "")
 	if err != nil {
 		t.Fatalf("signed client connect: %v", err)

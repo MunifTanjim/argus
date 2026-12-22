@@ -24,6 +24,17 @@ func waitChannels(t *testing.T, cl *client.ReconnectingE2EClient, ids ...string)
 	}
 }
 
+// identified reports whether every session has its agent session id. Discovery
+// lists an agent's pane as starting before it learns that id.
+func identified(ss []session.Session) bool {
+	for _, s := range ss {
+		if s.AgentSessionID == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // waitSessions rescans every node until want accepts the result. Discovery has no
 // ticker, so a plain list can race a freshly started agent. A failing call is
 // retried rather than fatal, because one is normal while a node is still
@@ -66,7 +77,7 @@ func TestAgentIsVisibleOnItsOwnNodeOnly(t *testing.T) {
 	waitChannels(t, cl, "node-a", "node-b")
 
 	found := waitSessions(t, cl, "node-a session to appear", func(ss []session.Session) bool {
-		return len(ss) > 0
+		return len(ss) > 0 && identified(ss)
 	})
 
 	if len(found) != 1 {
@@ -96,7 +107,7 @@ func TestEachNodeReportsItsOwnAgent(t *testing.T) {
 	waitChannels(t, cl, "node-a", "node-b")
 
 	found := waitSessions(t, cl, "both sessions to appear", func(ss []session.Session) bool {
-		return len(ss) == 2
+		return len(ss) == 2 && identified(ss)
 	})
 
 	byNode := map[string]string{}

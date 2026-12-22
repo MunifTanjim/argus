@@ -120,7 +120,17 @@ func TestClientReachesNodeAfterUplinkSwap(t *testing.T) {
 	// A fresh client reaching the node proves the gateway holds the new uplink.
 	awaitSessionEventFrom(t, connectClient(t, ctx, ts.URL).Events(), "laptop")
 
-	if err := callWithin(5*time.Second, subscribe); !answered(err) {
-		t.Fatalf("subscribe after the node's uplink was swapped: %v", err)
-	}
+	// The client learns of the swap from its own roster events and reopens its
+	// channel asynchronously, so it may lag the fresh client: retry until the
+	// node answers. A call the gateway swallows still fails every attempt.
+	var err error
+	defer func() {
+		if t.Failed() {
+			t.Logf("last subscribe error: %v", err)
+		}
+	}()
+	waitFor(t, "subscribe after the node's uplink was swapped", func() bool {
+		err = callWithin(2*time.Second, subscribe)
+		return answered(err)
+	})
 }
