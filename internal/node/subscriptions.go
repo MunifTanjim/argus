@@ -25,36 +25,55 @@ var queueStaleAfter = 2 * time.Second
 
 // connSubs holds one connection's active transcript subscriptions.
 type connSubs struct {
-	mu     sync.Mutex
-	cancel map[string]context.CancelFunc // sub_id -> poller cancel
+	mu   sync.Mutex
+	subs map[string]*subEntry // sub_id -> its poller
 }
 
-func newConnSubs() *connSubs { return &connSubs{cancel: map[string]context.CancelFunc{}} }
+// subEntry is one poller's registration. Its pointer tells a poller's own
+// entry apart from a later one under the same sub_id.
+type subEntry struct{ cancel context.CancelFunc }
 
-func (cs *connSubs) add(subID string, cancel context.CancelFunc) {
+func newConnSubs() *connSubs { return &connSubs{subs: map[string]*subEntry{}} }
+
+// add registers a poller under subID, replacing (and stopping) any earlier
+// one with the same id, and returns its entry for removeEntry.
+func (cs *connSubs) add(subID string, cancel context.CancelFunc) *subEntry {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if old, ok := cs.cancel[subID]; ok {
-		old() // replace a stale subscription with the same id
+	if old, ok := cs.subs[subID]; ok {
+		old.cancel()
 	}
-	cs.cancel[subID] = cancel
+	e := &subEntry{cancel: cancel}
+	cs.subs[subID] = e
+	return e
 }
 
 func (cs *connSubs) remove(subID string) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if cancel, ok := cs.cancel[subID]; ok {
-		cancel()
-		delete(cs.cancel, subID)
+	if e, ok := cs.subs[subID]; ok {
+		e.cancel()
+		delete(cs.subs, subID)
+	}
+}
+
+// removeEntry removes subID only while e is still its entry: a poller that a
+// same-id subscribe replaced must not stop its replacement.
+func (cs *connSubs) removeEntry(subID string, e *subEntry) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.subs[subID] == e {
+		e.cancel()
+		delete(cs.subs, subID)
 	}
 }
 
 func (cs *connSubs) closeAll() {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	for id, cancel := range cs.cancel {
-		cancel()
-		delete(cs.cancel, id)
+	for id, e := range cs.subs {
+		e.cancel()
+		delete(cs.subs, id)
 	}
 }
 
@@ -254,14 +273,17 @@ func (d *Node) handleTranscriptSubscribe(ctx context.Context, params json.RawMes
 
 	// Start the poller bound to the connection ctx.
 	pollCtx, cancel := context.WithCancel(ctx)
-	cs.add(p.SubID, cancel)
+	entry := cs.add(p.SubID, cancel)
 	var queue *[]transcript.QueuedPrompt
 	if p.AgentID == "" {
 		if q, ok := st.Queue(); ok {
 			queue = &q
 		}
 	}
-	go d.pollTranscript(pollCtx, n, p.SubID, p.SessionID, a, path, st, taskSignals, entries, driveStatus, queue)
+	go func() {
+		defer cs.removeEntry(p.SubID, entry)
+		d.pollTranscript(pollCtx, n, p.SubID, p.SessionID, a, path, st, taskSignals, entries, driveStatus, queue)
+	}()
 
 	return api.TranscriptDelta{SubID: p.SubID, FromIndex: from, Entries: entries[from:], Queue: queue}, nil
 }
@@ -326,11 +348,6 @@ func (d *Node) nextTranscript(sessionID string, a adapter.Adapter, path string) 
 // from_index=0 every tick and resend the whole transcript.
 func (d *Node) pollTranscript(ctx context.Context, n api.Notifier, subID, sessionID string, a adapter.Adapter, path string, st *sharedTranscript, taskSignals func([]transcript.Entry) (int, bool), sent []transcript.Entry, driveStatus bool, sentQueue *[]transcript.QueuedPrompt) {
 	defer func() { d.transcripts.release(st) }()
-	defer func() {
-		if cs := d.connSubsFor(n); cs != nil {
-			cs.remove(subID)
-		}
-	}()
 	var lastSignals int
 	if taskSignals != nil {
 		lastSignals, _ = taskSignals(sent) // seed from catch-up; don't fire on open
