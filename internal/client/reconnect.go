@@ -30,6 +30,7 @@ type ReconnectingE2EClient struct {
 	cancel      context.CancelFunc
 
 	events chan api.Notification
+	drops  api.DropSignal // follows a drop on events with api.MethodEventsDropped
 	states chan bool
 	kick   chan struct{}
 
@@ -156,6 +157,7 @@ func (c *ReconnectingE2EClient) forward(cur *E2EClient) {
 			select {
 			case c.events <- ev:
 			default: // drop for a slow consumer
+				c.drops.Dropped(ev, c.events, c.ctx.Done())
 			}
 		}
 	}

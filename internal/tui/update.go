@@ -91,11 +91,29 @@ func (m model) syncSidebar() (model, tea.Cmd) {
 	return m, cmd
 }
 
+// updateBatch applies the messages of a batch in order.
+func (m model) updateBatch(msgs eventBatchMsg) (tea.Model, tea.Cmd) {
+	var cur tea.Model = m
+	cmds := make([]tea.Cmd, 0, len(msgs))
+	for _, msg := range msgs {
+		mm, ok := cur.(model)
+		if !ok {
+			break
+		}
+		var cmd tea.Cmd
+		cur, cmd = mm.update(msg)
+		cmds = append(cmds, cmd)
+	}
+	return cur, tea.Batch(cmds...)
+}
+
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if next, cmd, ok := m.themeReply(msg); ok {
 		return next, cmd
 	}
 	switch msg := msg.(type) {
+	case eventBatchMsg:
+		return m.updateBatch(msg)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		// Markdown wrap width changed; drop cached renderers/output.
@@ -164,6 +182,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.reconnecting = true // keep the last-known list visible meanwhile
 		return m.updateScreens(msg)
+	case dropResyncMsg:
+		cmd := m.resyncDropped(msg)
+		return m, cmd
 	case sessionsRefreshedMsg:
 		m.refreshes--
 		return m, nil
@@ -504,6 +525,9 @@ func (m model) renameSessionCmd(id, name string) tea.Cmd {
 }
 
 func (m *model) applyEvent(n api.Notification) tea.Cmd {
+	if n.Method == api.MethodEventsDropped {
+		return m.scheduleDropResync(n)
+	}
 	if n.Method == api.MethodProjectChanged {
 		return m.loadProjects()
 	}

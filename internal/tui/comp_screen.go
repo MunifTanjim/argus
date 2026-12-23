@@ -53,6 +53,7 @@ type screenComp struct {
 	cursorState *screenCursor // nil without an attach
 	frame       *screenFrame  // nil without an attach
 	termID      string        // unique per attach; the gateway and node key on it
+	clientPane  string        // the tmux pane that holds this TUI, when the node must know it
 	stop        chan struct{} // closed to stop the emulator drain goroutine
 	err         error         // terminal.open failure, shown in the screen
 	// gone marks an attach that already ended on the node, so close does not

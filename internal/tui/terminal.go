@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -179,13 +180,53 @@ func termDimsFor(w, h int) (cols, rows int) {
 func attachScreen(c *ctx, id string) tea.Cmd {
 	m := c.m
 	cols, rows := m.termDims()
-	emu, cur, frame := newScreenEmulator(cols, rows)
-	s := screenComp{sessionID: id, termID: newTermID(), term: emu, cursorState: cur, frame: frame, stop: make(chan struct{})}
-	go drainEmulator(s.term, s.stop)
-	c.open(s)
 	host, _ := os.Hostname()
-	clientPane := clientPaneFor(m.sessions[id], host, os.Getenv("TMUX"), os.Getenv("TMUX_PANE"))
-	return m.termOpenCmd(api.TerminalOpenParams{TermID: s.termID, SessionID: id, Cols: cols, Rows: rows, ClientPane: clientPane})
+	s := screenComp{sessionID: id, clientPane: clientPaneFor(m.sessions[id], host, os.Getenv("TMUX"), os.Getenv("TMUX_PANE"))}
+	s = s.attached(cols, rows)
+	c.open(s)
+	return m.termOpenCmd(s.openParams(cols, rows))
+}
+
+// attached is s on a new attach: a new term id and an empty cols×rows
+// emulator, with its drain goroutine running.
+func (s screenComp) attached(cols, rows int) screenComp {
+	s.termID = newTermID()
+	s.term, s.cursorState, s.frame = newScreenEmulator(cols, rows)
+	s.stop = make(chan struct{})
+	s.err, s.gone = nil, false
+	go drainEmulator(s.term, s.stop)
+	return s
+}
+
+// openParams is the terminal.open request for s's attach.
+func (s screenComp) openParams(cols, rows int) api.TerminalOpenParams {
+	return api.TerminalOpenParams{
+		TermID: s.termID, SessionID: s.sessionID, TerminalID: s.terminalID,
+		Cols: cols, Rows: rows, ClientPane: s.clientPane,
+	}
+}
+
+// reattachScreens attaches the open screens of termIDs (every open screen
+// when empty) again under a new term id after the client dropped their
+// terminal events. A dropped terminal.output leaves the emulator without some
+// output, and a new attach draws the whole screen anew. After a dropped
+// terminal.exited, the new attach fails and the screen shows why. The node
+// ends the old attach when the new one opens, or on its close. An id that a
+// reattach already replaced matches no screen.
+func (m *model) reattachScreens(termIDs []string) tea.Cmd {
+	cols, rows := m.termDims()
+	c := &ctx{m: m}
+	var cmds []tea.Cmd
+	for i, comp := range m.main {
+		s, ok := comp.(screenComp)
+		if !ok || s.term == nil || s.gone || (len(termIDs) > 0 && !slices.Contains(termIDs, s.termID)) {
+			continue
+		}
+		next := s.attached(cols, rows)
+		m.main = m.main.replaceAt(i, next)
+		cmds = append(cmds, s.close(c), m.termOpenCmd(next.openParams(cols, rows)))
+	}
+	return tea.Batch(cmds...)
 }
 
 // terminal.open spawns and adopts a pane on demand for a live paneless session

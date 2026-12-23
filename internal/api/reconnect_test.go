@@ -291,3 +291,35 @@ func TestPlainClientSendsNoIdentify(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// A consumer that falls behind gets MethodEventsDropped after the client drops
+// events for it, so it can resync.
+func TestReconnectingClientSignalsDroppedEvents(t *testing.T) {
+	const burst = 80 // more than the 64 events the client holds
+	sent := make(chan struct{})
+	dial := func(context.Context) (net.Conn, error) {
+		cli, srv := net.Pipe()
+		p := NewPeer(srv, PeerOptions{})
+		go func() {
+			defer close(sent)
+			for range burst {
+				// net.Pipe returns once the client read the frame.
+				if p.Notify("tick", nil) != nil {
+					return
+				}
+			}
+		}()
+		return cli, nil
+	}
+	c, err := NewReconnectingClient(context.Background(), dial)
+	if err != nil {
+		t.Fatalf("NewReconnectingClient: %v", err)
+	}
+	defer c.Close()
+	select {
+	case <-sent: // the whole burst reached the unread stream
+	case <-time.After(5 * time.Second):
+		t.Fatal("the burst was not sent")
+	}
+	waitNotify(t, c, MethodEventsDropped)
+}

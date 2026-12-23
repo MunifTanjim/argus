@@ -26,6 +26,7 @@ type ReconnectingClient struct {
 	cancel context.CancelFunc
 
 	events chan Notification
+	drops  DropSignal // follows a drop on events with MethodEventsDropped
 	states chan bool
 	kick   chan struct{}
 
@@ -62,6 +63,7 @@ func (c *ReconnectingClient) setPeer(conn net.Conn) {
 			select {
 			case c.events <- n:
 			default: // drop if the consumer is slow
+				c.drops.Dropped(n, c.events, c.ctx.Done())
 			}
 		},
 	})

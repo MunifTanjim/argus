@@ -112,23 +112,7 @@ func runLive(swap *swapClient, m model, logs *logbuf.Buffer) error {
 	f := newInputFilter()
 	p := tea.NewProgram(m, tea.WithFilter(f.filter))
 	f.send = p.Send
-	go func() {
-		events, states := swap.Events(), swap.States()
-		for {
-			select {
-			case ev, ok := <-events:
-				if !ok {
-					return // plain (non-reconnecting) client: connection ended
-				}
-				p.Send(notificationMsg(ev))
-			case connected, ok := <-states:
-				if !ok {
-					return
-				}
-				p.Send(connStateMsg{connected: connected})
-			}
-		}
-	}()
+	go pumpEvents(swap.Events(), swap.States(), p.Send)
 	if logs != nil {
 		go func() {
 			for range logs.Notify() {

@@ -3,7 +3,9 @@ package tui
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -50,20 +52,153 @@ func (m *model) resubscribeOnClear(prev session.Session, existed bool, cur sessi
 
 // resubscribeLive re-opens the open live stream after its subscription was
 // lost, catching up from the cached entries. sessionID limits it to that
-// session's stream ("" = any).
+// session's stream ("" = any). The stream can sit under the live screen, which
+// does not stop its deltas.
 func (m model) resubscribeLive(sessionID string) tea.Cmd {
-	t, ok := m.baseComp().(transcriptComp)
-	if !ok || !t.live || t.activeSub.subID == "" || (sessionID != "" && t.sessionID != sessionID) {
+	t, ok := m.liveTranscript()
+	if !ok || t.activeSub.subID == "" || (sessionID != "" && t.sessionID != sessionID) {
 		return nil
 	}
 	return m.subscribeCmd(t.activeSub, m.haveEntries(t.activeSub))
+}
+
+// resyncLive fetches the open live stream again after the client dropped
+// events, with every cached transcript marked for a full resend (see
+// resyncDropped). The cached entries stay on screen until the catch-up
+// replaces them. A new sub id keeps the old stream's deltas out, and older
+// nodes stop a stream replaced under the same id. While drilled into a
+// subagent, its frame follows the new id. The stream can sit under the live
+// screen, which does not stop its deltas.
+func (m *model) resyncLive() tea.Cmd {
+	i := m.transcriptAt(isLive)
+	if i < 0 {
+		return nil
+	}
+	t := m.main[i].(transcriptComp)
+	if t.activeSub.subID == "" {
+		return nil
+	}
+	old := t.activeSub
+	ref := old
+	ref.subID = newSubID()
+	rebind := m.editTranscript(i, func(v tview) tea.Cmd {
+		v.activeSub = ref
+		for j := range v.transcript.detailStack {
+			if f := &v.transcript.detailStack[j]; f.subID == old.subID {
+				f.subID = ref.subID
+			}
+		}
+		return nil
+	})
+	return tea.Batch(m.unsubscribeCmd(old.subID), rebind, m.subscribeCmd(ref, m.haveEntries(ref)))
+}
+
+// markAllResend makes the next subscribe of every cached transcript ask for
+// all its entries. A dropped delta can leave any entry wrong, not only the
+// open turn's, and the catch-up of a usual subscribe resends only that turn.
+func (m *model) markAllResend() {
+	for key, c := range m.transcriptCache {
+		c.resend = true
+		m.transcriptCache[key] = c
+	}
+}
+
+// The repair after dropped events runs once no signal came for
+// dropResyncQuiet, and at most dropResyncMaxWait after the first signal. A
+// flood that keeps dropping events gets one repair at its end, not one per
+// signal: each repair refetches whole transcripts or attaches the screens
+// again, which a client that is already behind must not do over and over.
+const (
+	dropResyncQuiet   = 500 * time.Millisecond
+	dropResyncMaxWait = 5 * time.Second
+)
+
+// dropResyncState is the repair that dropped events wait for.
+type dropResyncState struct {
+	kinds api.EventsDropped // kinds dropped since the last repair
+	since time.Time         // the first signal since the last repair; zero when none
+	gen   int               // only the tick of the latest signal runs the repair
+}
+
+// scheduleDropResync records the kinds of a drop signal and schedules the
+// repair. A signal without kinds repairs everything.
+func (m *model) scheduleDropResync(n api.Notification) tea.Cmd {
+	var k api.EventsDropped
+	if n.Decode(&k) != nil || k.Empty() {
+		k = api.EventsDropped{Terminal: true, State: true}
+	}
+	now := clockNow()
+	d := &m.dropResync
+	if d.since.IsZero() {
+		d.since = now
+	}
+	d.kinds.Merge(k)
+	d.gen++
+	gen := d.gen
+	return tea.Tick(dropResyncWait(d.since, now), func(time.Time) tea.Msg { return dropResyncMsg{gen: gen} })
+}
+
+// dropResyncWait is how long a signal at now waits for the repair, when the
+// first signal since the last repair came at since.
+func dropResyncWait(since, now time.Time) time.Duration {
+	return max(0, min(dropResyncQuiet, since.Add(dropResyncMaxWait).Sub(now)))
+}
+
+// dropResyncMsg runs the repair that scheduleDropResync scheduled, unless a
+// later signal moved it.
+type dropResyncMsg struct{ gen int }
+
+// resyncDropped repairs what the dropped kinds could have left wrong: the open
+// screens for terminal events; the session list, projects, terminals, tasks
+// and transcripts for the others.
+func (m *model) resyncDropped(msg dropResyncMsg) tea.Cmd {
+	d := m.dropResync
+	if msg.gen != d.gen || d.since.IsZero() {
+		return nil
+	}
+	m.dropResync = dropResyncState{gen: d.gen}
+	log.Printf("tui: %s; repairing", droppedText(d.kinds))
+	var cmds []tea.Cmd
+	if d.kinds.Terminal {
+		cmds = append(cmds, m.reattachScreens(d.kinds.TermIDs))
+	}
+	if d.kinds.State {
+		m.markAllResend()
+		cmds = append(cmds, m.resyncCmd(), m.loadProjects(), m.loadTerminalsCmd())
+		if c := m.resyncLive(); c != nil {
+			cmds = append(cmds, c, m.fetchTasks(m.liveSessionID()))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+// droppedText says what dropped events d records, for the log.
+func droppedText(d api.EventsDropped) string {
+	var kinds []string
+	if d.Terminal {
+		if n := len(d.TermIDs); n == 1 {
+			kinds = append(kinds, "terminal output of 1 screen")
+		} else if n > 1 {
+			kinds = append(kinds, fmt.Sprintf("terminal output of %d screens", n))
+		} else {
+			kinds = append(kinds, "terminal output")
+		}
+	}
+	if d.State {
+		kinds = append(kinds, "session state")
+	}
+	what := strings.Join(kinds, " and ")
+	if d.Count == 0 {
+		return "dropped events (" + what + ")"
+	}
+	return fmt.Sprintf("dropped %d events (%s)", d.Count, what)
 }
 
 // haveEntries is the have_entries count to subscribe ref with: 0 for a
 // disk-restored transcript, which the node must resend in full.
 func (m model) haveEntries(r subRef) int {
 	c := m.transcriptCache[r.key()]
-	if c.fromDisk {
+	if c.fromDisk || c.resend {
 		return 0
 	}
 	return len(c.entries)
