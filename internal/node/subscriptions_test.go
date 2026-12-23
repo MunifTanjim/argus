@@ -711,3 +711,36 @@ func TestSubscribeSubagentHasGroups(t *testing.T) {
 		t.Fatalf("subagent entries = %+v", es)
 	}
 }
+
+// A client that subscribes again with the same sub_id on the same connection
+// keeps a live stream: the replaced poller must not stop its replacement.
+func TestResubscribeSameSubIDKeepsStreaming(t *testing.T) {
+	d := newNode(nil)
+	tmp := writeTempTranscript(t)
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{
+		AgentSessionID: "c1",
+		TranscriptPath: tmp,
+		Status:         session.StatusIdle,
+	})
+	fn := &fakeNotifier{ch: make(chan api.Notification, 8)}
+	cs := d.registerConn(fn)
+	t.Cleanup(cs.closeAll)
+	ctx := api.WithNotifier(context.Background(), fn)
+	params := mustJSON(api.TranscriptSubscribeParams{SubID: "x", SessionID: s.ID})
+	for range 2 {
+		if _, err := d.handleTranscriptSubscribe(ctx, params); err != nil {
+			t.Fatalf("handleTranscriptSubscribe: %v", err)
+		}
+	}
+
+	appendTranscriptLine(t, tmp)
+
+	select {
+	case n := <-fn.ch:
+		if n.Method != api.MethodTranscriptDelta {
+			t.Fatalf("method = %q, want %q", n.Method, api.MethodTranscriptDelta)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no delta after resubscribing with the same sub_id")
+	}
+}
