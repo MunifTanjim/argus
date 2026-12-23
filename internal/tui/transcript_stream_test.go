@@ -3,7 +3,9 @@ package tui
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/registry"
@@ -219,5 +221,174 @@ func TestNextQueue(t *testing.T) {
 	empty := []transcript.QueuedPrompt{}
 	if got := nextQueue(prev, api.TranscriptDelta{Queue: &empty}); len(got) != 0 {
 		t.Fatalf("empty queue: got %v, want replaced", got)
+	}
+}
+
+// Dropped client events can hold any delta, so the open stream is fetched again
+// in full under a new sub id, and the session list is resynced.
+func TestEventsDroppedResyncsTheLiveStream(t *testing.T) {
+	rc := &recordingClient{}
+	m := resumeInto(streamModel(rc), "n1:s1", userEntry("u", "stale"))
+	old := trOf(m).activeSub
+	lists := countCalls(rc, api.MethodSessionsList)
+
+	m = dropEvents(t, m)
+
+	subs := subscribeCalls(rc)
+	last := subs[len(subs)-1]
+	if last.SubID == old.subID || last.SessionID != old.sessionID || last.HaveEntries != 0 {
+		t.Fatalf("want a full re-subscribe of %+v under a new sub id, got %+v", old, last)
+	}
+	if got := trOf(m).activeSub.subID; got != last.SubID {
+		t.Fatalf("active sub = %q, want the new %q", got, last.SubID)
+	}
+	if countCalls(rc, api.MethodTranscriptUnsubscribe) == 0 {
+		t.Error("the replaced subscription must be unsubscribed")
+	}
+	if countCalls(rc, api.MethodSessionsList) == lists {
+		t.Error("dropped session events must resync the session list")
+	}
+	if out := viewText(m); !strings.Contains(out, "stale") {
+		t.Fatalf("the cached entries must stay on screen until the catch-up:\n%s", out)
+	}
+
+	ref := trOf(m).activeSub
+	m, _ = upd(m, transcriptDeltaMsg{ref: ref, initial: true, delta: api.TranscriptDelta{
+		SubID: ref.subID, FromIndex: 0, Entries: []transcript.Entry{userEntry("u", "fresh")},
+	}})
+	if out := viewText(m); !strings.Contains(out, "fresh") || strings.Contains(out, "stale") {
+		t.Fatalf("the catch-up must replace the cached entries:\n%s", out)
+	}
+}
+
+// dropEvents delivers two drop signals of other events and runs the one
+// repair they schedule.
+func dropEvents(t *testing.T, m model) model {
+	t.Helper()
+	return dropKinds(t, m, api.EventsDropped{State: true})
+}
+
+func dropKinds(t *testing.T, m model, k api.EventsDropped) model {
+	t.Helper()
+	params, _ := json.Marshal(k)
+	signal := notificationMsg(api.Notification{Method: api.MethodEventsDropped, Params: params})
+	m, _ = upd(m, signal)
+	first := m.dropResync.gen
+	m, _ = upd(m, signal)
+	m, cmd := upd(m, dropResyncMsg{gen: first})
+	if cmd != nil || m.dropResync.since.IsZero() {
+		t.Fatal("a later signal must move the repair")
+	}
+	m, cmd = upd(m, dropResyncMsg{gen: m.dropResync.gen})
+	runCmd(cmd)
+	if !m.dropResync.since.IsZero() || !m.dropResync.kinds.Empty() {
+		t.Fatalf("the repair must clear its schedule, got %+v", m.dropResync)
+	}
+	return m
+}
+
+// The repair waits for a quiet spell, but no longer than dropResyncMaxWait
+// after the first signal.
+func TestDropResyncWait(t *testing.T) {
+	since := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		after time.Duration
+		want  time.Duration
+	}{
+		{0, dropResyncQuiet},
+		{4 * time.Second, dropResyncQuiet},
+		{dropResyncMaxWait - 200*time.Millisecond, 200 * time.Millisecond},
+		{dropResyncMaxWait + time.Second, 0},
+	} {
+		if got := dropResyncWait(since, since.Add(tc.after)); got != tc.want {
+			t.Errorf("a signal %v after the first waits %v, want %v", tc.after, got, tc.want)
+		}
+	}
+}
+
+// While drilled into a live subagent, a resync moves its frame to the new
+// stream, and back fetches the session's stream in full.
+func TestEventsDroppedWhileDrilledIn(t *testing.T) {
+	rc := &recordingClient{}
+	m := resumeInto(streamModel(rc), "n1:s1", subagentEntry())
+	m, cmd := upd(m, keyMsg("enter"))
+	m = liveDeltas(m, cmd, []transcript.Entry{{ID: "x", Kind: transcript.EntryText, Text: "before drop"}})
+	old := trOf(m).activeSub
+
+	m = dropEvents(t, m)
+
+	ref := trOf(m).activeSub
+	if ref.subID == old.subID || ref.agentID != old.agentID {
+		t.Fatalf("want the subagent stream %+v under a new sub id, got %+v", old, ref)
+	}
+	assertUnsubscribed(t, rc, old.subID)
+	m, _ = upd(m, transcriptDeltaMsg{ref: ref, initial: true, delta: api.TranscriptDelta{
+		SubID: ref.subID, FromIndex: 0,
+		Entries: []transcript.Entry{{ID: "x", Kind: transcript.EntryText, Text: "after drop"}},
+	}})
+	if out := viewText(m); !strings.Contains(out, "after drop") {
+		t.Fatalf("the open frame must follow the new stream:\n%s", out)
+	}
+
+	m, cmd = upd(m, keyMsg("esc"))
+	runCmd(cmd)
+	assertUnsubscribed(t, rc, ref.subID)
+	subs := subscribeCalls(rc)
+	last := subs[len(subs)-1]
+	if last.AgentID != "" || last.HaveEntries != 0 {
+		t.Fatalf("back must fetch the session stream in full, got %+v", last)
+	}
+}
+
+// The live screen over the session's transcript does not stop its deltas, so a
+// resync fetches that transcript again too.
+func TestEventsDroppedUnderTheScreen(t *testing.T) {
+	rc := &recordingClient{}
+	m := resumeInto(streamModel(rc), "n1:s1", userEntry("u", "stale"))
+	old := trOf(m).activeSub
+	m.main = m.main.push(screenComp{sessionID: "n1:s1"})
+
+	m = dropEvents(t, m)
+
+	subs := subscribeCalls(rc)
+	last := subs[len(subs)-1]
+	if last.SubID == old.subID || last.SessionID != old.sessionID || last.HaveEntries != 0 {
+		t.Fatalf("want a full re-subscribe of %+v under the screen, got %+v", old, last)
+	}
+}
+
+// A transcript left before the resync ran is fetched in full when it opens
+// next: a dropped delta can have left any of its entries wrong.
+func TestEventsDroppedMarksEveryCachedTranscript(t *testing.T) {
+	rc := &recordingClient{}
+	m := resumeInto(streamModel(rc), "n1:s1", userEntry("u", "open"))
+	left := subRef{sessionID: "n1:s9", cacheKey: "n1:s9"}
+	m.transcriptCache[left.key()] = cachedTranscript{entries: []transcript.Entry{userEntry("u", "left")}}
+	if m.haveEntries(left) != 1 {
+		t.Fatal("a cached transcript catches up from its entries")
+	}
+
+	m = dropEvents(t, m)
+
+	if got := m.haveEntries(left); got != 0 {
+		t.Fatalf("have_entries of a left transcript = %d, want 0", got)
+	}
+}
+
+// A resync whose subscribe fails keeps the full resend for the next one.
+func TestFailedResyncKeepsTheFullResend(t *testing.T) {
+	rc := &recordingClient{}
+	m := resumeInto(streamModel(rc), "n1:s1", userEntry("u", "stale"))
+	m = dropEvents(t, m)
+	ref := trOf(m).activeSub
+	m, _ = upd(m, transcriptMsg{id: "n1:s1", subID: ref.subID, err: errors.New("node busy")})
+
+	m, cmd := upd(m, connStateMsg{connected: true})
+	runCmd(cmd)
+
+	subs := subscribeCalls(rc)
+	last := subs[len(subs)-1]
+	if last.SubID != ref.subID || last.HaveEntries != 0 {
+		t.Fatalf("want a full re-subscribe of %+v after the failed one, got %+v", ref, last)
 	}
 }

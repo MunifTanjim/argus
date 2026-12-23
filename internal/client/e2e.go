@@ -107,7 +107,8 @@ type E2EClient struct {
 	opening       map[string]*openAttempt // node id -> its in-flight open
 
 	events chan api.Notification
-	kick   chan struct{} // buffered(1); nudges trustSyncLoop from the Peer read loop without blocking it
+	drops  api.DropSignal // follows a drop on events with api.MethodEventsDropped
+	kick   chan struct{}  // buffered(1); nudges trustSyncLoop from the Peer read loop without blocking it
 
 	gate      *trustpin.Gate      // fail-closed state when unpinned on a locked network
 	trust     *trustlog.SyncStore // locked-mode trust-log store; nil when off
@@ -548,6 +549,7 @@ func (m *E2EClient) onRelayFrame(_ *api.Peer, f api.RelayFrame) {
 				select {
 				case m.events <- api.Notification{Method: f.Method, Params: params, Enc: api.EncodingCBOR}:
 				default:
+					m.drops.Dropped(api.Notification{Method: f.Method}, m.events, m.peer.Done())
 				}
 				return
 			}
@@ -566,6 +568,7 @@ func (m *E2EClient) onRelayFrame(_ *api.Peer, f api.RelayFrame) {
 		select {
 		case m.events <- api.Notification{Method: f.Method, Params: params}:
 		default: // buffered; drop for a stalled consumer rather than wedge the read loop
+			m.drops.Dropped(api.Notification{Method: f.Method}, m.events, m.peer.Done())
 		}
 	}
 }
@@ -1705,7 +1708,8 @@ func (m *E2EClient) trackSessionEvent(nodeID string, stamped json.RawMessage) {
 }
 
 // emitSessionEvents pushes synthesized session.events onto the event stream, with
-// the same drop-on-stalled-consumer policy as relayed ones.
+// the same drop-on-stalled-consumer policy as relayed ones. It runs only for a
+// node that had a channel, so m.peer is set (opens wait on m.ready).
 func (m *E2EClient) emitSessionEvents(events []registry.Event) {
 	for _, ev := range events {
 		b, err := json.Marshal(ev)
@@ -1715,6 +1719,7 @@ func (m *E2EClient) emitSessionEvents(events []registry.Event) {
 		select {
 		case m.events <- api.Notification{Method: api.MethodSessionEvent, Params: b}:
 		default:
+			m.drops.Dropped(api.Notification{Method: api.MethodSessionEvent}, m.events, m.peer.Done())
 		}
 	}
 }

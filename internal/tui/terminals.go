@@ -120,18 +120,14 @@ func terminalClientPane(t api.Terminal, hostname, tmuxEnv, tmuxPane string) stri
 func attachTerminal(c *ctx, t api.Terminal, row string) tea.Cmd {
 	m := c.m
 	cols, rows := m.termDims()
-	emu, cur, frame := newScreenEmulator(cols, rows)
+	host, _ := os.Hostname()
 	s := screenComp{
 		terminalID: t.ID, title: terminalTitle(t), node: nodeName(t.NodeLabel, t.NodeID), row: row,
-		termID: newTermID(), term: emu, cursorState: cur, frame: frame, stop: make(chan struct{}),
+		clientPane: terminalClientPane(t, host, os.Getenv("TMUX"), os.Getenv("TMUX_PANE")),
 	}
-	go drainEmulator(s.term, s.stop)
+	s = s.attached(cols, rows)
 	c.open(s)
-	host, _ := os.Hostname()
-	return m.termOpenCmd(api.TerminalOpenParams{
-		TermID: s.termID, TerminalID: t.ID, Cols: cols, Rows: rows,
-		ClientPane: terminalClientPane(t, host, os.Getenv("TMUX"), os.Getenv("TMUX_PANE")),
-	})
+	return m.termOpenCmd(s.openParams(cols, rows))
 }
 
 // terminalNodePicker asks which node a new terminal runs on.

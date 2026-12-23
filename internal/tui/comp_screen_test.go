@@ -761,3 +761,89 @@ func TestScreenTreeDividerDrags(t *testing.T) {
 		t.Error("a divider drag should keep the screen")
 	}
 }
+
+// Dropped terminal events attach the open screen again under a new term id,
+// and leave the session state alone.
+func TestDroppedTerminalEventsReattachTheScreen(t *testing.T) {
+	m, c := liveSession(t)
+	m = openScreen(t, m)
+	old, _ := m.liveScreen()
+	lists := called(c, api.MethodSessionsList)
+
+	m = dropKinds(t, m, api.EventsDropped{Terminal: true})
+
+	s, _ := m.liveScreen()
+	if s.termID == old.termID || s.term == old.term {
+		t.Fatalf("screen = %q, want a new attach with a new emulator", s.termID)
+	}
+	opens := c.paramsOf(api.MethodTerminalOpen)
+	if len(opens) != 2 {
+		t.Fatalf("terminal.open calls = %d, want 2", len(opens))
+	}
+	first, last := opens[0].(api.TerminalOpenParams), opens[1].(api.TerminalOpenParams)
+	if last.TermID != s.termID || last.SessionID != first.SessionID || last.ClientPane != first.ClientPane {
+		t.Fatalf("re-attach = %+v, want %+v under %q", last, first, s.termID)
+	}
+	closes := c.paramsOf(api.MethodTerminalClose)
+	if len(closes) != 1 || closes[0].(api.TerminalCloseParams).TermID != old.termID {
+		t.Fatalf("terminal.close calls = %+v, want the old attach %q", closes, old.termID)
+	}
+	if called(c, api.MethodSessionsList) != lists {
+		t.Error("dropped terminal events must not resync the session list")
+	}
+}
+
+// Dropped state events leave the open screen attached.
+func TestDroppedStateEventsLeaveTheScreen(t *testing.T) {
+	m, c := liveSession(t)
+	m = openScreen(t, m)
+	old, _ := m.liveScreen()
+
+	m = dropEvents(t, m)
+
+	if s, _ := m.liveScreen(); s.termID != old.termID {
+		t.Fatalf("screen = %q, want the attach %q kept", s.termID, old.termID)
+	}
+	if n := called(c, api.MethodTerminalOpen); n != 1 {
+		t.Fatalf("terminal.open calls = %d, want 1", n)
+	}
+}
+
+// A drop that names attaches re-attaches only their screens: a screen whose
+// attach a repair already replaced is left alone.
+func TestDroppedTerminalEventsOfAReplacedAttach(t *testing.T) {
+	m, c := liveSession(t)
+	m = openScreen(t, m)
+	old, _ := m.liveScreen()
+	m = dropKinds(t, m, api.EventsDropped{Terminal: true, TermIDs: []string{old.termID}})
+	cur, _ := m.liveScreen()
+	if cur.termID == old.termID {
+		t.Fatal("a drop naming the screen's attach must re-attach it")
+	}
+
+	m = dropKinds(t, m, api.EventsDropped{Terminal: true, TermIDs: []string{old.termID}})
+
+	if s, _ := m.liveScreen(); s.termID != cur.termID {
+		t.Fatalf("screen = %q, want the attach %q kept", s.termID, cur.termID)
+	}
+	if n := called(c, api.MethodTerminalOpen); n != 2 {
+		t.Fatalf("terminal.open calls = %d, want 2", n)
+	}
+}
+
+func TestDroppedText(t *testing.T) {
+	for _, tc := range []struct {
+		d    api.EventsDropped
+		want string
+	}{
+		{api.EventsDropped{Terminal: true, TermIDs: []string{"a", "b"}, State: true, Count: 214},
+			"dropped 214 events (terminal output of 2 screens and session state)"},
+		{api.EventsDropped{Terminal: true}, "dropped events (terminal output)"},
+		{api.EventsDropped{Terminal: true, TermIDs: []string{"a"}, Count: 1515},
+			"dropped 1515 events (terminal output of 1 screen)"},
+	} {
+		if got := droppedText(tc.d); got != tc.want {
+			t.Errorf("droppedText(%+v) = %q, want %q", tc.d, got, tc.want)
+		}
+	}
+}

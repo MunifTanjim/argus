@@ -109,6 +109,13 @@ const (
 	MethodTerminalKill    = "terminal.kill"    // request: TerminalRef; result: nil
 	MethodTerminalRename  = "terminal.rename"  // request: TerminalRenameParams; result: nil
 	MethodTerminalChanged = "terminal.changed" // notification: TerminalChanged (server→client); refetch terminal.list
+
+	// MethodEventsDropped is never on the wire: a client puts it on its own
+	// event stream after it dropped events for a slow consumer, which must then
+	// resync what the dropped events would have updated. Every client that
+	// drops events for the TUI emits it, through DropSignal.
+	MethodEventsDropped = "client.eventsDropped" // notification: EventsDropped
+
 	// Client-token management (gateway only, admin/master-token connections).
 	// MethodClientsPairStart mints a temporary token + public URL for a pairing QR.
 	MethodClientsPairStart = "clients.pairStart" // request: no params; result: PairStartResult
