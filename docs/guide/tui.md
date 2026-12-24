@@ -63,7 +63,8 @@ for uploads in progress. If Claude Code's own draft already holds images, the se
 your draft stays. Image attachments need a Claude Code session with a tmux
 pane and the Argus plugin connected; other sessions do not offer them. They
 also need a clipboard tool on the TUI's machine: `wl-clipboard` or `xclip` on
-Linux, `osascript` on macOS.
+Linux, `osascript` on macOS. On WSL, `wl-clipboard` reads the Windows
+clipboard through WSLg.
 
 `r` renames a session in the agent too. For Claude Code, rename needs the Argus
 plugin, and the new name applies after the current turn.
