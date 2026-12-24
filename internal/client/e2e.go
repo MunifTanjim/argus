@@ -61,6 +61,7 @@ type nodeChan struct {
 	lost        chan struct{}               // closed by forgetChanLocked; fails calls still waiting on the channel
 	decFails    int                         // consecutive decrypt failures; read-loop only, reset on success
 	cbor        atomic.Bool                 // gateway and node both declared cbor; set after node.identify
+	late        bool                        // registered after Connect finished; guarded by E2EClient.mu
 }
 
 type pendingReply struct {
@@ -88,6 +89,7 @@ type E2EClient struct {
 	plaintext bool // when true, openChannel skips Noise and uses an identity cipher
 
 	gatewayCBOR atomic.Bool // gateway declared cbor in server.info
+	connected   bool        // set by Connect once its roster opens finished; guarded by mu; see announceNode
 
 	mu       sync.Mutex
 	byNode   map[string]*nodeChan
@@ -286,6 +288,9 @@ func (m *E2EClient) Connect() error {
 		m.detectUnpinnedChain()
 	}
 	m.openNodes(roster.Nodes)
+	m.mu.Lock()
+	m.connected = true
+	m.mu.Unlock()
 	if m.trust != nil {
 		go m.trustSyncLoop()
 	} else {
@@ -355,6 +360,10 @@ func (m *E2EClient) openIfEligible(nd api.NodeDescriptor) error {
 	if err := m.openChannel(nd, pub, attempt.abort); err != nil {
 		return err
 	}
+	m.mu.Lock()
+	reg := m.byNode[nd.ID]
+	announce := reg != nil && reg.late
+	m.mu.Unlock()
 	var res api.IdentifyResult
 	if err := m.callNode(nd.ID, api.MethodNodeIdentify, api.IdentifyParams{Capabilities: &api.PeerCapabilities{CBOR: true}}, &res); err != nil {
 		log.Printf("client: node %s identify failed: %v", nd.ID, err)
@@ -366,6 +375,9 @@ func (m *E2EClient) openIfEligible(nd api.NodeDescriptor) error {
 		if nc != nil {
 			nc.cbor.Store(m.gatewayCBOR.Load() && res.Capabilities.CBOR)
 		}
+	}
+	if announce {
+		m.announceNode(nd)
 	}
 	return nil
 }
@@ -395,6 +407,7 @@ func (m *E2EClient) openChannel(nd api.NodeDescriptor, pub []byte, abort <-chan 
 		nc := &nodeChan{nodeID: nd.ID, desc: nd, hs: make(chan error, 1), lost: make(chan struct{})}
 		nc.ch.Store(api.NewPlainChannel(res.ChanID))
 		m.mu.Lock()
+		nc.late = m.connected
 		m.byNode[nd.ID] = nc
 		m.byChanID[res.ChanID] = nc
 		m.mu.Unlock()
@@ -495,6 +508,7 @@ func (m *E2EClient) onRelayFrame(_ *api.Peer, f api.RelayFrame) {
 			if m.gate.Tripped() {
 				delete(m.byChanID, f.Route.ChanID)
 			} else {
+				nc.late = m.connected
 				m.byNode[nc.nodeID] = nc
 				m.everConnected[string(nc.identityPub)] = true
 			}
@@ -546,11 +560,7 @@ func (m *E2EClient) onRelayFrame(_ *api.Peer, f api.RelayFrame) {
 			// CBOR methods need no stamping; anything else is transcoded so it
 			// gets stamped like JSON.
 			if api.CBORMethods[f.Method] {
-				select {
-				case m.events <- api.Notification{Method: f.Method, Params: params, Enc: api.EncodingCBOR}:
-				default:
-					m.drops.Dropped(api.Notification{Method: f.Method}, m.events, m.peer.Done())
-				}
+				m.emit(api.Notification{Method: f.Method, Params: params, Enc: api.EncodingCBOR})
 				return
 			}
 			if params, err = api.CBORToJSON(params); err != nil {
@@ -565,11 +575,7 @@ func (m *E2EClient) onRelayFrame(_ *api.Peer, f api.RelayFrame) {
 		} else if f.Method == api.MethodTerminalChanged {
 			params, _ = json.Marshal(api.TerminalChanged{NodeID: nc.nodeID})
 		}
-		select {
-		case m.events <- api.Notification{Method: f.Method, Params: params}:
-		default: // buffered; drop for a stalled consumer rather than wedge the read loop
-			m.drops.Dropped(api.Notification{Method: f.Method}, m.events, m.peer.Done())
-		}
+		m.emit(api.Notification{Method: f.Method, Params: params})
 	}
 }
 
@@ -1391,6 +1397,28 @@ func (m *E2EClient) openNodes(nodes []api.NodeDescriptor) {
 	}
 }
 
+// announceNode puts a node.event online for nd on the event stream, for a
+// channel registered after Connect finished (nodeChan.late). The node replays
+// its sessions on the channel, but the consumer's load after Connect did not
+// reach it. Connect sets m.connected only after it waited for every roster
+// open, also one an adopt started, so a channel registered before that is
+// covered by the consumer's load and is not announced.
+func (m *E2EClient) announceNode(nd api.NodeDescriptor) {
+	if params, err := json.Marshal(api.NodeEvent{Type: api.NodeEventOnline, Node: nd}); err == nil {
+		m.emit(api.Notification{Method: api.MethodNodeEvent, Params: params})
+	}
+}
+
+// emit puts n on the event stream, or drops it for a stalled consumer and
+// signals the drop, so a read loop never waits.
+func (m *E2EClient) emit(n api.Notification) {
+	select {
+	case m.events <- n:
+	default:
+		m.drops.Dropped(api.Notification{Method: n.Method}, m.events, m.peer.Done())
+	}
+}
+
 // refreshAuthTips re-reads each connected node's trust-log tip over its authenticated
 // Noise channel and records it in authTip. The tip is bound to the trust-log-authorized
 // identity, unlike the forgeable gateway roster; it is the only source the equivocation
@@ -1716,11 +1744,7 @@ func (m *E2EClient) emitSessionEvents(events []registry.Event) {
 		if err != nil {
 			continue
 		}
-		select {
-		case m.events <- api.Notification{Method: api.MethodSessionEvent, Params: b}:
-		default:
-			m.drops.Dropped(api.Notification{Method: api.MethodSessionEvent}, m.events, m.peer.Done())
-		}
+		m.emit(api.Notification{Method: api.MethodSessionEvent, Params: b})
 	}
 }
 

@@ -100,6 +100,7 @@ type model struct {
 	reconnecting  bool            // connection dropped; the client is retrying
 	dropResync    dropResyncState // the repair that dropped events wait for
 	refreshes     int             // sessions.refresh calls in flight; the session lists show a hint
+	resyncGen     int             // the last session resync; older replies drop
 	viewer        bool            // offline viewer mode: opens directly in transcript view
 	single        string          // single-session mode: the one live session shown; "" is the full TUI
 	startCmd      tea.Cmd         // run once by Init: opens the single session's streams

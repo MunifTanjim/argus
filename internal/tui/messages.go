@@ -14,6 +14,13 @@ type connStateMsg struct{ connected bool }
 // sessionsReplacedMsg carries an authoritative session list for a post-reconnect resync.
 type sessionsReplacedMsg []session.Session
 
+// resyncedMsg is the reply to resync gen. Only the last resync's reply is
+// applied: an older one can miss a node that joined since.
+type resyncedMsg struct {
+	gen      int
+	sessions sessionsReplacedMsg
+}
+
 // sessionsRefreshedMsg says a sessions.refresh call returned.
 type sessionsRefreshedMsg struct{}
 type transcriptMsg struct {

@@ -45,14 +45,15 @@ func (m model) refreshCmd() tea.Cmd {
 
 // resyncCmd fetches the authoritative session list after a reconnect (so sessions
 // removed while disconnected are dropped).
-func (m model) resyncCmd() tea.Cmd {
-	client := m.client
+func (m *model) resyncCmd() tea.Cmd {
+	m.resyncGen++
+	gen, client := m.resyncGen, m.client
 	return func() tea.Msg {
 		var sessions []session.Session
 		if err := client.Call(api.MethodSessionsList, nil, &sessions); err != nil {
 			return nil
 		}
-		return sessionsReplacedMsg(sessions)
+		return resyncedMsg{gen: gen, sessions: sessions}
 	}
 }
 
@@ -188,6 +189,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sessionsRefreshedMsg:
 		m.refreshes--
 		return m, nil
+	case resyncedMsg:
+		if msg.gen != m.resyncGen {
+			return m, nil
+		}
+		return m.update(msg.sessions)
 	case sessionsReplacedMsg:
 		sel := m.rootSessionID() // before the workspace list re-sorts
 		m.sessions = make(map[string]session.Session, len(msg))
@@ -524,9 +530,33 @@ func (m model) renameSessionCmd(id, name string) tea.Cmd {
 	}
 }
 
+// nodeCameOnline loads again what the TUI pulls from a node whose channel
+// opened after the client connected: the load on connect did not reach it.
+// The session list is fetched again too: the connect resync can reply after
+// the node replayed its sessions, and drop them. Those replayed sessions
+// existed and were online, so their return does not resubscribe a live
+// stream on the node; this does.
+func (m *model) nodeCameOnline(n api.Notification) tea.Cmd {
+	var ev api.NodeEvent
+	if n.Decode(&ev) != nil || ev.Type != api.NodeEventOnline {
+		return nil
+	}
+	cmds := []tea.Cmd{m.resyncCmd(), m.loadProjects(), m.loadTerminalsCmd()}
+	live := m.liveSessionID()
+	if nodeID, _, ok := session.SplitCompositeID(live); ok && nodeID == ev.Node.ID {
+		if c := m.resubscribeLive(""); c != nil {
+			cmds = append(cmds, c, m.fetchTasks(live))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
 func (m *model) applyEvent(n api.Notification) tea.Cmd {
 	if n.Method == api.MethodEventsDropped {
 		return m.scheduleDropResync(n)
+	}
+	if n.Method == api.MethodNodeEvent {
+		return m.nodeCameOnline(n)
 	}
 	if n.Method == api.MethodProjectChanged {
 		return m.loadProjects()
