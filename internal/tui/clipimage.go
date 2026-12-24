@@ -40,8 +40,53 @@ var clipRun = func(ctx context.Context, name string, args ...string) ([]byte, er
 
 var errImageTooLarge = errors.New("image too large")
 
+// clipTextTypes are the plain-text types to read, in preference order. Types
+// such as text/html are never read. text/uri-list is last, for a file manager
+// copy that offers no plain text.
+var clipTextTypes = []string{"text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT", "text/uri-list"}
+
+// clipReadAll reads text through atotto/clipboard; tests replace it.
+var clipReadAll = clipboard.ReadAll
+
 // readClipboardText returns the clipboard text; tests replace it.
-var readClipboardText = clipboard.ReadAll
+var readClipboardText = readClipboardTextExec
+
+// readClipboardTextExec returns the clipboard's plain text. On Linux it reads
+// an exact plain-text type, so a browser's text/html offer is never pasted.
+// An empty clipboard, or one with no plain text, gives "", nil. When every tool
+// fails, atotto/clipboard reads the text, and its error is returned if it fails.
+func readClipboardTextExec() (string, error) {
+	if clipGOOS != "linux" {
+		return clipReadAll()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), clipReadTimeout)
+	defer cancel()
+	missing := 0
+	for _, tool := range linuxClipTools {
+		data, err := readClipType(ctx, tool, clipTextTypes)
+		switch {
+		case err == nil:
+			return string(data), nil
+		case errors.Is(err, errNoClipType):
+			return "", nil
+		case errors.Is(err, exec.ErrNotFound):
+			missing++
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	// Every tool is missing or failed. xsel, Termux or WSL's powershell.exe
+	// may still read text.
+	text, err := clipReadAll()
+	if err == nil {
+		return text, nil
+	}
+	if missing < len(linuxClipTools) {
+		return "", err
+	}
+	return "", errClipToolsMissing()
+}
 
 // readClipboardImage returns the clipboard image bytes; tests replace it.
 var readClipboardImage = readClipboardImageExec
