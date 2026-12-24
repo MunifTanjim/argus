@@ -116,7 +116,7 @@ func TestSetupMirror_MultiWindow(t *testing.T) {
 	}
 
 	// Record the first window's index (respects server base-index, e.g. 0 or 1).
-	_, firstWindowIdx, err := c.PaneLocation(ctx, firstPane)
+	_, firstWindowIdx, err := c.PaneLocation(ctx, firstPane, nil)
 	if err != nil {
 		t.Fatalf("PaneLocation first: %v", err)
 	}
