@@ -496,7 +496,12 @@ func TestCrossNodeOrchLockedUnauthorizedNode(t *testing.T) {
 		t.Fatalf("b terminates %d channels, want 0", got)
 	}
 
-	// a refuses b's channel, so b's calls to a fail.
+	// a refuses b's channel, so b's calls to a fail. Wait until b knows a:
+	// before that, b sends nothing to a and fails with "not connected".
+	waitFor(t, "b sees a unreachable", func() bool {
+		res, err := cn.b.listAll(t, "c1")
+		return err == nil && slices.Equal(res.Unreachable, []string{"a"})
+	})
 	err = cn.b.call(t, api.MethodOrchMessageSend, api.OrchSendParams{
 		Caller: callerOf("c1"), SessionID: cn.a.sid, Text: "hello",
 	}, nil)
