@@ -3,19 +3,22 @@ package tui
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
 	"image/jpeg"
-	_ "image/png"
+	"image/png"
 	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/atotto/clipboard"
+	"golang.org/x/image/bmp"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
@@ -57,7 +60,15 @@ func readClipboardImageExec(ctx context.Context) ([]byte, error) {
 			}
 			continue
 		}
-		if isClipboardImage(data) {
+		ct := http.DetectContentType(data)
+		if ct == "image/bmp" {
+			// bmpToPNG output is PNG, so it needs no further check.
+			if data, err = bmpToPNG(data); err == nil {
+				return data, nil
+			}
+			continue
+		}
+		if _, ok := api.ImageExts[ct]; ok {
 			return data, nil
 		}
 	}
@@ -65,9 +76,14 @@ func readClipboardImageExec(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	if len(readers) > 0 && missing == len(readers) {
-		return nil, fmt.Errorf("%w: %s", errNoClipboardTool, clipToolHint())
+		return nil, errClipToolsMissing()
 	}
 	return nil, errNoClipboardImage
+}
+
+// errClipToolsMissing wraps errNoClipboardTool with the tools to install.
+func errClipToolsMissing() error {
+	return fmt.Errorf("%w: %s", errNoClipboardTool, clipToolHint())
 }
 
 func clipToolHint() string {
@@ -77,19 +93,83 @@ func clipToolHint() string {
 	return "install wl-clipboard or xclip"
 }
 
+// clipTool describes how to query one Linux clipboard tool. list is the
+// argument list that prints the offered types, one per line; read returns the
+// arguments that print one type's content.
+type clipTool struct {
+	name string
+	list []string
+	read func(typ string) []string
+}
+
+var linuxClipTools = []clipTool{
+	{
+		name: "wl-paste",
+		list: []string{"--list-types"},
+		read: func(typ string) []string { return []string{"--no-newline", "--type", typ} },
+	},
+	{
+		name: "xclip",
+		list: []string{"-selection", "clipboard", "-t", "TARGETS", "-o"},
+		read: func(typ string) []string { return []string{"-selection", "clipboard", "-t", typ, "-o"} },
+	},
+}
+
+// clipImageTypes are the image types to read, in preference order: the
+// api.ImageExts types, plus the image/jpg alias and image/bmp, which is
+// converted to PNG.
+var clipImageTypes = []string{"image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif", "image/bmp"}
+
+// errNoClipType means the tool offers none of the wanted types.
+var errNoClipType = errors.New("no wanted type offered")
+
+// clipEmptyMessages are the stderr messages of a type list on an empty
+// clipboard: wl-paste, then xclip.
+var clipEmptyMessages = []string{"Nothing is copied", "target TARGETS not available"}
+
+// readClipType lists the types tool offers and reads the first of want (in
+// want's order) that it offers. An empty clipboard gives errNoClipType. Any
+// other failed list is returned unchanged, so exec.ErrNotFound still marks a
+// missing tool.
+func readClipType(ctx context.Context, tool clipTool, want []string) ([]byte, error) {
+	out, err := clipRun(ctx, tool.name, tool.list...)
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && slices.ContainsFunc(clipEmptyMessages, func(m string) bool {
+			return bytes.Contains(exit.Stderr, []byte(m))
+		}) {
+			return nil, errNoClipType
+		}
+		return nil, err
+	}
+	var offered []string
+	for line := range strings.Lines(string(out)) {
+		if typ := strings.TrimSpace(line); typ != "" {
+			offered = append(offered, typ)
+		}
+	}
+	for _, typ := range want {
+		i := slices.IndexFunc(offered, func(o string) bool { return strings.EqualFold(o, typ) })
+		if i >= 0 {
+			// Read the type as the tool lists it.
+			return clipRun(ctx, tool.name, tool.read(offered[i])...)
+		}
+	}
+	return nil, errNoClipType
+}
+
 func clipImageReaders() []func(context.Context) ([]byte, error) {
 	switch clipGOOS {
 	case "darwin":
 		return []func(context.Context) ([]byte, error){readClipboardPNGDarwin}
 	case "linux":
-		return []func(context.Context) ([]byte, error){
-			func(ctx context.Context) ([]byte, error) {
-				return clipRun(ctx, "wl-paste", "--type", "image/png")
-			},
-			func(ctx context.Context) ([]byte, error) {
-				return clipRun(ctx, "xclip", "-selection", "clipboard", "-t", "image/png", "-o")
-			},
+		readers := make([]func(context.Context) ([]byte, error), 0, len(linuxClipTools))
+		for _, tool := range linuxClipTools {
+			readers = append(readers, func(ctx context.Context) ([]byte, error) {
+				return readClipType(ctx, tool, clipImageTypes)
+			})
 		}
+		return readers
 	default:
 		return nil
 	}
@@ -126,9 +206,53 @@ func appleScriptEscape(s string) string {
 	return appleScriptEscaper.Replace(s)
 }
 
-func isClipboardImage(data []byte) bool {
-	_, ok := api.ImageExts[http.DetectContentType(data)]
-	return ok
+// bmpToPNG re-encodes a BMP, the only image type WSLg's clipboard offers, as PNG.
+func bmpToPNG(data []byte) ([]byte, error) {
+	data = normalizeBitfieldsBMP(data)
+	cfg, err := bmp.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	// The pixels of a BMP that x/image/bmp decodes are uncompressed. A header
+	// that claims more pixel bits than the data holds would allocate memory for
+	// nothing. Every header that DecodeConfig accepts has bpp at offset 28.
+	bpp := int64(binary.LittleEndian.Uint16(data[28:]))
+	if int64(cfg.Width)*int64(cfg.Height)*bpp > int64(len(data))*8 {
+		return nil, errImageTooLarge
+	}
+	img, err := bmp.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// defaultBMPMasks are the BI_BITFIELDS red, green and blue masks, little
+// endian, that match the BI_RGB layout of a 32-bit BMP.
+var defaultBMPMasks = []byte{0, 0, 0xff, 0, 0, 0xff, 0, 0, 0xff, 0, 0, 0}
+
+// normalizeBitfieldsBMP rewrites a 32-bit BI_BITFIELDS BMP with the default
+// masks, as WSLg writes, to the BI_RGB form x/image/bmp decodes. Any other
+// input is returned unchanged; data is never modified.
+func normalizeBitfieldsBMP(data []byte) []byte {
+	const hdr = 54 // file header (14) + BITMAPINFOHEADER (40)
+	off := hdr + len(defaultBMPMasks)
+	le := binary.LittleEndian
+	if len(data) < off || data[0] != 'B' || data[1] != 'M' ||
+		le.Uint32(data[14:]) != 40 || le.Uint16(data[28:]) != 32 ||
+		le.Uint32(data[30:]) != 3 || le.Uint32(data[10:]) != uint32(off) ||
+		!bytes.Equal(data[hdr:off], defaultBMPMasks) {
+		return data
+	}
+	out := append(bytes.Clone(data[:hdr]), data[off:]...)
+	le.PutUint32(out[2:], uint32(len(out)))
+	le.PutUint32(out[10:], hdr)
+	le.PutUint32(out[30:], 0)
+	return out
 }
 
 // minImageEdge is the long edge below which fitImage stops halving.
