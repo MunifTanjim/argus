@@ -215,6 +215,18 @@ func (g *fakeMultiGateway) node(id string) *fakeNode {
 	return g.nodes[id]
 }
 
+// chanOf returns the id of a channel the gateway opened to n, or "".
+func (g *fakeMultiGateway) chanOf(n *fakeNode) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for id, node := range g.byChan {
+		if node == n {
+			return id
+		}
+	}
+	return ""
+}
+
 func (g *fakeMultiGateway) nodeDescriptor(n *fakeNode) api.NodeDescriptor {
 	return api.NodeDescriptor{
 		ID: n.id, Label: n.id + "-box", Online: true,
