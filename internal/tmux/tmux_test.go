@@ -810,3 +810,45 @@ func TestPasteBufferSendsBracketedPasteWithLF(t *testing.T) {
 		t.Fatalf("paste not delivered; capture:\n%s", capture())
 	}
 }
+
+// TestPaneLocationSkipsSessions verifies that PaneLocation names a session the
+// caller does not skip. A mirror session can end at any time, and tmux then
+// makes a new ungrouped session for `new-session -t` with its id.
+func TestPaneLocationSkipsSessions(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
+
+	pane, err := c.NewSession(ctx, NewSessionOpts{Name: "work"})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if err := c.NewGroupedSession(ctx, "_m_", "work"); err != nil {
+		t.Fatalf("NewGroupedSession: %v", err)
+	}
+	ids := map[string]string{}
+	for _, name := range []string{"work", "_m_"} {
+		out, err := c.run(ctx, "display-message", "-p", "-t", "="+name+":", "#{session_id}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = strings.TrimSpace(out)
+	}
+
+	isMirror := func(name string) bool { return name == "_m_" }
+	id, _, err := c.PaneLocation(ctx, pane, isMirror)
+	if err != nil {
+		t.Fatalf("PaneLocation: %v", err)
+	}
+	if id != ids["work"] {
+		t.Fatalf("PaneLocation = %s, want work's %s (mirror is %s)", id, ids["work"], ids["_m_"])
+	}
+
+	// A pane that only a skipped session holds still has a location.
+	if err := c.KillSession(ctx, "work"); err != nil {
+		t.Fatal(err)
+	}
+	id, _, err = c.PaneLocation(ctx, pane, isMirror)
+	if err != nil || id != ids["_m_"] {
+		t.Fatalf("PaneLocation = %s, %v; want the mirror's %s", id, err, ids["_m_"])
+	}
+}

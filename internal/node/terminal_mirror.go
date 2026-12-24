@@ -62,8 +62,9 @@ func (d *Node) reapMirrors(ctx context.Context) {
 func (d *Node) setupMirror(ctx context.Context, c *tmux.Client, s session.Session, termID string) (*mirrorState, error) {
 	// Group with the session that holds the pane now, by id: the recorded name may
 	// be empty (tmux would group with the newest session) or stale, and either
-	// shows another session's terminal.
-	origin, idx, err := c.PaneLocation(ctx, s.Tmux.PaneID)
+	// shows another session's terminal. Skip other mirrors: one can end before
+	// new-session runs, and tmux then makes an ungrouped session with a new shell.
+	origin, idx, err := c.PaneLocation(ctx, s.Tmux.PaneID, d.isMirror)
 	if err != nil {
 		return nil, err
 	}
