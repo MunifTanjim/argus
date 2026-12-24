@@ -434,11 +434,128 @@ func TestReadClipboardImageCorruptBMP(t *testing.T) {
 	}
 }
 
+func TestReadClipboardTextIgnoresHTML(t *testing.T) {
+	calls := stubLinuxClip(t, map[string]map[string][]byte{"wl-paste": {
+		"text/html": []byte("<html><body><img src=\"blob:x\"></body></html>"),
+		"image/bmp": testBMP(t, 8, 8),
+	}}, nil)
+
+	text, err := readClipboardTextExec()
+	if err != nil || text != "" {
+		t.Fatalf("readClipboardTextExec() = %q, %v; want empty, nil", text, err)
+	}
+	assertNoRead(t, *calls, "text/html")
+}
+
+func TestReadClipboardTextReads(t *testing.T) {
+	wlFails := map[string]error{"wl-paste": errors.New("Failed to connect to a Wayland server")}
+	for name, tc := range map[string]struct {
+		offers   map[string]map[string][]byte
+		listErrs map[string]error
+		readAll  string // atotto's text; "" means atotto must not run
+		want     string
+	}{
+		"prefers utf-8 plain": {offers: map[string]map[string][]byte{"wl-paste": {
+			"text/plain;charset=utf-8": []byte("héllo"),
+			"STRING":                   []byte("h?llo"),
+		}}, want: "héllo"},
+		"falls back to uri-list": {offers: map[string]map[string][]byte{"wl-paste": {
+			"text/uri-list": []byte("file:///tmp/a.txt"),
+			"text/html":     []byte("<a>"),
+		}}, want: "file:///tmp/a.txt"},
+		"falls back to xclip": {
+			offers:   map[string]map[string][]byte{"xclip": {"UTF8_STRING": []byte("hi")}},
+			listErrs: wlFails, want: "hi",
+		},
+		// xsel or Termux.
+		"no tools, atotto reads": {readAll: "from xsel", want: "from xsel"},
+		// WSL without WSLg: wl-paste cannot reach a Wayland server, xclip is missing.
+		"tools fail, atotto reads": {listErrs: wlFails, readAll: "from powershell", want: "from powershell"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stubLinuxClip(t, tc.offers, tc.listErrs)
+			stubClipReadAll(t, func() (string, error) {
+				if tc.readAll == "" {
+					t.Fatal("atotto ran")
+				}
+				return tc.readAll, nil
+			})
+
+			text, err := readClipboardTextExec()
+			if err != nil || text != tc.want {
+				t.Fatalf("readClipboardTextExec() = %q, %v; want %q", text, err, tc.want)
+			}
+		})
+	}
+}
+
+// stubClipReadAll replaces clipReadAll for one test, so the real atotto
+// reader never runs.
+func stubClipReadAll(t *testing.T, fn func() (string, error)) {
+	t.Helper()
+	old := clipReadAll
+	clipReadAll = fn
+	t.Cleanup(func() { clipReadAll = old })
+}
+
+func TestReadClipboardTextNoToolsInstalled(t *testing.T) {
+	stubLinuxClip(t, nil, nil)
+	stubClipReadAll(t, func() (string, error) { return "", errors.New("no clipboard utilities") })
+
+	if _, err := readClipboardTextExec(); !errors.Is(err, errNoClipboardTool) {
+		t.Fatalf("readClipboardTextExec() error = %v, want errNoClipboardTool", err)
+	}
+}
+
+func TestReadClipboardTextToolsFailReadAllFailsIsError(t *testing.T) {
+	// SSH without a display: wl-paste is installed but cannot connect.
+	stubLinuxClip(t, nil, map[string]error{"wl-paste": errors.New("Failed to connect to a Wayland server")})
+	readAllErr := errors.New("No clipboard utilities available")
+	stubClipReadAll(t, func() (string, error) { return "", readAllErr })
+
+	if _, err := readClipboardTextExec(); !errors.Is(err, readAllErr) {
+		t.Fatalf("readClipboardTextExec() error = %v, want the atotto error", err)
+	}
+}
+
+func TestReadClipboardTextEmptyClipboardIsSilent(t *testing.T) {
+	for tool, msg := range map[string]string{
+		"wl-paste": "Nothing is copied\n",
+		"xclip":    "Error: target TARGETS not available\n",
+	} {
+		t.Run(tool, func(t *testing.T) {
+			stubLinuxClip(t, nil, map[string]error{tool: &exec.ExitError{Stderr: []byte(msg)}})
+			stubClipReadAll(t, func() (string, error) {
+				t.Fatal("atotto read an empty clipboard")
+				return "", nil
+			})
+
+			text, err := readClipboardTextExec()
+			if err != nil || text != "" {
+				t.Fatalf("readClipboardTextExec() = %q, %v; want empty, nil", text, err)
+			}
+		})
+	}
+}
+
 func TestReadClipboardImageEmptyClipboard(t *testing.T) {
 	stubLinuxClip(t, nil, map[string]error{"wl-paste": &exec.ExitError{Stderr: []byte("Nothing is copied\n")}})
 
 	if _, err := readClipboardImage(context.Background()); !errors.Is(err, errNoClipboardImage) {
 		t.Fatalf("error = %v, want errNoClipboardImage", err)
+	}
+}
+
+func TestReadClipboardTextNonLinuxUsesReadAll(t *testing.T) {
+	stubClipRun(t, "darwin", func(name string, args ...string) ([]byte, error) {
+		t.Fatalf("clipRun called: %s %v", name, args)
+		return nil, nil
+	})
+	stubClipReadAll(t, func() (string, error) { return "mac text", nil })
+
+	text, err := readClipboardTextExec()
+	if err != nil || text != "mac text" {
+		t.Fatalf("readClipboardTextExec() = %q, %v; want mac text", text, err)
 	}
 }
 
