@@ -97,7 +97,10 @@ per WebSocket message.
   `127.0.0.1:N` on the gateway host and speaks WebSocket through that tunnel.
   `port` is `8443` by default. This form takes no path.
 
-The mobile app accepts only `ws://` and `wss://` URLs without a path.
+The mobile app accepts `ws://` and `wss://` URLs without a path, and
+`ssh://[user@]host[:sshport][?port=N]` URLs. The app logs in as `root` when the
+URL has no user. The app does not trust an SSH host key that it has not seen
+until the user accepts it.
 
 ### Framing
 
@@ -319,14 +322,18 @@ direct frames.
 
 ### Roster events
 
-`node.event` has the type `added`, `online`, `offline`, `removed`, or
-`trust-changed`:
+`node.event` has the type `added`, `online`, `offline`, `removed`, `updated`,
+or `trust-changed`:
 
 - A new node produces `added`.
 - A node that reconnects within 30 seconds of a disconnect produces `online`,
   not `added`.
 - A node that disconnects produces `offline`. After 30 seconds, the gateway
   removes it and sends `removed`.
+- `updated` carries the new descriptor of an online node whose
+  `p2p_endpoints` changed on the same uplink. Channels to the node stay open.
+  A client keeps the identity key of its open channel to the node. A client
+  that does not know the type can ignore it.
 - `trust-changed` tells the client to sync the trust log. Its `node` field is
   an empty descriptor.
 
@@ -391,6 +398,9 @@ The client sends a normal request to the gateway:
 {"jsonrpc":"2.0","id":7,"method":"relay.open","params":{"node_id":"home"}}
 ```
 
+If the client connected with a client token, the gateway checks that the token
+is still paired. A revoked token gets `-32600 unauthorized: token revoked`.
+
 The gateway answers with a channel id:
 
 ```json
@@ -415,6 +425,7 @@ RouteHeader {
   node_id?: string    // set on client-to-node requests
   sub_id?:  string    // reserved; current nodes do not set it
   term_id?: string    // reserved; current nodes do not set it
+  seq?:     number    // set on session notifications; see Resuming a channel
 }
 ```
 
@@ -516,8 +527,10 @@ client. Other nodes use these channels for the `orch.*` methods (see
 [Cross-node orchestration](#cross-node-orchestration)).
 
 - Before the first relayed frame, the gateway sends the target node a
-  `relay.peer_opened` notification with `{ chan_id, from_node }`. It names the
-  node that opened the channel.
+  `channel.opened` notification that names the node that opened the channel in
+  `node_id`. A node that does not declare the `p2p` capability gets the legacy
+  `relay.peer_opened` notification with `{ chan_id, from_node }` instead. See
+  [Direct connections](#direct-connections).
 - The gateway sends `relay.closed` to both ends of a node-opened channel.
 - A node holds at most 64 channels that it opened. The next `relay.open`
   fails with `-32600 too many open channels for this node`.
@@ -528,6 +541,409 @@ client. Other nodes use these channels for the `orch.*` methods (see
 
 The channel is a normal relay channel. In E2EE mode, the opener runs the Noise
 handshake as the initiator.
+
+## Direct connections
+
+A client or a node can reach a node without the gateway on the data path.
+There are two direct paths: a WebSocket over Tailscale, and an SSH session
+that runs a command on the node's machine. The gateway still handles the
+roster, pairing, and the first connection. A direct link serves the same
+methods as a relay channel.
+
+### The `p2p` capability
+
+A node declares `capabilities.p2p` in its `IdentifyResult` when it speaks this
+protocol. A gateway declares `capabilities.p2p` in `server.info`, and in the
+`node.identify` params that it sends to a node on the uplink. A client dials
+a node directly only if the gateway and the node both declared it. Every
+current node declares it.
+
+A node lists the URLs where it accepts direct connections in `p2p_endpoints`
+in its `IdentifyResult`. The gateway copies the field to the roster. The gateway
+can replace it, so it only tells a client where to dial. The node still
+authenticates the client, and the client authenticates the node.
+
+### TCP direct
+
+A node listens for direct connections only if `p2p.listen` is set. It serves
+one WebSocket route, `/p2p`. A node accepts direct connections only over
+Tailscale, in every fleet mode:
+
+- The node closes a connection at once if its source address is neither
+  loopback nor in the Tailscale address ranges (`100.64.0.0/10` and
+  `fd7a:115c:a1e0::/48`).
+- The node asks the local Tailscale daemon which tailnet device owns the
+  source address of each incoming connection. It refuses a connection that
+  does not come from a tailnet device with `403`.
+- If the daemon is unavailable, the node refuses every direct connection.
+- A node that has no gateway connection refuses direct connections with
+  `503`, and closes the ones that are open.
+
+A node that cannot bind a listen address keeps running and binds it again in
+the background. A node announces only the addresses that it listens on. It
+works out `p2p_endpoints` before each connection to the gateway, and again
+when it starts or stops listening on an address. If the set changed, it sends
+`node.update` on the uplink with params `{ p2p_endpoints: [...] }`, the full
+current set. An empty list clears it. The result is `null`. The node sends
+`node.update` only to a gateway that declared the `p2p` capability. The
+gateway applies it to the descriptor of the node on that uplink and sends a
+`node.event` of type `updated`. It fails with `-32600` if the uplink is not
+identified, or if a newer uplink with the same node id replaced it.
+
+The gateway keeps at most 8 endpoints from `node.identify` or `node.update`.
+It drops an endpoint that is longer than 256 bytes or is not a `ws://` or
+`wss://` URL with a host, and keeps the first 8 that remain.
+
+A node announces only the addresses that are its own Tailscale addresses or
+its MagicDNS name. It drops any other address from `p2p_endpoints`. By default,
+it announces `ws://<address>/p2p` for each listen address. `p2p.advertise` sets
+the URLs instead. Use it when the listen address is not the tailnet address,
+for example in userspace-networking mode, where the node listens on loopback.
+Tailscale forwards incoming tailnet connections to the same port on loopback.
+A machine in that mode cannot dial direct endpoints, because direct dials
+ignore proxy settings. Its own outgoing links use the relay, or SSH if
+configured.
+
+A client dials only the endpoints whose host is a device on its tailnet. It
+ignores HTTP proxy environment variables, and it refuses redirects. A client
+can override the endpoints of a node in its configuration.
+
+#### Channel ids
+
+The dialer picks the channel id of a direct link: `p` and 16 lowercase hex
+characters, for example `p0123456789abcdef`. A relay id is still `c<N>`. A
+direct connection carries one channel. Its frames use the same shapes as relay
+frames, with the `route` and the `body` that
+[Frame shapes](#frame-shapes) describes.
+
+#### Telling the node who opened a relay channel
+
+A node that declares `p2p` gets `channel.opened` instead of
+`relay.peer_opened`:
+
+```json
+{"jsonrpc":"2.0","method":"channel.opened","params":{"chan_id":"c12","token_hash":"<sha256 hex>","node_id":"work"}}
+```
+
+- The gateway sends it before the first frame of every relay channel, for
+  channels that clients open and for channels that nodes open.
+- `token_hash` is the SHA-256 hex of the token that the opener connected to
+  the gateway with. It is the same value that `clients.list` returns as
+  `token`.
+- `node_id` is set only for a channel that another node opened. It is the same
+  value as `from_node` in `relay.peer_opened`.
+
+A node that does not declare `p2p` still gets `relay.peer_opened`. That
+notification is legacy.
+
+The gateway also sends a `token.list.changed` notification with
+`{ hashes: string[] }`. The list holds the token hashes of all paired clients.
+The gateway sends it when a node connects, and every time the list changes. It
+never includes the hash of the master token. A node hashes its own master
+token itself.
+
+#### Admission in E2EE mode
+
+A direct connection uses the same Noise handshake as a relay channel, with the
+same prologue, `argus-e2e/v1|<node_id>|<chan_id>`. The `chan_id` is the `p...`
+id. The node admits a key like this:
+
+- **A client key** is admitted only if the client completed a relay handshake
+  with this key on the current gateway connection, and the token of that relay
+  channel is still valid. A token is valid if it is a paired client token, or
+  the master token. In locked mode, the trust log must also authorize the key.
+  A node forgets the keys bound to a token when the token stops being valid.
+- **A peer node key** is admitted if it is the `identity_pubkey` of another
+  node in the roster. In locked mode, the trust log must also authorize it.
+- A quarantined node admits no key.
+
+As a result, the first connection of a client to a node goes through the
+relay. The client then upgrades the link.
+
+The node closes a direct client channel when its token is revoked, when its
+key is not authorized anymore, or when the gateway connection of the node
+drops. It closes a direct peer channel when its key stops matching the roster
+key, or when its node leaves the roster.
+
+#### Admission in plaintext mode
+
+A plaintext direct connection has no handshake. The client proves that it knows
+a token before it sends the token:
+
+1. The client sends `token.challenge` with `{ chan_id, nonce, tag }`.
+   `nonce` is 32 random bytes in standard base64 with padding.
+2. The node finds the valid token hash for which `tag` matches. It answers
+   `{ mac }`.
+3. The client checks `mac`. Only then does it send `token.present` with
+   `{ chan_id, token }`. The node answers `null`.
+
+Both proofs are `HMAC-SHA256` with the hex-decoded token hash as the key, and
+the output in lowercase hex. The message of each is:
+
+- `tag` signs `"client|" + nonce`.
+- `mac` signs `"node|" + node_id + "|" + chan_id + "|" + nonce`.
+
+The token hash never crosses the wire. The node checks that the token hashes
+to the hash that it matched. Any other request before admission, a request out
+of order, or a failed check closes the connection. After admission, the
+channel starts when the first frame arrives, like a plaintext relay channel.
+
+If the token is the master token, the node calls `node.identify` on the
+opener, like the gateway does on `/node`:
+
+- If the `id` in the result is another node in the roster, the channel is a
+  peer channel.
+- If the `id` is the id of this node, or a node that the roster does not list,
+  the node closes the connection. A peer node that the roster does not list yet
+  uses the relay and tries TCP direct again later.
+- If the call fails or times out, or the `id` is empty, the node serves the
+  connection as a client channel. Clients answer that `node.identify` with
+  `-32601`, so an admin client gets a client channel.
+
+The node closes the connection if the token is revoked, or if a peer node
+leaves the roster.
+
+#### Limits
+
+| Limit                                           | Value       |
+| ----------------------------------------------- | ----------- |
+| connections before admission, per tailnet device | 4           |
+| connections before admission, total             | 16          |
+| bytes read before admission                     | 64 KiB      |
+| time from connect to admission                  | 10 seconds  |
+| `node.identify` call on a master-token opener   | 3 seconds   |
+| admitted channels                               | 64          |
+| keepalive interval, timeout, failures           | 15 s, 5 s, 2 |
+
+A connection over a limit gets `503` with the body `busy`. The node closes a
+connection that is not admitted in time. After admission, the read limit is
+the normal one.
+
+### SSH
+
+A client can reach a node over SSH instead. The client runs a command on the
+node's machine, and the command connects its input and output to the node's
+unix socket. The client configures an SSH destination per node. See
+[Configuration](/getting-started/configuration#direct-connections).
+
+The link speaks the unix-socket protocol: plain JSON-RPC and CBOR frames, with
+no relay channel, no `route`, and no handshake. The client then calls
+`node.identify` and checks the result:
+
+- The `id` must be the node that the client expects.
+- In E2EE mode, `identity_pubkey` must equal the key in the roster.
+
+The SSH link trusts the SSH host key of the destination, and the SSH login is
+owner access to the node, the same as the unix socket. It includes the `lock.*`
+methods. To revoke the access of a client, revoke its SSH keys as well as its
+tokens.
+
+The Go client runs `ssh` with strict host key checking and no prompts, with no
+agent, X11 or other forwarding, and without a shared control connection, so
+the host key must already be known. SSH keepalives detect a dead link within
+about 30 seconds. The app does not trust a host key that it has not seen until the user
+accepts it. The app logs in as `root` when the destination has no user. A destination whose
+user or host starts with `-` is refused, for node destinations and for
+`ssh://` gateway URLs.
+
+A non-interactive SSH session can have a different `PATH`. If the command is
+not found, set an absolute path in the configuration.
+
+### Resuming a channel
+
+A client that moves a node to another link keeps its open work on the node: the
+transcript subscriptions, the terminals, the session event stream, and the
+other notifications. The node holds this state in a session, and the client
+resumes the session on the new link. This works for relay channels, direct
+channels, and unix-socket connections, and for the channels between two nodes.
+
+#### The `resume` capability
+
+A client declares `capabilities.resume` in the `node.identify` params on each
+channel or connection. A node that gets it adds `resume_token` to its
+`IdentifyResult`. The token is a secret that only the authenticated channel
+learns. A plaintext relay channel whose gateway did not send `channel.opened`
+for it gets no `resume_token`: the node cannot tell which client it speaks
+for, so no link can resume its session. A channel that does not declare
+`resume` has a session that ends when the channel closes. The node keeps
+notifications for a resume only from the identify that declares it, so a
+resume whose `last_seq` is older is refused.
+
+#### `channel.resume`
+
+After it opens the new link and identifies on it, the client calls
+`channel.resume` with `{ token, last_seq }`. `token` is the `resume_token` of
+the link that holds the session. `last_seq` is the `seq` of the last
+notification that the client delivered. The result is `{ token }`, the token for
+the next resume. A token works once.
+
+On success, the new channel holds the session. The node writes the reply, then
+sends the buffered notifications that follow `last_seq`, then the live ones. The
+old link gets no more notifications. It stays open for the replies to calls that
+were in flight on it. The session that the new channel had before the resume
+ends.
+
+The node refuses a resume if any of these holds, and leaves the session as it
+was:
+
+- The token is unknown, expired, or already used.
+- The new channel does not speak for the principal of the session, and is not
+  an owner link. The principal of a client session is its Noise key in E2EE
+  mode, and its token otherwise. An owner link is the unix socket or SSH.
+- The session started on an owner link and the new link is not one.
+- The session belongs to a peer node and the new channel is not from the same
+  peer node. The owner exception does not apply.
+- The node no longer holds every notification after `last_seq`.
+
+Every failure returns `-32600` with the message `resume refused`, whatever the
+reason. A client treats a refused resume as the loss of the node, the same as
+when the node goes offline.
+
+#### `channel.end`
+
+`channel.end` takes params `null` and returns `null`. It ends the session of
+the channel at once, so its terminals and subscriptions stop without the grace
+period. A client sends it when it closes a node on purpose. It does nothing
+on a channel whose session a resume moved to another link.
+
+#### Sequence numbers
+
+Every notification of a session carries a `seq`. The first is 1, and each one
+is larger by one. Replies carry none.
+
+| Link                         | Where `seq` is                                                   |
+| ---------------------------- | ---------------------------------------------------------------- |
+| relay or direct channel      | `seq` in the [route header](#route-header), and an 8-byte big-endian prefix of the sealed plaintext |
+| unix socket or SSH           | top-level `seq` of the JSON-RPC notification                     |
+
+The sender omits `seq` when it is 0. In E2EE mode, the receiver checks the
+route header value against the prefix, so the gateway cannot change it.
+
+A client delivers notifications in `seq` order:
+
+- It drops a notification with a `seq` that is at most the last one that it
+  delivered.
+- If the next `seq` is not the last one plus one, or if a link that declared
+  `resume` sends a notification with no `seq`, the client treats it as the loss
+  of the session, the same as the loss of the node.
+
+#### Input order
+
+Input that a client sends on two links of a session can reach the node out of
+order: the old link can still carry input when the new link starts. To keep
+the order, a client numbers its input with `input_seq` in the params of
+`terminal.input`, `sessions.input`, and `sessions.key`.
+
+- A client numbers input only on a session that has a `resume_token`. On
+  other sessions, and with nodes that do not resume, it omits `input_seq`.
+- The count is per session and per target. The target of `terminal.input` is
+  its `term_id`. The target of `sessions.input` and `sessions.key` is the
+  node-local `session_id`; the two methods share one count. The first input of
+  a target is 1, and each one is larger by one. The count goes on across
+  resumes, and starts again at 1 in a new session.
+- A client writes the requests of each link in `input_seq` order.
+- After a refused resume the new session's count cannot order its input
+  with the old session's. The client holds the new session's input until
+  every input call on the old link has replied, failed, or timed out, or
+  that link has closed. If one of those calls timed out, the client first
+  closes the old link. It then sends the held input one call at a time, in
+  the order the calls were made, each once the one before it is written.
+  Input made while any is held goes after it. If the node is lost while
+  input is held, the client closes the old link.
+- An `input_seq` of 0, or none, starts at once, outside the order.
+
+The node starts the input of a target in `input_seq` order. An input waits
+while an input with a lower `input_seq` has not started. It does not wait
+for the input before it to finish, so input to one target runs concurrently,
+as requests on one link do. A missing input is skipped when one of these
+holds:
+
+- Every other link that held the session has closed, and every input that
+  arrived earlier on the waiting input's link has started or been refused.
+- The input waited 5 seconds.
+
+The node refuses input with an `input_seq` that is not above the last one it
+started or skipped for the target, or that another input waiting has, with
+`-32600` and the message `input_seq out of order`. An input that waits fails,
+and nothing is skipped for it, if its link closes or the session ends.
+
+#### Detach and end
+
+A session has two states. The channel that holds it can detach it, or the node
+can end it.
+
+- **Detach.** When the link that holds a session closes for a transport reason,
+  the session keeps its subscriptions and terminals. While a link holds the
+  session, the node keeps its notifications from the last 60 seconds, up to
+  4 MiB. From the detach on, it keeps every notification it still has and
+  every new one, up to 4 MiB. A client can resume it within 60 seconds of the
+  detach.
+- **End.** The session ends, its state is dropped, and its token stops
+  working, when:
+  - the 60 seconds pass without a resume;
+  - the session is detached and its buffered notifications go over 4 MiB;
+  - the sessions of the node together keep more than 64 MiB of notifications,
+    and of the detached sessions that keep any, this one was detached first;
+  - the node closes the channel because of admission: the token is revoked, the
+    key is not authorized anymore, the node is quarantined, or the peer node
+    left the roster or changed its key;
+  - the node loses its connection to the gateway, for every session except
+    those that started on an owner link, held or detached, and those that a
+    unix-socket connection holds;
+  - the client sends `channel.end`.
+
+  When an admission reason ends a session that a resume moved to another link,
+  the node closes that link too, even an owner link. The token or key that the
+  session started with governs it on every link.
+
+If the sessions of the node together keep more than 64 MiB of notifications
+and no detached session keeps any, no session ends. The node drops the oldest
+notifications of the sessions that keep the most, until all together keep at
+most 56 MiB. Each session keeps at least its newest notification. A resume
+that needs a dropped notification is refused.
+
+A resume never admits a channel. The node admits the new link first, with the
+rules in [Admission in E2EE mode](#admission-in-e2ee-mode) or
+[Admission in plaintext mode](#admission-in-plaintext-mode), and only then
+accepts `channel.resume` on it.
+
+### Paths and switching
+
+- A client opens every node on the relay first. It then upgrades the link in
+  the background: SSH if the node has an SSH destination, else TCP direct. If
+  that fails, the node stays on the relay. The client tries again while a
+  node is not on its best path, with a growing wait.
+- CLI commands (for example `argus ping`) connect the same way as the TUI,
+  with the same link rules. A command does not wait for an upgrade.
+- A node dials a peer node over TCP direct first, with a 3 second limit. If
+  that fails, it uses the relay, and tries TCP direct again after 60 seconds.
+  Each failure doubles the wait, up to 10 minutes. A `node.event` of type
+  `updated` or `online` for the peer node resets the wait to 60 seconds.
+- A client switches a node to the new link before it closes the old one. It
+  [resumes the session](#resuming-a-channel) on the new link. Calls that are in
+  flight on the old link finish there, and the client closes the old link when
+  they are done, with no time limit.
+- During a switch, the client holds new `transcript.subscribe` and
+  `terminal.open` calls until the resume reply, then sends them on the new
+  link. Other calls, such as `terminal.input` and `terminal.resize`, keep going
+  to the old link until then. Input after the resume reply goes on the new
+  link at once; the node starts it after the input still on the old link, or
+  refuses that input once it has been skipped (see
+  [Input order](#input-order)).
+- On a switch, transcript subscriptions and terminal attaches continue on the
+  new link without the client reopening them. If the resume is refused, the
+  client treats the node as lost.
+- If a direct link drops, the client moves the node back to the relay at once
+  and resumes the session there, if it does so within 60 seconds. The calls
+  that were in flight on the dropped link fail.
+- The client tries again to reach a better path after 60 seconds. Each failure
+  doubles the wait, up to 10 minutes. A `node.event` of type `updated` or
+  `online` for the node resets the wait to 60 seconds.
+- The roster decides. When a node goes offline or is removed, or the client
+  loses the gateway connection, the client closes its direct links.
+- The `p2p.enabled` setting turns off all direct paths, TCP and SSH, on Go
+  clients (the TUI and the CLI). The app has no such setting, and uses SSH
+  whenever SSH destinations are configured for a node.
 
 ## End-to-end encryption
 
@@ -736,7 +1152,9 @@ A node calls another node on a channel that it opened with `relay.open` (see
 [Channels opened by a node](#channels-opened-by-a-node)). The receiving node
 serves `orch.*` on the channel only if both conditions hold:
 
-- The gateway named the opener in `relay.peer_opened`.
+- The gateway named the opener in `channel.opened` (`relay.peer_opened` for a
+  node without the `p2p` capability), or the opener proved the master token on a
+  [direct connection](#direct-connections).
 - In E2EE mode, the key of the Noise handshake equals the `identity_pubkey` of
   that node in the roster. In locked mode, the trust log also authorizes the
   key.
@@ -1305,7 +1723,7 @@ are standard base64 strings in JSON and byte strings in CBOR.
 | Method                | Kind               | Served by        | Params                  | Result                                |
 | --------------------- | ------------------ | ---------------- | ----------------------- | ------------------------------------- |
 | `ping`                | request            | all              | none                    | `null`                                |
-| `node.identify`       | request            | node             | `{ capabilities?: { cbor: boolean } }` | `IdentifyResult` |
+| `node.identify`       | request            | node             | `{ capabilities?: { cbor: boolean, p2p?: boolean, resume?: boolean } }` | `IdentifyResult` |
 | `server.info`         | request            | gateway, node    | none                    | `ServerInfo`                          |
 | `server.checkUpgrade` | request            | gateway, node    | `{ node_id?: string }`  | `{ current: string, latest: string }` |
 | `server.upgrade`      | request            | gateway, node    | `{ node_id?: string }`  | `{ from: string, to: string }`        |
@@ -1313,10 +1731,16 @@ are standard base64 strings in JSON and byte strings in CBOR.
 | `server.stop`         | request            | gateway, node    | none                    | `null`                                |
 | `nodes.list`          | request            | gateway          | none                    | `{ nodes: NodeDescriptor[] }`         |
 | `node.event`          | notification       | gateway → client or node | `NodeEvent`             | —                                     |
+| `channel.resume`      | request            | client or node → node | `{ token: string, last_seq: number }` | `{ token: string }` |
+| `channel.end`         | request            | client or node → node | `null`                  | `null`                                |
 | `relay.open`          | request            | gateway (client or node) | `{ node_id: string }` | `{ chan_id: string }`                 |
 | `relay.close`         | request            | gateway (client or node) | `{ chan_id: string }` | `null`                                |
 | `relay.closed`        | notification       | gateway → node   | `{ chan_id: string }`   | —                                     |
-| `relay.peer_opened`   | notification       | gateway → node   | `{ chan_id: string, from_node: string }` | —                    |
+| `relay.peer_opened`   | notification       | gateway → node   | `{ chan_id: string, from_node: string }` | — (legacy: nodes without `p2p`) |
+| `channel.opened`      | notification       | gateway → node   | `{ chan_id: string, token_hash: string, node_id?: string }` | —              |
+| `token.list.changed`  | notification       | gateway → node   | `{ hashes: string[] }`  | —                                     |
+| `token.challenge`     | request            | client or node → node (direct) | `{ chan_id: string, nonce: string, tag: string }` | `{ mac: string }` |
+| `token.present`       | request            | client or node → node (direct) | `{ chan_id: string, token: string }` | `null`          |
 | `e2e.handshake`       | relay notification | client ↔ node    | Noise message in `body` | —                                     |
 
 ```ts
@@ -1326,9 +1750,11 @@ IdentifyResult {
   version:          string
   capabilities:     Capabilities
   identity_pubkey?: string   // base64 Curve25519
+  p2p_endpoints?:   string[] // URLs for direct connections
   signer_pubkey?:   string   // base64 Ed25519 (locked mode)
   tip?:             bytes    // trust-log tip (locked mode)
   lock_disabled?:   boolean  // the node accepts any device
+  resume_token?:    string   // set if the caller declared resume; see Resuming a channel
 }
 
 Capabilities {
@@ -1337,6 +1763,7 @@ Capabilities {
   host_wakelock:   boolean   // the node serves host.setWakelock
   cbor:            boolean   // the side accepts CBOR frames
   cross_node_orch: number    // the node-to-node orch protocol version; 0 means none (see Cross-node orchestration)
+  p2p:             boolean   // the node speaks the direct-connection protocol (see Direct connections)
 }
 
 ServerInfo {
@@ -1344,13 +1771,14 @@ ServerInfo {
   started_at?:        string   // RFC3339; server.restart changes it
   nodes:              { id, label, version, capabilities }[]
   pushPortConfigured: boolean
-  capabilities?:      { cbor: boolean }   // the gateway's own
+  capabilities?:      { cbor: boolean, p2p?: boolean }   // the gateway's own
 }
 
 NodeDescriptor {
   id, label, version: string
   capabilities:     Capabilities
   identity_pubkey?: string
+  p2p_endpoints?:   string[] // from the node via the gateway; a hint for where to dial
   signer_pubkey?:   string   // from the gateway; discovery only
   lock_disabled?:   boolean  // from the gateway; a hint only
   online:           boolean
@@ -1431,7 +1859,7 @@ unix socket and on relay channels.
 | `sessions.capture`         | request      | `SessionRef`                     | `{ screen: string }`            |
 | `sessions.input`           | request      | `InputParams`                    | `null`, or `InputResult` for an image send |
 | `file.upload`              | request      | `FileUploadParams`               | `{ id }`                        |
-| `sessions.key`             | request      | `{ session_id, keys: string[] }` | `null`                          |
+| `sessions.key`             | request      | `{ session_id, keys: string[], input_seq? }` | `null`              |
 | `sessions.respond`         | request      | `RespondParams`                  | `null`                          |
 | `sessions.spawn`           | request      | `SpawnParams`                    | `{ session_id, pane_id }`       |
 | `sessions.resume`          | request      | `ResumeParams`                   | `{ session_id }`                |
@@ -1499,6 +1927,7 @@ InputParams {
   submit:     boolean   // send Enter after the text
   prepare:    boolean   // leave copy mode and vim normal mode first
   attachments?: string[] // ids from file.upload, see below
+  input_seq?:   number   // see Input order
 }
 
 InputResult { warning?: string }
@@ -1766,7 +2195,7 @@ HistorySessionsParams {
 | Method             | Kind         | Params                                                              | Result                      |
 | ------------------ | ------------ | ------------------------------------------------------------------- | --------------------------- |
 | `terminal.open`    | request      | `{ term_id, session_id?, terminal_id?, cols, rows, client_pane? }` | `null`                      |
-| `terminal.input`   | request      | `{ term_id, data }`                                                 | `null`                      |
+| `terminal.input`   | request      | `{ term_id, data, input_seq? }`                                     | `null`                      |
 | `terminal.resize`  | request      | `{ term_id, cols, rows }`                                           | `null`                      |
 | `terminal.close`   | request      | `{ term_id }`                                                       | `null`                      |
 | `terminal.output`  | notification | `{ term_id, data }`                                                 | —                           |
@@ -1967,6 +2396,12 @@ connection.
 
 In `clients.list` and `clients.remove`, `token` is the SHA-256 id of the
 token.
+
+`clients.remove` also closes the live connections of the removed token, and
+every relay channel that they opened. It sends the new token list to the nodes
+(see [Direct connections](#direct-connections)), so each node closes the
+direct connections of the token too. The gateway does the same, at once, for a
+token that is removed without `clients.remove`.
 
 ### Trust log distribution
 
