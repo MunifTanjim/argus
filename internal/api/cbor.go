@@ -98,6 +98,7 @@ type cborMessage struct {
 	Params  cbor.RawMessage `cbor:"params,omitempty"`
 	Result  cbor.RawMessage `cbor:"result,omitempty"`
 	Error   *RPCError       `cbor:"error,omitempty"`
+	Seq     uint64          `cbor:"seq,omitempty"`
 }
 
 // Marshal encodes v in e.
@@ -117,13 +118,18 @@ func (e Encoding) Unmarshal(b []byte, v any) error {
 }
 
 // EncodeParams marshals params as CBOR for a CBOR method when cborOK, otherwise
-// as JSON. A json.RawMessage is always sent as JSON; nil params encode to nil.
+// as JSON. A json.RawMessage is always sent as JSON; nil params, and an empty
+// json.RawMessage, encode to nil, so the params are omitted.
 func EncodeParams(method string, params any, cborOK bool) (Encoding, []byte, error) {
 	if params == nil {
 		return EncodingJSON, nil, nil
 	}
+	raw, isRaw := params.(json.RawMessage)
+	if isRaw && len(raw) == 0 {
+		return EncodingJSON, nil, nil
+	}
 	enc := EncodingJSON
-	if _, raw := params.(json.RawMessage); !raw && CBORMethods[method] && cborOK {
+	if !isRaw && CBORMethods[method] && cborOK {
 		enc = EncodingCBOR
 	}
 	b, err := enc.Marshal(params)
@@ -144,6 +150,7 @@ func (m message) marshal() ([]byte, error) {
 		Params:  cbor.RawMessage(m.Params),
 		Result:  cbor.RawMessage(m.Result),
 		Error:   m.Error,
+		Seq:     m.Seq,
 	}
 	if m.ID != nil {
 		id, err := strconv.ParseUint(string(*m.ID), 10, 64)
@@ -174,6 +181,7 @@ func unmarshalMessage(enc Encoding, payload []byte) (message, error) {
 		Params:  json.RawMessage(cm.Params),
 		Result:  json.RawMessage(cm.Result),
 		Error:   cm.Error,
+		Seq:     cm.Seq,
 		enc:     EncodingCBOR,
 	}
 	if cm.ID != nil {

@@ -76,7 +76,7 @@ func e2eUplinkPair(t *testing.T, d *Node, identify func(gw *api.Peer)) (cch *api
 	case <-time.After(2 * time.Second):
 		t.Fatal("no handshake reply from node")
 	}
-	cleanup = func() { client.Close(); nodePeer.Close(); resp.closeAll() }
+	cleanup = func() { client.Close(); nodePeer.Close(); resp.closeAll(closeDetach) }
 	return cch, client, fromNode, resp, cleanup
 }
 
@@ -256,7 +256,11 @@ func buildOpenResponder(t *testing.T) *relayResponder {
 
 // runClientHandshake drives a Noise IK handshake into r and reports whether a
 // channel was established.
-func runClientHandshake(t *testing.T, r *relayResponder, clientKP e2e.KeyPair) bool {
+// runClientHandshake sends a client handshake to r and reports whether r
+// created the channel. A caller that expects acceptance (want) waits for msg2
+// as long as a slow machine needs; one that expects refusal, which sends no
+// reply, waits 200 ms.
+func runClientHandshake(t *testing.T, r *relayResponder, clientKP e2e.KeyPair, want bool) bool {
 	t.Helper()
 	const chanID = "enforce-test-chan"
 
@@ -272,7 +276,7 @@ func runClientHandshake(t *testing.T, r *relayResponder, clientKP e2e.KeyPair) b
 	})
 	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{OnRelayFrame: r.onFrame})
 	r.peer.Store(nodePeer)
-	t.Cleanup(func() { clientPeer.Close(); nodePeer.Close(); r.closeAll() })
+	t.Cleanup(func() { clientPeer.Close(); nodePeer.Close(); r.closeAll(closeDetach) })
 
 	init, msg1, err := e2e.NewInitiator(clientKP, r.static.Public, api.ChannelPrologue(r.d.id, chanID))
 	if err != nil {
@@ -284,9 +288,13 @@ func runClientHandshake(t *testing.T, r *relayResponder, clientKP e2e.KeyPair) b
 	}
 	_ = init
 
+	wait := 200 * time.Millisecond
+	if want {
+		wait = 5 * time.Second
+	}
 	select {
 	case <-fromNode:
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(wait):
 	}
 	return r.lookup(chanID) != nil
 }
@@ -295,18 +303,18 @@ func TestResponderEnforcesAuthorizedClient(t *testing.T) {
 	clientKP, _ := e2e.GenerateKeyPair()
 
 	r := buildLockedResponder(t, clientKP.Public)
-	if !runClientHandshake(t, r, clientKP) {
+	if !runClientHandshake(t, r, clientKP, true) {
 		t.Fatal("authorized client should establish a channel")
 	}
 
 	other, _ := e2e.GenerateKeyPair()
 	r2 := buildLockedResponder(t, clientKP.Public)
-	if runClientHandshake(t, r2, other) {
+	if runClientHandshake(t, r2, other, false) {
 		t.Fatal("unauthorized client must be rejected (no channel)")
 	}
 
 	rOpen := buildOpenResponder(t)
-	if !runClientHandshake(t, rOpen, other) {
+	if !runClientHandshake(t, rOpen, other, true) {
 		t.Fatal("open-mode responder should accept any client")
 	}
 }
@@ -350,7 +358,7 @@ func TestResponderDisabledStoreAcceptsAll(t *testing.T) {
 	unauthorized, _ := e2e.GenerateKeyPair()
 
 	r := buildDisabledLockedResponder(t, authorizedKP.Public)
-	if !runClientHandshake(t, r, unauthorized) {
+	if !runClientHandshake(t, r, unauthorized, true) {
 		t.Fatal("disabled store must accept unauthorized client (enforcement off)")
 	}
 }
@@ -375,7 +383,7 @@ func TestResponderPlaintextChannelNoHandshake(t *testing.T) {
 	})
 	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{OnRelayFrame: r.onFrame})
 	r.peer.Store(nodePeer)
-	t.Cleanup(func() { clientPeer.Close(); nodePeer.Close(); r.closeAll() })
+	t.Cleanup(func() { clientPeer.Close(); nodePeer.Close(); r.closeAll(closeDetach) })
 
 	ch := api.NewPlainChannel("c1")
 	id := json.RawMessage(`1`)
@@ -555,7 +563,7 @@ func TestNodeCBORInputDispatched(t *testing.T) {
 	}
 	defer pr.Close()
 	defer pw.Close()
-	n, _ := api.NotifierFrom(resp.lookup("c1").ctx)
+	n, _ := api.NotifierFrom(resp.lookup("c1").reqCtx())
 	ct := newConnTerms()
 	ct.m["t1"] = &term{pty: pw, termID: "t1"}
 	d.termsMu.Lock()
@@ -694,7 +702,7 @@ func gatewayUplink(t *testing.T, r *relayResponder) (gw *api.Peer, fromNode chan
 		OnRelayFrame: r.onFrame,
 	})
 	r.peer.Store(nodePeer)
-	t.Cleanup(func() { gw.Close(); nodePeer.Close(); r.closeAll() })
+	t.Cleanup(func() { gw.Close(); nodePeer.Close(); r.closeAll(closeDetach) })
 	return gw, fromNode
 }
 
@@ -852,7 +860,7 @@ func TestPeerOpenedLockedUnauthorizedRejected(t *testing.T) {
 	r := buildLockedResponder(t, mustKeyPair(t).Public) // b's key is not authorized
 	rosterKey(r.d, "b", bKP.Public)
 	r.notePeerOpened("enforce-test-chan", "b", "")
-	if runClientHandshake(t, r, bKP) {
+	if runClientHandshake(t, r, bKP, false) {
 		t.Fatal("locked store without the opener's key must reject the channel")
 	}
 	if r.pendingPeerCountForTest() != 0 {

@@ -62,6 +62,15 @@ type term struct {
 	// teardownOnce guards teardownTerm: eviction, client close, pump exit, and
 	// connection drop can all reach the same term, but it must be torn down once.
 	teardownOnce sync.Once
+
+	endOnce sync.Once
+	ended   chan struct{} // closed when teardown starts; see endedCh
+}
+
+// endedCh returns a channel closed once tm's teardown starts.
+func (tm *term) endedCh() chan struct{} {
+	tm.endOnce.Do(func() { tm.ended = make(chan struct{}) })
+	return tm.ended
 }
 
 // connTerms holds one connection's live terminals, keyed by term_id.
@@ -83,7 +92,8 @@ func (d *Node) termsFor(ctx context.Context, n api.Notifier) *connTerms {
 	}
 	d.termsMu.Unlock()
 	if !ok {
-		go func() { <-ctx.Done(); d.dropConnTerms(n) }()
+		done := connContext(ctx, n).Done()
+		go func() { <-done; d.dropConnTerms(n) }()
 	}
 	return ct
 }
@@ -137,7 +147,9 @@ func (d *Node) dropAllTerms() {
 // mirror. Callers must not hold ct.mu: restoreMirror does blocking tmux round-trips.
 func (d *Node) teardownTerm(tm *term) {
 	tm.teardownOnce.Do(func() {
+		close(tm.endedCh())
 		d.forgetSessionTerm(tm)
+		forgetTermInput(tm)
 		tm.cancel()
 		_ = tm.pty.Close()
 		d.restoreMirrorFn(tm.client, tm.mirror)
@@ -145,6 +157,21 @@ func (d *Node) teardownTerm(tm *term) {
 			d.notifyTerminalsChanged()
 		}
 	})
+}
+
+// forgetTermInput drops the input order of tm's term_id from its link
+// session, unless a new terminal took the term_id over.
+func forgetTermInput(tm *term) {
+	ls, ok := tm.notifier.(*linkSession)
+	if !ok || tm.ct == nil {
+		return
+	}
+	tm.ct.mu.Lock()
+	_, reused := tm.ct.m[tm.termID]
+	tm.ct.mu.Unlock()
+	if !reused {
+		ls.inputs.forget("t:" + tm.termID)
+	}
 }
 
 // forgetSessionTerm drops tm from the per-session index, but only if it is still
@@ -521,11 +548,16 @@ func (d *Node) handleTerminalInput(ctx context.Context, params json.RawMessage) 
 			return nil, err
 		}
 	}
+	done, err := orderInputDone(ctx, "t:"+p.TermID, p.InputSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	tm, ok := d.lookupTerm(ctx, p.TermID)
 	if !ok {
 		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown term_id: " + p.TermID}
 	}
-	_, err := tm.pty.Write(p.Data)
+	_, err = tm.pty.Write(p.Data)
 	return nil, err
 }
 
@@ -556,13 +588,25 @@ func (d *Node) handleTerminalClose(ctx context.Context, params json.RawMessage) 
 	if !ok {
 		return nil, nil
 	}
+	// The close is for the terminal open now, not one that takes its term_id
+	// over while the close waits.
 	ct.mu.Lock()
 	tm := ct.m[p.TermID]
-	delete(ct.m, p.TermID)
 	ct.mu.Unlock()
-	if tm != nil {
-		d.teardownTerm(tm)
+	if tm == nil {
+		return nil, nil
 	}
+	// After a link switch, the old link may still carry the terminal's last
+	// input: the close waits for it.
+	if err := awaitInput(ctx, "t:"+p.TermID, p.LastInputSeq, tm.endedCh()); err != nil {
+		return nil, err
+	}
+	ct.mu.Lock()
+	if ct.m[p.TermID] == tm {
+		delete(ct.m, p.TermID)
+	}
+	ct.mu.Unlock()
+	d.teardownTerm(tm)
 	return nil, nil
 }
 

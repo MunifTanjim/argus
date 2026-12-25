@@ -11,13 +11,13 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/backoff"
 	"github.com/MunifTanjim/argus/internal/clienttoken"
 	"github.com/MunifTanjim/argus/internal/e2e"
 	"github.com/MunifTanjim/argus/internal/tailnet"
@@ -247,6 +247,15 @@ func (s *directSet) snapshot() []*directConn {
 // every direct caller is rejected and peer nodes are reached on the relay.
 func (d *Node) SetTailnet(t tailnet.Daemon) { d.tailnetD = t }
 
+// WatchTailnet recomputes the announced direct endpoints whenever tailscaled
+// changes state or netmap, until ctx ends. It does nothing when the tailnet
+// daemon cannot be watched. Call after SetTailnet.
+func (d *Node) WatchTailnet(ctx context.Context) {
+	if w, ok := d.tailnetD.(tailnet.Watcher); ok {
+		go tailnet.Watch(ctx, w, d.kickP2P, d.log)
+	}
+}
+
 // p2pListenRetryBase and p2pListenRetryMax bound the backoff between binds of
 // a direct listen address that failed, e.g. a tailnet address tailscaled has
 // not assigned yet. Vars so tests can shrink them.
@@ -329,12 +338,12 @@ func (d *Node) boundP2P() []string {
 // retryListenP2P binds addr with capped backoff until it succeeds or ctx ends,
 // then serves it on srv under lim.
 func (d *Node) retryListenP2P(ctx context.Context, srv *http.Server, lim *connLimiter, addr string) {
-	backoff := p2pListenRetryBase
+	wait := backoff.New(p2pListenRetryBase, p2pListenRetryMax)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(backoff):
+		case <-time.After(wait.Next()):
 		}
 		ln, err := net.Listen("tcp", addr)
 		if err == nil {
@@ -346,9 +355,6 @@ func (d *Node) retryListenP2P(ctx context.Context, srv *http.Server, lim *connLi
 			return
 		}
 		d.log.Debug("p2p listen failed", "addr", addr, "err", err)
-		if backoff *= 2; backoff > p2pListenRetryMax {
-			backoff = p2pListenRetryMax
-		}
 	}
 }
 
@@ -446,7 +452,7 @@ func (d *Node) serveDirect(dc *directConn, conn net.Conn) {
 	<-dc.peer.Done()
 	timer.Stop()
 	d.direct.remove(dc)
-	dc.resp.closeAll()
+	dc.resp.closeAll(closeDetach)
 	// A read error (an exhausted pre-auth budget) ends the read loop without
 	// closing the connection.
 	dc.close()
@@ -557,7 +563,7 @@ func (d *Node) directGate(key []byte) *bindingStore {
 	if d.rejectsChannels() {
 		return nil
 	}
-	if st := d.trust.Load(); st != nil && !st.Disabled() && !d.localDisabled() && !st.DeviceAuthorized(key) {
+	if !d.keyAuthorized(key) {
 		return nil
 	}
 	return d.bindings()
@@ -609,7 +615,7 @@ func (d *Node) refuseDirect(dc *directConn) (any, error) {
 // answers with the node's MAC over it. The hash never crosses the wire.
 func (d *Node) tokenChallenge(dc *directConn, params json.RawMessage) (any, error) {
 	p, err := api.Decode[api.TokenChallengeParams](params)
-	if err != nil || !api.ValidDirectChanID(p.ChanID) || !validNonce(p.Nonce) {
+	if err != nil || !api.ValidDirectChanID(p.ChanID) || !api.ValidNonce(p.Nonce) {
 		return d.refuseDirect(dc)
 	}
 	b := d.bindings()
@@ -734,12 +740,6 @@ func (d *Node) rosterHasPeer(id string) bool {
 	return ok
 }
 
-// validNonce reports whether n is 32 bytes, standard padded base64.
-func validNonce(n string) bool {
-	b, err := base64.StdEncoding.DecodeString(n)
-	return err == nil && len(b) == 32
-}
-
 // openPlain creates the channel of an admitted plaintext direct
 // connection on its first frame, like a plaintext relay channel. A frame
 // before admission or for another id ends the connection.
@@ -756,15 +756,15 @@ func (l directLink) openPlain(chanID string) *chanState {
 		dc.close()
 		return nil
 	}
-	cs, cn := r.insertPlain(chanID, opener)
+	cs := r.insertPlain(chanID, opener, hash)
 	if !r.d.plainAdmissible(hash, opener) {
-		r.closeChan(chanID)
+		r.endChan(chanID)
 		return nil
 	}
 	if opener != "" {
 		go l.watchPeerRoster(cs)
 	}
-	r.startStream(chanID, cs, cn)
+	r.startStream(cs)
 	return cs
 }
 
@@ -785,7 +785,7 @@ func (l directLink) closeIfPeerInvalid(cs *chanState) bool {
 		return false
 	}
 	r.d.log.Warn("closing direct peer channel: opener left the roster or its key changed", "chan", cs.ch.ID(), "node", cs.opener)
-	r.closeChan(cs.ch.ID())
+	r.endChan(cs.ch.ID())
 	return true
 }
 
@@ -796,24 +796,12 @@ func (d *Node) closeRevokedDirect(b *bindingStore) {
 		if dc.plaintext {
 			if h := dc.plain.tokenHash(); h != "" && !b.tokenValid(h) {
 				d.log.Info("closing direct connection: token revoked")
-				dc.resp.closeAll()
+				dc.resp.closeAll(closeAdmission)
 				dc.close()
 			}
 			continue
 		}
-		r := dc.resp
-		r.mu.Lock()
-		var ids []string
-		for id, cs := range r.chans {
-			if cs.opener == "" && !b.tokenValid(cs.tokenHash) {
-				ids = append(ids, id)
-			}
-		}
-		r.mu.Unlock()
-		for _, id := range ids {
-			d.log.Info("closing direct channel: token revoked", "chan", id)
-			r.closeChan(id)
-		}
+		dc.resp.endRevokedBy(b.tokenValid, "closing direct channel: token revoked")
 	}
 }
 
@@ -857,7 +845,7 @@ func (l directLink) recheck() {
 	if dc.plaintext {
 		if hash, opener, ok := dc.plain.admitted(); ok && !r.d.plainAdmissible(hash, opener) {
 			r.d.log.Warn("closing direct connection: no longer admitted")
-			r.closeAll()
+			r.closeAll(closeAdmission)
 			dc.close()
 		}
 		return
@@ -871,7 +859,7 @@ func (l directLink) recheck() {
 	for _, cs := range live {
 		if !r.d.directStillAdmitted(cs) {
 			r.d.log.Warn("closing direct channel: no longer admitted", "chan", cs.ch.ID())
-			r.closeChan(cs.ch.ID())
+			r.endChan(cs.ch.ID())
 		}
 	}
 }
@@ -885,58 +873,55 @@ func (d *Node) directResponders() []*relayResponder {
 	return out
 }
 
-// closeAllDirect ends every direct connection. Channels close at once; the
-// connections finish closing in the background.
+// closeAllDirect ends every direct connection and the sessions its channels
+// still hold, when the uplink or the listener stops. Channels close at once;
+// the connections finish closing in the background.
 func (d *Node) closeAllDirect() {
 	for _, dc := range d.direct.snapshot() {
-		dc.resp.closeAll()
+		dc.resp.closeAll(closeShutdown)
 		dc.close()
 	}
 }
 
-// peerDirectDialTimeout bounds a direct link attempt to a peer node, from the
-// dial through admission.
-const peerDirectDialTimeout = 3 * time.Second
-
-// errNoDirect reports a peer node that cannot be dialed directly: no
-// endpoints, no p2p capability, or nothing to admit this node with.
-var errNoDirect = errors.New("no direct endpoint")
-
 // dialDirect opens pc on a direct link to nd: the first ws/wss endpoint whose
 // host is a tailnet peer, admitted by Noise with E2EE, or by the master token
-// in plaintext. On success pc is registered on its link.
+// in plaintext, all within tailnet.DirectDialTimeout. On success pc is
+// registered on its link. It fails with api.ErrNoDirect when nd cannot be
+// dialed directly at all.
 func (p *peerPool) dialDirect(pc *peerChan, nd api.NodeDescriptor) error {
 	if !nd.Capabilities.P2P || len(nd.P2PEndpoints) == 0 || p.d.tailnetD == nil {
-		return errNoDirect
+		return api.ErrNoDirect
 	}
 	var pub []byte
 	if p.d.e2ee {
 		var err error
 		if pub, err = base64.StdEncoding.DecodeString(nd.IdentityPubKey); err != nil || len(pub) == 0 {
-			return errNoDirect
+			return api.ErrNoDirect
 		}
 	} else if p.d.masterToken() == "" {
-		return errNoDirect
+		return api.ErrNoDirect
 	}
-	ctx, cancel := context.WithTimeout(p.ctx, peerDirectDialTimeout)
+	ctx, cancel := context.WithTimeout(p.ctx, tailnet.DirectDialTimeout)
 	defer cancel()
-	err := errNoDirect
-	for _, raw := range nd.P2PEndpoints {
-		u, perr := url.Parse(raw)
-		if perr != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" {
-			continue
+	chk := tailnet.NewDialChecker(p.d.tailnetD)
+	check := func(ctx context.Context, host string) (netip.Addr, error) {
+		ip, err := chk.DialAddr(ctx, host)
+		if err != nil && !errors.Is(err, tailnet.ErrUserspace) {
+			err = fmt.Errorf("%s is not a reachable tailnet peer", host)
 		}
-		ip, derr := tailnet.DialAddr(ctx, p.d.tailnetD, u.Hostname())
-		if derr != nil {
-			err = fmt.Errorf("%s is not a reachable tailnet peer", u.Hostname())
-			continue
+		return ip, err
+	}
+	err := tailnet.DialEndpoints(ctx, nd.P2PEndpoints, check, func(raw string, ip netip.Addr) error {
+		return p.dialEndpoint(ctx, pc, nd.ID, pub, raw, ip)
+	}, nil)
+	switch {
+	case errors.Is(err, tailnet.ErrUserspace):
+		if _, seen := p.userspaceLogged.LoadOrStore(nd.ID, true); !seen {
+			p.d.log.Warn("tailscale runs in userspace-networking mode; direct dials are not possible", "node", nd.ID)
 		}
-		if err = p.dialEndpoint(ctx, pc, nd.ID, pub, raw, ip); err == nil {
-			return nil
-		}
-		if ctx.Err() != nil {
-			break
-		}
+		return api.ErrNoDirect
+	case errors.Is(err, tailnet.ErrNoEndpoint):
+		return api.ErrNoDirect
 	}
 	return err
 }
@@ -996,7 +981,7 @@ func (p *peerPool) dialEndpoint(ctx context.Context, pc *peerChan, nodeID string
 		return fmt.Errorf("node %s: direct link: %w", nodeID, err)
 	}
 	pc.ch.Store(ch)
-	if err := p.register(pc, chanID, nil, out, viaTCP); err != nil {
+	if err := p.register(pc, chanID, nil, out, api.ViaTCP); err != nil {
 		return err
 	}
 	live.Store(true)
