@@ -509,6 +509,9 @@ func serveGateway(ctx context.Context, o gatewayServeOpts) *http.Server {
 	hsrv := gateway.NewServer(agg, tokenAuth(o.token), clientAuth)
 	if store != nil {
 		hsrv.SetClientTokens(store, o.token)
+		if _, err := hsrv.WatchClientTokens(ctx); err != nil {
+			gwLog.Warn("client token removals outside clients.remove are noticed on relay.open only", "err", err)
+		}
 	}
 	hsrv.SetVersion(o.version)
 	hsrv.SetPublicURL(o.publicURL)
