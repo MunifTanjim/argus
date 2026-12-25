@@ -39,7 +39,9 @@ type detailFrame struct {
 	follow          bool            // the frame stays at its tail (see syncFollow, pinFollowing)
 	anchor          viewAnchor      // where the selected row was on screen (see holdSelection)
 
-	// Identity header for a subagent's drilled-in trace frame.
+	// Identity header for a subagent's drilled-in trace frame. subagent marks
+	// that frame even when its trace came inline, without an agentID.
+	subagent       bool
 	subagentType   string
 	subagentName   string
 	subagentStatus string
@@ -267,7 +269,7 @@ func (m tview) drillEntry(e transcript.Entry, agentID string) tea.Cmd {
 // one-shot fetch for a past session, or a live subscription.
 func (m tview) drillTrace(e transcript.Entry, s transcript.Subagent) tea.Cmd {
 	f := detailFrame{
-		label: subagentLabel(e), agentID: s.ID, expanded: map[int]bool{},
+		label: subagentLabel(e), agentID: s.ID, expanded: map[int]bool{}, subagent: true,
 		subagentType: s.Type, subagentName: s.Name, subagentStatus: s.Status, subagentInput: s.Desc,
 	}
 	if len(s.Trace) > 0 || s.ID == "" {

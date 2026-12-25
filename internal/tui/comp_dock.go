@@ -207,13 +207,32 @@ func (d dockComp) footer(c *ctx) []binding {
 }
 
 // dockShown reports whether the session region shows: the main pane shows a
-// live session, under an open file or not, and that session still exists.
+// live session, under an open file or not, and that session still exists. A
+// subagent's trace hides the input, which cannot send to the subagent; a
+// pending prompt of the session still shows.
 func (m *model) dockShown() bool {
 	if !m.inSession() {
 		return false
 	}
-	_, ok := m.sessions[m.liveSessionID()]
-	return ok
+	if _, ok := m.sessions[m.liveSessionID()]; !ok {
+		return false
+	}
+	return !m.composing() || !m.inSubagentTrace()
+}
+
+// inSubagentTrace reports whether the live transcript is drilled into a
+// subagent's trace, at any depth.
+func (m model) inSubagentTrace() bool {
+	t, ok := m.liveTranscript()
+	if !ok {
+		return false
+	}
+	for i := range t.transcript.detailStack {
+		if t.transcript.detailStack[i].subagent {
+			return true
+		}
+	}
+	return false
 }
 
 // inputShown reports whether the region's body is the input itself, not a

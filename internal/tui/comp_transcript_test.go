@@ -881,3 +881,34 @@ func TestSubagentTraceNeitherSavesNorRestoresDisk(t *testing.T) {
 		t.Fatalf("the subagent trace file must be left untouched, got %+v", got)
 	}
 }
+
+// A subagent's trace hides the input: argus cannot send to a subagent. A
+// pending prompt of the session still shows, and back shows the input again.
+func TestSubagentTraceHidesComposer(t *testing.T) {
+	rc := &recordingClient{}
+	m := resumeInto(streamModel(rc), "n1:s1", subagentEntry())
+	m = withFocus(m, mainPane)
+	if !m.dockShown() {
+		t.Fatal("setup: the session stream should show the input")
+	}
+	m = drillSubagent(t, m)
+	if len(trOf(m).transcript.detailStack) != 1 {
+		t.Fatal("setup: want the subagent's trace open")
+	}
+	if m.dockShown() {
+		t.Fatal("a subagent's trace should hide the input")
+	}
+	s := m.sessions[m.liveSessionID()]
+	s.Interaction = &session.Interaction{Kind: session.InteractionPermission, ToolName: "Bash"}
+	m.sessions[m.liveSessionID()] = s
+	if !m.dockShown() {
+		t.Fatal("a pending prompt should show over a subagent's trace")
+	}
+	s.Interaction = nil
+	m.sessions[m.liveSessionID()] = s
+	m, cmd := upd(m, keyMsg("esc"))
+	runCmd(cmd)
+	if len(trOf(m).transcript.detailStack) != 0 || !m.dockShown() {
+		t.Fatalf("back should show the input again: frames=%d", len(trOf(m).transcript.detailStack))
+	}
+}
