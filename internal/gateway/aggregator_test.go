@@ -243,3 +243,25 @@ func TestRosterCopiesP2PEndpoints(t *testing.T) {
 		t.Fatalf("roster p2p endpoints = %+v, want %v", roster, src.p2p)
 	}
 }
+
+func (f *fakeSource) setP2PEndpoints(urls []string) { f.p2p = urls }
+
+// A source that a reconnect replaced cannot change the node's endpoints.
+func TestUpdateP2PEndpointsIgnoresReplacedSource(t *testing.T) {
+	a := New(0)
+	old := newFakeSource("home", "home-box")
+	a.AddSource(old)
+	cur := newFakeSource("home", "home-box")
+	a.AddSource(cur)
+
+	if a.UpdateP2PEndpoints(old, []string{"ws://100.64.0.9:7800/p2p"}) {
+		t.Fatal("the replaced source updated the endpoints")
+	}
+	want := []string{"ws://100.64.0.1:7800/p2p"}
+	if !a.UpdateP2PEndpoints(cur, want) {
+		t.Fatal("the current source could not update the endpoints")
+	}
+	if roster := a.Roster(); len(roster) != 1 || !reflect.DeepEqual(roster[0].P2PEndpoints, want) {
+		t.Fatalf("roster = %+v, want home with %v", roster, want)
+	}
+}

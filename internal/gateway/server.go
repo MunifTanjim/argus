@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -20,6 +19,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/backoff"
 	"github.com/MunifTanjim/argus/internal/clienttoken"
 	"github.com/MunifTanjim/argus/internal/push"
 	"github.com/MunifTanjim/argus/internal/selfupgrade"
@@ -50,6 +50,10 @@ type Server struct {
 
 	pairMu      sync.Mutex
 	pairWaiters map[string]<-chan struct{}
+
+	// tokenPubMu orders token list publishes; tokenGen numbers them.
+	tokenPubMu sync.Mutex
+	tokenGen   uint64
 
 	relayMu   sync.Mutex
 	channels  map[string]*relayChannel // chan_id -> paired client/node + pumps
@@ -102,6 +106,9 @@ func NewServer(agg *Aggregator, nodeAuth, clientAuth func(token string) bool) *S
 // gating the clients.* methods. Call before serving.
 func (s *Server) SetClientTokens(store *clienttoken.Store, master string) {
 	s.clientTokens = store
+	if store != nil {
+		store.OnPromote(s.PublishTokenList)
+	}
 	s.master = master
 	if master != "" {
 		s.masterHash = clienttoken.HashToken(master)
@@ -165,14 +172,11 @@ func (s *Server) clientHandler() http.Handler {
 		if tok != "" {
 			hash = clienttoken.HashToken(tok)
 		}
-		// A pending token is promoted by its first authorization.
-		promotes := s.clientTokens != nil && tok != "" && tok != s.master && !s.clientTokens.Has(hash)
+		// A pending token is promoted by its first authorization, which
+		// publishes the token list (SetClientTokens).
 		if s.clientAuth != nil && !s.clientAuth(tok) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
-		}
-		if promotes && s.clientTokens.Has(hash) {
-			s.PublishTokenList()
 		}
 		conn, err := api.AcceptWS(w, r)
 		if err != nil {
@@ -271,16 +275,16 @@ func (s *Server) WatchClientTokens(ctx context.Context) (<-chan struct{}, error)
 		retry := time.NewTimer(maxRetry)
 		retry.Stop()
 		defer retry.Stop()
-		backoff := minRetry
+		wait := backoff.New(minRetry, maxRetry)
 		// again re-watches the directory, scheduling a retry if that fails.
 		again := func() {
 			if err := rewatch(); err != nil {
-				s.logger().Warn("watch client token directory, retrying", "dir", dir, "in", backoff, "err", err)
-				retry.Reset(backoff)
-				backoff = min(2*backoff, maxRetry)
+				delay := wait.Next()
+				s.logger().Warn("watch client token directory, retrying", "dir", dir, "in", delay, "err", err)
+				retry.Reset(delay)
 				return
 			}
-			backoff = minRetry
+			wait.Restart()
 		}
 		for {
 			select {
@@ -803,6 +807,7 @@ func (s *Server) buildClientServer() *api.Server {
 func (s *Server) serveNode(conn net.Conn) {
 	var self atomic.Pointer[api.Peer]
 	var selfID atomic.Pointer[string]
+	var selfSrc atomic.Pointer[RemoteSource]
 
 	nodeDispatch := func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
@@ -836,6 +841,19 @@ func (s *Server) serveNode(conn net.Conn) {
 				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "invalid params: " + err.Error()}
 			}
 			return s.openNodeChannel(*idp, self.Load(), p.NodeID)
+		case api.MethodNodeUpdate:
+			src := selfSrc.Load()
+			if src == nil {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "node not identified"}
+			}
+			p, err := api.Decode[api.NodeUpdateParams](params)
+			if err != nil {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "invalid params: " + err.Error()}
+			}
+			if !s.agg.UpdateP2PEndpoints(src, p.P2PEndpoints) {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "uplink replaced"}
+			}
+			return nil, nil
 		case api.MethodRelayClose:
 			p, err := api.Decode[api.RelayCloseParams](params)
 			if err != nil {
@@ -904,9 +922,11 @@ func (s *Server) serveNode(conn net.Conn) {
 	s.addNodePeer(id.ID, peer)
 	defer s.removeNodePeer(id.ID, peer)
 	if id.Capabilities.P2P {
-		s.sendTokenList(peer, feed)
+		s.sendTokenList(peer, feed, s.nextTokenList())
 	}
-	s.agg.AddSource(NewRemoteSource(id, peer))
+	src := NewRemoteSource(id, peer)
+	s.agg.AddSource(src)
+	selfSrc.Store(src)
 
 	// Nodes get the same roster stream as clients so they can address peers.
 	rosterEvents, rosterCancel := s.agg.SubscribeRoster()
@@ -998,41 +1018,56 @@ func (s *Server) tokenHashes() []string {
 	if s.clientTokens == nil {
 		return hashes
 	}
-	recs, err := s.clientTokens.List()
+	got, err := s.clientTokens.Hashes()
 	if err != nil {
 		s.logger().Warn("list client tokens", "err", err)
 		return hashes
 	}
-	for _, r := range recs {
-		hashes = append(hashes, r.Token)
-	}
-	sort.Strings(hashes)
-	return hashes
+	return append(hashes, got...)
+}
+
+// tokenList is one publish of the token hashes. gen orders publishes: each
+// takes the list after the one before.
+type tokenList struct {
+	gen    uint64
+	hashes []string
+}
+
+// nextTokenList reads the token hashes for a publish.
+func (s *Server) nextTokenList() tokenList {
+	s.tokenPubMu.Lock()
+	defer s.tokenPubMu.Unlock()
+	s.tokenGen++
+	return tokenList{gen: s.tokenGen, hashes: s.tokenHashes()}
 }
 
 // tokenFeed serializes token.list.changed writes to one node and remembers the
-// last list it sent. Each send computes the list under the lock, so a later send
-// cannot be overtaken by an earlier one.
+// last list it sent. A list older than one the feed already took is skipped,
+// so a later publish cannot be overtaken by an earlier one.
 type tokenFeed struct {
 	mu   sync.Mutex
+	gen  uint64   // the newest list taken
 	last []string // nil until a send succeeds
 }
 
-func (s *Server) sendTokenList(p *api.Peer, f *tokenFeed) {
+func (s *Server) sendTokenList(p *api.Peer, f *tokenFeed, l tokenList) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	hashes := s.tokenHashes()
-	if f.last != nil && slices.Equal(hashes, f.last) {
+	if l.gen < f.gen {
 		return
 	}
-	if p.Notify(api.MethodTokenListChanged, api.TokenListChangedParams{Hashes: hashes}) == nil {
-		f.last = hashes
+	f.gen = l.gen
+	if f.last != nil && slices.Equal(l.hashes, f.last) {
+		return
+	}
+	if p.Notify(api.MethodTokenListChanged, api.TokenListChangedParams{Hashes: l.hashes}) == nil {
+		f.last = l.hashes
 	}
 }
 
 // PublishTokenList sends the paired client token hashes to every p2p-capable
-// node whose last list differs. Writes happen off the caller's goroutine so a
-// stalled node cannot block it.
+// node whose last list differs. The list is read once for all of them. Writes
+// happen off the caller's goroutine so a stalled node cannot block it.
 func (s *Server) PublishTokenList() {
 	s.relayMu.Lock()
 	feeds := make(map[*api.Peer]*tokenFeed, len(s.nodeP2P))
@@ -1040,7 +1075,11 @@ func (s *Server) PublishTokenList() {
 		feeds[p] = f
 	}
 	s.relayMu.Unlock()
+	if len(feeds) == 0 {
+		return
+	}
+	l := s.nextTokenList()
 	for p, f := range feeds {
-		go s.sendTokenList(p, f)
+		go s.sendTokenList(p, f, l)
 	}
 }

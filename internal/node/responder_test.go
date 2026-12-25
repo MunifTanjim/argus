@@ -45,7 +45,7 @@ func e2eUplinkPair(t *testing.T, d *Node, identify func(gw *api.Peer)) (cch *api
 	clientConn, nodeConn := net.Pipe()
 
 	resp = d.newRelayResponder(nil)
-	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{Dispatch: d.uplinkDispatch(), OnRelayFrame: resp.onFrame})
+	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{Dispatch: d.uplinkDispatch(&uplinkLink{}), OnRelayFrame: resp.onFrame})
 	resp.peer.Store(nodePeer)
 
 	fromNode = make(chan api.RelayFrame, 32)
@@ -689,7 +689,7 @@ func gatewayUplink(t *testing.T, r *relayResponder) (gw *api.Peer, fromNode chan
 	fromNode = make(chan api.RelayFrame, 32)
 	gw = api.NewPeer(gwConn, api.PeerOptions{OnRelayFrame: func(_ *api.Peer, f api.RelayFrame) { fromNode <- f }})
 	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{
-		Dispatch:     r.d.uplinkDispatch(),
+		Dispatch:     r.d.uplinkDispatch(&uplinkLink{}),
 		OnNotify:     r.d.uplinkNotify(r),
 		OnRelayFrame: r.onFrame,
 	})

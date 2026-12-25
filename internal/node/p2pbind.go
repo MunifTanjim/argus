@@ -192,19 +192,28 @@ func (s *bindingStore) clear() {
 // masterCred is the gateway token this node connects with, and its hash.
 type masterCred struct{ tok, hash string }
 
-// SetMasterToken records the hash of the token this node connects to the
-// gateway with. The gateway never lists it, so the node vouches for it itself.
+// SetMasterToken records the token this node connects to the gateway with,
+// and its hash. The gateway never lists it, so the node vouches for it itself.
 func (d *Node) SetMasterToken(tok string) {
-	var h string
+	mt := &masterCred{tok: tok}
 	if tok != "" {
-		h = clienttoken.HashToken(tok)
+		mt.hash = clienttoken.HashToken(tok)
 	}
-	d.masterHash.Store(&h)
+	d.master.Store(mt)
+}
+
+// masterToken is the gateway token itself, which a plaintext node presents to
+// open a direct peer channel.
+func (d *Node) masterToken() string {
+	if mt := d.master.Load(); mt != nil {
+		return mt.tok
+	}
+	return ""
 }
 
 func (d *Node) masterTokenHash() string {
-	if h := d.masterHash.Load(); h != nil {
-		return *h
+	if mt := d.master.Load(); mt != nil {
+		return mt.hash
 	}
 	return ""
 }

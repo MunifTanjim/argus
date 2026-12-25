@@ -32,10 +32,12 @@ import (
 // deny or err is set; block, when set, holds WhoIs until it is closed. Each
 // WhoIs names the next node in ids, or node-a once ids runs out.
 type fakeTailnet struct {
-	deny    atomic.Bool
-	err     atomic.Pointer[error]
-	block   chan struct{}
-	waiting atomic.Int32
+	deny      atomic.Bool
+	userspace atomic.Bool // tailscaled runs in userspace-networking mode
+	whoIs     atomic.Int32
+	err       atomic.Pointer[error]
+	block     chan struct{}
+	waiting   atomic.Int32
 
 	mu  sync.Mutex
 	ids []string
@@ -59,6 +61,7 @@ func (f *fakeTailnet) nextID() string {
 }
 
 func (f *fakeTailnet) WhoIs(ctx context.Context, _ string) (*apitype.WhoIsResponse, error) {
+	f.whoIs.Add(1)
 	if f.block != nil {
 		f.waiting.Add(1)
 		select {
@@ -76,8 +79,14 @@ func (f *fakeTailnet) WhoIs(ctx context.Context, _ string) (*apitype.WhoIsRespon
 	return &apitype.WhoIsResponse{Node: &tailcfg.Node{StableID: tailcfg.StableNodeID(f.nextID())}}, nil
 }
 
+// Status reports a running tailscaled, so a node dialing out through f finds
+// every WhoIs-approved host dialable, unless f is in userspace mode.
 func (f *fakeTailnet) Status(context.Context) (*ipnstate.Status, error) {
-	return nil, errors.New("unused")
+	return &ipnstate.Status{BackendState: "Running", TUN: !f.userspace.Load()}, nil
+}
+
+func (f *fakeTailnet) StatusWithoutPeers(ctx context.Context) (*ipnstate.Status, error) {
+	return f.Status(ctx)
 }
 
 const directChanID = "p0123456789abcdef"
@@ -567,6 +576,28 @@ func TestDirectPreAuthLimits(t *testing.T) {
 		waitFor(t, func() bool { return d.directPreAuthForTest() == directPreAuthPerCaller+1 })
 	})
 	t.Run("total", func(t *testing.T) {
+		d, _, url, ft := directNode(t)
+		var conns []*api.Peer
+		defer func() {
+			for _, c := range conns {
+				c.Close()
+			}
+		}()
+		for i := 0; i < directPreAuthTotal; i++ {
+			ft.queue("node-" + strconv.Itoa(i))
+			p, err := api.DialWSPeer(context.Background(), url, "", nil, api.PeerOptions{})
+			if err != nil {
+				t.Fatalf("dial %d: %v", i, err)
+			}
+			conns = append(conns, p)
+		}
+		waitFor(t, func() bool { return d.directPreAuthForTest() == directPreAuthTotal })
+		ft.queue("node-x")
+		if got := httpStatus(t, url); got != http.StatusServiceUnavailable {
+			t.Fatalf("status past the total cap = %d, want 503", got)
+		}
+	})
+	t.Run("whois holds no slot", func(t *testing.T) {
 		d, _, _, ft := directNode(t)
 		ft.block = make(chan struct{})
 		h := d.p2pHandler()
@@ -581,12 +612,8 @@ func TestDirectPreAuthLimits(t *testing.T) {
 			}()
 		}
 		waitFor(t, func() bool { return ft.waiting.Load() == directPreAuthTotal })
-		req := httptest.NewRequest(http.MethodGet, "/p2p", nil)
-		req.RemoteAddr = "100.64.1.1:4000"
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusServiceUnavailable {
-			t.Fatalf("status past the total cap = %d, want 503", rec.Code)
+		if n := d.directPreAuthForTest(); n != 0 {
+			t.Fatalf("pre-auth slots held during WhoIs: %d", n)
 		}
 		close(ft.block)
 		wg.Wait()

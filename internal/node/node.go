@@ -64,11 +64,15 @@ type Node struct {
 	label   string // human-friendly node name (e.g. hostname)
 	version string // binary version, reported to clients via identify/server.info
 
-	identity       e2e.KeyPair                    // node's Noise static keypair (E2E channel responder)
-	p2pEndpoints   atomic.Pointer[[]string]       // direct URLs announced to the gateway
-	p2pSource      func(context.Context) []string // recomputes p2pEndpoints before each uplink dial; nil keeps them
-	identityPubB64 string                         // base64 public half, announced to the gateway
+	identity       e2e.KeyPair                              // node's Noise static keypair (E2E channel responder)
+	p2pEndpoints   atomic.Pointer[[]string]                 // direct URLs announced to the gateway
+	p2pSource      func(context.Context, []string) []string // recomputes p2pEndpoints from the bound listen addresses before each uplink dial; nil keeps them
+	identityPubB64 string                                   // base64 public half, announced to the gateway
 	e2ee           bool
+
+	p2pMu    sync.Mutex
+	p2pBound []string      // direct listen addresses currently bound; guarded by p2pMu
+	p2pKick  chan struct{} // signalled, buffered 1, when p2pBound changes
 
 	signer       trustlog.SignerKey // node's Ed25519 signer keypair (locked-mode trust log); zero when unset
 	signerPubB64 string             // base64 public half, announced to the gateway roster
@@ -91,12 +95,12 @@ type Node struct {
 	lastDisjointLogged bool                 // true when the last sync returned disjoint; suppresses repeat warnings; guarded by pinMu
 
 	activeResponder atomic.Pointer[relayResponder]
-	masterHash      atomic.Pointer[string]   // HashToken of the gateway token; see SetMasterToken
-	activeUplink    atomic.Pointer[api.Peer] // current gateway uplink peer for event-triggered pulls
-	peers           atomic.Pointer[peerPool] // channels to peer nodes on the current uplink; nil when down
-	roster          *peerRoster              // gateway roster mirror, never nil
-	direct          *directSet               // direct listener connections, never nil
-	tailnetD        tailnet.Daemon           // identifies direct callers; nil rejects all
+	master          atomic.Pointer[masterCred] // the gateway token; see SetMasterToken
+	activeUplink    atomic.Pointer[api.Peer]   // current gateway uplink peer for event-triggered pulls
+	peers           atomic.Pointer[peerPool]   // channels to peer nodes on the current uplink; nil when down
+	roster          *peerRoster                // gateway roster mirror, never nil
+	direct          *directSet                 // direct listener connections, never nil
+	tailnetD        tailnet.Daemon             // identifies direct callers; nil rejects all
 
 	// trustPullTrigger rate-limits pulls a gateway trustlog.changed hint can
 	// provoke, so one untrusted notification amplifies into at most one pull/window.
@@ -366,8 +370,12 @@ func (d *Node) SetP2PEndpoints(urls []string) { d.p2pEndpoints.Store(&urls) }
 
 // SetP2PEndpointSource makes the node recompute its direct URLs before each
 // uplink dial, so URLs that were unavailable at startup (tailscaled not yet
-// up) are announced on the next connect. Call before ConnectGateway.
-func (d *Node) SetP2PEndpointSource(src func(context.Context) []string) { d.p2pSource = src }
+// up) are announced on the next connect. src gets the listen addresses
+// ListenP2P has bound; while none is bound the node announces no URLs and src
+// is not called. Call before ConnectGateway.
+func (d *Node) SetP2PEndpointSource(src func(ctx context.Context, bound []string) []string) {
+	d.p2pSource = src
+}
 
 func (d *Node) advertisedEndpoints() []string {
 	if p := d.p2pEndpoints.Load(); p != nil {
@@ -403,7 +411,8 @@ func (d *Node) Quarantined() bool { return d.trustGate.Tripped() }
 func (d *Node) localDisabled() bool { return d.localDisabledFlag.Load() }
 
 // reevaluateTrustChannels drops live client channels no longer authorized after a
-// trust-store or quarantine change, on the uplink and on every direct link.
+// trust-store or quarantine change, on the uplink and on every direct link, and
+// the direct peer channels this node opened to nodes it no longer accepts.
 func (d *Node) reevaluateTrustChannels() {
 	if r := d.activeResponder.Load(); r != nil {
 		r.reevaluate()
@@ -411,6 +420,7 @@ func (d *Node) reevaluateTrustChannels() {
 	for _, r := range d.directResponders() {
 		r.reevaluate()
 	}
+	d.peers.Load().reevaluate()
 }
 
 // remoteDispatch rejects lock.*, orch.* and server.stop (local-only) and dispatches the rest.
@@ -438,11 +448,18 @@ func (d *Node) peerDispatch() api.DispatchFunc {
 
 // uplinkDispatch answers only node.identify and ping. Ping must pass so the gateway's
 // keepalive probe is not counted a failure that tears the uplink down.
-func (d *Node) uplinkDispatch() api.DispatchFunc {
+func (d *Node) uplinkDispatch(link *uplinkLink) api.DispatchFunc {
 	full := d.remoteDispatch()
 	return func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
-		case api.MethodNodeIdentify, api.MethodPing:
+		case api.MethodNodeIdentify:
+			res, err := full(ctx, method, params)
+			if r, ok := res.(api.IdentifyResult); ok && err == nil {
+				p, _ := api.Decode[api.IdentifyParams](params)
+				d.identified(link, p.Capabilities != nil && p.Capabilities.P2P, r.P2PEndpoints)
+			}
+			return res, err
+		case api.MethodPing:
 			return full(ctx, method, params)
 		default:
 			return nil, &api.RPCError{Code: api.CodeMethodNotFound, Message: "method not found: " + method}
@@ -568,6 +585,7 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 	caps.HostWakelock = wakelock.Supported()
 	caps.CBOR = true
 	caps.CrossNodeOrch = crossNodeOrchVersion
+	caps.P2P = true
 
 	d := &Node{
 		reg: reg, uploads: newUploadStore(uploadDir(config.RuntimeDir, os.TempDir()), uploadMaxTotal, uploadTTL, time.Now),
@@ -590,6 +608,7 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 		terms:        map[api.Notifier]*connTerms{},
 		sessionTerms: map[string]*term{},
 		resuming:     map[string]string{},
+		p2pKick:      make(chan struct{}, 1),
 	}
 	d.paneOf = func(ctx context.Context, pid int) (session.TmuxServer, string, error) {
 		return procwalk.PaneOf(ctx, clients, pid)
