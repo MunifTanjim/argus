@@ -12,6 +12,8 @@ type Notification struct {
 	Method string
 	Params json.RawMessage
 	Enc    Encoding
+	// Seq is the notification's sequence number; 0 when the sender does not number it.
+	Seq uint64
 }
 
 // Decode unmarshals Params into v by Enc. Empty params leave v untouched.

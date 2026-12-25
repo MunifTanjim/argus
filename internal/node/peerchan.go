@@ -13,28 +13,49 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/backoff"
 	"github.com/MunifTanjim/argus/internal/e2e"
+	"github.com/MunifTanjim/argus/internal/tailnet"
 )
 
 const peerHandshakeTimeout = 10 * time.Second
 
-// peerCallTimeoutNs bounds one call on a peer channel; a variable so tests can
-// shorten it.
-var peerCallTimeoutNs atomic.Int64
+// peerCallTimeout bounds one call on a peer channel.
+const peerCallTimeout = 30 * time.Second
 
-func init() { peerCallTimeoutNs.Store(int64(30 * time.Second)) }
-
-// The link a peer channel travels on.
+// A relay peer channel retries a direct link after peerUpgradeInterval; each
+// failure doubles the wait, up to peerUpgradeMax.
 const (
-	viaGateway = "gateway"
-	viaTCP     = "tcp"
+	peerUpgradeInterval = 60 * time.Second
+	peerUpgradeMax      = 10 * time.Minute
 )
 
-// peerUpgradeIntervalNs is how often a relay peer channel retries a direct
-// link; a variable so tests can shorten it.
-var peerUpgradeIntervalNs atomic.Int64
+// peerTiming lets a test shorten one node's peer channel timings; a zero
+// field keeps the default. A test sets it before the node opens a peer
+// channel.
+type peerTiming struct {
+	call, setup, upgradeInterval, upgradeMax time.Duration
+}
 
-func init() { peerUpgradeIntervalNs.Store(int64(60 * time.Second)) }
+func orDefault(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
+}
+
+// peerSetupTimeout bounds identify and resume together on a peer channel just
+// opened on via: no longer than opening that link may take, so a target that
+// stops answering after the open costs no more than one that never answers.
+func (t peerTiming) peerSetupTimeout(via string) time.Duration {
+	if t.setup > 0 {
+		return t.setup
+	}
+	if via == api.ViaTCP {
+		return tailnet.DirectDialTimeout
+	}
+	return peerHandshakeTimeout
+}
 
 // peerSpawnTimeoutFactor scales the call timeout for orch.session.spawn: a spawn
 // can create a worktree and start an agent, which takes longer than a call.
@@ -66,7 +87,11 @@ type peerPool struct {
 	byChan map[string]*peerChan // chan_id assigned
 	closed bool
 
-	onFallback func() // test hook: runs once a dropped direct channel is replaced, before the relay open
+	userspaceLogged sync.Map // node id -> true once the userspace-mode warning was logged
+
+	onFallback    func()              // test hook: runs once a dropped direct channel is replaced, before the relay open
+	onCallPicked  func(pc *peerChan)  // test hook: runs once call has picked pc, before it sends
+	onUpgradeWait func(time.Duration) // test hook: runs as upgradeLoop starts or restarts a wait
 }
 
 // peerChan is one channel to a peer node, on the relay or on its own direct
@@ -77,14 +102,27 @@ type peerChan struct {
 	chanID string         // set under pool.mu once relay.open returns
 	init   *e2e.Initiator // E2EE relay only; set under pool.mu before msg1 is sent
 	out    *api.Peer      // the uplink, or pc's own direct link; set under pool.mu with chanID
-	via    string         // viaGateway or viaTCP; set under pool.mu with chanID
+	via    string         // api.ViaGateway or api.ViaTCP; set under pool.mu with chanID
 	hs     chan error     // handshake result, buffered 1
 	ready  chan struct{}  // closed when the open finishes; err is then set
 	gone   chan struct{}  // closed once pc leaves the pool
+	reset  chan struct{}  // restarts upgradeLoop's backoff; buffered 1
 	err    error
 	ch     atomic.Pointer[api.Channel]
 
 	removed bool // pc left the pool; guarded by pool.mu
+
+	// token resumes the target's session for this channel on another link.
+	// It is set before pc is installed and read by the goroutine that
+	// replaces pc.
+	token string
+
+	seqMu    sync.Mutex
+	resuming bool   // a channel.resume on pc awaits its reply; guarded by seqMu
+	resumeID uint64 // that channel.resume's request id; guarded by seqMu
+	lastSeq  uint64 // last notification seq seen on pc's session; guarded by seqMu
+
+	warnedUnnumbered atomic.Bool // an unnumbered notification on pc was warned about
 
 	sendMu   sync.Mutex                // serializes Seal+SendRawFrame so enc nonce order == wire order
 	decFails int                       // read loop only
@@ -121,29 +159,89 @@ func (p *peerPool) call(ctx context.Context, nodeID, method string, params, out 
 	if nd, ok := p.d.roster.get(nodeID); !ok || !nd.Online || peer == nil {
 		return offline(nodeID)
 	}
-	pc, err := p.channel(ctx, nodeID)
-	if err != nil {
-		return err
-	}
-	ch := pc.ch.Load()
-
 	_, raw, err := api.EncodeParams(method, params, false)
 	if err != nil {
 		return err
 	}
-	id := p.nextID.Add(1)
-	idRaw := json.RawMessage(strconv.FormatUint(id, 10))
-	replyCh := make(chan peerReply, 1)
-	p.mu.Lock()
-	if p.byChan[pc.chanID] != pc {
-		p.mu.Unlock()
-		return fmt.Errorf("node %s: %w", nodeID, errPeerChanClosed)
+	pc, id, replyCh, err := p.pick(ctx, nodeID)
+	if err != nil {
+		return err
 	}
-	pc.pending[id] = replyCh
-	p.mu.Unlock()
+	if p.onCallPicked != nil {
+		p.onCallPicked(pc)
+	}
+	return p.roundTrip(ctx, pc, id, replyCh, method, raw, out)
+}
 
+// callOn sends method on pc itself, whether or not pc is the node's channel.
+func (p *peerPool) callOn(ctx context.Context, pc *peerChan, method string, params, out any) error {
+	p.mu.Lock()
+	id, replyCh, err := p.addPendingLocked(pc)
+	p.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return p.roundTripParams(ctx, pc, id, replyCh, method, params, out)
+}
+
+// roundTripParams is roundTrip for params not yet encoded; a call whose
+// params fail to encode is forgotten.
+func (p *peerPool) roundTripParams(ctx context.Context, pc *peerChan, id uint64, replyCh chan peerReply, method string, params, out any) error {
+	_, raw, err := api.EncodeParams(method, params, false)
+	if err != nil {
+		p.forget(pc, id)
+		return err
+	}
+	return p.roundTrip(ctx, pc, id, replyCh, method, raw, out)
+}
+
+// pick returns nodeID's open channel with a call already counted on it, so a
+// retire that runs once the pick is made waits for the call.
+func (p *peerPool) pick(ctx context.Context, nodeID string) (*peerChan, uint64, chan peerReply, error) {
+	for {
+		if _, err := p.channel(ctx, nodeID); err != nil {
+			return nil, 0, nil, err
+		}
+		p.mu.Lock()
+		pc := p.byNode[nodeID]
+		if pc != nil && isClosed(pc.ready) && pc.err == nil {
+			id, replyCh, err := p.addPendingLocked(pc)
+			p.mu.Unlock()
+			return pc, id, replyCh, err
+		}
+		p.mu.Unlock()
+		// The channel that opened left the pool or was replaced meanwhile:
+		// wait for the node's current channel.
+	}
+}
+
+func isClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
+// addPendingLocked counts a call on pc and returns its id and reply channel.
+// The caller holds p.mu.
+func (p *peerPool) addPendingLocked(pc *peerChan) (uint64, chan peerReply, error) {
+	if pc.removed || p.byChan[pc.chanID] != pc {
+		return 0, nil, fmt.Errorf("node %s: %w", pc.nodeID, errPeerChanClosed)
+	}
+	id := p.nextID.Add(1)
+	replyCh := make(chan peerReply, 1)
+	pc.pending[id] = replyCh
+	return id, replyCh, nil
+}
+
+// roundTrip sends call id, already counted on pc, and waits for its reply.
+func (p *peerPool) roundTrip(ctx context.Context, pc *peerChan, id uint64, replyCh chan peerReply, method string, raw []byte, out any) error {
+	nodeID := pc.nodeID
+	idRaw := json.RawMessage(strconv.FormatUint(id, 10))
 	pc.sendMu.Lock()
-	frame, err := ch.SealRequestFrame(api.EncodingJSON, &idRaw, method, nodeID, raw)
+	frame, err := pc.ch.Load().SealRequestFrame(api.EncodingJSON, &idRaw, method, nodeID, raw)
 	if err == nil {
 		err = pc.out.SendRawFrame(api.EncodingJSON, frame)
 	}
@@ -153,7 +251,7 @@ func (p *peerPool) call(ctx context.Context, nodeID, method string, params, out 
 		return fmt.Errorf("node %s: send %s: %w", nodeID, method, err)
 	}
 
-	timeout := time.Duration(peerCallTimeoutNs.Load())
+	timeout := orDefault(p.d.peerTiming.call, peerCallTimeout)
 	if method == api.MethodOrchSessionSpawn {
 		timeout *= peerSpawnTimeoutFactor
 	}
@@ -216,19 +314,21 @@ func (p *peerPool) start(nodeID string, direct bool) (*peerChan, error) {
 	}
 	p.mu.Unlock()
 	if owner {
-		go p.run(pc, direct)
+		go p.run(pc, direct, nil)
 	}
 	return pc, nil
 }
 
-// run opens pc, a channel just added to the pool, and then keeps it on the
-// best link. The open is shared, so it runs on the pool's context, not a
-// caller's, and every caller waits for it only as long as its own context
-// allows.
-func (p *peerPool) run(pc *peerChan, direct bool) {
+// run opens pc, a channel just added to the pool, resumes from's session on
+// it when from is set, and then keeps it on the best link. The open is shared,
+// so it runs on the pool's context, not a caller's, and every caller waits for
+// it only as long as its own context allows.
+func (p *peerPool) run(pc *peerChan, direct bool, from *peerChan) {
 	pc.err = p.open(pc, direct)
 	if pc.err != nil {
 		p.drop(pc)
+	} else {
+		pc.err = p.setup(pc, from)
 	}
 	close(pc.ready)
 	if pc.err == nil {
@@ -242,6 +342,7 @@ func (p *peerPool) newChan(nodeID string, uplink uint64) *peerChan {
 		uplink:  uplink,
 		hs:      make(chan error, 1),
 		ready:   make(chan struct{}),
+		reset:   make(chan struct{}, 1),
 		gone:    make(chan struct{}),
 		pending: map[uint64]chan peerReply{},
 	}
@@ -266,7 +367,7 @@ func (p *peerPool) target(nodeID string) (api.NodeDescriptor, []byte, error) {
 	if p.d.rejectsChannels() {
 		return nd, nil, fmt.Errorf("node %s: this node is quarantined and opens no channels", nodeID)
 	}
-	if st := p.d.trust.Load(); st != nil && !st.Disabled() && !p.d.localDisabled() && !st.DeviceAuthorized(pub) {
+	if !p.d.keyAuthorized(pub) {
 		return nd, nil, fmt.Errorf("node %s: identity key is not authorized by the trust log", nodeID)
 	}
 	return nd, pub, nil
@@ -284,7 +385,7 @@ func (p *peerPool) open(pc *peerChan, direct bool) error {
 		if err == nil {
 			return nil
 		}
-		if !errors.Is(err, errNoDirect) {
+		if !errors.Is(err, api.ErrNoDirect) {
 			p.d.log.Debug("direct peer link unavailable; using the relay", "node", pc.nodeID, "err", err)
 		}
 	}
@@ -348,7 +449,7 @@ func (p *peerPool) openRelay(pc *peerChan, pub []byte) error {
 // registerRelay registers pc as a relay channel on the uplink. A channel the
 // pool dropped meanwhile is released on the gateway.
 func (p *peerPool) registerRelay(pc *peerChan, uplink *api.Peer, chanID string, init *e2e.Initiator) error {
-	err := p.register(pc, chanID, init, uplink, viaGateway)
+	err := p.register(pc, chanID, init, uplink, api.ViaGateway)
 	if errors.Is(err, errPeerChanClosed) {
 		p.releaseChan(chanID)
 	}
@@ -387,7 +488,7 @@ func (p *peerPool) owns(chanID string) bool {
 func (p *peerPool) onFrame(f api.RelayFrame) {
 	p.mu.Lock()
 	pc := p.byChan[f.Route.ChanID]
-	direct := pc != nil && pc.via == viaTCP
+	direct := pc != nil && pc.via == api.ViaTCP
 	p.mu.Unlock()
 	if pc == nil || direct {
 		return
@@ -421,6 +522,9 @@ func (p *peerPool) frame(pc *peerChan, f api.RelayFrame) {
 			return
 		}
 		pc.decFails = 0
+		if f.ID == nil {
+			p.noted(pc, f)
+		}
 		return
 	}
 	result, rpcErr, err := ch.OpenResponse(f)
@@ -433,12 +537,65 @@ func (p *peerPool) frame(pc *peerChan, f api.RelayFrame) {
 	if err != nil {
 		return
 	}
+	// The resume reply, read here in wire order, says which session the
+	// notifications after it belong to.
+	pc.resumeReplied(id, rpcErr == nil)
 	p.mu.Lock()
 	waiter := pc.pending[id]
 	p.donePendingLocked(pc, id)
 	p.mu.Unlock()
 	if waiter != nil {
 		waiter <- peerReply{result: result, rpcErr: rpcErr, enc: f.Enc}
+	}
+}
+
+// noted records notification f's sequence number as seen. Notifications on pc
+// before its resume reply belong to the session pc is leaving and are skipped.
+func (p *peerPool) noted(pc *peerChan, f api.RelayFrame) {
+	seq := f.Route.Seq
+	if seq == 0 {
+		// Warn once per channel; a peer that numbers nothing would warn on
+		// every frame.
+		log := p.d.log.Debug
+		if pc.warnedUnnumbered.CompareAndSwap(false, true) {
+			log = p.d.log.Warn
+		}
+		log("dropping unnumbered notification on a resumable peer channel", "node", pc.nodeID, "chan", pc.chanID, "method", f.Method)
+		return
+	}
+	pc.seqMu.Lock()
+	if !pc.resuming && seq > pc.lastSeq {
+		pc.lastSeq = seq
+	}
+	pc.seqMu.Unlock()
+}
+
+// startResumeFor skips pc's notifications until the reply to call id, a
+// channel.resume, and returns the seq to resume after: from's last.
+func (pc *peerChan) startResumeFor(from *peerChan, id uint64) uint64 {
+	from.seqMu.Lock()
+	last := from.lastSeq
+	from.seqMu.Unlock()
+	pc.seqMu.Lock()
+	pc.resuming = true
+	pc.resumeID = id
+	pc.lastSeq = last
+	pc.seqMu.Unlock()
+	return last
+}
+
+// resumeReplied ends a resume on pc if id is its call and it still waits. A
+// refused resume leaves pc on its own session, whose numbers pc has not
+// tracked: resuming it from 0 resends duplicates, which are dropped.
+func (pc *peerChan) resumeReplied(id uint64, ok bool) {
+	pc.seqMu.Lock()
+	defer pc.seqMu.Unlock()
+	if !pc.resuming || pc.resumeID != id {
+		return
+	}
+	pc.resuming = false
+	if !ok {
+		pc.lastSeq = 0
 	}
 }
 
@@ -464,7 +621,8 @@ func (p *peerPool) decryptFailed(pc *peerChan) {
 // watchRoster closes the channel to a node as soon as the roster reports it
 // offline or removed, until the pool is closed. It also closes a channel
 // created before the node came back online, because that channel is bound to
-// the node's old uplink.
+// the node's old uplink. An online or updated event that keeps the channel
+// restarts its direct-link retry backoff.
 func (p *peerPool) watchRoster() {
 	events, cancel := p.d.roster.subscribe()
 	go func() {
@@ -474,18 +632,34 @@ func (p *peerPool) watchRoster() {
 			case <-p.ctx.Done():
 				return
 			case ev := <-events:
-				if ev.Type != api.NodeEventOffline && ev.Type != api.NodeEventRemoved && ev.Type != api.NodeEventOnline {
-					continue
-				}
-				p.mu.Lock()
-				pc := p.byNode[ev.Node.ID]
-				p.mu.Unlock()
-				if pc != nil && (ev.Type != api.NodeEventOnline || pc.uplink != p.d.roster.uplink(ev.Node.ID)) {
-					p.drop(pc)
-				}
+				p.rosterEvent(ev)
 			}
 		}
 	}()
+}
+
+func (p *peerPool) rosterEvent(ev api.NodeEvent) {
+	switch ev.Type {
+	case api.NodeEventOffline, api.NodeEventRemoved, api.NodeEventOnline, api.NodeEventUpdated:
+	default:
+		return
+	}
+	p.mu.Lock()
+	pc := p.byNode[ev.Node.ID]
+	p.mu.Unlock()
+	if pc == nil {
+		return
+	}
+	switch {
+	case ev.Type == api.NodeEventOffline || ev.Type == api.NodeEventRemoved,
+		ev.Type == api.NodeEventOnline && pc.uplink != p.d.roster.uplink(ev.Node.ID):
+		p.drop(pc)
+	default:
+		select {
+		case pc.reset <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // closeChan forgets a relay channel the gateway reported closed. Its pending
@@ -494,7 +668,7 @@ func (p *peerPool) watchRoster() {
 func (p *peerPool) closeChan(chanID string) {
 	p.mu.Lock()
 	pc := p.byChan[chanID]
-	direct := pc != nil && pc.via == viaTCP
+	direct := pc != nil && pc.via == api.ViaTCP
 	p.mu.Unlock()
 	if pc != nil && !direct {
 		p.remove(pc)
@@ -504,7 +678,7 @@ func (p *peerPool) closeChan(chanID string) {
 // drop forgets pc and releases its channel: on the gateway for a relay
 // channel; remove closes a direct one.
 func (p *peerPool) drop(pc *peerChan) {
-	if found, chanID, via := p.remove(pc); found && chanID != "" && via == viaGateway {
+	if found, chanID, via := p.remove(pc); found && chanID != "" && via == api.ViaGateway {
 		p.releaseChan(chanID)
 	}
 }
@@ -535,7 +709,7 @@ func (p *peerPool) remove(pc *peerChan) (bool, string, string) {
 	for _, w := range pending {
 		w <- peerReply{err: errPeerChanClosed}
 	}
-	if via == viaTCP {
+	if via == api.ViaTCP {
 		// A WebSocket close waits for the remote; callers include read loops.
 		go out.Close()
 	}
@@ -590,15 +764,11 @@ func (p *peerPool) closeAll() {
 	}
 }
 
-// peerRetireTimeout bounds how long a replaced relay channel stays open for
-// its pending calls.
-const peerRetireTimeout = 5 * time.Second
-
 // watchLink keeps an open channel on the best link until it leaves the pool:
 // a direct channel falls back to the relay when its link drops, and a relay
-// channel retries a direct link every peerUpgradeIntervalNs.
+// channel retries a direct link with backoff.
 func (p *peerPool) watchLink(pc *peerChan) {
-	if pc.via == viaTCP {
+	if pc.via == api.ViaTCP {
 		p.holdDirect(pc)
 	} else {
 		p.upgradeLoop(pc)
@@ -632,22 +802,20 @@ func (p *peerPool) holdDirect(pc *peerChan) {
 		p.onFallback()
 	}
 	p.d.log.Info("direct peer link dropped; falling back to the relay", "node", pc.nodeID)
-	go p.run(next, false)
+	go p.run(next, false, pc)
 }
 
 // upgradeLoop retries a direct link for pc, a relay channel, while it stays
-// the node's channel. On success the direct channel replaces pc, which closes
-// once its pending calls settle.
+// the node's channel, waiting peerUpgradeInterval before the first try and
+// twice as long after each failure, up to peerUpgradeMax. A roster event
+// for the node restarts the wait (rosterEvent). On success the direct channel
+// resumes pc's session and replaces pc, which closes once its pending calls
+// finish. Calls keep going to pc until then.
 func (p *peerPool) upgradeLoop(pc *peerChan) {
+	t := p.d.peerTiming
+	wait := backoff.New(orDefault(t.upgradeInterval, peerUpgradeInterval), orDefault(t.upgradeMax, peerUpgradeMax))
 	for {
-		timer := time.NewTimer(time.Duration(peerUpgradeIntervalNs.Load()))
-		select {
-		case <-timer.C:
-		case <-pc.gone:
-			timer.Stop()
-			return
-		case <-p.ctx.Done():
-			timer.Stop()
+		if !p.upgradeWait(pc, wait) {
 			return
 		}
 		if !p.isCurrent(pc) {
@@ -659,9 +827,14 @@ func (p *peerPool) upgradeLoop(pc *peerChan) {
 		}
 		next := p.newChan(pc.nodeID, pc.uplink)
 		if err := p.dialDirect(next, nd); err != nil {
-			if !errors.Is(err, errNoDirect) {
+			if !errors.Is(err, api.ErrNoDirect) {
 				p.d.log.Debug("direct peer link unavailable; staying on the relay", "node", pc.nodeID, "err", err)
 			}
+			continue
+		}
+		if err := p.setup(next, pc); err != nil {
+			next.err = err
+			close(next.ready)
 			continue
 		}
 		close(next.ready)
@@ -673,6 +846,34 @@ func (p *peerPool) upgradeLoop(pc *peerChan) {
 		go p.retire(pc)
 		p.holdDirect(next)
 		return
+	}
+}
+
+// upgradeWait waits out wait's next delay, restarting it from the base on a
+// reset of pc. It reports false once pc leaves the pool or the pool closes.
+func (p *peerPool) upgradeWait(pc *peerChan, wait *backoff.Backoff) bool {
+	d := wait.Next()
+	if p.onUpgradeWait != nil {
+		p.onUpgradeWait(d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+			return true
+		case <-pc.reset:
+			wait.Restart()
+			d = wait.Next()
+			if p.onUpgradeWait != nil {
+				p.onUpgradeWait(d)
+			}
+			timer.Reset(d)
+		case <-pc.gone:
+			return false
+		case <-p.ctx.Done():
+			return false
+		}
 	}
 }
 
@@ -694,8 +895,8 @@ func (p *peerPool) replace(old, next *peerChan) bool {
 	return true
 }
 
-// retire releases pc, a replaced channel, once its pending calls settle or
-// peerRetireTimeout passes. Their replies still route to it meanwhile.
+// retire releases pc, a replaced channel, once its pending calls finish; each
+// ends by its own timeout. Their replies still route to it meanwhile.
 func (p *peerPool) retire(pc *peerChan) {
 	p.mu.Lock()
 	var drained chan struct{}
@@ -705,16 +906,73 @@ func (p *peerPool) retire(pc *peerChan) {
 	}
 	p.mu.Unlock()
 	if drained != nil {
-		deadline := time.NewTimer(peerRetireTimeout)
-		defer deadline.Stop()
 		select {
 		case <-drained:
-		case <-deadline.C:
 		case <-pc.gone:
 			return
 		}
 	}
 	p.drop(pc)
+}
+
+// setup identifies on pc, a channel just opened, and then resumes from's
+// session on it when from is set, all within peerSetupTimeout. A resume
+// without a reply leaves unknown which session the target put on pc, so pc
+// is dropped and the error returned.
+func (p *peerPool) setup(pc, from *peerChan) error {
+	ctx, cancel := context.WithTimeout(p.ctx, p.d.peerTiming.peerSetupTimeout(pc.via))
+	defer cancel()
+	p.identify(ctx, pc)
+	if from == nil {
+		return nil
+	}
+	if err := p.resumeFrom(ctx, pc, from); err != nil {
+		p.drop(pc)
+		return err
+	}
+	return nil
+}
+
+// identify declares resume on pc, a channel just opened, and keeps the resume
+// token the target returns. A channel without a token works but cannot be
+// resumed.
+func (p *peerPool) identify(ctx context.Context, pc *peerChan) {
+	var res api.IdentifyResult
+	if err := p.callOn(ctx, pc, api.MethodNodeIdentify, api.IdentifyParams{Capabilities: &api.PeerCapabilities{Resume: true}}, &res); err != nil {
+		p.d.log.Debug("peer channel identify failed", "node", pc.nodeID, "err", err)
+		return
+	}
+	pc.token = res.ResumeToken
+}
+
+// resumeFrom moves the target's session for from onto pc. If the target
+// refuses, pc keeps its own session: a peer channel carries requests only, so
+// there is nothing to rebuild. It fails when no reply says which happened.
+func (p *peerPool) resumeFrom(ctx context.Context, pc, from *peerChan) error {
+	if from.token == "" || pc.token == "" {
+		return nil
+	}
+	p.mu.Lock()
+	id, replyCh, err := p.addPendingLocked(pc)
+	p.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	last := pc.startResumeFor(from, id)
+	var res api.ChannelResumeResult
+	err = p.roundTripParams(ctx, pc, id, replyCh, api.MethodChannelResume, api.ChannelResumeParams{Token: from.token, LastSeq: last}, &res)
+	if err != nil {
+		pc.resumeReplied(id, false)
+		var rpcErr *api.RPCError
+		if !errors.As(err, &rpcErr) {
+			p.d.log.Debug("peer session resume got no reply; closing the new link", "node", pc.nodeID, "err", err)
+			return fmt.Errorf("node %s: resume: %w", pc.nodeID, err)
+		}
+		p.d.log.Debug("peer session resume refused; keeping the new link's session", "node", pc.nodeID, "err", err)
+		return nil
+	}
+	pc.token = res.Token
+	return nil
 }
 
 // reevaluate closes direct channels whose node no longer passes the checks an
@@ -726,7 +984,7 @@ func (p *peerPool) reevaluate() {
 	p.mu.Lock()
 	var direct []*peerChan
 	for _, pc := range p.byChan {
-		if pc.via == viaTCP {
+		if pc.via == api.ViaTCP {
 			direct = append(direct, pc)
 		}
 	}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 
@@ -106,10 +107,21 @@ type cborSealedResponse struct {
 	Error  *RPCError       `cbor:"error,omitempty"`
 }
 
-// OpenParams returns the inner params bytes, encoded in f.Enc.
+// OpenParams returns the inner params bytes, encoded in f.Enc. A frame with
+// Route.Seq carries the same seq as an 8-byte big-endian prefix inside the
+// sealed plaintext; a mismatch (a rewritten route) is an error.
 func (c *Channel) OpenParams(f RelayFrame) ([]byte, error) {
-	return c.open(f)
+	inner, err := c.open(f)
+	if err != nil || f.Route.Seq == 0 {
+		return inner, err
+	}
+	if len(inner) < seqPrefixLen || binary.BigEndian.Uint64(inner) != f.Route.Seq {
+		return nil, fmt.Errorf("api: channel seq mismatch")
+	}
+	return inner[seqPrefixLen:], nil
 }
+
+const seqPrefixLen = 8
 
 // OpenResponse returns the inner result bytes, encoded in f.Enc.
 func (c *Channel) OpenResponse(f RelayFrame) ([]byte, *RPCError, error) {
@@ -175,6 +187,23 @@ func (c *Channel) SealResponseFrame(enc Encoding, id *json.RawMessage, result []
 // SealNotificationFrame overwrites route.ChanID with this channel; the caller sets
 // only SubID/TermID. params is already encoded in enc.
 func (c *Channel) SealNotificationFrame(enc Encoding, method string, route RouteHeader, params []byte) ([]byte, error) {
+	route.Seq = 0
+	return c.sealNotification(enc, method, route, params)
+}
+
+// SealNotificationFrameSeq is SealNotificationFrame for a numbered notification.
+// seq travels in the route header and, authenticated, inside the sealed bytes.
+func (c *Channel) SealNotificationFrameSeq(enc Encoding, method string, seq uint64, params []byte) ([]byte, error) {
+	route := RouteHeader{Seq: seq}
+	if seq > 0 {
+		prefixed := make([]byte, seqPrefixLen, seqPrefixLen+len(params))
+		binary.BigEndian.PutUint64(prefixed, seq)
+		params = append(prefixed, params...)
+	}
+	return c.sealNotification(enc, method, route, params)
+}
+
+func (c *Channel) sealNotification(enc Encoding, method string, route RouteHeader, params []byte) ([]byte, error) {
 	body, err := c.seal(enc, params)
 	if err != nil {
 		return nil, err

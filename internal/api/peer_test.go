@@ -559,3 +559,29 @@ func TestPeerCBORRequestForNonCBORMethodRejectedUndecoded(t *testing.T) {
 		t.Fatalf("dispatched %d times, want 0", n)
 	}
 }
+
+func TestPeerNotifySeq(t *testing.T) {
+	got := make(chan Notification, 2)
+	pa, _, done := makePeers(PeerOptions{}, PeerOptions{OnNotify: func(n Notification) { got <- n }})
+	defer done()
+
+	if err := pa.NotifySeq("x", 3, map[string]int{"a": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := pa.Notify("y", map[string]int{"a": 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		method string
+		seq    uint64
+	}{{"x", 3}, {"y", 0}} {
+		select {
+		case n := <-got:
+			if n.Method != want.method || n.Seq != want.seq {
+				t.Fatalf("notification = %s seq %d, want %s seq %d", n.Method, n.Seq, want.method, want.seq)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("notification not delivered")
+		}
+	}
+}

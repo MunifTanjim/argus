@@ -13,6 +13,10 @@ func (d *Node) registerHandlers(srv *api.Server) {
 	srv.Handle(api.MethodPing, func(context.Context, json.RawMessage) (any, error) { return nil, nil })
 	srv.Handle(api.MethodSessionsList, d.handleSessionsList)
 	srv.Handle(api.MethodNodeIdentify, d.handleNodeIdentify)
+	srv.Handle(api.MethodChannelResume, func(ctx context.Context, params json.RawMessage) (any, error) {
+		return d.handleChannelResume(ctx, params)
+	})
+	srv.Handle(api.MethodChannelEnd, d.handleChannelEnd)
 	srv.Handle(api.MethodServerInfo, d.handleServerInfo)
 	srv.Handle(api.MethodSessionsRefresh, d.handleSessionsRefresh)
 	srv.Handle(adapter.HookMethod, d.handleHook)

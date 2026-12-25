@@ -1,0 +1,10 @@
+{
+  "chan_id": "chan-1",
+  "seq": 7,
+  "method": "transcript.delta",
+  "params": {
+    "sub_id": "s1",
+    "n": 3
+  },
+  "frame": "{\"jsonrpc\":\"2.0\",\"method\":\"transcript.delta\",\"route\":{\"chan_id\":\"chan-1\",\"seq\":7},\"body\":\"AAAAAAAAAAd7InN1Yl9pZCI6InMxIiwibiI6M30=\"}"
+}
