@@ -49,13 +49,17 @@ gh attestation verify ~/.local/bin/argus --repo MunifTanjim/argus
 
 ## Compile from Source
 
-Requires [Go](https://go.dev/) 1.26 or later.
+Argus links [libghostty-vt](https://ghostty.org/) for its live screen, so a
+build needs a C toolchain. Requirements:
 
-```sh
-go install github.com/MunifTanjim/argus/cmd/argus@latest   # -> $(go env GOPATH)/bin
-```
+- [Go](https://go.dev/) 1.26 or later
+- [Zig](https://ziglang.org/download/) 0.17.1: it builds libghostty-vt and
+  links Argus
+- `pkg-config`
+- `git`
+- On macOS, the Xcode Command Line Tools (`xcode-select --install`)
 
-Or clone and install with `make`:
+Clone the repository and install with `make`:
 
 ```sh
 git clone https://github.com/MunifTanjim/argus
@@ -63,6 +67,21 @@ cd argus
 
 make install
 ```
+
+The first build fetches Ghostty and builds libghostty-vt into `.cache/`. This
+takes about a minute. Later builds use the cache.
+
+`go install` alone does not work, because Go cannot build libghostty-vt.
+
+To build for another platform, set `TARGET` to one of `aarch64-macos`,
+`x86_64-macos`, `aarch64-linux-musl`, or `x86_64-linux-musl`:
+
+```sh
+make build TARGET=x86_64-linux-musl
+```
+
+Linux builds are static, so they run on both musl and glibc systems. Build
+macOS targets on a Mac, because the link needs the macOS SDK.
 
 ## Upgrade
 

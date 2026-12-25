@@ -660,11 +660,12 @@ const fallbackTerm = "xterm-256color"
 // AttachCommand builds the `tmux attach-session` command (with this client's -L
 // socket) for running under a PTY. tmux turns each synchronized update (mode
 // 2026) in the pane into a full pane redraw; declaring sync makes it bracket
-// that redraw, so the reader can show it whole.
+// that redraw, so the reader can show it whole. Declaring hyperlinks makes
+// tmux pass the pane's OSC 8 links; a tmux older than 3.4 ignores the name.
 func (c *Client) AttachCommand(ctx context.Context, session string) *exec.Cmd {
 	args := c.args("attach-session", "-t", session)
 	if c.takesFeatures(ctx) {
-		args = append([]string{"-T", "sync"}, args...)
+		args = append([]string{"-T", "sync,hyperlinks"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, c.bin, args...)
 	cmd.Env = attachEnv(os.Environ())

@@ -24,6 +24,11 @@ func (m *model) applyPalette(p termPalette) {
 	themeGen++
 	m.palette = p
 	m.redrawHeld()
+	for _, comp := range m.main {
+		if s, ok := comp.(screenComp); ok {
+			m.sendTermKey(s.termID, s.setColors(p))
+		}
+	}
 	m.restyleInputs()
 }
 

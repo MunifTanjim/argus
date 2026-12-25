@@ -1,13 +1,28 @@
 package tui
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
-	"github.com/charmbracelet/x/vt"
+	"github.com/MunifTanjim/argus/internal/vterm"
 )
+
+// testScreen is an empty cols×rows screen. Tests leave it to the process
+// exit, as the screens are small.
+func testScreen(cols, rows int) *vterm.Screen {
+	s, err := vterm.New(cols, rows)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
+// screenText is the styled text of every row of s.
+func screenText(s *vterm.Screen) string { return strings.Join(s.Lines(), "\n") }
 
 type shownView int
 
@@ -408,7 +423,7 @@ func spawnView(m model) string {
 	return spawnOf(m).view(&ctx{m: &m}, m.bodyWidth(), m.bodyHeight())
 }
 
-func withTerm(m model, termID string, term *vt.Emulator) model {
+func withTerm(m model, termID string, term *vterm.Screen) model {
 	s, ok := m.liveScreen()
 	if !ok {
 		panic("withTerm: no live screen open")
@@ -479,4 +494,14 @@ func (m model) cursorRow() (projectsRow, bool) { return m.left.tree.cursorRow() 
 // A hidden tree never holds focus in effect.
 func (m model) treeFocused() bool {
 	return m.focused == leftSidebar && m.sidebarVisible()
+}
+
+func termWidth(s *vterm.Screen) int {
+	cols, _ := s.Size()
+	return cols
+}
+
+func termHeight(s *vterm.Screen) int {
+	_, rows := s.Size()
+	return rows
 }

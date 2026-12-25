@@ -7,7 +7,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -682,7 +681,7 @@ func TestScreenViewFitsWithoutBorder(t *testing.T) {
 	m = withScreenOf(withView(m, viewScreen), "s1")
 	m.width, m.height = 80, 24
 	cols, rows := m.termDims()
-	m = withTerm(m, "s1", vt.NewEmulator(cols, rows))
+	m = withTerm(m, "s1", testScreen(cols, rows))
 	// Fill every row to the full width; if the screen is narrower than the
 	// emulator, rows wrap and the output overflows the viewport height.
 	fullRow := strings.Repeat("X", cols)

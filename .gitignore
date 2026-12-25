@@ -44,3 +44,6 @@ app/android/app/google-services.json
 
 # type files Claude Code writes beside a mod it loads
 internal/adapter/claudecode/mod/.claude-plugin/types/
+
+# libghostty-vt builds (scripts/libghostty.sh)
+/.cache/

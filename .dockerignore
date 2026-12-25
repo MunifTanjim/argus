@@ -1,0 +1,2 @@
+# libghostty-vt builds for the host; the image builds its own.
+.cache/

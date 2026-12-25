@@ -2,14 +2,15 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/vterm"
 )
 
 // screenHeaderCol is the pane column of the screen's header in the top bar.
@@ -45,17 +46,15 @@ type screenComp struct {
 	sessionID string
 	// terminalID, title, and node describe an attach to a node terminal instead
 	// of a session; row is the tree row that the attach belongs to.
-	terminalID  string
-	title       string
-	node        string
-	row         string
-	term        *vt.Emulator
-	cursorState *screenCursor // nil without an attach
-	frame       *screenFrame  // nil without an attach
-	termID      string        // unique per attach; the gateway and node key on it
-	clientPane  string        // the tmux pane that holds this TUI, when the node must know it
-	stop        chan struct{} // closed to stop the emulator drain goroutine
-	err         error         // terminal.open failure, shown in the screen
+	terminalID string
+	title      string
+	node       string
+	row        string
+	term       *vterm.Screen // nil without an attach; close frees it
+	frame      *screenFrame  // nil without an attach
+	termID     string        // unique per attach; the gateway and node key on it
+	clientPane string        // the tmux pane that holds this TUI, when the node must know it
+	err        error         // terminal.open failure, shown in the screen
 	// gone marks an attach that already ended on the node, so close does not
 	// ask the node to close it.
 	gone bool
@@ -89,12 +88,14 @@ func (s screenComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, 
 func (s screenComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
-		c.m.sendTermKey(s.termID, []byte(msg.Content))
+		if s.term != nil {
+			c.m.sendTermKey(s.termID, s.term.Paste(msg.Content))
+		}
 	case screenMouseMsg:
 		if s.term == nil {
 			break
 		}
-		if msg.x < 0 || msg.y < 0 || msg.x >= s.term.Width() || msg.y >= s.term.Height() {
+		if cols, rows := s.term.Size(); msg.x < 0 || msg.y < 0 || msg.x >= cols || msg.y >= rows {
 			break
 		}
 		c.m.sendTermKey(s.termID, ptyMouseBytes(msg.button, msg.kind, msg.x, msg.y))
@@ -102,7 +103,8 @@ func (s screenComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 		if s.term == nil {
 			break
 		}
-		b := ptyWheelBytes(msg.delta < 0, msg.x, msg.y, s.term.Width(), s.term.Height())
+		cols, rows := s.term.Size()
+		b := ptyWheelBytes(msg.delta < 0, msg.x, msg.y, cols, rows)
 		for range max(msg.delta, -msg.delta) {
 			c.m.sendTermKey(s.termID, b)
 		}
@@ -120,7 +122,7 @@ func (s screenComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 			return s, nil
 		}
 		wasHeld := s.frame.held()
-		_, _ = s.term.Write(msg.Data)
+		c.m.sendTermKey(s.termID, s.term.Write(msg.Data))
 		if !wasHeld && s.frame.held() {
 			return s, tea.Tick(syncFrameTimeout, func(time.Time) tea.Msg { return screenRepaintMsg{} })
 		}
@@ -141,9 +143,8 @@ func (s screenComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 }
 
 func (s screenComp) close(c *ctx) tea.Cmd {
-	if s.stop != nil {
-		close(s.stop)
-		_, _ = s.term.InputPipe().Write([]byte{0}) // wake drainEmulator's Read so it observes stop
+	if s.term != nil {
+		s.term.Close()
 	}
 	if s.gone {
 		return nil
@@ -153,16 +154,18 @@ func (s screenComp) close(c *ctx) tea.Cmd {
 
 func (s screenComp) view(_ *ctx, w, h int) string {
 	cols, visible := termDimsFor(w, h)
-	var body string
+	var lines []string
 	switch {
 	case s.err != nil:
-		body = dimStyle.Render("terminal unavailable: " + s.err.Error())
+		lines = []string{dimStyle.Render("terminal unavailable: " + s.err.Error())}
 	case s.frame.held():
-		body = s.frame.body
+		lines = slices.Clone(s.frame.lines)
 	case s.term != nil:
-		body = s.term.Render()
+		lines = s.term.Lines()
 	}
-	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
 	if len(lines) > visible {
 		lines = lines[len(lines)-visible:]
 	}
@@ -196,22 +199,28 @@ func (s screenComp) paneHeader(c *ctx, _ int) (string, int) {
 // cursor is the program's cursor on the frame, with the screen at origin and
 // rows visible rows, or nil when the program hides it or it is off the screen.
 func (s screenComp) cursor(origin uv.Position, rows int) *tea.Cursor {
-	if s.term == nil || s.err != nil || s.cursorState == nil {
+	if s.term == nil || s.err != nil {
 		return nil
 	}
-	p, hidden := s.term.CursorPosition(), s.cursorState.hidden.Load()
+	var p vterm.Cursor
 	if s.frame.held() {
-		p, hidden = s.frame.cursor, s.frame.hidden
+		p = s.frame.cursor
+	} else {
+		p = s.term.Cursor()
 	}
-	if hidden {
+	if !p.Visible {
 		return nil
 	}
-	y := p.Y - max(0, s.term.Height()-rows)
-	if y < 0 || y >= rows || p.X >= s.term.Width() {
+	cols, height := s.term.Size()
+	y := p.Y - max(0, height-rows)
+	if y < 0 || y >= rows || p.X >= cols {
 		return nil
 	}
 	c := tea.NewCursor(origin.X+p.X, origin.Y+y)
-	c.Shape, c.Blink = s.cursorState.shape(), !s.cursorState.steady.Load()
+	c.Shape, c.Blink = cursorShape(p.Shape), p.Blink
+	if p.Color != nil {
+		c.Color = *p.Color
+	}
 	return c
 }
 
@@ -236,7 +245,7 @@ func (m model) syncScreenSize() tea.Cmd {
 		return nil
 	}
 	cols, rows := m.termDims()
-	if s.term.Width() == cols && s.term.Height() == rows {
+	if c, r := s.term.Size(); c == cols && r == rows {
 		return nil
 	}
 	s.term.Resize(cols, rows)

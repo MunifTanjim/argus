@@ -1,0 +1,36 @@
+name: libghostty
+description: Install Zig and build libghostty-vt for one target, with a cache
+
+inputs:
+  target:
+    description: Zig target for scripts/libghostty.sh; empty means the runner
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Read Pins
+      id: pins
+      shell: bash
+      run: |
+        . scripts/libghostty.env
+        target="${{ inputs.target }}"
+        [ -n "$target" ] || target=$(scripts/libghostty.sh host)
+        echo "zig=${ZIG_VERSION}" >> "$GITHUB_OUTPUT"
+        echo "commit=${GHOSTTY_COMMIT}" >> "$GITHUB_OUTPUT"
+        echo "target=${target}" >> "$GITHUB_OUTPUT"
+    - name: Setup Zig
+      uses: mlugg/setup-zig@v2
+      with:
+        version: ${{ steps.pins.outputs.zig }}
+    - name: Cache libghostty-vt
+      uses: actions/cache@v4
+      with:
+        # Only the install prefix: the build leaves hundreds of MB of source
+        # and Zig cache next to it, and a cache hit never reads them.
+        path: .cache/ghostty/${{ steps.pins.outputs.commit }}/${{ steps.pins.outputs.target }}
+        key: libghostty-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.target }}-${{ hashFiles('scripts/libghostty.env', 'scripts/libghostty.sh') }}
+    - name: Build libghostty-vt
+      shell: bash
+      run: scripts/libghostty.sh build ${{ steps.pins.outputs.target }}

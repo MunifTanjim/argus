@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"slices"
 	"strings"
 	"testing"
@@ -152,7 +153,7 @@ func TestTerminalOutputGoesToItsScreen(t *testing.T) {
 	s, _ := m.liveScreen()
 	m = writeTerm(m, s.termID, "hello")
 	writeTerm(m, "other", "zzz")
-	if out := s.term.Render(); !strings.Contains(out, "hello") || strings.Contains(out, "zzz") {
+	if out := screenText(s.term); !strings.Contains(out, "hello") || strings.Contains(out, "zzz") {
 		t.Errorf("render = %q, want its own output only", out)
 	}
 }
@@ -416,6 +417,20 @@ func TestLiveScreenFollowsTheCursorShape(t *testing.T) {
 	}
 }
 
+func TestLiveScreenFollowsTheCursorColor(t *testing.T) {
+	m, _ := liveSession(t)
+	m = openScreen(t, m)
+	s, _ := m.liveScreen()
+	m = writeTerm(m, s.termID, "\x1b]12;rgb:ff/80/00\x1b\\")
+	if c := m.View().Cursor; c == nil || c.Color != (color.RGBA{R: 0xff, G: 0x80, B: 0x00, A: 0xff}) {
+		t.Fatalf("cursor = %+v, want the color #ff8000", c)
+	}
+	m = writeTerm(m, s.termID, "\x1b]112\x1b\\")
+	if c := m.View().Cursor; c == nil || c.Color != nil {
+		t.Errorf("cursor after reset = %+v, want no color", c)
+	}
+}
+
 func TestLiveScreenForwardsMouseButtons(t *testing.T) {
 	m, _ := liveSession(t)
 	m = openScreen(t, m)
@@ -453,26 +468,26 @@ func TestLiveScreenFillsTheWidth(t *testing.T) {
 // fillScreenRow writes a row of the screen's full width on its first line.
 func fillScreenRow(m model) string {
 	s, _ := m.liveScreen()
-	row := strings.Repeat("X", s.term.Width())
-	_, _ = s.term.Write([]byte("\x1b[H" + row))
+	row := strings.Repeat("X", termWidth(s.term))
+	s.term.Write([]byte("\x1b[H" + row))
 	return row
 }
 
 func TestLiveScreenFollowsTheLayout(t *testing.T) {
 	m := withMouse(liveScreenModelWith(func(m *model) { m.width = 160 }))
 	s, _ := m.liveScreen()
-	before := s.term.Width()
+	before := termWidth(s.term)
 	x, y := titleIconCell(t, m, treeIcon)
 	m, cmd := click(m, x, y)
 	cols, rows := m.termDims()
-	if s.term.Width() == before || s.term.Width() != cols || s.term.Height() != rows || cmd == nil {
+	if termWidth(s.term) == before || termWidth(s.term) != cols || termHeight(s.term) != rows || cmd == nil {
 		t.Fatalf("screen %dx%d (was %d wide), layout %dx%d, cmd=%v: hiding the tree must resize the screen",
-			s.term.Width(), s.term.Height(), before, cols, rows, cmd != nil)
+			termWidth(s.term), termHeight(s.term), before, cols, rows, cmd != nil)
 	}
 	m, _ = upd(m, tea.WindowSizeMsg{Width: 140, Height: 40})
 	cols, rows = m.termDims()
-	if s.term.Width() != cols || s.term.Height() != rows {
-		t.Fatalf("screen %dx%d, layout %dx%d: a window resize must resize the screen", s.term.Width(), s.term.Height(), cols, rows)
+	if termWidth(s.term) != cols || termHeight(s.term) != rows {
+		t.Fatalf("screen %dx%d, layout %dx%d: a window resize must resize the screen", termWidth(s.term), termHeight(s.term), cols, rows)
 	}
 }
 
@@ -494,10 +509,10 @@ func TestLiveScreenTakesClicksOnItsLastColumn(t *testing.T) {
 	m := screenWithSides(t)
 	s, _ := m.liveScreen()
 	r := m.mainRect()
-	x, y := r.Min.X+s.term.Width()-1, r.Min.Y
+	x, y := r.Min.X+termWidth(s.term)-1, r.Min.Y
 	m.View()
 	m, _ = upd(m, tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-	want := []string{fmt.Sprintf("\x1b[<0;%d;1M", s.term.Width())}
+	want := []string{fmt.Sprintf("\x1b[<0;%d;1M", termWidth(s.term))}
 	if got := sentKeys(m); !slices.Equal(got, want) || m.drag != dragNone {
 		t.Fatalf("queued %q drag=%v, want %q and no drag", got, m.drag, want)
 	}
@@ -845,5 +860,103 @@ func TestDroppedText(t *testing.T) {
 		if got := droppedText(tc.d); got != tc.want {
 			t.Errorf("droppedText(%+v) = %q, want %q", tc.d, got, tc.want)
 		}
+	}
+}
+
+// A paste follows the bracketed paste mode that tmux sets on the screen, so
+// the program in the pane gets a bracketed paste only when it asked for one.
+func TestLiveScreenPasteFollowsBracketedPasteMode(t *testing.T) {
+	m, _ := liveSession(t)
+	m = openScreen(t, m)
+	s, _ := m.liveScreen()
+	m, _ = upd(m, tea.PasteMsg{Content: "a\nb"})
+	m = writeTerm(m, s.termID, "\x1b[?2004h")
+	m, _ = upd(m, tea.PasteMsg{Content: "a\nb"})
+	got := sentKeys(m)
+	want := []string{"a\rb", "\x1b[200~a\nb\x1b[201~"}
+	if !slices.Equal(got, want) {
+		t.Errorf("pastes sent = %q, want %q", got, want)
+	}
+}
+
+// A hyperlink in the program's output stays a hyperlink in the frame.
+func TestLiveScreenKeepsHyperlinks(t *testing.T) {
+	m, _ := liveSession(t)
+	m = openScreen(t, m)
+	s, _ := m.liveScreen()
+	m = writeTerm(m, s.termID, "\x1b]8;;https://x.y\x1b\\LINK\x1b]8;;\x1b\\")
+	if v := m.View().Content; !strings.Contains(v, "\x1b]8;;https://x.y\aLINK") && !strings.Contains(v, "\x1b]8;;https://x.y\x1b\\LINK") {
+		t.Errorf("view has no link around LINK:\n%q", v)
+	}
+}
+
+// A render must not change the screen's lines, so two renders of the same
+// screen are the same.
+func TestLiveScreenRendersTheSameTwice(t *testing.T) {
+	m, _ := liveSession(t)
+	m = openScreen(t, m)
+	s, _ := m.liveScreen()
+	m = writeTerm(m, s.termID, "\x1b[31mred\x1b[0m\r\nplain\r\n\r\n")
+	before := slices.Clone(s.term.Lines())
+	first := m.View().Content
+	if after := s.term.Lines(); !slices.Equal(after, before) {
+		t.Errorf("a render changed the screen's lines:\nbefore: %q\nafter:  %q", before, after)
+	}
+	if second := m.View().Content; second != first {
+		t.Errorf("second render differs:\nfirst:  %q\nsecond: %q", first, second)
+	}
+}
+
+// The screen's replies to the program's queries go back to the node, so tmux
+// and the programs in the pane get answers.
+func TestLiveScreenRepliesToQueries(t *testing.T) {
+	m, _ := liveSession(t)
+	m = openScreen(t, m)
+	s, _ := m.liveScreen()
+	sentKeys(m)
+	m = writeTerm(m, s.termID, "\x1b[6n")
+	if got := sentKeys(m); !slices.Equal(got, []string{"\x1b[1;1R"}) {
+		t.Errorf("replies sent = %q, want the cursor position", got)
+	}
+}
+
+// The screen reports the user's terminal colors, and follows a change of them.
+func TestLiveScreenReportsTheUserColors(t *testing.T) {
+	defer setTestTheme()
+	m, _ := liveSession(t)
+	m.palette = termPalette{fg: color.RGBA{R: 0xdd, G: 0xdd, B: 0xdd, A: 0xff}, bg: color.RGBA{R: 0x1e, G: 0x1e, B: 0x1e, A: 0xff}}
+	m = openScreen(t, m)
+	s, _ := m.liveScreen()
+	sentKeys(m)
+	m = writeTerm(m, s.termID, "\x1b]11;?\x1b\\\x1b[?996n\x1b[?2031h")
+	got := strings.Join(sentKeys(m), "")
+	if !strings.Contains(got, "\x1b]11;rgb:1e1e/1e1e/1e1e") || !strings.Contains(got, "\x1b[?997;1n") {
+		t.Fatalf("replies = %q, want the dark background and scheme", got)
+	}
+	m.applyPalette(termPalette{fg: color.Black, bg: color.White})
+	if got := strings.Join(sentKeys(m), ""); got != "\x1b[?997;2n" {
+		t.Errorf("after a light palette, sent %q, want a light scheme report", got)
+	}
+	m = writeTerm(m, s.termID, "\x1b]11;?\x1b\\")
+	if got := strings.Join(sentKeys(m), ""); !strings.Contains(got, "\x1b]11;rgb:ffff/ffff/ffff") {
+		t.Errorf("background reply = %q, want white", got)
+	}
+}
+
+// A reattached screen still reports the user's colors.
+func TestReattachedScreenReportsTheUserColors(t *testing.T) {
+	m, _ := liveSession(t)
+	m.palette = termPalette{fg: color.White, bg: color.RGBA{R: 0x1e, G: 0x1e, B: 0x1e, A: 0xff}}
+	m = openScreen(t, m)
+	old, _ := m.liveScreen()
+	runCmd(m.reattachScreens(nil))
+	s, _ := m.liveScreen()
+	if s.termID == old.termID {
+		t.Fatalf("reattach kept term id %q", s.termID)
+	}
+	sentKeys(m)
+	m = writeTerm(m, s.termID, "\x1b]11;?\x1b\\")
+	if got := strings.Join(sentKeys(m), ""); !strings.Contains(got, "\x1b]11;rgb:1e1e/1e1e/1e1e") {
+		t.Errorf("background reply after reattach = %q, want the user background", got)
 	}
 }

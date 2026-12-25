@@ -7,24 +7,32 @@ PREFIX  ?= $(HOME)/.local
 BINDIR  ?= $(PREFIX)/bin
 APP_DIR ?= app
 MOD_DIRS := internal/adapter/claudecode/mod internal/adapter/claudecode/modui
+# TARGET is a Zig target for scripts/libghostty.sh, such as aarch64-linux-musl.
+# Empty means this machine.
+TARGET  ?=
+# CGO runs a go command with libghostty-vt built and linked for TARGET.
+CGO      = env=$$(scripts/libghostty.sh env $(TARGET)) && eval "$$env" &&
 
-.PHONY: build argus test test-all vet fmt fmt-check tidy check clean install uninstall help \
+.PHONY: build argus libghostty test test-all vet fmt fmt-check tidy check clean install uninstall help \
 	sqlc sqlc-check mod-check \
 	app-get app-analyze app-test app-fmt app-check app-run app-build app-clean
 
 build: argus ## Build the binary into bin/
 
-argus: ## Build the unified argus binary (TUI, serve, hooks)
-	go build $(LDFLAGS) -o $(BIN)/argus ./cmd/argus
+argus: ## Build the unified argus binary (TUI, serve, hooks); TARGET=... cross-compiles
+	@$(CGO) go build $(LDFLAGS) -o $(BIN)/argus ./cmd/argus
+
+libghostty: ## Build libghostty-vt for TARGET (default: this machine) into .cache/
+	scripts/libghostty.sh build $(TARGET)
 
 test: ## Run the tests that need no Docker daemon
-	go test ./... -short
+	@$(CGO) go test ./... -short
 
 test-all: ## Run every test, including the container suite (needs Docker)
-	go test ./...
+	@$(CGO) go test ./...
 
 vet: ## Run go vet
-	go vet ./...
+	@$(CGO) go vet ./...
 
 fmt: ## Format the tree
 	gofmt -w .

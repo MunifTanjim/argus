@@ -214,9 +214,9 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 <span class="dim"># open the TUI</span>
 <span class="dim">$</span> argus</code></pre>
         <p>
-          Prefer Go?
-          <code>go install github.com/MunifTanjim/argus/cmd/argus@latest</code>,
-          or follow the full
+          Prefer to build it yourself? Follow
+          <a :href="withBase('/getting-started/installation#compile-from-source')">Compile from Source</a>
+          in the
           <a :href="withBase('/getting-started/installation')">Installation</a>
           guide.
         </p>
