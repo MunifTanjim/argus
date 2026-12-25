@@ -127,9 +127,16 @@ class TranscriptNotifier extends Notifier<TranscriptState> {
 
   void endPrefetch() => _prefetching = false;
 
+  bool _resend = false;
+
+  /// The next subscribe asks the node for all entries. The next delta that
+  /// this store takes clears it.
+  void requestResend() => _resend = true;
+
   /// Entries the node may assume we hold: none for disk-restored entries,
-  /// since the first catch-up replaces them.
-  int get haveEntries => state.fromDisk ? 0 : state.entries.length;
+  /// since the first catch-up replaces them, and none after [requestResend].
+  int get haveEntries =>
+      state.fromDisk || _resend ? 0 : state.entries.length;
 
   /// Shows disk-cached entries until the node's catch-up arrives. Also after
   /// a subscribe error that came first: the error stays.
@@ -156,6 +163,7 @@ class TranscriptNotifier extends Notifier<TranscriptState> {
   /// A reply can arrive after the memory limit disposed this store.
   void applyDelta(TranscriptDelta d) {
     if (!ref.mounted || d.subId != state.subId) return;
+    _resend = false;
     state = state.copyWith(
         entries: applyDelta_(state.entries, d),
         queue: d.queue,

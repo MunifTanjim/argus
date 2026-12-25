@@ -161,6 +161,14 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
         );
   }
 
+  // Fetches the whole transcript again. The shown entries stay until the
+  // catch-up replaces them.
+  void _refresh() {
+    final live = ref.read(sessionsProvider)[_sid] ?? widget.session;
+    ref.read(transcriptProvider(_cacheKey(live)).notifier).requestResend();
+    _open();
+  }
+
   // Refetches the task list on each tasks.changed push for this session; the
   // tasks screen pushed over this one reads the same provider. Each reconnect
   // builds a new client, so this rebinds on connect.
@@ -335,6 +343,9 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
                     builder: (_) => WorkspaceFilesScreen(workspaceId: wsId),
                   ),
                 );
+              } else if (value == 'refresh') {
+                if (conn != ConnState.connected) return;
+                _refresh();
               } else if (value == 'rename') {
                 if (outdated) return;
                 await renameSession(ActionContext.of(context), live);
@@ -371,6 +382,15 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
                   ),
                 ),
               ],
+              PopupMenuItem<String>(
+                value: 'refresh',
+                enabled: conn == ConnState.connected,
+                child: const ListTile(
+                  leading: Icon(Icons.refresh),
+                  title: Text('Refresh Transcript'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
               PopupMenuItem<String>(
                 value: 'rename',
                 enabled: !outdated,
