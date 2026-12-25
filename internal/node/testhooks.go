@@ -54,3 +54,11 @@ func (d *Node) PeerViaForTest(nodeID string) string {
 	}
 	return ""
 }
+
+// NoHostForTest detaches the node from the host's tmux servers and agent
+// discovery, so Run neither scans nor reaps real sessions and only seeded
+// sessions exist. Call it before Run. Test-only.
+func (d *Node) NoHostForTest() {
+	d.discs = nil
+	d.clients = nil
+}
