@@ -3,15 +3,12 @@ package client
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -19,7 +16,6 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
-	"github.com/MunifTanjim/argus/internal/clienttoken"
 	"github.com/MunifTanjim/argus/internal/e2e"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -38,8 +34,9 @@ type P2POptions struct {
 	// tcp, it uses SSH when configured, else the relay.
 	NoTCP bool
 
-	// dialable overrides the tailnet reachability check; nil asks tailscaled.
-	dialable func(ctx context.Context, host string) bool
+	// dialable overrides the tailnet reachability check, returning the IP to
+	// dial; nil asks tailscaled.
+	dialable func(ctx context.Context, host string) (netip.Addr, bool)
 }
 
 // NodePath reports the link a node's channel now travels on. Via is
@@ -66,11 +63,6 @@ var (
 var switchSettleTimeout = 5 * time.Second
 
 const dialableTimeout = 3 * time.Second
-
-// noRedirectClient dials direct endpoints without following redirects.
-var noRedirectClient = &http.Client{
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
 
 // SetP2POptions sets the direct-link options and starts upgrading the nodes
 // already open on the relay.
@@ -337,8 +329,9 @@ func (m *E2EClient) dialTCP(nd api.NodeDescriptor, pub []byte, run *upgradeRun) 
 	}
 	dialable := o.dialable
 	if dialable == nil {
-		dialable = func(ctx context.Context, host string) bool {
-			return tailnet.Dialable(ctx, tailnet.Local(), host)
+		dialable = func(ctx context.Context, host string) (netip.Addr, bool) {
+			ip, err := tailnet.DialAddr(ctx, tailnet.Local(), host)
+			return ip, err == nil
 		}
 	}
 	err := errors.New("no ws or wss endpoint")
@@ -349,7 +342,7 @@ func (m *E2EClient) dialTCP(nd api.NodeDescriptor, pub []byte, run *upgradeRun) 
 			continue
 		}
 		ctx, cancel := context.WithTimeout(m.trustCtx, dialableTimeout)
-		reachable := dialable(ctx, u.Hostname())
+		ip, reachable := dialable(ctx, u.Hostname())
 		cancel()
 		if !reachable {
 			err = fmt.Errorf("%s is not a reachable tailnet peer", u.Hostname())
@@ -358,9 +351,9 @@ func (m *E2EClient) dialTCP(nd api.NodeDescriptor, pub []byte, run *upgradeRun) 
 		var nc *nodeChan
 		var derr error
 		if m.plaintext {
-			nc, derr = m.dialPlainEndpoint(nd, o.Token, raw)
+			nc, derr = m.dialPlainEndpoint(nd, o.Token, raw, ip)
 		} else {
-			nc, derr = m.dialEndpoint(nd, pub, raw)
+			nc, derr = m.dialEndpoint(nd, pub, raw, ip)
 		}
 		if derr == nil {
 			nc.replaces = cur
@@ -371,10 +364,10 @@ func (m *E2EClient) dialTCP(nd api.NodeDescriptor, pub []byte, run *upgradeRun) 
 	return nil, err
 }
 
-// dialEndpoint connects to rawURL, runs the Noise handshake on a fresh direct
+// dialEndpoint connects to rawURL at ip, runs the Noise handshake on a fresh direct
 // channel and identifies the node. The node is not switched onto it.
-func (m *E2EClient) dialEndpoint(nd api.NodeDescriptor, pub []byte, rawURL string) (_ *nodeChan, err error) {
-	chanID, err := newDirectChanID()
+func (m *E2EClient) dialEndpoint(nd api.NodeDescriptor, pub []byte, rawURL string, ip netip.Addr) (_ *nodeChan, err error) {
+	chanID, err := api.NewDirectChanID()
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +376,7 @@ func (m *E2EClient) dialEndpoint(nd api.NodeDescriptor, pub []byte, rawURL strin
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(m.trustCtx, time.Duration(handshakeTimeoutNs.Load()))
-	peer, err := m.dialDirectPeer(ctx, rawURL)
+	peer, err := m.dialDirectPeer(ctx, rawURL, ip)
 	cancel()
 	if err != nil {
 		return nil, err
@@ -416,8 +409,8 @@ func (m *E2EClient) dialEndpoint(nd api.NodeDescriptor, pub []byte, rawURL strin
 	return nc, nil
 }
 
-func (m *E2EClient) dialDirectPeer(ctx context.Context, rawURL string) (*api.Peer, error) {
-	return api.DialWSPeer(ctx, rawURL, "", noRedirectClient, api.PeerOptions{
+func (m *E2EClient) dialDirectPeer(ctx context.Context, rawURL string, ip netip.Addr) (*api.Peer, error) {
+	return api.DialWSPeer(ctx, rawURL, "", tailnet.PinnedClient(ip), api.PeerOptions{
 		OnRelayFrame:              m.onRelayFrame,
 		KeepaliveInterval:         p2pKeepaliveInterval,
 		KeepaliveTimeout:          p2pKeepaliveTimeout,
@@ -431,54 +424,25 @@ func (m *E2EClient) dialPlainTCP(nd api.NodeDescriptor, run *upgradeRun) (*nodeC
 	return m.dialTCP(nd, nil, run)
 }
 
-// dialPlainEndpoint connects to rawURL and admits the client with its token,
+// dialPlainEndpoint connects to rawURL at ip and admits the client with its token,
 // which is written only after the node proved it holds the token's hash. The
 // hash itself is never sent. The node is not switched onto the new link.
-func (m *E2EClient) dialPlainEndpoint(nd api.NodeDescriptor, token, rawURL string) (_ *nodeChan, err error) {
-	chanID, err := newDirectChanID()
+func (m *E2EClient) dialPlainEndpoint(nd api.NodeDescriptor, token, rawURL string, ip netip.Addr) (_ *nodeChan, err error) {
+	chanID, err := api.NewDirectChanID()
 	if err != nil {
 		return nil, err
 	}
-	var nonceRaw [32]byte
-	if _, err := rand.Read(nonceRaw[:]); err != nil {
-		return nil, err
-	}
-	nonce := base64.StdEncoding.EncodeToString(nonceRaw[:])
-	hash := clienttoken.HashToken(token)
-	tag, err := api.P2PTag(hash, nonce)
+	ctx, cancel := context.WithTimeout(m.trustCtx, time.Duration(handshakeTimeoutNs.Load()))
+	defer cancel()
+	peer, err := m.dialDirectPeer(ctx, rawURL, ip)
 	if err != nil {
 		return nil, err
 	}
-	want, err := api.P2PMAC(hash, nd.ID, chanID, nonce)
-	if err != nil {
+	if err := api.PresentToken(ctx, peer, token, nd.ID, chanID); err != nil {
+		go peer.Close()
 		return nil, err
 	}
-	timeout := time.Duration(handshakeTimeoutNs.Load())
-	ctx, cancel := context.WithTimeout(m.trustCtx, timeout)
-	peer, err := m.dialDirectPeer(ctx, rawURL)
 	cancel()
-	if err != nil {
-		return nil, err
-	}
-	// Admission calls take no context; closing the peer ends them.
-	guard := time.AfterFunc(timeout, func() { peer.Close() })
-	defer func() {
-		guard.Stop()
-		if err != nil {
-			go peer.Close()
-		}
-	}()
-	var chal api.TokenChallengeResult
-	if err := peer.Call(api.MethodTokenChallenge, api.TokenChallengeParams{ChanID: chanID, Nonce: nonce, Tag: tag}, &chal); err != nil {
-		return nil, fmt.Errorf("token challenge: %w", err)
-	}
-	if !hmac.Equal([]byte(chal.MAC), []byte(want)) {
-		return nil, errors.New("node did not prove the token")
-	}
-	if err := peer.Call(api.MethodTokenPresent, api.TokenPresentParams{ChanID: chanID, Token: token}, nil); err != nil {
-		return nil, fmt.Errorf("token present: %w", err)
-	}
-	guard.Stop()
 
 	nc := &nodeChan{nodeID: nd.ID, desc: nd, hs: make(chan error, 1), standby: true}
 	m.useDirectLink(nc, peer, chanID)
@@ -516,15 +480,6 @@ func (m *E2EClient) useDirectLink(nc *nodeChan, peer *api.Peer, chanID string) {
 			go peer.Close()
 		})
 	}
-}
-
-// newDirectChanID returns "p" and 16 lowercase hex digits.
-func newDirectChanID() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return "p" + hex.EncodeToString(b[:]), nil
 }
 
 // swapLink makes next the node's link, only while next.replaces still is:

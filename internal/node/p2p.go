@@ -6,22 +6,32 @@ import (
 	"crypto/hmac"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/clienttoken"
+	"github.com/MunifTanjim/argus/internal/e2e"
 	"github.com/MunifTanjim/argus/internal/tailnet"
 )
 
-// Direct listener limits. Pre-auth covers a connection from its first request
-// until its channel is admitted; a caller is one tailnet node, so callers that
-// tailscaled forwards from loopback still get separate caps.
+// Direct listener limits. Pre-auth covers a connection from its WhoIs
+// identification until its channel is admitted; a caller is one tailnet node,
+// so callers that tailscaled forwards from loopback still get separate caps.
+// Connections before identification are capped by connLimiter.
 const (
 	directPreAuthTotal     = 16
 	directPreAuthPerCaller = 4
+	directHeaderTimeout    = 5 * time.Second
+	directMaxHeaderBytes   = 8 << 10
 	directHandshakeTimeout = 10 * time.Second
 	directIdentifyTimeout  = 3 * time.Second
 	directPreAuthReadLimit = 64 << 10
@@ -80,7 +90,8 @@ const (
 // directConn is one connection on the direct listener. It carries at most one
 // channel, served by its own responder.
 type directConn struct {
-	caller string // tailnet node holding a per-caller slot; "" before WhoIs
+	caller string       // tailnet node holding a per-caller slot; "" before WhoIs
+	raw    *limitedConn // the raw slot, released on admission; nil in tests
 	conn   net.Conn
 	peer   *api.Peer
 	resp   *relayResponder
@@ -145,8 +156,9 @@ func (dc *directConn) close() {
 	}
 }
 
-// acquirePreAuth takes a slot from the total pre-auth cap. It is taken
-// before WhoIs, so the cap also bounds concurrent WhoIs calls.
+// acquirePreAuth takes a slot from the total pre-auth cap. It is taken after
+// WhoIs, so time spent rejecting non-tailnet callers (up to the loopback retry
+// window) holds no slot; connLimiter bounds concurrent WhoIs calls.
 func (s *directSet) acquirePreAuth() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -196,6 +208,7 @@ func (s *directSet) admit(dc *directConn) bool {
 	s.releasePreAuthLocked(dc)
 	s.admitted++
 	dc.state = directAdmitted
+	dc.raw.release()
 	return true
 }
 
@@ -229,8 +242,9 @@ func (s *directSet) snapshot() []*directConn {
 	return out
 }
 
-// SetTailnet sets the tailscaled used to identify direct callers. Call before
-// ListenP2P; without one every direct caller is rejected.
+// SetTailnet sets the tailscaled used to identify direct callers and to check
+// peer nodes before dialing them. Call before ConnectGateway; without one
+// every direct caller is rejected and peer nodes are reached on the relay.
 func (d *Node) SetTailnet(t tailnet.Daemon) { d.tailnetD = t }
 
 // p2pListenRetryBase and p2pListenRetryMax bound the backoff between binds of
@@ -249,7 +263,8 @@ func (d *Node) ListenP2P(ctx context.Context, addrs []string) {
 	if d.tailnetD == nil {
 		d.tailnetD = tailnet.Local()
 	}
-	srv := &http.Server{Handler: d.p2pHandler(), ReadHeaderTimeout: directHandshakeTimeout}
+	srv := newP2PServer(d.p2pHandler())
+	lim := newConnLimiter(directRawTotal, directRawPerIP)
 	go func() {
 		<-ctx.Done()
 		_ = srv.Close()
@@ -259,17 +274,61 @@ func (d *Node) ListenP2P(ctx context.Context, addrs []string) {
 		ln, err := net.Listen("tcp", a)
 		if err != nil {
 			d.log.Warn("p2p listen failed; retrying", "addr", a, "err", err)
-			go d.retryListenP2P(ctx, srv, a)
+			go d.retryListenP2P(ctx, srv, lim, a)
 			continue
 		}
-		d.log.Info("p2p listener started", "addr", a)
-		go func() { _ = srv.Serve(ln) }()
+		d.serveP2PListener(srv, lim.listener(ln), a)
 	}
 }
 
+// newP2PServer serves the direct listener with small header limits. Callers
+// send one upgrade request, so keep-alive is off: an idle connection would
+// hold its connLimiter slot with no timeout.
+func newP2PServer(h http.Handler) *http.Server {
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: directHeaderTimeout,
+		MaxHeaderBytes:    directMaxHeaderBytes,
+		ConnContext:       limitedConnContext,
+	}
+	srv.SetKeepAlivesEnabled(false)
+	return srv
+}
+
+// serveP2PListener serves ln on srv in the background. addr counts as bound
+// from the return until Serve returns.
+func (d *Node) serveP2PListener(srv *http.Server, ln net.Listener, addr string) {
+	d.log.Info("p2p listener started", "addr", addr)
+	d.p2pMu.Lock()
+	d.p2pBound = append(d.p2pBound, addr)
+	d.p2pMu.Unlock()
+	d.kickP2P()
+	go func() {
+		_ = srv.Serve(ln)
+		d.p2pMu.Lock()
+		d.p2pBound = slices.DeleteFunc(d.p2pBound, func(a string) bool { return a == addr })
+		d.p2pMu.Unlock()
+		d.kickP2P()
+	}()
+}
+
+func (d *Node) kickP2P() {
+	select {
+	case d.p2pKick <- struct{}{}:
+	default:
+	}
+}
+
+// boundP2P returns the direct listen addresses currently bound.
+func (d *Node) boundP2P() []string {
+	d.p2pMu.Lock()
+	defer d.p2pMu.Unlock()
+	return slices.Clone(d.p2pBound)
+}
+
 // retryListenP2P binds addr with capped backoff until it succeeds or ctx ends,
-// then serves it on srv.
-func (d *Node) retryListenP2P(ctx context.Context, srv *http.Server, addr string) {
+// then serves it on srv under lim.
+func (d *Node) retryListenP2P(ctx context.Context, srv *http.Server, lim *connLimiter, addr string) {
 	backoff := p2pListenRetryBase
 	for {
 		select {
@@ -283,8 +342,7 @@ func (d *Node) retryListenP2P(ctx context.Context, srv *http.Server, addr string
 				ln.Close()
 				return
 			}
-			d.log.Info("p2p listener started", "addr", addr)
-			_ = srv.Serve(ln)
+			d.serveP2PListener(srv, lim.listener(ln), addr)
 			return
 		}
 		d.log.Debug("p2p listen failed", "addr", addr, "err", err)
@@ -307,17 +365,18 @@ func (d *Node) serveP2P(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no uplink", http.StatusServiceUnavailable)
 		return
 	}
+	caller := d.tailnetCaller(r.Context(), r.RemoteAddr)
+	if caller == "" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	raw := limitedConnFrom(r.Context())
+	raw.identified()
 	if !d.direct.acquirePreAuth() {
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
-	dc := &directConn{}
-	caller := d.tailnetCaller(r.Context(), r.RemoteAddr)
-	if caller == "" {
-		d.direct.remove(dc)
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
+	dc := &directConn{raw: raw}
 	if !d.direct.acquireCaller(dc, caller) {
 		d.direct.remove(dc)
 		http.Error(w, "busy", http.StatusServiceUnavailable)
@@ -394,16 +453,87 @@ func (d *Node) serveDirect(dc *directConn, conn net.Conn) {
 }
 
 func (d *Node) newDirectResponder(dc *directConn) *relayResponder {
-	return &relayResponder{
+	r := &relayResponder{
 		d:            d,
 		static:       d.identity,
 		dispatch:     d.remoteDispatch(),
 		peerDispatch: d.peerDispatch(),
 		chans:        map[string]*chanState{},
 		peerOpened:   map[string]peerOpened{},
-		direct:       dc,
+	}
+	r.link = directLink{r: r, dc: dc}
+	return r
+}
+
+// directLink is the linkPolicy of a direct-listener connection.
+type directLink struct {
+	r  *relayResponder
+	dc *directConn
+}
+
+// acceptFrame ends the connection on a non-p… id, and on a handshake over a
+// plaintext connection, which admits by token instead.
+func (l directLink) acceptFrame(f api.RelayFrame) bool {
+	if !api.ValidDirectChanID(f.Route.ChanID) {
+		l.dc.close()
+		return false
+	}
+	if f.Method == api.MethodE2EHandshake && l.dc.plaintext {
+		l.dc.close()
+		return false
+	}
+	return true
+}
+
+func (l directLink) openChannel(chanID string) *chanState {
+	if l.dc.plaintext {
+		return l.openPlain(chanID)
+	}
+	return nil
+}
+
+// refuse ends the connection: an unadmitted direct handshake gets no reply.
+func (l directLink) refuse() { l.dc.close() }
+
+// admit makes a direct channel a peer channel by roster key, else a client
+// channel by a binding to a valid token; it then needs a free channel slot.
+func (l directLink) admit(chanID string, key []byte, _ peerOpened) (peerOpened, string, bool) {
+	opener, hash, ok := l.r.d.directAdmission(key)
+	if !ok {
+		l.r.d.log.Warn("rejected direct channel: key not admitted", "chan", chanID)
+		return peerOpened{}, "", false
+	}
+	if !l.r.d.direct.admit(l.dc) {
+		l.r.d.log.Warn("rejected direct channel: no free channel slot", "chan", chanID)
+		return peerOpened{}, "", false
+	}
+	return peerOpened{from: opener}, hash, true
+}
+
+func (l directLink) stillAdmitted(cs *chanState) bool { return l.r.d.directStillAdmitted(cs) }
+
+func (l directLink) handshakeDone(cs *chanState, _ peerOpened) {
+	api.ResetReadLimit(l.dc.conn)
+	if cs.opener != "" {
+		go l.watchPeerRoster(cs)
 	}
 }
+
+// checkPeer closes a direct peer channel that fails the peer check instead of
+// demoting it: a demoted one would get client access without a token.
+func (l directLink) checkPeer(cs *chanState) (string, bool) {
+	if l.closeIfPeerInvalid(cs) {
+		return "", false
+	}
+	return cs.opener, true
+}
+
+// chanClosed ends the connection: it carries one channel and ends with it.
+func (l directLink) chanClosed() { l.dc.close() }
+
+// remoteCBOR is always true: a direct link has no gateway, so the client's
+// declaration alone decides.
+func (l directLink) remoteCBOR(*api.Peer) bool { return true }
 
 // directAdmission decides whether a direct channel may serve key: as the peer
 // node whose roster key it is (opener), or as a client whose key is bound to a
@@ -479,7 +609,7 @@ func (d *Node) refuseDirect(dc *directConn) (any, error) {
 // answers with the node's MAC over it. The hash never crosses the wire.
 func (d *Node) tokenChallenge(dc *directConn, params json.RawMessage) (any, error) {
 	p, err := api.Decode[api.TokenChallengeParams](params)
-	if err != nil || !validDirectChanID(p.ChanID) || !validNonce(p.Nonce) {
+	if err != nil || !api.ValidDirectChanID(p.ChanID) || !validNonce(p.Nonce) {
 		return d.refuseDirect(dc)
 	}
 	b := d.bindings()
@@ -610,11 +740,11 @@ func validNonce(n string) bool {
 	return err == nil && len(b) == 32
 }
 
-// openDirectPlain creates the channel of an admitted plaintext direct
+// openPlain creates the channel of an admitted plaintext direct
 // connection on its first frame, like a plaintext relay channel. A frame
 // before admission or for another id ends the connection.
-func (r *relayResponder) openDirectPlain(chanID string) *chanState {
-	dc := r.direct
+func (l directLink) openPlain(chanID string) *chanState {
+	r, dc := l.r, l.dc
 	dc.plain.mu.Lock()
 	ok := dc.plain.stage == plainAdmitted && !dc.plain.opened && chanID == dc.plain.chanID
 	if ok {
@@ -632,25 +762,26 @@ func (r *relayResponder) openDirectPlain(chanID string) *chanState {
 		return nil
 	}
 	if opener != "" {
-		go r.watchPeerRoster(cs)
+		go l.watchPeerRoster(cs)
 	}
 	r.startStream(chanID, cs, cn)
 	return cs
 }
 
-// directPeerValid reports whether cs, a direct peer channel, may still serve
+// peerValid reports whether cs, a direct peer channel, may still serve
 // its opener: by roster key with E2EE, by roster membership in plaintext.
-func (r *relayResponder) directPeerValid(cs *chanState) bool {
-	if r.direct.plaintext {
-		return r.d.rosterHasPeer(cs.opener)
+func (l directLink) peerValid(cs *chanState) bool {
+	if l.dc.plaintext {
+		return l.r.d.rosterHasPeer(cs.opener)
 	}
-	return r.peerKeyMatches(cs.opener, cs.clientStatic)
+	return l.r.peerKeyMatches(cs.opener, cs.clientStatic)
 }
 
 // closeIfPeerInvalid closes cs, a direct peer channel, when it may no longer
 // serve its opener, and reports whether it did.
-func (r *relayResponder) closeIfPeerInvalid(cs *chanState) bool {
-	if r.directPeerValid(cs) {
+func (l directLink) closeIfPeerInvalid(cs *chanState) bool {
+	r := l.r
+	if l.peerValid(cs) {
 		return false
 	}
 	r.d.log.Warn("closing direct peer channel: opener left the roster or its key changed", "chan", cs.ch.ID(), "node", cs.opener)
@@ -702,26 +833,13 @@ func (d *Node) rosterNodeWithKey(key []byte) string {
 	return ""
 }
 
-// validDirectChanID reports whether id is p followed by 16 lowercase hex digits.
-func validDirectChanID(id string) bool {
-	if len(id) != 17 || id[0] != 'p' {
-		return false
-	}
-	for _, c := range id[1:] {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
 // watchPeerRoster closes cs, a direct peer channel, once its opener leaves
 // the roster or its roster key stops matching.
-func (r *relayResponder) watchPeerRoster(cs *chanState) {
-	events, cancel := r.d.roster.subscribe()
+func (l directLink) watchPeerRoster(cs *chanState) {
+	events, cancel := l.r.d.roster.subscribe()
 	defer cancel()
 	for {
-		if r.closeIfPeerInvalid(cs) {
+		if l.closeIfPeerInvalid(cs) {
 			return
 		}
 		select {
@@ -732,14 +850,15 @@ func (r *relayResponder) watchPeerRoster(cs *chanState) {
 	}
 }
 
-// recheckDirect re-runs admission for every channel on a direct responder and
+// recheck re-runs admission for every channel on a direct responder and
 // closes the ones that no longer pass or whose role changed.
-func (r *relayResponder) recheckDirect() {
-	if r.direct.plaintext {
-		if hash, opener, ok := r.direct.plain.admitted(); ok && !r.d.plainAdmissible(hash, opener) {
+func (l directLink) recheck() {
+	r, dc := l.r, l.dc
+	if dc.plaintext {
+		if hash, opener, ok := dc.plain.admitted(); ok && !r.d.plainAdmissible(hash, opener) {
 			r.d.log.Warn("closing direct connection: no longer admitted")
 			r.closeAll()
-			r.direct.close()
+			dc.close()
 		}
 		return
 	}
@@ -772,5 +891,157 @@ func (d *Node) closeAllDirect() {
 	for _, dc := range d.direct.snapshot() {
 		dc.resp.closeAll()
 		dc.close()
+	}
+}
+
+// peerDirectDialTimeout bounds a direct link attempt to a peer node, from the
+// dial through admission.
+const peerDirectDialTimeout = 3 * time.Second
+
+// errNoDirect reports a peer node that cannot be dialed directly: no
+// endpoints, no p2p capability, or nothing to admit this node with.
+var errNoDirect = errors.New("no direct endpoint")
+
+// dialDirect opens pc on a direct link to nd: the first ws/wss endpoint whose
+// host is a tailnet peer, admitted by Noise with E2EE, or by the master token
+// in plaintext. On success pc is registered on its link.
+func (p *peerPool) dialDirect(pc *peerChan, nd api.NodeDescriptor) error {
+	if !nd.Capabilities.P2P || len(nd.P2PEndpoints) == 0 || p.d.tailnetD == nil {
+		return errNoDirect
+	}
+	var pub []byte
+	if p.d.e2ee {
+		var err error
+		if pub, err = base64.StdEncoding.DecodeString(nd.IdentityPubKey); err != nil || len(pub) == 0 {
+			return errNoDirect
+		}
+	} else if p.d.masterToken() == "" {
+		return errNoDirect
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, peerDirectDialTimeout)
+	defer cancel()
+	err := errNoDirect
+	for _, raw := range nd.P2PEndpoints {
+		u, perr := url.Parse(raw)
+		if perr != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Hostname() == "" {
+			continue
+		}
+		ip, derr := tailnet.DialAddr(ctx, p.d.tailnetD, u.Hostname())
+		if derr != nil {
+			err = fmt.Errorf("%s is not a reachable tailnet peer", u.Hostname())
+			continue
+		}
+		if err = p.dialEndpoint(ctx, pc, nd.ID, pub, raw, ip); err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return err
+}
+
+// dialEndpoint connects to rawURL at ip and admits a fresh direct channel to
+// nodeID on it. Frames on the link reach pc only once it is registered; the
+// handshake reply before that is taken here.
+func (p *peerPool) dialEndpoint(ctx context.Context, pc *peerChan, nodeID string, pub []byte, rawURL string, ip netip.Addr) (err error) {
+	chanID, err := api.NewDirectChanID()
+	if err != nil {
+		return err
+	}
+	var live atomic.Bool
+	hsFrames := make(chan api.RelayFrame, 1)
+	opts := api.PeerOptions{
+		OnRelayFrame: func(_ *api.Peer, f api.RelayFrame) {
+			if f.Route.ChanID != chanID {
+				return
+			}
+			if live.Load() {
+				p.frame(pc, f)
+				return
+			}
+			if f.Method == api.MethodE2EHandshake {
+				select {
+				case hsFrames <- f:
+				default:
+				}
+			}
+		},
+		KeepaliveInterval:         api.DefaultKeepaliveInterval,
+		KeepaliveTimeout:          api.DefaultKeepaliveTimeout,
+		KeepaliveFailureThreshold: api.DefaultKeepaliveFailures,
+	}
+	if !p.d.e2ee {
+		// The target names a master-token opener by asking it.
+		opts.Dispatch = p.d.identifyOnlyDispatch()
+	}
+	out, err := api.DialWSPeer(ctx, rawURL, "", tailnet.PinnedClient(ip), opts)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			go out.Close()
+		}
+	}()
+	var ch *api.Channel
+	if p.d.e2ee {
+		ch, err = directHandshake(ctx, out, p.d.identity, pub, nodeID, chanID, hsFrames)
+	} else {
+		if err = api.PresentToken(ctx, out, p.d.masterToken(), nodeID, chanID); err == nil {
+			ch = api.NewPlainChannel(chanID)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("node %s: direct link: %w", nodeID, err)
+	}
+	pc.ch.Store(ch)
+	if err := p.register(pc, chanID, nil, out, viaTCP); err != nil {
+		return err
+	}
+	live.Store(true)
+	return nil
+}
+
+// directHandshake runs the Noise initiator for chanID on out against the
+// target's key pub.
+func directHandshake(ctx context.Context, out *api.Peer, static e2e.KeyPair, pub []byte, nodeID, chanID string, frames <-chan api.RelayFrame) (*api.Channel, error) {
+	init, msg1, err := e2e.NewInitiator(static, pub, api.ChannelPrologue(nodeID, chanID))
+	if err != nil {
+		return nil, err
+	}
+	frame, err := api.MarshalHandshakeFrame(chanID, msg1)
+	if err != nil {
+		return nil, err
+	}
+	if err := out.SendRawFrame(api.EncodingJSON, frame); err != nil {
+		return nil, err
+	}
+	select {
+	case f := <-frames:
+		msg2, err := api.HandshakeFromFrame(f)
+		if err != nil {
+			return nil, err
+		}
+		sess, err := init.Finish(msg2)
+		if err != nil {
+			return nil, err
+		}
+		return api.NewChannel(chanID, sess), nil
+	case <-out.Done():
+		return nil, errors.New("not admitted")
+	case <-ctx.Done():
+		return nil, errors.New("handshake timeout")
+	}
+}
+
+// identifyOnlyDispatch answers node.identify, which a plaintext target sends
+// a master-token opener, and nothing else.
+func (d *Node) identifyOnlyDispatch() api.DispatchFunc {
+	return func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		if method == api.MethodNodeIdentify {
+			return d.handleNodeIdentify(ctx, params)
+		}
+		return nil, &api.RPCError{Code: api.CodeMethodNotFound, Message: "method not found: " + method}
 	}
 }
