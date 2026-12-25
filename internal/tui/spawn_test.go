@@ -143,12 +143,6 @@ func TestSpawnMultiNodeRoutesAndPicksDir(t *testing.T) {
 	if spawnOf(m).step != spawnStepPrompt {
 		t.Fatalf("step=%v want prompt", spawnOf(m).step)
 	}
-	// Empty prompt must NOT spawn (mandatory).
-	mm, cmd = m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = mm.(model)
-	if cmd != nil || c.spawnCalled {
-		t.Fatal("empty prompt should not spawn")
-	}
 	// Type a prompt, then Enter spawns.
 	for _, r := range "fix it" {
 		mm, _ = m.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)})
@@ -191,17 +185,17 @@ func TestSpawnPromptStepTakesName(t *testing.T) {
 	}
 }
 
-// Enter in the name field with no prompt yet moves to the prompt.
-func TestSpawnNameEnterWithoutPromptFocusesPrompt(t *testing.T) {
+// The prompt is optional: Enter with a blank one spawns with no prompt.
+func TestSpawnWithoutPrompt(t *testing.T) {
 	c := &spawnPickClient{projects: []session.HistoryProject{{Label: "p", Cwd: "/p"}}}
 	m := openSpawn(t, c)
 	mm, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) // dir → prompt
-	mm, _ = mm.(model).handleKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
-	m = typeText(mm.(model), "reviewer")
-	mm, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = mm.(model)
+	mm, _ = m.handleKey(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl}) // a newline only
+	_, cmd := mm.(model).handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	runCmd(cmd)
-	if c.spawnCalled || spawnOf(mm.(model)).nameFocus {
-		t.Fatalf("spawned=%v nameFocus=%v; want no spawn and the prompt focused", c.spawnCalled, spawnOf(mm.(model)).nameFocus)
+	if !c.spawnCalled || c.spawnPrompt != "" || c.spawnCwd != "/p" {
+		t.Fatalf("spawn called=%v prompt=%q cwd=%q; want a spawn with no prompt", c.spawnCalled, c.spawnPrompt, c.spawnCwd)
 	}
 }
 
