@@ -156,7 +156,8 @@ func (d dockComp) handleQuestionKey(c *ctx, msg tea.KeyPressMsg, ix *session.Int
 		return d, nil
 	case c.m.matches(msg, promptKeys.Submit):
 		return d.commitQuestion(c, ix)
-	case q.MultiSelect && c.m.matches(msg, promptKeys.Select):
+	case q.MultiSelect && !accepts && c.m.matches(msg, promptKeys.Select):
+		// The custom row types a space instead: its text checks it.
 		sel := d.sel[tab]
 		d.toggles[tab][sel] = !d.toggles[tab][sel]
 		return d, nil
