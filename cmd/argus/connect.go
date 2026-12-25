@@ -46,29 +46,24 @@ func dialNodeClient(ctx context.Context, cfg *config.Config, gatewayURL, token, 
 		return nil, err
 	}
 	if gatewayURL != "" {
-		if !cfg.E2EE.Enabled {
-			c, err := client.NewReconnectingPlainClient(ctx, dial)
-			if err != nil {
+		var c *client.ReconnectingE2EClient
+		switch {
+		case !cfg.E2EE.Enabled:
+			if c, err = client.NewReconnectingPlainClient(ctx, dial); err != nil {
 				return nil, fmt.Errorf("cannot connect to gateway at %s: %w", gatewayURL, err)
 			}
-			c.SetP2POptions(p2pOptions(cfg, token, oneShot))
-			return c, nil
-		}
-		if len(head) > 0 {
+		case len(head) > 0:
 			static, ierr := e2e.LoadOrCreateIdentity(config.GetStatePath("client-identity.json"))
 			if ierr != nil {
 				return nil, fmt.Errorf("client identity: %w", ierr)
 			}
-			c, err := client.NewReconnectingE2EClientLocked(ctx, dial, head, static, config.GetStatePath("client-trustlog-chain"))
-			if err != nil {
+			if c, err = client.NewReconnectingE2EClientLocked(ctx, dial, head, static, config.GetStatePath("client-trustlog-chain")); err != nil {
 				return nil, fmt.Errorf("cannot establish e2e session with gateway at %s: %w", gatewayURL, err)
 			}
-			c.SetP2POptions(p2pOptions(cfg, token, oneShot))
-			return c, nil
-		}
-		c, err := client.NewReconnectingE2EClient(ctx, dial)
-		if err != nil {
-			return nil, fmt.Errorf("cannot connect to gateway at %s: %w", gatewayURL, err)
+		default:
+			if c, err = client.NewReconnectingE2EClient(ctx, dial); err != nil {
+				return nil, fmt.Errorf("cannot connect to gateway at %s: %w", gatewayURL, err)
+			}
 		}
 		c.SetP2POptions(p2pOptions(cfg, token, oneShot))
 		return c, nil
@@ -77,8 +72,13 @@ func dialNodeClient(ctx context.Context, cfg *config.Config, gatewayURL, token, 
 	if err != nil {
 		return nil, fmt.Errorf("cannot connect to argusd at %s: %w", socket, err)
 	}
-	return c, nil
+	return localClient{c}, nil
 }
+
+// localClient is the local socket client: it has no direct links to report.
+type localClient struct{ *api.ReconnectingClient }
+
+func (localClient) Paths() <-chan client.NodePath { return nil }
 
 // p2pOptions is the client's direct-link config; a one-shot client uses SSH
 // links only.
