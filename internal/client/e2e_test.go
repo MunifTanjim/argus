@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,6 +115,8 @@ type fakeNode struct {
 	// plaintext, when true, skips the Noise handshake: the first sealed (=cleartext)
 	// request frame lazily creates an identity channel instead.
 	plaintext bool
+	// plainChanID is the relay channel n.ch serves in plaintext mode.
+	plainChanID string
 	// tip is returned by node.identify over the authenticated channel.
 	tip []byte
 	// lockDisabled is advertised in the roster as LockDisabled.
@@ -124,6 +127,21 @@ type fakeNode struct {
 	// encodings; guarded by the gateway's mu.
 	identifyParams []json.RawMessage
 	encs           map[string][]api.Encoding
+	// methods records the relay requests in arrival order; guarded by the
+	// gateway's mu.
+	methods []string
+	// endpoints and p2pCap are advertised in the roster as P2PEndpoints and
+	// capabilities.p2p.
+	endpoints []string
+	p2pCap    bool
+	// silent methods get no reply; their request ids are kept in silentIDs
+	// (guarded by the gateway's mu) so a test can answer them later.
+	silent    map[string]bool
+	silentIDs []*json.RawMessage
+	// fs, when set, gives the node resumable link sessions (see fakeSessions);
+	// sess is its relay channel's.
+	fs   *fakeSessions
+	sess atomic.Pointer[fakeSess]
 }
 
 // fakeMultiGateway is one peer playing the gateway for several nodes: nodes.list
@@ -132,7 +150,7 @@ type fakeNode struct {
 // Set chain before Connect to serve a trust-log chain from trustlog.sync.
 type fakeMultiGateway struct {
 	peer   *api.Peer
-	mu     sync.Mutex           // guards nodes/order/gotHandshake/syncCallCount: addNode races the peer read loop
+	mu     sync.Mutex           // guards nodes/order/byChan/nextCh/gotHandshake/syncCallCount: addNode races the peer read loop
 	nodes  map[string]*fakeNode // node id -> node
 	order  []*fakeNode          // stable nodes.list order
 	byChan map[string]*fakeNode // chan_id -> node
@@ -141,8 +159,20 @@ type fakeMultiGateway struct {
 	// gotHandshake is set when any e2e.handshake frame is received; used to assert
 	// that plaintext clients send none.
 	gotHandshake  bool
-	syncCallCount int  // incremented each time trustlog.sync is dispatched; guarded by mu
-	cbor          bool // reported as capabilities.cbor in server.info
+	syncCallCount int         // incremented each time trustlog.sync is dispatched; guarded by mu
+	cbor          bool        // reported as capabilities.cbor in server.info
+	p2p           bool        // reported as capabilities.p2p in server.info
+	relayClosed   chan string // chan_ids received in relay.close
+	relayOpens    int         // relay.open calls; guarded by mu
+	// relayOpenHook, when set, runs inside relay.open with the call count,
+	// before the reply is sent; guarded by mu.
+	relayOpenHook func(count int)
+	// relayOpenErr, when set, fails relay.open with its error for the call
+	// count; guarded by mu.
+	relayOpenErr func(count int) error
+	// sendMu serializes sealing on the node channels between the read loop and
+	// test goroutines that inject frames.
+	sendMu sync.Mutex
 }
 
 func newFakeMultiGateway(t *testing.T, nodes ...*fakeNode) (*fakeMultiGateway, net.Conn) {
@@ -151,6 +181,8 @@ func newFakeMultiGateway(t *testing.T, nodes ...*fakeNode) (*fakeMultiGateway, n
 	g := &fakeMultiGateway{
 		nodes:  map[string]*fakeNode{},
 		byChan: map[string]*fakeNode{},
+
+		relayClosed: make(chan string, 16),
 	}
 	for _, n := range nodes {
 		g.nodes[n.id] = n
@@ -172,10 +204,32 @@ func newFakeMultiGateway(t *testing.T, nodes ...*fakeNode) (*fakeMultiGateway, n
 				if n == nil {
 					return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown node"}
 				}
+				g.mu.Lock()
+				g.relayOpens++
+				count, hook, fail := g.relayOpens, g.relayOpenHook, g.relayOpenErr
+				g.mu.Unlock()
+				if hook != nil {
+					hook(count)
+				}
+				if fail != nil {
+					if err := fail(count); err != nil {
+						return nil, err
+					}
+				}
+				g.mu.Lock()
 				g.nextCh++
 				chID := "c" + strconv.Itoa(g.nextCh)
 				g.byChan[chID] = n
+				g.mu.Unlock()
 				return api.RelayOpenResult{ChanID: chID}, nil
+			case api.MethodRelayClose:
+				var p api.RelayCloseParams
+				_ = json.Unmarshal(params, &p)
+				select {
+				case g.relayClosed <- p.ChanID:
+				default:
+				}
+				return nil, nil
 			case api.MethodTrustLogSync:
 				g.mu.Lock()
 				g.syncCallCount++
@@ -191,8 +245,8 @@ func newFakeMultiGateway(t *testing.T, nodes ...*fakeNode) (*fakeMultiGateway, n
 				return api.TrustLogSyncResult{Entries: entries}, nil
 			case api.MethodServerInfo:
 				info := api.ServerInfo{Version: "test"}
-				if g.cbor {
-					info.Capabilities = &api.PeerCapabilities{CBOR: true}
+				if g.cbor || g.p2p {
+					info.Capabilities = &api.PeerCapabilities{CBOR: g.cbor, P2P: g.p2p}
 				}
 				return info, nil
 			}
@@ -232,6 +286,8 @@ func (g *fakeMultiGateway) nodeDescriptor(n *fakeNode) api.NodeDescriptor {
 		ID: n.id, Label: n.id + "-box", Online: true,
 		IdentityPubKey: base64.StdEncoding.EncodeToString(n.key.Public),
 		LockDisabled:   n.lockDisabled,
+		P2PEndpoints:   n.endpoints,
+		Capabilities:   api.NodeCapabilities{P2P: n.p2pCap},
 	}
 }
 
@@ -261,9 +317,23 @@ func (g *fakeMultiGateway) emitNodeEvent(evType string, n *fakeNode) {
 }
 
 func (g *fakeMultiGateway) onFrame(_ *api.Peer, f api.RelayFrame) {
+	g.sendMu.Lock()
+	after := g.onFrameLocked(f)
+	g.sendMu.Unlock()
+	if after != nil {
+		after()
+	}
+}
+
+// onFrameLocked handles f with sendMu held. A node with link sessions leaves
+// the rest to the func it returns, run after sendMu is released: session
+// sends take the sessions' lock first.
+func (g *fakeMultiGateway) onFrameLocked(f api.RelayFrame) func() {
+	g.mu.Lock()
 	n := g.byChan[f.Route.ChanID]
+	g.mu.Unlock()
 	if n == nil {
-		return
+		return nil
 	}
 	if f.Method == api.MethodE2EHandshake {
 		g.mu.Lock()
@@ -271,11 +341,11 @@ func (g *fakeMultiGateway) onFrame(_ *api.Peer, f api.RelayFrame) {
 		g.mu.Unlock()
 		msg1, err := api.HandshakeFromFrame(f)
 		if err != nil {
-			return
+			return nil
 		}
 		sess, _, msg2, err := e2e.Respond(n.key, api.ChannelPrologue(n.id, f.Route.ChanID), msg1)
 		if err != nil {
-			return
+			return nil
 		}
 		n.ch = api.NewChannel(f.Route.ChanID, sess)
 		if hook := n.beforeMsg2; hook != nil {
@@ -283,25 +353,34 @@ func (g *fakeMultiGateway) onFrame(_ *api.Peer, f api.RelayFrame) {
 		}
 		hf, _ := api.MarshalHandshakeFrame(f.Route.ChanID, msg2)
 		_ = g.peer.SendRawFrame(api.EncodingJSON, hf)
+		if n.fs != nil {
+			return g.openRelaySession(n, n.ch)
+		}
 		if note := n.postHandshake; note != nil {
 			nf, _ := n.ch.SealNotificationFrame(api.EncodingJSON, note.method, api.RouteHeader{}, note.params)
 			_ = g.peer.SendRawFrame(api.EncodingJSON, nf)
 		}
-		return
+		return nil
 	}
-	if n.ch == nil {
+	var opened func()
+	if n.ch == nil || n.plaintext && n.plainChanID != f.Route.ChanID {
 		if !n.plaintext {
-			return
+			return nil
 		}
 		n.ch = api.NewPlainChannel(f.Route.ChanID)
+		n.plainChanID = f.Route.ChanID
+		if n.fs != nil {
+			opened = g.openRelaySession(n, n.ch)
+		}
 	}
-	params, err := n.ch.OpenParams(f)
+	ch := n.ch
+	params, err := ch.OpenParams(f)
 	if err != nil {
-		return
+		return opened
 	}
 	if f.Enc == api.EncodingCBOR && len(params) > 0 {
 		if params, err = api.CBORToJSON(params); err != nil {
-			return
+			return opened
 		}
 	}
 	g.mu.Lock()
@@ -309,29 +388,104 @@ func (g *fakeMultiGateway) onFrame(_ *api.Peer, f api.RelayFrame) {
 		n.encs = map[string][]api.Encoding{}
 	}
 	n.encs[f.Method] = append(n.encs[f.Method], f.Enc)
+	n.methods = append(n.methods, f.Method)
 	if f.Method == api.MethodNodeIdentify {
 		n.identifyParams = append(n.identifyParams, params)
 	}
 	nodeCBOR := n.cbor
+	silent := n.silent[f.Method]
+	if silent {
+		n.silentIDs = append(n.silentIDs, f.ID)
+	}
 	g.mu.Unlock()
+	if silent {
+		return opened
+	}
+	if n.fs != nil {
+		return func() {
+			if opened != nil {
+				opened()
+			}
+			g.serveSessionRequest(n, ch, f, params, nodeCBOR)
+		}
+	}
 	if f.Method == api.MethodNodeIdentify {
 		res, _ := json.Marshal(api.IdentifyResult{ID: n.id, Tip: n.tip, Capabilities: api.NodeCapabilities{CBOR: nodeCBOR}})
-		rf, _ := n.ch.SealResponseFrame(api.EncodingJSON, f.ID, res, nil)
+		rf, _ := ch.SealResponseFrame(api.EncodingJSON, f.ID, res, nil)
 		_ = g.peer.SendRawFrame(api.EncodingJSON, rf)
-		return
+		return nil
+	}
+	if n.handle == nil {
+		g.respondLocked(ch, f, nil, &api.RPCError{Code: api.CodeMethodNotFound, Message: f.Method})
+		return nil
 	}
 	result, rpcErr, note := n.handle(f.Method, params)
 	if note != nil {
-		nf, _ := n.ch.SealNotificationFrame(note.enc, note.method, api.RouteHeader{}, note.params)
+		nf, _ := ch.SealNotificationFrame(note.enc, note.method, api.RouteHeader{}, note.params)
 		_ = g.peer.SendRawFrame(note.enc, nf)
 	}
+	g.respondLocked(ch, f, result, rpcErr)
+	return nil
+}
+
+// respondLocked seals and sends the reply to f on ch, in f's encoding. The
+// caller holds sendMu.
+func (g *fakeMultiGateway) respondLocked(ch *api.Channel, f api.RelayFrame, result json.RawMessage, rpcErr *api.RPCError) {
 	if f.Enc == api.EncodingCBOR && result != nil {
 		var v any
 		_ = json.Unmarshal(result, &v)
 		result, _ = api.CBORMarshal(v)
 	}
-	rf, _ := n.ch.SealResponseFrame(f.Enc, f.ID, result, rpcErr)
+	rf, _ := ch.SealResponseFrame(f.Enc, f.ID, result, rpcErr)
 	_ = g.peer.SendRawFrame(f.Enc, rf)
+}
+
+// openRelaySession returns the work that gives n's new relay channel ch its
+// own session and streams the snapshot through it.
+func (g *fakeMultiGateway) openRelaySession(n *fakeNode, ch *api.Channel) func() {
+	return func() {
+		s := n.fs.open(ch, g.relaySender(ch))
+		n.sess.Store(s)
+		if note := n.postHandshake; note != nil {
+			n.fs.notify(s, note.method, note.params)
+		}
+	}
+}
+
+// relaySender seals session notifications onto the relay channel ch.
+func (g *fakeMultiGateway) relaySender(ch *api.Channel) func(string, uint64, json.RawMessage) {
+	return func(method string, seq uint64, params json.RawMessage) {
+		g.sendMu.Lock()
+		defer g.sendMu.Unlock()
+		_ = g.peer.SendRawFrame(api.EncodingJSON, sealNote(ch, method, seq, params))
+	}
+}
+
+// serveSessionRequest answers a request on n's relay channel ch for a node
+// with link sessions; notifications go through the channel's session.
+func (g *fakeMultiGateway) serveSessionRequest(n *fakeNode, ch *api.Channel, f api.RelayFrame, params json.RawMessage, nodeCBOR bool) {
+	reply := func(result json.RawMessage, rpcErr *api.RPCError) {
+		g.sendMu.Lock()
+		defer g.sendMu.Unlock()
+		g.respondLocked(ch, f, result, rpcErr)
+	}
+	sess := n.sess.Load()
+	switch f.Method {
+	case api.MethodNodeIdentify:
+		res := api.IdentifyResult{ID: n.id, Tip: n.tip, Capabilities: api.NodeCapabilities{CBOR: nodeCBOR}}
+		res.ResumeToken = n.fs.identify(sess, params)
+		b, _ := json.Marshal(res)
+		reply(b, nil)
+		return
+	case api.MethodChannelResume, api.MethodChannelEnd:
+		n.fs.serve(sess, ch, g.relaySender(ch), f.Method, params, reply, n.sess.Store)
+		return
+	}
+	result, rpcErr, note := n.handle(f.Method, params)
+	if note != nil {
+		n.fs.notify(sess, note.method, note.params)
+	}
+	reply(result, rpcErr)
 }
 
 // requestEncs returns the encodings of the requests n received for method.
@@ -618,8 +772,8 @@ func (m *E2EClient) debugAuthTip(identityPub []byte) []byte {
 func (m *E2EClient) byNodeSnapshot() map[string]*nodeChan {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make(map[string]*nodeChan, len(m.byNode))
-	for k, v := range m.byNode {
+	out := make(map[string]*nodeChan, len(m.nodes))
+	for k, v := range m.linksLocked() {
 		out[k] = v
 	}
 	return out
@@ -753,9 +907,11 @@ func TestClientConnectSkipsOfflineAndUnreachableNodes(t *testing.T) {
 				if p.NodeID != "good" { // offline must never reach here; phantom has no peer
 					return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown node: " + p.NodeID}
 				}
+				g.mu.Lock()
 				g.nextCh++
 				chID := "c" + strconv.Itoa(g.nextCh)
 				g.byChan[chID] = good
+				g.mu.Unlock()
 				return api.RelayOpenResult{ChanID: chID}, nil
 			}
 			return nil, &api.RPCError{Code: api.CodeMethodNotFound, Message: method}

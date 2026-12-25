@@ -178,3 +178,41 @@ func TestReconnectingE2EClientCallErrorsWhileDisconnected(t *testing.T) {
 		t.Error("Call while disconnected must error")
 	}
 }
+
+// A gateway drop leaves no links; the next client reports gateway again.
+func TestReconnectReportsNoLinkForGatewayNodes(t *testing.T) {
+	n, _ := p2pNode(t, "n1", session.Session{ID: "argus:%1", Agent: "claude"})
+	gws := make(chan *fakeMultiGateway, 4)
+	dial := func(context.Context) (net.Conn, error) {
+		g, conn := newFakeMultiGateway(t, n)
+		t.Cleanup(func() { g.peer.Close() })
+		gws <- g
+		return conn, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, err := NewReconnectingE2EClient(ctx, dial)
+	if err != nil {
+		t.Fatalf("NewReconnectingE2EClient: %v", err)
+	}
+	defer c.Close()
+	first := <-gws
+	awaitPath(t, c.Paths(), NodePath{NodeID: "n1", Via: "gateway"})
+
+	first.peer.Close()
+	select {
+	case up := <-c.States():
+		if up {
+			t.Fatal("state = up, want down")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no state change on drop")
+	}
+	if v := c.NodeVias(); len(v) != 0 {
+		t.Fatalf("vias while disconnected = %v, want none", v)
+	}
+	awaitPath(t, c.Paths(), NodePath{NodeID: "n1", Via: "gateway"})
+	if v := c.NodeVias(); v["n1"] != "gateway" {
+		t.Fatalf("vias after reconnect = %v", v)
+	}
+}

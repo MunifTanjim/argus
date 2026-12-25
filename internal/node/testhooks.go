@@ -39,3 +39,26 @@ func (d *Node) StartOrchForTest(ctx context.Context) (wait func()) {
 	wg.Go(func() { d.outboxLoop(ctx) })
 	return wg.Wait
 }
+
+// PeerViaForTest reports the link of this node's peer channel to nodeID:
+// "gateway", "tcp", or "" when it has none. Test-only.
+func (d *Node) PeerViaForTest(nodeID string) string {
+	p := d.peers.Load()
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if pc := p.byNode[nodeID]; pc != nil {
+		return pc.via
+	}
+	return ""
+}
+
+// NoHostForTest detaches the node from the host's tmux servers and agent
+// discovery, so Run neither scans nor reaps real sessions and only seeded
+// sessions exist. Call it before Run. Test-only.
+func (d *Node) NoHostForTest() {
+	d.discs = nil
+	d.clients = nil
+}

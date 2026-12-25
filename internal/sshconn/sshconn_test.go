@@ -1,15 +1,20 @@
 package sshconn
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,4 +146,216 @@ func writeFakeBin(t *testing.T, script string) string {
 		t.Fatalf("write fake bin: %v", err)
 	}
 	return path
+}
+
+func TestDialCommandArgs(t *testing.T) {
+	var got []string
+	orig := sshCommand
+	defer func() { sshCommand = orig }()
+	sshCommand = func(args []string) *exec.Cmd {
+		got = args
+		return exec.Command("cat")
+	}
+	c, err := DialCommand("u@h", "2222", []string{"argus", "bridge"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	want := []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no",
+		"-o", "ClearAllForwardings=yes", "-o", "ForwardX11=no", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2", "-T", "-p", "2222", "--", "u@h", "argus", "bridge"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("args = %v\nwant   %v", got, want)
+	}
+
+	DialCommand("h", "", []string{"x"}, nil)
+	if got[len(got)-3] != "--" || got[len(got)-2] != "h" {
+		t.Fatalf("no-port args = %v", got)
+	}
+	for _, a := range got {
+		if a == "-p" {
+			t.Fatalf("unexpected -p: %v", got)
+		}
+	}
+}
+
+func TestParseSSHTarget(t *testing.T) {
+	ok := []struct{ raw, dest, port string }{
+		{"ssh://h", "h", ""},
+		{"ssh://u@h", "u@h", ""},
+		{"ssh://u@h:2222", "u@h", "2222"},
+		{"ssh://h:22/", "h", "22"},
+	}
+	for _, tc := range ok {
+		d, p, err := ParseSSHTarget(tc.raw)
+		if err != nil || d != tc.dest || p != tc.port {
+			t.Errorf("%s = %q,%q,%v want %q,%q", tc.raw, d, p, err, tc.dest, tc.port)
+		}
+	}
+	for _, raw := range []string{"ssh://-oProxyCommand=x@h", "ssh://u@-h", "ssh://", "ssh://h/p", "ssh://h?port=1", "http://h"} {
+		if _, _, err := ParseSSHTarget(raw); err == nil {
+			t.Errorf("%s: want error", raw)
+		}
+	}
+}
+
+func TestSSHErrorIncludesStderr(t *testing.T) {
+	orig := sshCommand
+	t.Cleanup(func() { sshCommand = orig })
+	bin := writeFakeBin(t, "#!/bin/sh\necho 'argus: command not found' >&2\nexit 127\n")
+	sshCommand = func([]string) *exec.Cmd { return exec.Command(bin) }
+	conn, err := DialCommand("user@box", "", []string{"argus", "bridge"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := io.ReadAll(conn); err != nil {
+		t.Fatal(err)
+	}
+	got := Explain(conn, "user@box", io.EOF)
+	want := "ssh to user@box: exit status 127: argus: command not found"
+	if got == nil || got.Error() != want {
+		t.Fatalf("err = %v, want %q", got, want)
+	}
+	if !errors.Is(got, io.EOF) {
+		t.Fatalf("err %v does not wrap the cause", got)
+	}
+}
+
+// While ssh is still running, the error keeps the cause and adds the tail.
+func TestExplainKeepsCauseWhileRunning(t *testing.T) {
+	orig, origWait := sshCommand, explainWait
+	t.Cleanup(func() { sshCommand, explainWait = orig, origWait })
+	explainWait = 50 * time.Millisecond
+	bin := writeFakeBin(t, "#!/bin/sh\necho 'banner text' >&2\nexec sleep 10\n")
+	sshCommand = func([]string) *exec.Cmd { return exec.Command(bin) }
+	conn, err := DialCommand("user@box", "", []string{"argus", "bridge"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for conn.(*execConn).tail.String() == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("no stderr captured")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cause := errors.New("identify: timed out")
+	got := Explain(conn, "user@box", cause)
+	want := "ssh to user@box: identify: timed out (ssh: banner text)"
+	if got == nil || got.Error() != want {
+		t.Fatalf("err = %v, want %q", got, want)
+	}
+	if !errors.Is(got, cause) {
+		t.Fatalf("err %v does not wrap the cause", got)
+	}
+}
+
+// Only the last 4 KiB of stderr is kept.
+func TestStderrTailKeepsLast4KiB(t *testing.T) {
+	var tail stderrTail
+	_, _ = tail.Write(bytes.Repeat([]byte("a"), 3000))
+	_, _ = tail.Write(bytes.Repeat([]byte("b"), 3000))
+	got := tail.String()
+	if len(got) != stderrTailSize || got != strings.Repeat("a", 1096)+strings.Repeat("b", 3000) {
+		t.Fatalf("tail = %d bytes", len(got))
+	}
+}
+
+// Close returns even when a descendant of ssh keeps the pipes open.
+func TestCloseWithLingeringChild(t *testing.T) {
+	prev := waitDelay
+	waitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { waitDelay = prev })
+	orig := sshCommand
+	t.Cleanup(func() { sshCommand = orig })
+	bin := writeFakeBin(t, "#!/bin/sh\nsleep 30 &\nexec cat\n")
+	sshCommand = func([]string) *exec.Cmd { return exec.Command(bin) }
+	conn, err := DialCommand("box", "", []string{"argus"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = conn.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close hung")
+	}
+}
+
+// A last stderr line without a newline is logged once ssh exits.
+func TestStderrFinalLineLogged(t *testing.T) {
+	var buf bytes.Buffer
+	tail := &stderrTail{log: slog.New(slog.NewTextHandler(&buf, nil))}
+	_, _ = tail.Write([]byte("no newline"))
+	tail.flush()
+	if !strings.Contains(buf.String(), "no newline") {
+		t.Fatalf("log = %q", buf.String())
+	}
+}
+
+// A stderr line the same ssh command wrote on its previous run is not warned
+// about again, so a persistent failure warns once across retries.
+func TestStderrRepeatedLineWarnsOnce(t *testing.T) {
+	lastLines.Clear()
+	t.Cleanup(lastLines.Clear)
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	run := func(key string, lines string) {
+		tail := newStderrTail(key, log)
+		_, _ = tail.Write([]byte(lines))
+		tail.flush()
+	}
+	run("ssh a", "Permission denied (publickey).\n")
+	run("ssh a", "Permission denied (publickey).\n")
+	run("ssh b", "Permission denied (publickey).\n")
+	run("ssh a", "Connection refused\n")
+	run("ssh a", "Permission denied (publickey).\n")
+	if n := strings.Count(buf.String(), "level=WARN"); n != 4 {
+		t.Fatalf("warned %d times, want 4:\n%s", n, buf.String())
+	}
+	if n := strings.Count(buf.String(), "level=DEBUG"); n != 1 {
+		t.Fatalf("logged %d repeats at debug, want 1:\n%s", n, buf.String())
+	}
+}
+
+// A gateway reached over ssh -W that fails before sending a byte reports what
+// ssh said, through whatever reads the conn (here a WebSocket dial).
+func TestDialFailureIncludesStderr(t *testing.T) {
+	restore := command
+	t.Cleanup(func() { command = restore })
+	bin := writeFakeBin(t, "#!/bin/sh\necho 'user@gw: Permission denied (publickey).' >&2\nexit 255\n")
+	command = func(_, _, _ string) *exec.Cmd { return exec.Command(bin) }
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return Dial("user@gw", "127.0.0.1:8443", "", nil)
+		},
+	}}
+	_, err := api.DialWS(context.Background(), "ws://gw:8443/node", "", client)
+	if err == nil {
+		t.Fatal("dial through a failing ssh succeeded")
+	}
+	if !strings.Contains(err.Error(), "Permission denied (publickey)") || !strings.Contains(err.Error(), "exit status 255") {
+		t.Fatalf("err = %v, want ssh's exit status and stderr", err)
+	}
+}
+
+// Once bytes have flowed, a read error is the conn's own: a gateway that
+// closes a working link reads as EOF.
+func TestDialEOFAfterDataUnexplained(t *testing.T) {
+	restore := command
+	t.Cleanup(func() { command = restore })
+	bin := writeFakeBin(t, "#!/bin/sh\nprintf hi\necho 'bye' >&2\nexit 1\n")
+	command = func(_, _, _ string) *exec.Cmd { return exec.Command(bin) }
+	conn, err := Dial("user@gw", "127.0.0.1:8443", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	b, err := io.ReadAll(conn)
+	if err != nil || string(b) != "hi" {
+		t.Fatalf("ReadAll = %q, %v; want hi, nil", b, err)
+	}
 }

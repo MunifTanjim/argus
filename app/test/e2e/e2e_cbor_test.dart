@@ -98,6 +98,7 @@ void main() {
       expect(cbor.decode(req.params), {
         'term_id': 't1',
         'data': [3, 255],
+        'input_seq': 1,
       });
       final open = r.node.requests.firstWhere(
         (q) => q.method == 'terminal.open',
@@ -117,6 +118,7 @@ void main() {
     expect(jsonDecode(utf8.decode(req.params)), {
       'term_id': 't1',
       'data': base64.encode([3, 255]),
+      'input_seq': 1,
     });
     await r.client.close();
   });
@@ -156,7 +158,7 @@ void main() {
       expect(identify.method, 'node.identify');
       expect(identify.cbor, isFalse);
       expect(jsonDecode(utf8.decode(identify.params)), {
-        'capabilities': {'cbor': true},
+        'capabilities': {'cbor': true, 'resume': true},
       });
       await _openTerm(r.client);
       await _input(r.client);

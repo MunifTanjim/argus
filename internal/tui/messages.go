@@ -11,6 +11,9 @@ type notificationMsg api.Notification
 // connStateMsg reports a connection-state transition from the reconnecting client.
 type connStateMsg struct{ connected bool }
 
+// linksChangedMsg reports that a node's link changed.
+type linksChangedMsg struct{}
+
 // sessionsReplacedMsg carries an authoritative session list for a post-reconnect resync.
 type sessionsReplacedMsg []session.Session
 

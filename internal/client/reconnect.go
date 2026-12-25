@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/backoff"
 	"github.com/MunifTanjim/argus/internal/e2e"
 	"github.com/MunifTanjim/argus/internal/trustpin"
 )
@@ -32,10 +33,13 @@ type ReconnectingE2EClient struct {
 	events chan api.Notification
 	drops  api.DropSignal // follows a drop on events with api.MethodEventsDropped
 	states chan bool
+	paths  chan NodePath
+	fails  chan string
 	kick   chan struct{}
 
 	mu  sync.Mutex
 	cur *E2EClient // nil while disconnected
+	p2p P2POptions // applied to every E2EClient
 }
 
 // NewReconnectingE2EClient dials + handshakes once (so startup failure surfaces),
@@ -76,6 +80,8 @@ func newReconnecting(ctx context.Context, dial api.Dialer, genesisHash []byte, s
 		cancel:      cancel,
 		events:      make(chan api.Notification, 256),
 		states:      make(chan bool, 8),
+		paths:       make(chan NodePath, 256),
+		fails:       make(chan string, 256),
 		kick:        make(chan struct{}, 1),
 	}
 	cur, err := c.connectOnce()
@@ -106,6 +112,10 @@ func (c *ReconnectingE2EClient) connectOnce() (*E2EClient, error) {
 		_ = conn.Close()
 		return nil, err
 	}
+	c.mu.Lock()
+	p2p := c.p2p
+	c.mu.Unlock()
+	cur.SetP2POptions(p2p)
 	if err := cur.Connect(); err != nil {
 		cur.Close()
 		return nil, err
@@ -159,14 +169,30 @@ func (c *ReconnectingE2EClient) forward(cur *E2EClient) {
 			default: // drop for a slow consumer
 				c.drops.Dropped(ev, c.events, c.ctx.Done())
 			}
+		case p := <-cur.Paths():
+			c.sendPath(p)
+		case id := <-cur.LinkFailureChanges():
+			// A dropped one is covered by the next LinkFailures read.
+			select {
+			case c.fails <- id:
+			default:
+			}
 		}
+	}
+}
+
+// sendPath forwards p; a dropped one is covered by the next NodeVias read.
+func (c *ReconnectingE2EClient) sendPath(p NodePath) {
+	select {
+	case c.paths <- p:
+	default:
 	}
 }
 
 // reconnect re-dials + re-handshakes with capped backoff; a Reconnect() kick short-
 // circuits the wait. Returns nil if ctx ended first.
 func (c *ReconnectingE2EClient) reconnect() *E2EClient {
-	backoff := reconnectBaseBackoff
+	wait := backoff.New(reconnectBaseBackoff, reconnectMaxBackoff)
 	for {
 		if cur, err := c.connectOnce(); err == nil {
 			return cur
@@ -175,11 +201,8 @@ func (c *ReconnectingE2EClient) reconnect() *E2EClient {
 		case <-c.ctx.Done():
 			return nil
 		case <-c.kick:
-			backoff = reconnectBaseBackoff
-		case <-time.After(backoff):
-			if backoff *= 2; backoff > reconnectMaxBackoff {
-				backoff = reconnectMaxBackoff
-			}
+			wait.Restart()
+		case <-time.After(wait.Next()):
 		}
 	}
 }
@@ -224,6 +247,42 @@ func (c *ReconnectingE2EClient) Events() <-chan api.Notification { return c.even
 
 // States reports connection transitions (false on drop, true on reconnect).
 func (c *ReconnectingE2EClient) States() <-chan bool { return c.states }
+
+// Paths reports node link changes, stable across reconnects.
+func (c *ReconnectingE2EClient) Paths() <-chan NodePath { return c.paths }
+
+// NodeVias returns the link each open node uses (empty while disconnected).
+func (c *ReconnectingE2EClient) NodeVias() map[string]string {
+	if cur := c.current(); cur != nil {
+		return cur.NodeVias()
+	}
+	return map[string]string{}
+}
+
+// LinkFailureChanges reports node link failure changes, stable across
+// reconnects.
+func (c *ReconnectingE2EClient) LinkFailureChanges() <-chan string { return c.fails }
+
+// LinkFailures returns why each node on the relay has no direct link (empty
+// while disconnected).
+func (c *ReconnectingE2EClient) LinkFailures() map[string]LinkFailure {
+	if cur := c.current(); cur != nil {
+		return cur.LinkFailures()
+	}
+	return map[string]LinkFailure{}
+}
+
+// SetP2POptions sets the direct-link options for the live client and every
+// reconnect.
+func (c *ReconnectingE2EClient) SetP2POptions(o P2POptions) {
+	c.mu.Lock()
+	c.p2p = o
+	cur := c.cur
+	c.mu.Unlock()
+	if cur != nil {
+		cur.SetP2POptions(o)
+	}
+}
 
 // Reconnect forces an immediate reconnect attempt (resets backoff). No-op while connected.
 func (c *ReconnectingE2EClient) Reconnect() {

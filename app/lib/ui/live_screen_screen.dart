@@ -148,9 +148,11 @@ class _LiveScreenScreenState extends ConsumerState<LiveScreenScreen> {
   // attach was booted because the session was opened elsewhere (last opener wins).
   void _onExited(TerminalExitReason reason) {
     if (!mounted) return;
-    final message = reason == TerminalExitReason.evicted
-        ? 'terminal opened elsewhere'
-        : 'terminal exited';
+    final message = switch (reason) {
+      TerminalExitReason.evicted => 'terminal opened elsewhere',
+      TerminalExitReason.detached => 'terminal detached',
+      TerminalExitReason.exited => 'terminal exited',
+    };
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
     Navigator.of(context).maybePop();

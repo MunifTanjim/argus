@@ -81,7 +81,8 @@ func (d *Node) termsFor(ctx context.Context, n api.Notifier) *connTerms {
 	}
 	d.termsMu.Unlock()
 	if !ok {
-		go func() { <-ctx.Done(); d.dropConnTerms(n) }()
+		done := connContext(ctx, n).Done()
+		go func() { <-done; d.dropConnTerms(n) }()
 	}
 	return ct
 }
@@ -136,6 +137,7 @@ func (d *Node) dropAllTerms() {
 func (d *Node) teardownTerm(tm *term) {
 	tm.teardownOnce.Do(func() {
 		d.forgetSessionTerm(tm)
+		forgetTermInput(tm)
 		tm.cancel()
 		_ = tm.pty.Close()
 		d.restoreMirrorFn(tm.client, tm.mirror)
@@ -143,6 +145,21 @@ func (d *Node) teardownTerm(tm *term) {
 			d.notifyTerminalsChanged()
 		}
 	})
+}
+
+// forgetTermInput drops the input order of tm's term_id from its link
+// session, unless a new terminal took the term_id over.
+func forgetTermInput(tm *term) {
+	ls, ok := tm.notifier.(*linkSession)
+	if !ok || tm.ct == nil {
+		return
+	}
+	tm.ct.mu.Lock()
+	_, reused := tm.ct.m[tm.termID]
+	tm.ct.mu.Unlock()
+	if !reused {
+		ls.inputs.forget("t:" + tm.termID)
+	}
 }
 
 // forgetSessionTerm drops tm from the per-session index, but only if it is still
@@ -432,6 +449,9 @@ func (d *Node) handleTerminalInput(ctx context.Context, params json.RawMessage) 
 			}
 			return nil, err
 		}
+	}
+	if err := orderInput(ctx, "t:"+p.TermID, p.InputSeq); err != nil {
+		return nil, err
 	}
 	tm, ok := d.lookupTerm(ctx, p.TermID)
 	if !ok {

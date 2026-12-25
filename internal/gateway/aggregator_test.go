@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ type fakeSource struct {
 	snap      []session.Session
 	events    chan registry.Event
 	done      chan struct{}
+	p2p       []string
 
 	mu       sync.Mutex
 	calls    []callRecord
@@ -48,6 +50,7 @@ func (f *fakeSource) Done() <-chan struct{}                      { return f.done
 func (f *fakeSource) IdentityPubKey() string                     { return "" }
 func (f *fakeSource) SignerPubKey() string                       { return "" }
 func (f *fakeSource) LockDisabled() bool                         { return false }
+func (f *fakeSource) P2PEndpoints() []string                     { return f.p2p }
 
 func (f *fakeSource) Call(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 	f.mu.Lock()
@@ -226,5 +229,39 @@ func assertNoRosterEvent(t *testing.T, ch <-chan api.NodeEvent) {
 	case ev := <-ch:
 		t.Fatalf("unexpected roster event %q", ev.Type)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestRosterCopiesP2PEndpoints(t *testing.T) {
+	a := New(0)
+	src := newFakeSource("home", "home-box")
+	src.p2p = []string{"wss://home.example:7443"}
+	a.AddSource(src)
+
+	roster := a.Roster()
+	if len(roster) != 1 || !reflect.DeepEqual(roster[0].P2PEndpoints, src.p2p) {
+		t.Fatalf("roster p2p endpoints = %+v, want %v", roster, src.p2p)
+	}
+}
+
+func (f *fakeSource) setP2PEndpoints(urls []string) { f.p2p = urls }
+
+// A source that a reconnect replaced cannot change the node's endpoints.
+func TestUpdateP2PEndpointsIgnoresReplacedSource(t *testing.T) {
+	a := New(0)
+	old := newFakeSource("home", "home-box")
+	a.AddSource(old)
+	cur := newFakeSource("home", "home-box")
+	a.AddSource(cur)
+
+	if a.UpdateP2PEndpoints(old, []string{"ws://100.64.0.9:7800/p2p"}) {
+		t.Fatal("the replaced source updated the endpoints")
+	}
+	want := []string{"ws://100.64.0.1:7800/p2p"}
+	if !a.UpdateP2PEndpoints(cur, want) {
+		t.Fatal("the current source could not update the endpoints")
+	}
+	if roster := a.Roster(); len(roster) != 1 || !reflect.DeepEqual(roster[0].P2PEndpoints, want) {
+		t.Fatalf("roster = %+v, want home with %v", roster, want)
 	}
 }

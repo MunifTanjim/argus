@@ -147,16 +147,36 @@ func (d *Node) binaryAvailable(name string) bool {
 // handleNodeIdentify announces this node's identity over the gateway uplink. An
 // explicit capabilities object records whether the caller accepts CBOR frames;
 // identify without one (clients re-identify during trust sync) or with malformed
-// params leaves that unchanged.
+// params leaves that unchanged. A caller holding a link session that declares
+// resume gets the session's resume token and the session keeps notifications
+// for a resume. A session that speaks for no principal (a plaintext relay
+// channel whose gateway named no admitting token) is never resumable: no
+// client could take it over, so it gets no token.
 func (d *Node) handleNodeIdentify(ctx context.Context, params json.RawMessage) (any, error) {
+	var resumeToken string
 	if p, err := api.Decode[api.IdentifyParams](params); err == nil && p.Capabilities != nil {
-		if n, ok := api.NotifierFrom(ctx); ok {
+		// The CBOR choice belongs to the link the identify arrived on, which
+		// may no longer hold its session.
+		if h, ok := holdFrom(ctx); ok {
+			if r, ok := h.sink.(api.CBORNegotiator); ok {
+				r.SetRemoteCBOR(p.Capabilities.CBOR)
+			}
+		} else if n, ok := api.NotifierFrom(ctx); ok {
 			if r, ok := n.(api.CBORNegotiator); ok {
 				r.SetRemoteCBOR(p.Capabilities.CBOR)
 			}
 		}
+		if n, ok := api.NotifierFrom(ctx); ok {
+			if s, ok := n.(*linkSession); ok {
+				resume := p.Capabilities.Resume && s.principal != (principal{})
+				s.SetResumable(resume)
+				if resume {
+					resumeToken = s.Token()
+				}
+			}
+		}
 	}
-	res := api.IdentifyResult{ID: d.id, Label: d.label, Version: d.version, Capabilities: d.caps, IdentityPubKey: d.identityPubB64, SignerPubKey: d.signerPubB64, LockDisabled: d.localDisabled()}
+	res := api.IdentifyResult{ID: d.id, Label: d.label, Version: d.version, Capabilities: d.caps, IdentityPubKey: d.identityPubB64, SignerPubKey: d.signerPubB64, LockDisabled: d.localDisabled(), P2PEndpoints: d.advertisedEndpoints(), ResumeToken: resumeToken}
 	if st := d.trust.Load(); st != nil {
 		res.Tip = st.Tip()
 	}
@@ -251,6 +271,9 @@ func (d *Node) handleSessionCapture(ctx context.Context, params json.RawMessage)
 func (d *Node) handleSessionInput(ctx context.Context, params json.RawMessage) (any, error) {
 	p, err := api.Decode[api.InputParams](params)
 	if err != nil {
+		return nil, err
+	}
+	if err := orderInput(ctx, "s:"+p.SessionID, p.InputSeq); err != nil {
 		return nil, err
 	}
 	s, ok := d.reg.Get(p.SessionID)
@@ -446,6 +469,9 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 func (d *Node) handleSessionKey(ctx context.Context, params json.RawMessage) (any, error) {
 	p, err := api.Decode[api.KeyParams](params)
 	if err != nil {
+		return nil, err
+	}
+	if err := orderInput(ctx, "s:"+p.SessionID, p.InputSeq); err != nil {
 		return nil, err
 	}
 	s, c, err := d.resolve(p.SessionID)

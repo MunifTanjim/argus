@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/client"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/shell"
@@ -172,6 +173,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.applyEvent(api.Notification(msg))
 		return m, cmd
 	case connStateMsg:
+		m.nodeVias = linkVias(m.client)
+		m.linkFailures = nodeLinkFailures(m.client)
 		if msg.connected {
 			// Reconnected: resync authoritatively; live events resume on their own.
 			m.reconnecting = false
@@ -186,6 +189,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case dropResyncMsg:
 		cmd := m.resyncDropped(msg)
 		return m, cmd
+	case linksChangedMsg:
+		m.nodeVias = linkVias(m.client)
+		m.linkFailures = nodeLinkFailures(m.client)
+		return m, nil
 	case sessionsRefreshedMsg:
 		m.refreshes--
 		return m, nil
@@ -1037,4 +1044,25 @@ func (m model) quit() (tea.Model, tea.Cmd) {
 	}
 	cmds = append(cmds, m.apply(c), tea.Quit)
 	return m, tea.Batch(cmds...)
+}
+
+// nodeLinkFailures is why each node has no direct link, from c when it
+// reports that.
+func nodeLinkFailures(c Client) map[string]client.LinkFailure {
+	if fs, ok := c.(interface {
+		LinkFailures() map[string]client.LinkFailure
+	}); ok {
+		return fs.LinkFailures()
+	}
+	return nil
+}
+
+// linkVias is the link each node uses, from c when it reports links.
+func linkVias(c Client) map[string]string {
+	if ls, ok := c.(interface{ NodeVias() map[string]string }); ok {
+		if v := ls.NodeVias(); v != nil {
+			return v
+		}
+	}
+	return map[string]string{}
 }

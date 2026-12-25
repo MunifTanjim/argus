@@ -36,8 +36,8 @@ type Client interface {
 }
 
 // Run connects the TUI and blocks until the user quits. gatewayURL is empty
-// when client drives a local socket. Non-nil logs (the started servers' log
-// files) are shown in the Logs tab and also receive the TUI's own log output.
+// when client drives a local socket. Non-nil logs receive the TUI's own log
+// output, including the client library's, and are shown in the Logs tab.
 // Run closes client before it returns.
 func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUIConfig, luaPath string, settings Settings) error {
 	quietLogs(logs)
@@ -113,6 +113,11 @@ func runLive(swap *swapClient, m model, logs *logbuf.Buffer) error {
 	p := tea.NewProgram(m, tea.WithFilter(f.filter))
 	f.send = p.Send
 	go pumpEvents(swap.Events(), swap.States(), p.Send)
+	go func() {
+		for range swap.Links() {
+			p.Send(linksChangedMsg{})
+		}
+	}()
 	if logs != nil {
 		go func() {
 			for range logs.Notify() {

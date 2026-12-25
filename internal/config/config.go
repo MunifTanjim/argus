@@ -3,10 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/viper"
+	"go.yaml.in/yaml/v3"
 )
 
 // Config is the resolved argus configuration. Precedence: flags > env > file > defaults.
@@ -27,6 +31,7 @@ type Config struct {
 	Workspace WorkspaceConfig
 	TUI       TUIConfig
 	MCP       MCPConfig
+	P2P       P2PConfig
 	// LuaPath is the init.lua to load; empty when config is off.
 	LuaPath string
 }
@@ -155,6 +160,17 @@ type MCPConfig struct {
 	Port int
 }
 
+// P2PConfig configures direct client-to-node links.
+type P2PConfig struct {
+	Listen    []string // addresses the node listens on for direct clients
+	Advertise []string // URLs announced to clients, overriding derived ones
+	Enabled   bool
+	// Endpoints and SSH are client-side overrides keyed by node id or label.
+	Endpoints  map[string][]string
+	SSH        map[string]string
+	SSHCommand string
+}
+
 // Lock.Genesis is the base64 trust-log genesis this install is pinned to; "" = not configured (open/TOFU).
 type LockConfig struct {
 	Genesis string
@@ -196,6 +212,12 @@ var defaults = map[string]any{
 	"tui.verbose-transcript":          false,
 	"tui.group-summary":               "icons",
 	"mcp.port":                        7734,
+	"p2p.listen":                      []string{},
+	"p2p.advertise":                   []string{},
+	"p2p.enabled":                     true,
+	"p2p.endpoints":                   map[string][]string{},
+	"p2p.ssh":                         map[string]string{},
+	"p2p.ssh-command":                 "argus bridge",
 }
 
 // Load configures v with argus's defaults, env binding, and config file. configPath,
@@ -242,6 +264,60 @@ func Load(v *viper.Viper, configPath string, skipFile bool) error {
 		var notFound viper.ConfigFileNotFoundError
 		if !errors.As(err, &notFound) {
 			return fmt.Errorf("read config: %w", err)
+		}
+		return nil
+	}
+	return checkNodeNames(v.ConfigFileUsed())
+}
+
+// checkNodeNames refuses p2p.ssh and p2p.endpoints names, in the config file
+// at path, that differ only by case: names match nodes case-insensitively,
+// and the config keeps only one of them.
+func checkNodeNames(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config %s: %w", path, err)
+	}
+	var top map[string]any
+	if yaml.Unmarshal(b, &top) != nil {
+		return nil // viper already read it; nothing more to check
+	}
+	p2p := stringKeys(lookupFold(top, "p2p"))
+	for _, name := range []string{"ssh", "endpoints"} {
+		m := stringKeys(lookupFold(p2p, name))
+		keys := slices.Sorted(maps.Keys(m))
+		seen := map[string]string{}
+		for _, k := range keys {
+			if prev, ok := seen[strings.ToLower(k)]; ok {
+				return fmt.Errorf("p2p.%s: node names %q and %q differ only by case; node names are matched case-insensitively", name, prev, k)
+			}
+			seen[strings.ToLower(k)] = k
+		}
+	}
+	return nil
+}
+
+// stringKeys returns v as a map with string keys. A YAML map whose keys are
+// not all strings, as with a bare-number node name, decodes with any keys.
+func stringKeys(v any) map[string]any {
+	switch m := v.(type) {
+	case map[string]any:
+		return m
+	case map[any]any:
+		out := make(map[string]any, len(m))
+		for k, v := range m {
+			out[fmt.Sprint(k)] = v
+		}
+		return out
+	}
+	return nil
+}
+
+// lookupFold returns m's value under key, matched case-insensitively.
+func lookupFold(m map[string]any, key string) any {
+	for k, v := range m {
+		if strings.EqualFold(k, key) {
+			return v
 		}
 	}
 	return nil
@@ -341,6 +417,14 @@ func FromViper(v *viper.Viper) Config {
 		},
 		MCP: MCPConfig{
 			Port: v.GetInt("mcp.port"),
+		},
+		P2P: P2PConfig{
+			Listen:     v.GetStringSlice("p2p.listen"),
+			Advertise:  v.GetStringSlice("p2p.advertise"),
+			Enabled:    v.GetBool("p2p.enabled"),
+			Endpoints:  v.GetStringMapStringSlice("p2p.endpoints"),
+			SSH:        v.GetStringMapString("p2p.ssh"),
+			SSHCommand: v.GetString("p2p.ssh-command"),
 		},
 	}
 }

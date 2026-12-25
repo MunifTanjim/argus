@@ -8,12 +8,18 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
+
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/backoff"
 	"github.com/MunifTanjim/argus/internal/clienttoken"
 	"github.com/MunifTanjim/argus/internal/push"
 	"github.com/MunifTanjim/argus/internal/selfupgrade"
@@ -34,6 +40,7 @@ type Server struct {
 	pushPortTokenSetter func(string) error
 	pushPortStatus      func() bool
 	master              string
+	masterHash          string // HashToken of master; empty without one
 	version             string
 	publicURL           atomic.Pointer[string]
 
@@ -44,18 +51,35 @@ type Server struct {
 	pairMu      sync.Mutex
 	pairWaiters map[string]<-chan struct{}
 
+	// tokenPubMu orders token list publishes; tokenGen numbers them.
+	tokenPubMu sync.Mutex
+	tokenGen   uint64
+
 	relayMu   sync.Mutex
 	channels  map[string]*relayChannel // chan_id -> paired client/node + pumps
 	nodePeers map[string]*api.Peer     // node id -> live uplink peer (relay.open target)
 	// nodeOpening counts the channels each node uplink is opening, so the
 	// channel limit holds while an open is between its check and addChannel.
 	nodeOpening map[*api.Peer]int
-	entries     *trustlog.EntryStore // retained trust-log entries (blind)
-	nextChan    atomic.Uint64        // chan_id allocator
-	log         *slog.Logger         // relay lifecycle logging; nil disables
+	// clientConns tracks live /client connections by token hash so revoking a
+	// token can close them.
+	clientConns map[string]map[net.Conn]struct{}
+	// afterClientAccept is a test hook run between WebSocket accept and tracking.
+	afterClientAccept func()
+	// nodeP2P marks node uplinks that declared the p2p capability.
+	nodeP2P  map[*api.Peer]*tokenFeed
+	entries  *trustlog.EntryStore // retained trust-log entries (blind)
+	nextChan atomic.Uint64        // chan_id allocator
+	log      *slog.Logger         // relay lifecycle logging; nil disables
 	// beforeAddChannel runs at the start of addChannel. Test-only: it lets a
 	// test replace the node uplink between an open's lookup and its add.
 	beforeAddChannel func(nodeID string)
+	// tokenWatchRetry is the first delay before retrying a failed re-watch of
+	// the client token directory; zero means one second.
+	tokenWatchRetry time.Duration
+	// rewatchTokens, when set, wraps each re-watch of the client token
+	// directory. Test-only.
+	rewatchTokens func(watch func() error) error
 }
 
 // NewServer builds a gateway Server over agg using the relay path for all connections.
@@ -65,6 +89,8 @@ func NewServer(agg *Aggregator, nodeAuth, clientAuth func(token string) bool) *S
 		pairWaiters: map[string]<-chan struct{}{},
 		channels:    map[string]*relayChannel{},
 		nodePeers:   map[string]*api.Peer{},
+		nodeP2P:     map[*api.Peer]*tokenFeed{},
+		clientConns: map[string]map[net.Conn]struct{}{},
 		entries:     trustlog.NewEntryStore(),
 
 		nodeKeepaliveInterval: api.DefaultKeepaliveInterval,
@@ -80,7 +106,13 @@ func NewServer(agg *Aggregator, nodeAuth, clientAuth func(token string) bool) *S
 // gating the clients.* methods. Call before serving.
 func (s *Server) SetClientTokens(store *clienttoken.Store, master string) {
 	s.clientTokens = store
+	if store != nil {
+		store.OnPromote(s.PublishTokenList)
+	}
 	s.master = master
+	if master != "" {
+		s.masterHash = clienttoken.HashToken(master)
+	}
 }
 
 // SetPushDeliverer wires the egress for the push.deliver node→gateway RPC.
@@ -136,6 +168,12 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) clientHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok := api.BearerToken(r)
+		var hash string
+		if tok != "" {
+			hash = clienttoken.HashToken(tok)
+		}
+		// A pending token is promoted by its first authorization, which
+		// publishes the token list (SetClientTokens).
 		if s.clientAuth != nil && !s.clientAuth(tok) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -144,10 +182,157 @@ func (s *Server) clientHandler() http.Handler {
 		if err != nil {
 			return
 		}
+		if s.afterClientAccept != nil {
+			s.afterClientAccept()
+		}
 		admin := s.master != "" && tok == s.master
-		ctx := api.WithPrincipal(context.Background(), api.Principal{Admin: admin})
+		if tok != "" {
+			s.trackClientConn(hash, conn)
+			defer s.untrackClientConn(hash, conn)
+			// A removal before tracking is invisible to closeClientsWithToken.
+			if !admin && s.clientTokens != nil && !s.clientTokens.Has(hash) {
+				_ = conn.Close()
+				return
+			}
+		}
+		ctx := api.WithPrincipal(context.Background(), api.Principal{Admin: admin, TokenHash: hash})
 		s.clientSrv.ServeConnContext(ctx, conn)
 	})
+}
+
+func (s *Server) trackClientConn(hash string, c net.Conn) {
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	if s.clientConns[hash] == nil {
+		s.clientConns[hash] = map[net.Conn]struct{}{}
+	}
+	s.clientConns[hash][c] = struct{}{}
+}
+
+func (s *Server) untrackClientConn(hash string, c net.Conn) {
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	delete(s.clientConns[hash], c)
+	if len(s.clientConns[hash]) == 0 {
+		delete(s.clientConns, hash)
+	}
+}
+
+// closeClientsWithToken closes every /client connection that authenticated with
+// the token hash. The connection teardown drops its relay channels.
+func (s *Server) closeClientsWithToken(hash string) {
+	s.relayMu.Lock()
+	conns := make([]net.Conn, 0, len(s.clientConns[hash]))
+	for c := range s.clientConns[hash] {
+		conns = append(conns, c)
+	}
+	s.relayMu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+// WatchClientTokens watches the client token directory until ctx is done, so
+// a token whose file is removed outside clients.remove is revoked at once: its
+// live connections close and the nodes get the new token list. It returns once
+// the watch is in place; the returned channel closes when the watcher stops.
+// If the directory is deleted, the watcher re-creates and watches it again,
+// retrying with backoff while that fails.
+func (s *Server) WatchClientTokens(ctx context.Context) (<-chan struct{}, error) {
+	if s.clientTokens == nil {
+		done := make(chan struct{})
+		close(done)
+		return done, nil
+	}
+	dir := s.clientTokens.Dir()
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		return nil, err
+	}
+	watch := func() error {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		return w.Add(dir)
+	}
+	if err := watch(); err != nil {
+		w.Close()
+		return nil, err
+	}
+	rewatch := watch
+	if s.rewatchTokens != nil {
+		rewatch = func() error { return s.rewatchTokens(watch) }
+	}
+	minRetry := s.tokenWatchRetry
+	if minRetry <= 0 {
+		minRetry = time.Second
+	}
+	const maxRetry = 30 * time.Second
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer w.Close()
+		retry := time.NewTimer(maxRetry)
+		retry.Stop()
+		defer retry.Stop()
+		wait := backoff.New(minRetry, maxRetry)
+		// again re-watches the directory, scheduling a retry if that fails.
+		again := func() {
+			if err := rewatch(); err != nil {
+				delay := wait.Next()
+				s.logger().Warn("watch client token directory, retrying", "dir", dir, "in", delay, "err", err)
+				retry.Reset(delay)
+				return
+			}
+			wait.Restart()
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-retry.C:
+				again()
+				s.revokeRemovedTokens()
+			case ev, ok := <-w.Events:
+				if !ok {
+					return
+				}
+				if filepath.Clean(ev.Name) == filepath.Clean(dir) && ev.Has(fsnotify.Remove|fsnotify.Rename) {
+					// The directory itself went away, with every token in it.
+					retry.Stop()
+					again()
+				}
+				s.revokeRemovedTokens()
+			case err, ok := <-w.Errors:
+				if !ok {
+					return
+				}
+				s.logger().Warn("watch client token directory", "dir", dir, "err", err)
+				s.revokeRemovedTokens()
+			}
+		}
+	}()
+	return done, nil
+}
+
+// revokeRemovedTokens closes the /client connections whose token is no longer
+// stored, and publishes the token list. The store is checked outside relayMu,
+// which also guards relay routing.
+func (s *Server) revokeRemovedTokens() {
+	s.relayMu.Lock()
+	tracked := make([]string, 0, len(s.clientConns))
+	for hash := range s.clientConns {
+		if hash != s.masterHash {
+			tracked = append(tracked, hash)
+		}
+	}
+	s.relayMu.Unlock()
+	for _, hash := range tracked {
+		if !s.clientTokens.Has(hash) {
+			s.closeClientsWithToken(hash)
+		}
+	}
+	s.PublishTokenList()
 }
 
 // registerPush wires the gateway's push surface. Only push.vapidKey is served:
@@ -260,6 +445,8 @@ func (s *Server) registerClientAdmin(srv *api.Server) {
 		if err := s.clientTokens.Remove(p.Token); err != nil {
 			return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: err.Error()}
 		}
+		s.closeClientsWithToken(p.Token)
+		s.PublishTokenList()
 		return nil, nil
 	}))
 }
@@ -464,6 +651,7 @@ func (s *Server) removeNodePeer(id string, peer *api.Peer) {
 	if s.nodePeers[id] == peer {
 		delete(s.nodePeers, id)
 	}
+	delete(s.nodeP2P, peer)
 	s.relayMu.Unlock()
 	s.dropUplinkChannels("node uplink closed", peer)
 }
@@ -500,7 +688,7 @@ func (s *Server) buildClientServer() *api.Server {
 
 	srv.Handle(api.MethodServerInfo, func(context.Context, json.RawMessage) (any, error) {
 		configured := s.pushPortStatus != nil && s.pushPortStatus()
-		return api.ServerInfo{Version: s.version, StartedAt: api.StartedAtRFC3339(), Nodes: s.agg.Nodes(), PushPortConfigured: configured, Capabilities: &api.PeerCapabilities{CBOR: true}}, nil
+		return api.ServerInfo{Version: s.version, StartedAt: api.StartedAtRFC3339(), Nodes: s.agg.Nodes(), PushPortConfigured: configured, Capabilities: &api.PeerCapabilities{CBOR: true, P2P: true}}, nil
 	})
 
 	srv.Handle(api.MethodNodesList, func(context.Context, json.RawMessage) (any, error) {
@@ -521,6 +709,12 @@ func (s *Server) buildClientServer() *api.Server {
 		clientPeer, isPeer := n.(*api.Peer)
 		if !ok || !isPeer {
 			return nil, &api.RPCError{Code: api.CodeInternalError, Message: "no client peer"}
+		}
+		if pr := api.PrincipalFrom(ctx); !pr.Admin && pr.TokenHash != "" && s.clientTokens != nil && !s.clientTokens.Has(pr.TokenHash) {
+			// A token removed outside clients.remove: tell the nodes too, so its
+			// direct links close. The feed's dedupe makes repeats free.
+			go s.PublishTokenList()
+			return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "unauthorized: token revoked"}
 		}
 		p, err := api.Decode[api.RelayOpenParams](params)
 		if err != nil {
@@ -543,6 +737,12 @@ func (s *Server) buildClientServer() *api.Server {
 				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "too many open channels for this client"}
 			}
 			chanID := "c" + strconv.FormatUint(s.nextChan.Add(1), 10)
+			if s.isP2P(nodePeer) {
+				hash := api.PrincipalFrom(ctx).TokenHash
+				if err := nodePeer.Notify(api.MethodChannelOpened, api.ChannelOpenedParams{ChanID: chanID, TokenHash: hash}); err != nil {
+					return nil, &api.RPCError{Code: api.CodeInternalError, Message: "notify node: " + err.Error()}
+				}
+			}
 			if s.addChannel(chanID, clientPeer, nodePeer, p.NodeID, false) {
 				return api.RelayOpenResult{ChanID: chanID}, nil
 			}
@@ -607,6 +807,7 @@ func (s *Server) buildClientServer() *api.Server {
 func (s *Server) serveNode(conn net.Conn) {
 	var self atomic.Pointer[api.Peer]
 	var selfID atomic.Pointer[string]
+	var selfSrc atomic.Pointer[RemoteSource]
 
 	nodeDispatch := func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
@@ -640,6 +841,19 @@ func (s *Server) serveNode(conn net.Conn) {
 				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "invalid params: " + err.Error()}
 			}
 			return s.openNodeChannel(*idp, self.Load(), p.NodeID)
+		case api.MethodNodeUpdate:
+			src := selfSrc.Load()
+			if src == nil {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "node not identified"}
+			}
+			p, err := api.Decode[api.NodeUpdateParams](params)
+			if err != nil {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "invalid params: " + err.Error()}
+			}
+			if !s.agg.UpdateP2PEndpoints(src, p.P2PEndpoints) {
+				return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "uplink replaced"}
+			}
+			return nil, nil
 		case api.MethodRelayClose:
 			p, err := api.Decode[api.RelayCloseParams](params)
 			if err != nil {
@@ -692,16 +906,27 @@ func (s *Server) serveNode(conn net.Conn) {
 	idCtx, idCancel := context.WithTimeout(context.Background(), nodeIdentifyTimeout)
 	defer idCancel()
 	var id api.IdentifyResult
-	if err := peer.CallContext(idCtx, api.MethodNodeIdentify, api.IdentifyParams{Capabilities: &api.PeerCapabilities{CBOR: true}}, &id); err != nil || id.ID == "" {
+	if err := peer.CallContext(idCtx, api.MethodNodeIdentify, api.IdentifyParams{Capabilities: &api.PeerCapabilities{CBOR: true, P2P: true}}, &id); err != nil || id.ID == "" {
 		return
 	}
 
 	// Register the uplink before the roster announces it: a peer reopens its
 	// channel on that event, and relay.open binds to whatever uplink is registered.
 	selfID.Store(&id.ID)
+	feed := &tokenFeed{}
+	if id.Capabilities.P2P {
+		s.relayMu.Lock()
+		s.nodeP2P[peer] = feed
+		s.relayMu.Unlock()
+	}
 	s.addNodePeer(id.ID, peer)
 	defer s.removeNodePeer(id.ID, peer)
-	s.agg.AddSource(NewRemoteSource(id, peer))
+	if id.Capabilities.P2P {
+		s.sendTokenList(peer, feed, s.nextTokenList())
+	}
+	src := NewRemoteSource(id, peer)
+	s.agg.AddSource(src)
+	selfSrc.Store(src)
 
 	// Nodes get the same roster stream as clients so they can address peers.
 	rosterEvents, rosterCancel := s.agg.SubscribeRoster()
@@ -763,7 +988,13 @@ func (s *Server) openNodeChannel(openerID string, opener *api.Peer, targetID str
 		s.relayMu.Unlock()
 	}()
 	chanID := "c" + strconv.FormatUint(s.nextChan.Add(1), 10)
-	if err := target.Notify(api.MethodRelayPeerOpened, api.RelayPeerOpenedParams{ChanID: chanID, FromNode: openerID}); err != nil {
+	var err error
+	if s.isP2P(target) {
+		err = target.Notify(api.MethodChannelOpened, api.ChannelOpenedParams{ChanID: chanID, TokenHash: s.masterHash, NodeID: openerID})
+	} else {
+		err = target.Notify(api.MethodRelayPeerOpened, api.RelayPeerOpenedParams{ChanID: chanID, FromNode: openerID})
+	}
+	if err != nil {
 		return nil, &api.RPCError{Code: api.CodeInternalError, Message: "notify target node: " + err.Error()}
 	}
 	if !s.addChannel(chanID, opener, target, targetID, true) {
@@ -772,4 +1003,83 @@ func (s *Server) openNodeChannel(openerID string, opener *api.Peer, targetID str
 		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "node uplink replaced: " + targetID}
 	}
 	return api.RelayOpenResult{ChanID: chanID}, nil
+}
+
+func (s *Server) isP2P(p *api.Peer) bool {
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	return s.nodeP2P[p] != nil
+}
+
+// tokenHashes returns the sorted hashes of the paired client tokens. The master
+// token is not in the store, so it never appears.
+func (s *Server) tokenHashes() []string {
+	hashes := []string{}
+	if s.clientTokens == nil {
+		return hashes
+	}
+	got, err := s.clientTokens.Hashes()
+	if err != nil {
+		s.logger().Warn("list client tokens", "err", err)
+		return hashes
+	}
+	return append(hashes, got...)
+}
+
+// tokenList is one publish of the token hashes. gen orders publishes: each
+// takes the list after the one before.
+type tokenList struct {
+	gen    uint64
+	hashes []string
+}
+
+// nextTokenList reads the token hashes for a publish.
+func (s *Server) nextTokenList() tokenList {
+	s.tokenPubMu.Lock()
+	defer s.tokenPubMu.Unlock()
+	s.tokenGen++
+	return tokenList{gen: s.tokenGen, hashes: s.tokenHashes()}
+}
+
+// tokenFeed serializes token.list.changed writes to one node and remembers the
+// last list it sent. A list older than one the feed already took is skipped,
+// so a later publish cannot be overtaken by an earlier one.
+type tokenFeed struct {
+	mu   sync.Mutex
+	gen  uint64   // the newest list taken
+	last []string // nil until a send succeeds
+}
+
+func (s *Server) sendTokenList(p *api.Peer, f *tokenFeed, l tokenList) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if l.gen < f.gen {
+		return
+	}
+	f.gen = l.gen
+	if f.last != nil && slices.Equal(l.hashes, f.last) {
+		return
+	}
+	if p.Notify(api.MethodTokenListChanged, api.TokenListChangedParams{Hashes: l.hashes}) == nil {
+		f.last = l.hashes
+	}
+}
+
+// PublishTokenList sends the paired client token hashes to every p2p-capable
+// node whose last list differs. The list is read once for all of them. Writes
+// happen off the caller's goroutine so a stalled node cannot block it.
+func (s *Server) PublishTokenList() {
+	s.relayMu.Lock()
+	feeds := make(map[*api.Peer]*tokenFeed, len(s.nodeP2P))
+	for p, f := range s.nodeP2P {
+		feeds[p] = f
+	}
+	s.relayMu.Unlock()
+	if len(feeds) == 0 {
+		return
+	}
+	l := s.nextTokenList()
+	for p, f := range feeds {
+		go s.sendTokenList(p, f, l)
+	}
 }

@@ -33,6 +33,11 @@ type PeerOptions struct {
 	// BaseContext is the parent of each served request's context (so values like
 	// an auth Principal flow to handlers). Defaults to context.Background().
 	BaseContext context.Context
+	// Request, when set, wraps each served request's context before dispatch.
+	// It runs on the read loop, so it sees requests in the order they arrive,
+	// and must not wait on the connection. The after it returns, when
+	// non-nil, runs once the response is written.
+	Request func(ctx context.Context, method string) (_ context.Context, after func())
 	// KeepaliveInterval > 0 pings the remote every interval; used to detect a
 	// half-open link that never errors on read. Zero disables keepalive.
 	KeepaliveInterval time.Duration
@@ -85,10 +90,12 @@ type Peer struct {
 	mu      sync.Mutex
 	nextID  int
 	pending map[int]chan message
+	inline  map[int]func(Encoding, json.RawMessage, *RPCError)
 
 	dispatch     DispatchFunc
 	onNotify     func(Notification)
 	onRelayFrame func(*Peer, RelayFrame)
+	request      func(context.Context, string) (context.Context, func())
 	writeTimeout time.Duration
 	remoteCBOR   atomic.Bool
 
@@ -113,9 +120,11 @@ func NewPeer(rwc io.ReadWriteCloser, opts PeerOptions) *Peer {
 		rwc:          rwc,
 		bw:           bufio.NewWriter(rwc),
 		pending:      make(map[int]chan message),
+		inline:       make(map[int]func(Encoding, json.RawMessage, *RPCError)),
 		dispatch:     opts.Dispatch,
 		onNotify:     opts.OnNotify,
 		onRelayFrame: opts.OnRelayFrame,
+		request:      opts.Request,
 		writeTimeout: writeTimeout,
 		ctx:          ctx,
 		cancel:       cancel,
@@ -199,8 +208,28 @@ func (p *Peer) Call(method string, params, out any) error {
 // CallContext is Call with a context: on cancel/deadline it abandons the request
 // and returns ctx.Err(), reclaiming the pending slot so a late reply isn't leaked.
 func (p *Peer) CallContext(ctx context.Context, method string, params, out any) error {
+	return p.CallContextWith(ctx, method, params, out, CallHooks{})
+}
+
+// CallHooks are a call's optional hooks.
+type CallHooks struct {
+	// Inline sees the reply on the read loop before any later frame is read.
+	Inline func(enc Encoding, result json.RawMessage, rpcErr *RPCError)
+	// Sent runs once the request is written, or once the call failed
+	// before it was.
+	Sent func()
+}
+
+// CallContextWith is CallContext with hooks.
+func (p *Peer) CallContextWith(ctx context.Context, method string, params, out any, hooks CallHooks) error {
+	sent := hooks.Sent
+	if sent == nil {
+		sent = func() {}
+	}
+	inline := hooks.Inline
 	enc, rawParams, err := EncodeParams(method, params, p.RemoteCBOR())
 	if err != nil {
+		sent()
 		return err
 	}
 
@@ -210,15 +239,21 @@ func (p *Peer) CallContext(ctx context.Context, method string, params, out any) 
 	idRaw := json.RawMessage(strconv.Itoa(id))
 	resCh := make(chan message, 1)
 	p.pending[id] = resCh
+	if inline != nil {
+		p.inline[id] = inline
+	}
 	p.mu.Unlock()
 
 	forget := func() {
 		p.mu.Lock()
 		delete(p.pending, id)
+		delete(p.inline, id)
 		p.mu.Unlock()
 	}
 
-	if err := p.send(message{enc: enc, ID: &idRaw, Method: method, Params: rawParams}); err != nil {
+	err = p.send(message{enc: enc, ID: &idRaw, Method: method, Params: rawParams})
+	sent()
+	if err != nil {
 		forget()
 		return err
 	}
@@ -241,12 +276,21 @@ func (p *Peer) CallContext(ctx context.Context, method string, params, out any) 
 }
 
 // Notify sends a one-way notification (no response expected).
-func (p *Peer) Notify(method string, params any) error {
+func (p *Peer) Notify(method string, params any) error { return p.NotifySeq(method, 0, params) }
+
+// NotifySeq is Notify with a sequence number the remote reads as
+// Notification.Seq; 0 sends none.
+func (p *Peer) NotifySeq(method string, seq uint64, params any) error {
 	enc, raw, err := EncodeParams(method, params, p.RemoteCBOR())
 	if err != nil {
 		return err
 	}
-	return p.send(message{enc: enc, Method: method, Params: raw})
+	return p.NotifyEncoded(method, seq, enc, raw)
+}
+
+// NotifyEncoded is NotifySeq for params already encoded in enc.
+func (p *Peer) NotifyEncoded(method string, seq uint64, enc Encoding, params []byte) error {
+	return p.send(message{enc: enc, Method: method, Params: params, Seq: seq})
 }
 
 func (p *Peer) send(m message) error {
@@ -310,10 +354,11 @@ func (p *Peer) readLoop() {
 		}
 		switch {
 		case m.isRequest():
-			go p.serveRequest(m)
+			ctx, after := p.requestContext(m)
+			go p.serveRequest(m, ctx, after)
 		case m.isNotification():
 			if p.onNotify != nil {
-				p.onNotify(Notification{Method: m.Method, Params: m.Params, Enc: m.enc})
+				p.onNotify(Notification{Method: m.Method, Params: m.Params, Enc: m.enc, Seq: m.Seq})
 			}
 		default: // response: route to the waiting caller by id
 			var id int
@@ -322,16 +367,31 @@ func (p *Peer) readLoop() {
 			}
 			p.mu.Lock()
 			ch := p.pending[id]
+			inline := p.inline[id]
 			delete(p.pending, id)
+			delete(p.inline, id)
 			p.mu.Unlock()
 			if ch != nil {
+				if inline != nil {
+					inline(m.enc, m.Result, m.Error)
+				}
 				ch <- m
 			}
 		}
 	}
 }
 
-func (p *Peer) serveRequest(m message) {
+// requestContext returns the context to serve request m in, and the work for
+// once its response is written.
+func (p *Peer) requestContext(m message) (context.Context, func()) {
+	ctx := WithNotifier(p.ctx, p)
+	if p.request == nil || m.Method == MethodPing || p.dispatch == nil {
+		return ctx, nil
+	}
+	return p.request(ctx, m.Method)
+}
+
+func (p *Peer) serveRequest(m message, ctx context.Context, after func()) {
 	resp := message{enc: m.enc, ID: m.ID}
 	// ping is a transport-level liveness probe, answered by the Peer itself so no
 	// application dispatch policy can break its own link's keepalive. Handlers may
@@ -347,8 +407,11 @@ func (p *Peer) serveRequest(m message) {
 		_ = p.send(resp)
 		return
 	}
-	resp.Result, resp.Error = Serve(WithNotifier(p.ctx, p), p.dispatch, m.enc, m.Method, m.Params)
+	resp.Result, resp.Error = Serve(ctx, p.dispatch, m.enc, m.Method, m.Params)
 	_ = p.send(resp)
+	if after != nil {
+		after()
+	}
 }
 
 // Serve dispatches a request whose params are encoded in enc and returns the

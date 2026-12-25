@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:argus/core/result.dart';
+import 'package:argus/data/session_repository.dart';
 import 'package:argus/models/project.dart';
 import 'package:argus/models/terminal.dart';
 import 'package:argus/state/control.dart';
+import 'package:argus/state/gateway.dart' show nodeViasProvider;
 import 'package:argus/state/grouping.dart';
 import 'package:argus/state/projects.dart';
 import 'package:argus/state/terminals.dart';
@@ -11,6 +14,8 @@ import 'package:argus/state/terminals_api.dart';
 import 'package:argus/transport/gateway_client.dart';
 import 'package:argus/ui/details_header.dart';
 import 'package:argus/ui/terminal_list_screen.dart';
+
+import '../support/fake_session_repository.dart';
 
 class _Seeded extends TerminalsNotifier {
   _Seeded(this.seed);
@@ -60,6 +65,13 @@ const _terms = [
 
 late _Seeded _notifier;
 
+class _NodesRepo extends FakeSessionRepository {
+  _NodesRepo(this._nodes);
+  final List<NodeRef> _nodes;
+  @override
+  Future<Result<List<NodeRef>>> nodes() async => Result.ok(_nodes);
+}
+
 class _Projects extends ProjectsNotifier {
   _Projects(this.projects);
   final List<ProjectNode> projects;
@@ -73,6 +85,8 @@ Future<_FakeApi> _pump(
   List<NodeRef> nodes = const [],
   TerminalsState? state,
   List<ProjectNode> projects = const [],
+  SessionRepository? repo,
+  Map<String, String> vias = const {},
 }) async {
   final api = _FakeApi();
   _notifier = _Seeded(state ?? TerminalsState(terminals: terms, loaded: true));
@@ -85,6 +99,8 @@ Future<_FakeApi> _pump(
         serverInfoProvider.overrideWith(
           (ref) async => ServerInfo(version: '', nodes: nodes),
         ),
+        if (repo != null) sessionRepositoryProvider.overrideWithValue(repo),
+        nodeViasProvider.overrideWith((ref) => vias),
       ],
       child: const MaterialApp(home: TerminalListScreen()),
     ),
@@ -174,6 +190,26 @@ void main() {
     expect(find.text('ALPHA'), findsOneWidget);
     expect(find.byIcon(Icons.dns_outlined), findsOneWidget);
     expect(find.byTooltip('New terminal'), findsOneWidget);
+  });
+
+  testWidgets('the new-terminal node choice names each node\'s link', (
+    tester,
+  ) async {
+    const nodes = [
+      NodeRef('A', 'alpha', terminalSupported: true),
+      NodeRef('B', 'beta', terminalSupported: true),
+    ];
+    await _pump(
+      tester,
+      _terms,
+      nodes: nodes,
+      repo: _NodesRepo(nodes),
+      vias: const {'A': 'ssh'},
+    );
+    await tester.tap(find.byTooltip('New terminal'));
+    await tester.pumpAndSettle();
+    expect(find.text('New terminal on'), findsOneWidget);
+    expect(find.text('via ssh'), findsOneWidget);
   });
 
   testWidgets('a terminal on an outdated node is marked and takes no actions', (

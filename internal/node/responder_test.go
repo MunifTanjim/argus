@@ -45,7 +45,7 @@ func e2eUplinkPair(t *testing.T, d *Node, identify func(gw *api.Peer)) (cch *api
 	clientConn, nodeConn := net.Pipe()
 
 	resp = d.newRelayResponder(nil)
-	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{Dispatch: d.uplinkDispatch(), OnRelayFrame: resp.onFrame})
+	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{Dispatch: d.uplinkDispatch(&uplinkLink{}), OnRelayFrame: resp.onFrame})
 	resp.peer.Store(nodePeer)
 
 	fromNode = make(chan api.RelayFrame, 32)
@@ -76,7 +76,7 @@ func e2eUplinkPair(t *testing.T, d *Node, identify func(gw *api.Peer)) (cch *api
 	case <-time.After(2 * time.Second):
 		t.Fatal("no handshake reply from node")
 	}
-	cleanup = func() { client.Close(); nodePeer.Close(); resp.closeAll() }
+	cleanup = func() { client.Close(); nodePeer.Close(); resp.closeAll(closeDetach) }
 	return cch, client, fromNode, resp, cleanup
 }
 
@@ -256,7 +256,11 @@ func buildOpenResponder(t *testing.T) *relayResponder {
 
 // runClientHandshake drives a Noise IK handshake into r and reports whether a
 // channel was established.
-func runClientHandshake(t *testing.T, r *relayResponder, clientKP e2e.KeyPair) bool {
+// runClientHandshake sends a client handshake to r and reports whether r
+// created the channel. A caller that expects acceptance (want) waits for msg2
+// as long as a slow machine needs; one that expects refusal, which sends no
+// reply, waits 200 ms.
+func runClientHandshake(t *testing.T, r *relayResponder, clientKP e2e.KeyPair, want bool) bool {
 	t.Helper()
 	const chanID = "enforce-test-chan"
 
@@ -272,7 +276,7 @@ func runClientHandshake(t *testing.T, r *relayResponder, clientKP e2e.KeyPair) b
 	})
 	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{OnRelayFrame: r.onFrame})
 	r.peer.Store(nodePeer)
-	t.Cleanup(func() { clientPeer.Close(); nodePeer.Close(); r.closeAll() })
+	t.Cleanup(func() { clientPeer.Close(); nodePeer.Close(); r.closeAll(closeDetach) })
 
 	init, msg1, err := e2e.NewInitiator(clientKP, r.static.Public, api.ChannelPrologue(r.d.id, chanID))
 	if err != nil {
@@ -284,9 +288,13 @@ func runClientHandshake(t *testing.T, r *relayResponder, clientKP e2e.KeyPair) b
 	}
 	_ = init
 
+	wait := 200 * time.Millisecond
+	if want {
+		wait = 5 * time.Second
+	}
 	select {
 	case <-fromNode:
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(wait):
 	}
 	return r.lookup(chanID) != nil
 }
@@ -295,18 +303,18 @@ func TestResponderEnforcesAuthorizedClient(t *testing.T) {
 	clientKP, _ := e2e.GenerateKeyPair()
 
 	r := buildLockedResponder(t, clientKP.Public)
-	if !runClientHandshake(t, r, clientKP) {
+	if !runClientHandshake(t, r, clientKP, true) {
 		t.Fatal("authorized client should establish a channel")
 	}
 
 	other, _ := e2e.GenerateKeyPair()
 	r2 := buildLockedResponder(t, clientKP.Public)
-	if runClientHandshake(t, r2, other) {
+	if runClientHandshake(t, r2, other, false) {
 		t.Fatal("unauthorized client must be rejected (no channel)")
 	}
 
 	rOpen := buildOpenResponder(t)
-	if !runClientHandshake(t, rOpen, other) {
+	if !runClientHandshake(t, rOpen, other, true) {
 		t.Fatal("open-mode responder should accept any client")
 	}
 }
@@ -350,7 +358,7 @@ func TestResponderDisabledStoreAcceptsAll(t *testing.T) {
 	unauthorized, _ := e2e.GenerateKeyPair()
 
 	r := buildDisabledLockedResponder(t, authorizedKP.Public)
-	if !runClientHandshake(t, r, unauthorized) {
+	if !runClientHandshake(t, r, unauthorized, true) {
 		t.Fatal("disabled store must accept unauthorized client (enforcement off)")
 	}
 }
@@ -375,7 +383,7 @@ func TestResponderPlaintextChannelNoHandshake(t *testing.T) {
 	})
 	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{OnRelayFrame: r.onFrame})
 	r.peer.Store(nodePeer)
-	t.Cleanup(func() { clientPeer.Close(); nodePeer.Close(); r.closeAll() })
+	t.Cleanup(func() { clientPeer.Close(); nodePeer.Close(); r.closeAll(closeDetach) })
 
 	ch := api.NewPlainChannel("c1")
 	id := json.RawMessage(`1`)
@@ -555,7 +563,7 @@ func TestNodeCBORInputDispatched(t *testing.T) {
 	}
 	defer pr.Close()
 	defer pw.Close()
-	n, _ := api.NotifierFrom(resp.lookup("c1").ctx)
+	n, _ := api.NotifierFrom(resp.lookup("c1").reqCtx())
 	ct := newConnTerms()
 	ct.m["t1"] = &term{pty: pw, termID: "t1"}
 	d.termsMu.Lock()
@@ -689,12 +697,12 @@ func gatewayUplink(t *testing.T, r *relayResponder) (gw *api.Peer, fromNode chan
 	fromNode = make(chan api.RelayFrame, 32)
 	gw = api.NewPeer(gwConn, api.PeerOptions{OnRelayFrame: func(_ *api.Peer, f api.RelayFrame) { fromNode <- f }})
 	nodePeer := api.NewPeer(nodeConn, api.PeerOptions{
-		Dispatch:     r.d.uplinkDispatch(),
+		Dispatch:     r.d.uplinkDispatch(&uplinkLink{}),
 		OnNotify:     r.d.uplinkNotify(r),
 		OnRelayFrame: r.onFrame,
 	})
 	r.peer.Store(nodePeer)
-	t.Cleanup(func() { gw.Close(); nodePeer.Close(); r.closeAll() })
+	t.Cleanup(func() { gw.Close(); nodePeer.Close(); r.closeAll(closeDetach) })
 	return gw, fromNode
 }
 
@@ -851,8 +859,8 @@ func TestPeerOpenedLockedUnauthorizedRejected(t *testing.T) {
 	bKP := mustKeyPair(t)
 	r := buildLockedResponder(t, mustKeyPair(t).Public) // b's key is not authorized
 	rosterKey(r.d, "b", bKP.Public)
-	r.notePeerOpened("enforce-test-chan", "b")
-	if runClientHandshake(t, r, bKP) {
+	r.notePeerOpened("enforce-test-chan", "b", "")
+	if runClientHandshake(t, r, bKP, false) {
 		t.Fatal("locked store without the opener's key must reject the channel")
 	}
 	if r.pendingPeerCountForTest() != 0 {
@@ -869,8 +877,8 @@ func TestPeerOpenedPlaintext(t *testing.T) {
 	r := d.newRelayResponder(nil)
 	gw, fromNode := gatewayUplink(t, r)
 
-	announcePeer(t, gw, "p1", "b")
-	res, rpcErr := callOver(t, api.NewPlainChannel("p1"), gw, fromNode, d.id, "test.peer", nil)
+	announcePeer(t, gw, "n1", "b")
+	res, rpcErr := callOver(t, api.NewPlainChannel("n1"), gw, fromNode, d.id, "test.peer", nil)
 	if rpcErr != nil {
 		t.Fatalf("test.peer: %v", rpcErr)
 	}
@@ -879,7 +887,7 @@ func TestPeerOpenedPlaintext(t *testing.T) {
 	}
 
 	// A client channel (no peer_opened) carries no peer node.
-	res, rpcErr = callOver(t, api.NewPlainChannel("p2"), gw, fromNode, d.id, "test.peer", nil)
+	res, rpcErr = callOver(t, api.NewPlainChannel("n2"), gw, fromNode, d.id, "test.peer", nil)
 	if rpcErr != nil {
 		t.Fatalf("test.peer: %v", rpcErr)
 	}
@@ -891,16 +899,30 @@ func TestPeerOpenedPlaintext(t *testing.T) {
 func TestPeerOpenedRecordsDoNotLeak(t *testing.T) {
 	d := newE2ETestNode(t)
 	r := d.newRelayResponder(nil)
-	r.notePeerOpened("x", "b")
+	r.notePeerOpened("x", "b", "")
 	r.closeChan("x") // relay.closed before any frame
 	if n := r.pendingPeerCountForTest(); n != 0 {
 		t.Fatalf("pending after close = %d, want 0", n)
 	}
 	for i := 0; i < maxPendingPeerOpened+10; i++ {
-		r.notePeerOpened("c"+strconv.Itoa(i), "b")
+		r.notePeerOpened("c"+strconv.Itoa(i), "b", "")
 	}
 	if n := r.pendingPeerCountForTest(); n > maxPendingPeerOpened {
 		t.Fatalf("pending = %d, want <= %d", n, maxPendingPeerOpened)
+	}
+}
+
+// TestClientOpenedCannotEvictNodeOpened: client records are capped on their
+// own, so a client holding many unused channels leaves a node's record alone.
+func TestClientOpenedCannotEvictNodeOpened(t *testing.T) {
+	d := newE2ETestNode(t)
+	r := d.newRelayResponder(nil)
+	r.notePeerOpened("peer", "b", "")
+	for i := 0; i < maxPendingPeerOpened+10; i++ {
+		r.notePeerOpened("c"+strconv.Itoa(i), "", "h")
+	}
+	if got := r.takePeerOpened("peer"); got.from != "b" {
+		t.Fatalf("node record evicted: %+v", got)
 	}
 }
 
@@ -913,10 +935,10 @@ func TestPeerChannelGetsNoRegistryStream(t *testing.T) {
 	rosterKey(d, "b", bKP.Public)
 
 	cch := handshakeOver(t, r, gw, fromNode, "c1", mustKeyPair(t))
-	announcePeer(t, gw, "p1", "b")
-	handshakeOver(t, r, gw, fromNode, "p1", bKP)
-	if cs := r.lookup("p1"); cs == nil || r.channelPeer(cs) != "b" {
-		t.Fatalf("p1 = %+v, want a peer channel from b", cs)
+	announcePeer(t, gw, "n1", "b")
+	handshakeOver(t, r, gw, fromNode, "n1", bKP)
+	if cs := r.lookup("n1"); cs == nil || r.channelPeer(cs) != "b" {
+		t.Fatalf("n1 = %+v, want a peer channel from b", cs)
 	}
 
 	d.reg.ReconcileSessions("claude", discovered("%1"))
@@ -965,8 +987,8 @@ func TestPeerChannelPromotedWhenRosterCatchesUp(t *testing.T) {
 	bKP := mustKeyPair(t)
 
 	// b is not in the roster yet when its channel is opened.
-	announcePeer(t, gw, "p1", "b")
-	ch := handshakeOver(t, r, gw, fromNode, "p1", bKP)
+	announcePeer(t, gw, "n1", "b")
+	ch := handshakeOver(t, r, gw, fromNode, "n1", bKP)
 	if _, rpcErr := callOver(t, ch, gw, fromNode, d.id, api.MethodOrchSessionCurrent, json.RawMessage(`{}`)); rpcErr == nil || rpcErr.Code != api.CodeMethodNotFound {
 		t.Fatalf("orch.session.current before b is in the roster: rpcErr = %v, want method not found", rpcErr)
 	}

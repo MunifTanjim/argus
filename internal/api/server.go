@@ -24,6 +24,7 @@ type Server struct {
 	mu         sync.RWMutex
 	handlers   map[string]HandlerFunc
 	onConnect  func(n Notifier) (cleanup func())
+	onServe    func(*Peer) ConnHooks
 	relayFrame func(*Peer, RelayFrame) // installed via SetRelayFrameHandler; nil drops relay frames
 	log        *slog.Logger            // optional per-request logging; nil disables it
 }
@@ -54,6 +55,27 @@ func (s *Server) OnConnect(fn func(n Notifier) (cleanup func())) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onConnect = fn
+}
+
+// ConnHooks is what an OnServe hook sets up for one connection.
+type ConnHooks struct {
+	// Request, when set, wraps each request's context before dispatch, on
+	// the connection's read loop (see PeerOptions.Request). The after it
+	// returns, when non-nil, runs once the response is written.
+	Request func(ctx context.Context, method string) (_ context.Context, after func())
+	// Cleanup, when set, runs when the connection closes.
+	Cleanup func()
+}
+
+// OnServe registers a hook invoked once per connection with its Peer. No
+// request on the connection is dispatched before the hook returns, so each
+// one sees the returned Request hook. It runs after any OnConnect hook. The
+// connection's read loop waits for both, so neither may wait on a reply on
+// the connection.
+func (s *Server) OnServe(fn func(*Peer) ConnHooks) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onServe = fn
 }
 
 // SetRelayFrameHandler installs a handler invoked for every relay frame (one
@@ -101,17 +123,33 @@ func (s *Server) ServeConn(netConn net.Conn) {
 // values (e.g. an auth Principal) reach every request served on the connection.
 func (s *Server) ServeConnContext(ctx context.Context, netConn net.Conn) {
 	s.mu.RLock()
-	relayFrame := s.relayFrame
+	relayFrame, onConnect, onServe := s.relayFrame, s.onConnect, s.onServe
 	s.mu.RUnlock()
-	peer := NewPeer(netConn, PeerOptions{Dispatch: s.dispatch, BaseContext: ctx, OnRelayFrame: relayFrame})
+	opts := PeerOptions{Dispatch: s.dispatch, BaseContext: ctx, OnRelayFrame: relayFrame}
+	var hooks ConnHooks
+	ready := make(chan struct{})
+	if onServe != nil {
+		opts.Request = func(ctx context.Context, method string) (context.Context, func()) {
+			<-ready
+			if hooks.Request == nil {
+				return ctx, nil
+			}
+			return hooks.Request(ctx, method)
+		}
+	}
+	peer := NewPeer(netConn, opts)
 	defer peer.Close()
 
-	s.mu.RLock()
-	onConnect := s.onConnect
-	s.mu.RUnlock()
 	if onConnect != nil {
 		if cleanup := onConnect(peer); cleanup != nil {
 			defer cleanup()
+		}
+	}
+	if onServe != nil {
+		hooks = onServe(peer)
+		close(ready)
+		if hooks.Cleanup != nil {
+			defer hooks.Cleanup()
 		}
 	}
 	<-peer.Done()

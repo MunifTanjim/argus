@@ -127,7 +127,7 @@ func compositeField(res json.RawMessage, field, nodeID string) (json.RawMessage,
 	if err != nil || id == "" {
 		return res, nil
 	}
-	return setStringField(res, field, session.CompositeID(nodeID, id))
+	return setField(res, field, session.CompositeID(nodeID, id))
 }
 
 // withOrigin stamps a session with its node origin + composite id and clears
@@ -170,7 +170,8 @@ func stringField(params json.RawMessage, field string) (string, error) {
 	return "", nil
 }
 
-func setStringField(params json.RawMessage, field, value string) (json.RawMessage, error) {
+// setField returns params, a JSON object, with field set to value.
+func setField(params json.RawMessage, field string, value any) (json.RawMessage, error) {
 	m := map[string]json.RawMessage{}
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &m); err != nil {

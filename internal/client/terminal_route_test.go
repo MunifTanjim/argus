@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"log"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -274,8 +275,8 @@ func TestE2EClientTerminalInputCBOR(t *testing.T) {
 	g.mu.Lock()
 	idp := n.identifyParams
 	g.mu.Unlock()
-	if len(idp) == 0 || string(idp[0]) != `{"capabilities":{"cbor":true}}` {
-		t.Errorf("identify params = %s, want capabilities.cbor true", idp)
+	if len(idp) == 0 || string(idp[0]) != `{"capabilities":{"cbor":true,"resume":true}}` {
+		t.Errorf("identify params = %s, want capabilities cbor and resume", idp)
 	}
 }
 
@@ -429,7 +430,13 @@ func TestHandleTermIDSkipsMarshalForTypedInput(t *testing.T) {
 			t.Errorf("handleTermID(%T) = %q, %v; want %q", tc.params, got, err, tc.want)
 		}
 	}
-	if n := testing.AllocsPerRun(100, func() { _, _ = handleTermID(typed) }); n != 0 {
+	// AllocsPerRun counts every goroutine's allocations, and other tests'
+	// links may still be running: take the quietest of a few runs.
+	n := math.Inf(1)
+	for range 5 {
+		n = min(n, testing.AllocsPerRun(1000, func() { _, _ = handleTermID(typed) }))
+	}
+	if n != 0 {
 		t.Errorf("handleTermID allocs = %v, want 0 (no JSON marshal)", n)
 	}
 }

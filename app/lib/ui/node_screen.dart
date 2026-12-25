@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../e2e/e2e.dart' show LinkFailure, viaGateway, viaSsh;
 import '../models/host_info.dart';
 import '../state/control.dart';
+import '../state/gateway.dart'
+    show nodeLinkFailuresProvider, nodeSshAskAgainProvider, nodeViasProvider;
 import '../state/host_api.dart';
 import '../state/projects_api.dart' show actionError;
 import 'duration_sheet.dart';
@@ -130,6 +133,29 @@ class _NodeScreenState extends ConsumerState<NodeScreen> {
     trailing: Text(value, style: TextStyle(color: context.tokens.textSecondary)),
   );
 
+  // Why the node is on the gateway rather than a direct link. A host key the
+  // user did not trust can be asked about again.
+  Widget _linkFailure(LinkFailure f) {
+    final hostKey = f.hostKey;
+    final askAgain = ref.watch(nodeSshAskAgainProvider);
+    return ListTile(
+      key: const Key('node-link-failure'),
+      contentPadding: EdgeInsets.zero,
+      title: Text(f.kind == viaSsh ? 'No SSH link' : 'No direct link'),
+      subtitle: Text(
+        f.reason,
+        style: TextStyle(color: context.tokens.textDim, fontSize: 11),
+      ),
+      trailing: hostKey == null || askAgain == null
+          ? null
+          : TextButton(
+              key: const Key('node-link-ask-again'),
+              onPressed: () => askAgain(hostKey),
+              child: const Text('Ask again'),
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final info = _info;
@@ -142,6 +168,10 @@ class _NodeScreenState extends ConsumerState<NodeScreen> {
         .firstOrNull;
     final wakelock = node?.hostWakelockSupported ?? false;
     final version = node?.version ?? '';
+    final via = ref.watch(nodeViasProvider)[widget.nodeId];
+    final failure = via == viaGateway
+        ? ref.watch(nodeLinkFailuresProvider)[widget.nodeId]
+        : null;
     return Scaffold(
       appBar: TopBar(title: Text(widget.label)),
       body: SafeArea(
@@ -158,6 +188,8 @@ class _NodeScreenState extends ConsumerState<NodeScreen> {
                     _row('Uptime', formatUptime(info.uptimeSeconds)),
                     if (info.battery != null) _row('Battery', formatBattery(info.battery!)),
                     if (version.isNotEmpty) _row('Version', version),
+                    if (via != null) _row('Via', via),
+                    if (failure != null) _linkFailure(failure),
                     UpgradeTile(
                       key: ValueKey('upgrade-${widget.nodeId}'),
                       nodeId: widget.nodeId,

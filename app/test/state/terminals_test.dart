@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:argus/models/terminal.dart';
@@ -49,5 +51,26 @@ void main() {
     final s = c.read(terminalsProvider);
     expect(s.terminals.single.id, 'A:@1');
     expect(s.error, contains('down'));
+  });
+
+  test('loads requested during a load fold into one rerun', () async {
+    final c = ProviderContainer();
+    addTearDown(c.dispose);
+    final n = c.read(terminalsProvider.notifier);
+    final release = Completer<void>();
+    var calls = 0;
+    final client = FakeGatewayClient((m, _) async {
+      calls++;
+      if (calls == 1) await release.future;
+      return {
+        'terminals': [_t('A', '@$calls')],
+      };
+    });
+    final first = n.load(client);
+    final rest = [for (var i = 0; i < 5; i++) n.load(client)];
+    release.complete();
+    await Future.wait([first, ...rest]);
+    expect(calls, 2);
+    expect(c.read(terminalsProvider).terminals.single.id, 'A:@2');
   });
 }

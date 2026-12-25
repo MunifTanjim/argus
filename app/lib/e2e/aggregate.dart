@@ -49,6 +49,12 @@ const Set<String> terminalHandleAddressed = {
   'terminal.input', 'terminal.resize', 'terminal.close',
 };
 
+/// Methods carrying the user's input, which must reach a node in the order it
+/// was sent, also across a link switch.
+const Set<String> inputMethods = {
+  'terminal.input', 'sessions.input', 'sessions.key',
+};
+
 /// Methods carrying a composite terminal_id the client splits and routes to a
 /// node. terminal.open joins them when it names a terminal_id.
 const Set<String> terminalAddressed = {'terminal.kill', 'terminal.rename'};

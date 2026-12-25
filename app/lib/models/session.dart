@@ -366,6 +366,36 @@ class Session {
         canPrompt: j['can_prompt'] as bool? ?? false,
       );
 
+  /// This session marked offline.
+  Session asOffline() => Session(
+        id: id,
+        agent: agent,
+        agentSessionId: agentSessionId,
+        name: name,
+        tmux: tmux,
+        cwd: cwd,
+        transcriptPath: transcriptPath,
+        status: status,
+        statusLabel: statusLabel,
+        statusSince: statusSince,
+        source: source,
+        frontend: frontend,
+        inputMode: inputMode,
+        repo: repo,
+        branch: branch,
+        workspaceId: workspaceId,
+        summary: summary,
+        interaction: interaction,
+        subagents: subagents,
+        shells: shells,
+        workflows: workflows,
+        nodeId: nodeId,
+        nodeLabel: nodeLabel,
+        offline: true,
+        canOpenTerminal: canOpenTerminal,
+        canPrompt: canPrompt,
+      );
+
   /// The label shown wherever a session needs a title: repo, else name, else id.
   String get displayTitle => (repo?.isNotEmpty ?? false)
       ? repo!

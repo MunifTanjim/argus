@@ -32,6 +32,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/selfupgrade"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/tailnet"
 	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/trustlog"
 	"github.com/MunifTanjim/argus/internal/trustpin"
@@ -40,6 +41,8 @@ import (
 
 // Node holds the wired-up core.
 type Node struct {
+	peerTiming peerTiming // test-only
+
 	reg         *registry.Registry
 	uploads     *uploadStore
 	mcpListener net.Listener
@@ -63,9 +66,15 @@ type Node struct {
 	label   string // human-friendly node name (e.g. hostname)
 	version string // binary version, reported to clients via identify/server.info
 
-	identity       e2e.KeyPair // node's Noise static keypair (E2E channel responder)
-	identityPubB64 string      // base64 public half, announced to the gateway
+	identity       e2e.KeyPair                              // node's Noise static keypair (E2E channel responder)
+	p2pEndpoints   atomic.Pointer[[]string]                 // direct URLs announced to the gateway
+	p2pSource      func(context.Context, []string) []string // recomputes p2pEndpoints from the bound listen addresses before each uplink dial; nil keeps them
+	identityPubB64 string                                   // base64 public half, announced to the gateway
 	e2ee           bool
+
+	p2pMu    sync.Mutex
+	p2pBound []string      // direct listen addresses currently bound; guarded by p2pMu
+	p2pKick  chan struct{} // signalled, buffered 1, when p2pBound changes
 
 	signer       trustlog.SignerKey // node's Ed25519 signer keypair (locked-mode trust log); zero when unset
 	signerPubB64 string             // base64 public half, announced to the gateway roster
@@ -88,9 +97,13 @@ type Node struct {
 	lastDisjointLogged bool                 // true when the last sync returned disjoint; suppresses repeat warnings; guarded by pinMu
 
 	activeResponder atomic.Pointer[relayResponder]
-	activeUplink    atomic.Pointer[api.Peer] // current gateway uplink peer for event-triggered pulls
-	peers           atomic.Pointer[peerPool] // channels to peer nodes on the current uplink; nil when down
-	roster          *peerRoster              // gateway roster mirror, never nil
+	master          atomic.Pointer[masterCred] // the gateway token; see SetMasterToken
+	activeUplink    atomic.Pointer[api.Peer]   // current gateway uplink peer for event-triggered pulls
+	peers           atomic.Pointer[peerPool]   // channels to peer nodes on the current uplink; nil when down
+	roster          *peerRoster                // gateway roster mirror, never nil
+	direct          *directSet                 // direct listener connections, never nil
+	sessions        *sessionStore              // resumable link sessions by token, never nil
+	tailnetD        tailnet.Daemon             // identifies direct callers; nil rejects all
 
 	// trustPullTrigger rate-limits pulls a gateway trustlog.changed hint can
 	// provoke, so one untrusted notification amplifies into at most one pull/window.
@@ -355,6 +368,25 @@ func (d *Node) SetIdentityKey(kp e2e.KeyPair) {
 	d.identityPubB64 = base64.StdEncoding.EncodeToString(kp.Public)
 }
 
+// SetP2PEndpoints sets the direct URLs announced in node.identify.
+func (d *Node) SetP2PEndpoints(urls []string) { d.p2pEndpoints.Store(&urls) }
+
+// SetP2PEndpointSource makes the node recompute its direct URLs before each
+// uplink dial, so URLs that were unavailable at startup (tailscaled not yet
+// up) are announced on the next connect. src gets the listen addresses
+// ListenP2P has bound; while none is bound the node announces no URLs and src
+// is not called. Call before ConnectGateway.
+func (d *Node) SetP2PEndpointSource(src func(ctx context.Context, bound []string) []string) {
+	d.p2pSource = src
+}
+
+func (d *Node) advertisedEndpoints() []string {
+	if p := d.p2pEndpoints.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
 // SetE2EE toggles the blind-relay uplink; default false uses the plaintext uplink. Call before ConnectGateway.
 func (d *Node) SetE2EE(enabled bool) { d.e2ee = enabled }
 
@@ -382,11 +414,71 @@ func (d *Node) Quarantined() bool { return d.trustGate.Tripped() }
 func (d *Node) localDisabled() bool { return d.localDisabledFlag.Load() }
 
 // reevaluateTrustChannels drops live client channels no longer authorized after a
-// trust-store advance. No-op when no uplink responder is active.
+// trust-store or quarantine change, on the uplink and on every direct link, and
+// the direct peer channels this node opened to nodes it no longer accepts.
 func (d *Node) reevaluateTrustChannels() {
 	if r := d.activeResponder.Load(); r != nil {
 		r.reevaluate()
 	}
+	for _, r := range d.directResponders() {
+		r.reevaluate()
+	}
+	d.peers.Load().reevaluate()
+	d.endUnauthorizedSessions()
+}
+
+// endUnauthorizedSessions ends the channel sessions, detached or moved to
+// another link, that admission no longer allows: the channel rechecks find
+// only the sessions their channels still hold. A quarantined node ends every
+// session but the owner's; otherwise the trust store decides on a client's key
+// and, with E2EE, on a peer's roster key.
+func (d *Node) endUnauthorizedSessions() {
+	if d.rejectsChannels() {
+		d.sessions.endWhere(func(s *linkSession) bool { return !s.principal.owner })
+		return
+	}
+	if authorized := d.keyAuthorizer(); authorized != nil {
+		d.sessions.endUnauthorized(authorized, d.peerKey)
+	}
+}
+
+// peerKey returns the identity key the roster lists for node id, the key its
+// E2EE channels open with; nil if none, or in plaintext mode, where a peer
+// channel carries no key.
+func (d *Node) peerKey(id string) []byte {
+	if !d.e2ee {
+		return nil
+	}
+	n, ok := d.roster.get(id)
+	if !ok || n.IdentityPubKey == "" {
+		return nil
+	}
+	key, err := base64.StdEncoding.DecodeString(n.IdentityPubKey)
+	if err != nil {
+		return nil
+	}
+	return key
+}
+
+// keyAuthorizer is the rule a client's Noise key must pass to hold a channel,
+// or nil when every key passes: a quarantined node accepts none; open mode
+// (no trust store), a disabled store and the local-disable flag accept all;
+// otherwise the trust store decides.
+func (d *Node) keyAuthorizer() func(key []byte) bool {
+	if d.rejectsChannels() {
+		return func([]byte) bool { return false }
+	}
+	st := d.trust.Load()
+	if st == nil || st.Disabled() || d.localDisabled() {
+		return nil
+	}
+	return st.DeviceAuthorized
+}
+
+// keyAuthorized reports whether key passes keyAuthorizer.
+func (d *Node) keyAuthorized(key []byte) bool {
+	authorized := d.keyAuthorizer()
+	return authorized == nil || authorized(key)
 }
 
 // remoteDispatch rejects lock.*, orch.* and server.stop (local-only) and dispatches the rest.
@@ -414,11 +506,19 @@ func (d *Node) peerDispatch() api.DispatchFunc {
 
 // uplinkDispatch answers only node.identify and ping. Ping must pass so the gateway's
 // keepalive probe is not counted a failure that tears the uplink down.
-func (d *Node) uplinkDispatch() api.DispatchFunc {
+func (d *Node) uplinkDispatch(link *uplinkLink) api.DispatchFunc {
 	full := d.remoteDispatch()
 	return func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
-		case api.MethodNodeIdentify, api.MethodPing:
+		case api.MethodNodeIdentify:
+			link.waitEndpoints(ctx)
+			res, err := full(ctx, method, params)
+			if r, ok := res.(api.IdentifyResult); ok && err == nil {
+				p, _ := api.Decode[api.IdentifyParams](params)
+				d.identified(link, p.Capabilities != nil && p.Capabilities.P2P, r.P2PEndpoints)
+			}
+			return res, err
+		case api.MethodPing:
 			return full(ctx, method, params)
 		default:
 			return nil, &api.RPCError{Code: api.CodeMethodNotFound, Message: "method not found: " + method}
@@ -544,6 +644,7 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 	caps.HostWakelock = wakelock.Supported()
 	caps.CBOR = true
 	caps.CrossNodeOrch = crossNodeOrchVersion
+	caps.P2P = true
 
 	d := &Node{
 		reg: reg, uploads: newUploadStore(uploadDir(config.RuntimeDir, os.TempDir()), uploadMaxTotal, uploadTTL, time.Now),
@@ -566,11 +667,14 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 		terms:        map[api.Notifier]*connTerms{},
 		sessionTerms: map[string]*term{},
 		resuming:     map[string]string{},
+		p2pKick:      make(chan struct{}, 1),
+		sessions:     newSessionStore(sessionGrace, sessionRingBytes),
 	}
 	d.paneOf = func(ctx context.Context, pid int) (session.TmuxServer, string, error) {
 		return procwalk.PaneOf(ctx, clients, pid)
 	}
 	d.roster = newPeerRoster(func() string { return d.id })
+	d.direct = newDirectSet()
 	d.notifier = push.NewOSNotifier(nil, nil)
 	d.scripts = wsscript.NewRunner(d.notifyProjectsChanged)
 	d.revealFn = func(ctx context.Context, c *tmux.Client, paneID string) error {
@@ -584,16 +688,68 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 
 	srv := api.NewServer()
 	d.registerHandlers(srv)
-	srv.OnConnect(d.streamRegistry)
+	srv.OnServe(d.serveSocket)
 
 	d.server = srv
 	return d
 }
 
+// serveSocket gives a local socket connection (a local client, or an SSH link
+// through argus bridge) an owner session, held like a channel holds one: its
+// requests name the session as notifier and may resume or end sessions. On
+// disconnect the session detaches if its client declared resume, else ends.
+func (d *Node) serveSocket(p *api.Peer) api.ConnHooks {
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &sessionHold{ctx: ctx}
+	h.sink = &socketSink{peer: p, hold: h}
+	sess := d.sessions.create(principal{owner: true}, "", h.sink)
+	h.sess.Store(sess)
+	sess.addLink(h)
+	d.streamSession(sess)
+	return api.ConnHooks{
+		Request: func(ctx context.Context, method string) (context.Context, func()) {
+			r := newLinkReq(nil, h, h.sess.Load(), method)
+			return r.ctx(ctx), r.done
+		},
+		Cleanup: func() {
+			cancel()
+			d.sessions.release(h.sess.Load(), h.sink)
+		},
+	}
+}
+
+// socketSink is a local socket connection's sink for the session it holds.
+type socketSink struct {
+	peer *api.Peer
+	hold *sessionHold
+}
+
+var (
+	_ sessionSink        = (*socketSink)(nil)
+	_ api.CBORNegotiator = (*socketSink)(nil)
+)
+
+func (k *socketSink) SetRemoteCBOR(ok bool) { k.peer.SetRemoteCBOR(ok) }
+
+func (k *socketSink) remoteCBOR() bool { return k.peer.RemoteCBOR() }
+
+// closeLink closes the connection for an admission reason.
+func (k *socketSink) closeLink() {
+	k.hold.admissionClosed.Store(true)
+	k.peer.Close()
+}
+
+func (k *socketSink) sendNote(method string, seq uint64, enc api.Encoding, params []byte) error {
+	return k.peer.NotifyEncoded(method, seq, enc, params)
+}
+
+// streamSession streams the registry to sess until it ends.
+func (d *Node) streamSession(sess *linkSession) {
+	context.AfterFunc(sess.Context(), d.streamRegistry(sess))
+}
+
 // streamRegistry pushes the current session snapshot to n, then every subsequent
-// registry change, until the returned stop func runs. Both transports use it: a
-// direct socket connection (via OnConnect) and an E2E channel terminated from the
-// gateway uplink.
+// registry change, until the returned stop func runs.
 func (d *Node) streamRegistry(n api.Notifier) func() {
 	d.registerConn(n)
 	events, cancel := d.reg.Subscribe()

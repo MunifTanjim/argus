@@ -99,6 +99,16 @@ void main() {
     expect(reason, TerminalExitReason.evicted);
   });
 
+  test('terminal.exited with reason=detached fires onExited with detached',
+      () async {
+    TerminalExitReason? reason;
+    final a = start(onExited: (r) => reason = r);
+    incoming.add(RpcMessage.fromJson(jsonDecode(
+        '{"jsonrpc":"2.0","method":"terminal.exited","params":{"term_id":"${a.termId}","reason":"detached"}}')));
+    await Future<void>.delayed(Duration.zero);
+    expect(reason, TerminalExitReason.detached);
+  });
+
   test('send emits terminal.input with base64 data', () {
     final a = start();
     a.send([3]); // ctrl-c

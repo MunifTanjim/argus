@@ -357,10 +357,11 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 	switch s.step {
 	case spawnStepNode:
 		cards := nodeChoiceCards(s.nodes, s.cursor, cardW, func(n api.NodeInfo) string {
-			if !n.Capabilities.SpawnSession {
-				return "no tmux" // disabled: can't spawn here
+			sub := viaLabel(m.nodeVias[n.ID])
+			if !n.Capabilities.SpawnSession { // disabled: can't spawn here
+				return strings.TrimSuffix("no tmux · "+sub, " · ")
 			}
-			return ""
+			return sub
 		})
 		body = StyleSecondaryBold.Render("Spawn on which node?") + "\n\n" +
 			renderCardList(c.below(4), "spawn", cards, s.cursor, max(1, avail-2), true)
@@ -466,6 +467,14 @@ func (s spawnComp) footerText(c *ctx) string {
 		return dimStyle.Render("" + c.m.keyTextOn(s.section(), spawnKeys.Filter) + " filter · enter select · " + esc)
 	}
 	return dimStyle.Render("enter select · esc cancel")
+}
+
+// viaLabel names a node's link, as "via tcp"; "" when it has none.
+func viaLabel(via string) string {
+	if via == "" {
+		return ""
+	}
+	return "via " + via
 }
 
 // nodeChoiceCards renders one card per node. sub, when set, gives a node's

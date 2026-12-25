@@ -97,3 +97,55 @@ func TestServerNotifiesClient(t *testing.T) {
 		t.Fatal("client never received notification")
 	}
 }
+
+type serveKey struct{}
+
+// OnServe's Request hook wraps every request, its after runs once the reply
+// is on the wire, and no request is dispatched before the hook returns.
+func TestServerOnServeWrapsRequests(t *testing.T) {
+	s := NewServer()
+	release := make(chan struct{})
+	s.OnServe(func(p *Peer) ConnHooks {
+		<-release
+		return ConnHooks{Request: func(ctx context.Context, _ string) (context.Context, func()) {
+			return context.WithValue(ctx, serveKey{}, "wrapped"), func() { _ = p.Notify("after", nil) }
+		}}
+	})
+	s.Handle("echo", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		v, _ := ctx.Value(serveKey{}).(string)
+		return v, nil
+	})
+	nodeEnd, clientEnd := net.Pipe()
+	go s.ServeConn(nodeEnd)
+	order := make(chan string, 4)
+	c := NewPeer(clientEnd, PeerOptions{OnNotify: func(n Notification) { order <- n.Method }})
+	defer c.Close()
+
+	var got string
+	done := make(chan error, 1)
+	go func() {
+		done <- c.CallContextWith(context.Background(), "echo", nil, &got, CallHooks{Inline: func(Encoding, json.RawMessage, *RPCError) { order <- "reply" }})
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("request served before OnServe returned (err %v)", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("call: %v", err)
+	}
+	if got != "wrapped" {
+		t.Fatalf("handler saw %q, want the hook's context", got)
+	}
+	for _, want := range []string{"reply", "after"} {
+		select {
+		case m := <-order:
+			if m != want {
+				t.Fatalf("got %q, want %q", m, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("no %q", want)
+		}
+	}
+}

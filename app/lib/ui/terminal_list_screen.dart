@@ -6,11 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/result.dart';
 import '../data/session_repository.dart';
 import '../state/control.dart';
+import '../state/gateway.dart' show nodeViasProvider;
 import '../state/grouping.dart';
 import '../state/terminals.dart';
 import 'fold_header.dart';
 import 'shell_drawer.dart';
 import 'terminal_tile.dart';
+import 'theme.dart';
 import 'top_bar.dart';
 
 class TerminalListScreen extends ConsumerWidget {
@@ -27,6 +29,7 @@ class TerminalListScreen extends ConsumerWidget {
     if (!context.mounted) return;
     String? nodeId;
     if (nodes.length > 1) {
+      final vias = ref.read(nodeViasProvider);
       nodeId = await showDialog<String>(
         context: context,
         builder: (ctx) => SimpleDialog(
@@ -35,7 +38,20 @@ class TerminalListScreen extends ConsumerWidget {
             for (final n in nodes)
               SimpleDialogOption(
                 onPressed: () => Navigator.of(ctx).pop(n.id),
-                child: Text(n.label),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(n.label),
+                    if (vias[n.id] case final via?)
+                      Text(
+                        'via $via',
+                        style: TextStyle(
+                          color: ctx.tokens.textDim,
+                          fontSize: 11,
+                        ),
+                      ),
+                  ],
+                ),
               ),
           ],
         ),
