@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'ssh_gateway.dart';
 import 'ssh_hostkey_store.dart';
@@ -65,6 +67,7 @@ class NodeSshSettings {
 /// destinations by node id or label.
 Map<String, String> parseNodeSshLines(String text) {
   final out = <String, String>{};
+  final seen = <String>{};
   for (final raw in const LineSplitter().convert(text)) {
     final line = raw.trim();
     if (line.isEmpty) continue;
@@ -75,6 +78,8 @@ Map<String, String> parseNodeSshLines(String text) {
       throw FormatException('expected "node = ssh://host"', line);
     }
     parseSshNodeTarget(url);
+    final lower = name.toLowerCase();
+    if (!seen.add(lower)) throw FormatException('duplicate node name', line);
     out[name] = url;
   }
   return out;
@@ -90,9 +95,94 @@ abstract interface class NodeBridge {
   Future<void> close();
 }
 
+/// What a bridge's command reported: [exit] is its exit status once it has
+/// exited, else null; [stderr] is the tail of its stderr, maybe empty.
+typedef BridgeReport = ({String? exit, String stderr});
+
+/// What a bridge reports about why its command ended, for error messages.
+abstract interface class BridgeDiagnostics {
+  Future<BridgeReport> diagnostics();
+}
+
+/// How much of a command's stderr is kept for error messages.
+const stderrTailSize = 4 << 10;
+
+/// The last [stderrTailSize] bytes of a command's stderr, in a ring: a chunk
+/// costs a copy of itself, at most [stderrTailSize] bytes.
+class StderrTail {
+  final _ring = Uint8List(stderrTailSize);
+  int _start = 0; // index of the oldest byte
+  int _len = 0;
+
+  void add(List<int> data) {
+    var from = 0;
+    if (data.length >= stderrTailSize) {
+      from = data.length - stderrTailSize;
+      _start = _len = 0;
+    }
+    for (var i = from; i < data.length;) {
+      final end = (_start + _len) % stderrTailSize;
+      final n = min(data.length - i, stderrTailSize - end);
+      _ring.setRange(end, end + n, data, i);
+      i += n;
+      final over = _len + n - stderrTailSize;
+      if (over > 0) {
+        _start = (_start + over) % stderrTailSize;
+        _len = stderrTailSize;
+      } else {
+        _len += n;
+      }
+    }
+  }
+
+  String get text {
+    final first = min(_len, stderrTailSize - _start);
+    final b = Uint8List(_len)
+      ..setRange(0, first, _ring, _start)
+      ..setRange(first, _len, _ring);
+    return utf8.decode(b, allowMalformed: true).trim();
+  }
+}
+
+/// What a command that ends with [done] reported, waiting up to [wait] for it
+/// to exit: its exit status from [exitCode], null while it still runs, and
+/// [tail] of its stderr.
+@visibleForTesting
+Future<BridgeReport> bridgeReport(
+  Future<void> done,
+  int? Function() exitCode,
+  StderrTail tail, {
+  Duration wait = SshBridge.explainWait,
+}) async {
+  try {
+    await done.timeout(wait);
+  } catch (_) {}
+  final code = exitCode();
+  return (
+    exit: code == null ? null : (code == 0 ? 'exited' : 'exit status $code'),
+    stderr: tail.text,
+  );
+}
+
+/// The profile has node SSH destinations but no key to log in with.
+class NodeSshKeyMissingException implements Exception {
+  const NodeSshKeyMissingException();
+
+  @override
+  String toString() => 'no SSH key for node links';
+}
+
 /// The user did not trust a node host's first-seen key.
 class HostKeyDeclinedException extends SshTunnelException {
-  HostKeyDeclinedException(super.message);
+  HostKeyDeclinedException(super.message, {this.hostKey});
+
+  /// The key not trusted, as `host:port fingerprint`.
+  final String? hostKey;
+}
+
+/// A node host's first-seen key is waiting for the user's answer.
+class HostKeyPendingException extends SshTunnelException {
+  HostKeyPendingException(super.message);
 }
 
 /// The host-key check of one node SSH connection: pinned keys must match, a
@@ -131,6 +221,7 @@ class NodeHostKeyCheck {
       case HostKeyDecision.declined:
         failure = HostKeyDeclinedException(
           'host key for $hostPort ($fingerprint) was not trusted',
+          hostKey: '$hostPort $fingerprint',
         );
     }
     return false;
@@ -149,14 +240,17 @@ typedef SshBridgeOpen =
 
 /// A remote command's stdio over SSH. Closing it closes the exec channel and
 /// the SSH connection.
-class SshBridge implements NodeBridge {
+class SshBridge implements NodeBridge, BridgeDiagnostics {
   SshBridge._(this._client, this._session) {
-    // Unread stderr would pile up.
-    _session.stderr.listen((_) {}, onError: (Object _) {});
+    _session.stderr.listen(_stderr.add, onError: (Object _) {});
   }
+
+  /// How long [diagnostics] waits for the command to exit.
+  static const explainWait = Duration(seconds: 2);
 
   final SSHClient _client;
   final SSHSession _session;
+  final _stderr = StderrTail();
   bool _closed = false;
 
   static Future<SshBridge> open(
@@ -195,11 +289,17 @@ class SshBridge implements NodeBridge {
   @override
   Stream<Uint8List> get stream => _session.stdout;
 
+  /// Waits briefly for the command to exit: a link that closes has usually
+  /// just failed.
+  @override
+  Future<BridgeReport> diagnostics() =>
+      bridgeReport(_session.done, () => _session.exitCode, _stderr);
+
   @override
   void add(List<int> data) {
     if (_closed) return;
     try {
-      _session.stdin.add(Uint8List.fromList(data));
+      _session.stdin.add(data is Uint8List ? data : Uint8List.fromList(data));
     } catch (_) {
       // The channel already ended; its stream's end closes the link.
     }

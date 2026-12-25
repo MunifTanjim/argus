@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,8 @@ import 'package:argus/e2e/e2e.dart';
 import 'package:argus/transport/frame_reader.dart';
 import 'package:argus/transport/jsonrpc.dart';
 import 'package:cbor/simple.dart';
+
+import 'loopback.dart' show sealPlainNotificationSeq;
 
 RelayFrame _parseCbor(Uint8List framed) => RelayFrame.fromMessage(
   RpcMessage.fromCbor(cbor.decode(framed.sublist(5)) as Map),
@@ -107,5 +110,70 @@ void main() {
     );
     expect(err.error!.code, -32000);
     expect(err.error!.message, 'boom');
+  });
+
+  test('seq round trip', () {
+    final c = Channel.plain('c1');
+    final params = utf8.encode('{"n":1}');
+    final f = RelayFrame.parse(sealPlainNotificationSeq('c1', 'm', 9, params));
+    expect(f.route!.seq, 9);
+    expect(c.openParams(f), equals(params));
+  });
+
+  test('seq mismatch rejected', () {
+    final c = Channel.plain('c1');
+    final j =
+        jsonDecode(
+              utf8.decode(
+                sealPlainNotificationSeq('c1', 'm', 9, utf8.encode('{}')),
+              ),
+            )
+            as Map<String, dynamic>;
+    (j['route'] as Map)['seq'] = 10;
+    final f = RelayFrame.parse(utf8.encode(jsonEncode(j)));
+    expect(() => c.openParams(f), throwsFormatException);
+    (j['route'] as Map)['seq'] = 9;
+    j['body'] = base64.encode(utf8.encode('{}'));
+    final short = RelayFrame.parse(utf8.encode(jsonEncode(j)));
+    expect(() => c.openParams(short), throwsFormatException);
+  });
+
+  test('cbor numbered notification opens', () {
+    final c = Channel.plain('c1');
+    final params = Uint8List.fromList(cbor.encode({'term_id': 't1'}));
+    Uint8List frame(int routeSeq, int prefixSeq) {
+      final inner = seqPrefixed(prefixSeq, params);
+      return frameCbor(
+        Uint8List.fromList(
+          cbor.encode({
+            'jsonrpc': '2.0',
+            'method': 'terminal.output',
+            'route': {'chan_id': 'c1', 'seq': routeSeq},
+            'body': inner,
+          }),
+        ),
+      );
+    }
+
+    final f = _parseCbor(frame(9, 9));
+    expect(f.cbor, isTrue);
+    expect(f.route!.seq, 9);
+    expect(cbor.decode(c.openParams(f)), {'term_id': 't1'});
+    expect(() => c.openParams(_parseCbor(frame(9, 10))), throwsFormatException);
+  });
+
+  test('go vector opens', () {
+    final v =
+        jsonDecode(
+              File(
+                '../internal/api/testdata/seq_frame.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    final f = RelayFrame.parse(utf8.encode(v['frame'] as String));
+    expect(f.route!.chanId, v['chan_id']);
+    expect(f.route!.seq, v['seq']);
+    final params = Channel.plain(v['chan_id'] as String).openParams(f);
+    expect(jsonDecode(utf8.decode(params)), v['params']);
   });
 }
