@@ -363,7 +363,9 @@ func (r *Registry) ReconcileSessions(agent string, found []DiscoveredSession) {
 		r.overlayLive(s)
 		r.overlayRunning(s)
 		r.refreshInput(s)
-		applyStatusHint(s, f.StatusHint)
+		// A preset id alone is not the agent's own report: a Claude at its
+		// startup prompts has not written its session file yet.
+		applyStatusHint(s, f.StatusHint, f.AgentSessionID == "" && agentSessionID != "")
 
 		evType := EventUpdated
 		if created {
@@ -532,8 +534,9 @@ func keepExistingTranscript(cur, discovered string) bool {
 
 // applyStatusHint seeds a transcript-derived status onto a still-provisional session
 // (StatusDiscovered/StatusStarting only). An idle hint also synthesizes an idle
-// Interaction so clients show the compose. Caller holds r.mu.
-func applyStatusHint(s *session.Session, hint session.Status) {
+// Interaction so clients show the compose. presetOnly reports that s has only
+// the id argus preset at spawn, not one the agent reported. Caller holds r.mu.
+func applyStatusHint(s *session.Session, hint session.Status, presetOnly bool) {
 	if s.Status != session.StatusDiscovered && s.Status != session.StatusStarting {
 		return
 	}
@@ -541,7 +544,7 @@ func applyStatusHint(s *session.Session, hint session.Status) {
 		if s.Tmux.PaneID == "" {
 			return // no pane = can't type into it, leave discovered
 		}
-		if s.AgentSessionID == "" {
+		if s.AgentSessionID == "" || presetOnly {
 			setStatus(s, session.StatusStarting) // pane still at a startup gate, not ready
 			return
 		}

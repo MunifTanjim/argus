@@ -421,6 +421,24 @@ func TestPresetAgentSessionNamesPaneOnlySession(t *testing.T) {
 	}
 }
 
+// A spawned Claude at its startup prompts (trust, theme, login) has not
+// written its own session file yet, so the preset id alone must not make the
+// session ready for input.
+func TestPresetAgentSessionKeepsPaneOnlyStarting(t *testing.T) {
+	r := New()
+	r.PresetAgentSession("claude", session.TmuxServerArgus, "%9", "u1")
+	r.ReconcileSessions("claude", []DiscoveredSession{{HasPane: true, Server: session.TmuxServerArgus, PaneID: "%9"}})
+	s, _ := r.Get("argus:%9")
+	if s.Status != session.StatusStarting || s.Interaction != nil {
+		t.Fatalf("status = %q, interaction = %+v; want starting and none", s.Status, s.Interaction)
+	}
+	// Past the prompts, Claude reports the preset id itself.
+	r.ReconcileSessions("claude", []DiscoveredSession{{HasPane: true, Server: session.TmuxServerArgus, PaneID: "%9", AgentSessionID: "u1"}})
+	if s, _ := r.Get("argus:%9"); s.Status != session.StatusIdle {
+		t.Fatalf("status after the agent reported its id = %q, want idle", s.Status)
+	}
+}
+
 func TestPresetAgentSessionAppliesToRegisteredPane(t *testing.T) {
 	r := New()
 	r.ReconcileSessions("claude", []DiscoveredSession{tmuxDisc("", "%9", "a", session.TmuxServerArgus)})
