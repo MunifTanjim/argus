@@ -84,6 +84,19 @@ func (s *spawnComp) enterPrompt(c *ctx) tea.Cmd {
 	s.prompt = newSpawnPromptArea()
 	s.prompt.SetWidth(historyWidth(c.m.bodyWidth()))
 	s.prompt.SetHeight(max(1, c.m.bodyHeight()-6))
+	s.name, s.nameFocus = newTextInput(), false
+	s.name.Placeholder = "none"
+	return s.prompt.Focus()
+}
+
+// toggleNameFocus moves focus between the name field and the prompt.
+func (s *spawnComp) toggleNameFocus() tea.Cmd {
+	s.nameFocus = !s.nameFocus
+	if s.nameFocus {
+		s.prompt.Blur()
+		return s.name.Focus()
+	}
+	s.name.Blur()
 	return s.prompt.Focus()
 }
 
@@ -154,6 +167,10 @@ func (s spawnComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 		}
 	case tea.PasteMsg:
 		switch {
+		case s.step == spawnStepPrompt && s.nameFocus:
+			var cmd tea.Cmd
+			s.name, cmd = s.name.Update(msg)
+			return s, cmd
 		case s.step == spawnStepPrompt:
 			s.prompt.SetValue(s.prompt.Value() + msg.Content)
 		case s.step == spawnStepDir && s.custom:
@@ -277,17 +294,29 @@ func (s spawnComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, b
 			cmd = s.startCustom(c)
 		}
 	case spawnStepPrompt:
-		if msg.String() == "enter" {
+		switch msg.String() {
+		case "tab", "shift+tab":
+			cmd = s.toggleNameFocus()
+		case "enter":
 			if strings.TrimSpace(s.prompt.Value()) == "" {
-				break // mandatory: don't spawn without a prompt
+				// mandatory: don't spawn without a prompt
+				if s.nameFocus {
+					cmd = s.toggleNameFocus()
+				}
+				break
 			}
 			endFlow(c, s)
 			cmd = c.m.spawnCmd(api.SpawnParams{
-				NodeID: s.nodeID, Cwd: strings.TrimSpace(s.cwd.Value()), Agent: s.agent, Model: s.model, Prompt: s.prompt.Value(),
+				NodeID: s.nodeID, Cwd: strings.TrimSpace(s.cwd.Value()), Agent: s.agent, Model: s.model,
+				Name: strings.TrimSpace(s.name.Value()), Prompt: s.prompt.Value(),
 			})
-			break
+		default:
+			if s.nameFocus {
+				s.name, cmd = s.name.Update(msg)
+			} else {
+				s.prompt, cmd = s.prompt.Update(msg)
+			}
 		}
-		s.prompt, cmd = s.prompt.Update(msg)
 	}
 	return s, cmd, true
 }
@@ -387,8 +416,12 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 		body = head + "\n\n" +
 			renderCardList(c.below(2+rows), "spawn", cards, s.cursor, max(1, avail-rows), true)
 	case spawnStepPrompt:
-		head := StyleSecondaryBold.Render("Initial prompt") + " " + dimStyle.Render("(required)")
-		rows := avail - 2
+		in := s.name
+		in.SetWidth(cardW)
+		nameHead := StyleSecondaryBold.Render("Name") + " " + dimStyle.Render("(optional)")
+		head := nameHead + "\n" + in.View() + "\n\n" +
+			StyleSecondaryBold.Render("Initial prompt") + " " + dimStyle.Render("(required)")
+		rows := avail - 5
 		if s.fixedCwd { // the dir step was skipped, so say where it runs
 			head += "\n" + dimStyle.Render("in "+truncateLeft(s.cwd.Value(), max(1, cardW-3)))
 			rows--
@@ -424,8 +457,10 @@ func (s spawnComp) footerText(c *ctx) string {
 		return dimStyle.Render("esc cancel")
 	case s.step == spawnStepDir && s.custom:
 		return dimStyle.Render(dirInputHint)
+	case s.step == spawnStepPrompt && s.nameFocus:
+		return dimStyle.Render("enter launch · tab prompt · esc cancel")
 	case s.step == spawnStepPrompt:
-		return dimStyle.Render("enter launch · shift+enter/^j newline · esc cancel")
+		return dimStyle.Render("enter launch · tab name · shift+enter/^j newline · esc cancel")
 	case s.step == spawnStepDir || s.step == spawnStepModel:
 		esc := "esc cancel"
 		if s.query != "" {

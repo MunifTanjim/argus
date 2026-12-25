@@ -2,12 +2,12 @@
 ────────────────────────────────────┬───────────────────────────────────────────────────────────────────────────────────
  Projects  Sessions                 │ new session
                                     │
-▎󰋜 Home                          3  │ Initial prompt (required)
- HOME                             ⌄ │
- ⌄ argus                            │  
-   󰉋 repo                  main  2  │                                                                                  
-    repo-feat          feature  1  │                                                                                  
-                                    │                                                                                  
+▎󰋜 Home                          3  │ Name (optional)
+ HOME                             ⌄ │ none                                                                              
+ ⌄ argus                            │
+   󰉋 repo                  main  2  │ Initial prompt (required)
+    repo-feat          feature  1  │
+                                    │  
                                     │                                                                                  
                                     │                                                                                  
                                     │                                                                                  
@@ -27,4 +27,4 @@
                                     │                                                                                  
                                     │                                                                                  
 ────────────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────
-                                   enter launch · shift+enter/^j newline · esc cancel
+                             enter launch · tab name · shift+enter/^j newline · esc cancel
