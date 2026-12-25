@@ -31,6 +31,7 @@ type spawnPickClient struct {
 	spawnAgent  string
 	spawnModel  string
 	spawnPrompt string
+	spawnName   string
 }
 
 func (c *spawnPickClient) Call(method string, params, out any) error {
@@ -73,6 +74,7 @@ func (c *spawnPickClient) Call(method string, params, out any) error {
 			c.spawnAgent = sp.Agent
 			c.spawnModel = sp.Model
 			c.spawnPrompt = sp.Prompt
+			c.spawnName = sp.Name
 		}
 	}
 	return nil
@@ -159,6 +161,47 @@ func TestSpawnMultiNodeRoutesAndPicksDir(t *testing.T) {
 	runCmd(cmd)
 	if !c.spawnCalled || c.spawnNodeID != "beta" || c.spawnCwd != "/beta/1" || c.spawnPrompt != "fix it" {
 		t.Fatalf("spawn node=%q cwd=%q prompt=%q", c.spawnNodeID, c.spawnCwd, c.spawnPrompt)
+	}
+}
+
+// Tab moves between the prompt and the name field, and the name goes with the
+// spawn.
+func TestSpawnPromptStepTakesName(t *testing.T) {
+	c := &spawnPickClient{projects: []session.HistoryProject{{Label: "p", Cwd: "/p"}}}
+	m := openSpawn(t, c)
+	m.width, m.height = 80, 24
+	mm, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) // dir → prompt
+	m = mm.(model)
+	if spawnOf(m).nameFocus {
+		t.Fatal("the prompt must have focus first")
+	}
+	m = typeText(m, "fix it")
+	mm, _ = m.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = typeText(mm.(model), " reviewer ")
+	if s := spawnOf(m); s.name.Value() != " reviewer " || s.prompt.Value() != "fix it" {
+		t.Fatalf("name = %q, prompt = %q", s.name.Value(), s.prompt.Value())
+	}
+	if !strings.Contains(viewText(m), "Name (optional)") {
+		t.Fatalf("the step must show the name field:\n%s", viewText(m))
+	}
+	_, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) // enter launches from the name field too
+	runCmd(cmd)
+	if !c.spawnCalled || c.spawnName != "reviewer" || c.spawnPrompt != "fix it" {
+		t.Fatalf("spawn called=%v name=%q prompt=%q", c.spawnCalled, c.spawnName, c.spawnPrompt)
+	}
+}
+
+// Enter in the name field with no prompt yet moves to the prompt.
+func TestSpawnNameEnterWithoutPromptFocusesPrompt(t *testing.T) {
+	c := &spawnPickClient{projects: []session.HistoryProject{{Label: "p", Cwd: "/p"}}}
+	m := openSpawn(t, c)
+	mm, _ := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) // dir → prompt
+	mm, _ = mm.(model).handleKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	m = typeText(mm.(model), "reviewer")
+	mm, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	runCmd(cmd)
+	if c.spawnCalled || spawnOf(mm.(model)).nameFocus {
+		t.Fatalf("spawned=%v nameFocus=%v; want no spawn and the prompt focused", c.spawnCalled, spawnOf(mm.(model)).nameFocus)
 	}
 }
 

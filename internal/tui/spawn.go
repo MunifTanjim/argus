@@ -5,6 +5,7 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textarea"
+	"charm.land/bubbles/v2/textinput"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -58,6 +59,8 @@ type spawnState struct {
 	custom       bool                     // dir step: free-text path entry active
 	cwd          dirInput                 // resolved working directory
 	prompt       textarea.Model           // initial prompt (mandatory; multi-line via shift+enter)
+	name         textinput.Model          // prompt step: session name (optional)
+	nameFocus    bool                     // prompt step: the name field has focus, not the prompt
 	fixedCwd     bool                     // cwd preset by the caller; skip the dir step
 	presetPrompt string                   // seeds the prompt step
 }
