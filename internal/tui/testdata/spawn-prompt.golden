@@ -5,7 +5,7 @@
 ▎󰋜 Home                          3  │ Name (optional)
  HOME                             ⌄ │ none                                                                              
  ⌄ argus                            │
-   󰉋 repo                  main  2  │ Initial prompt (required)
+   󰉋 repo                  main  2  │ Initial prompt (optional)
     repo-feat          feature  1  │
                                     │  
                                     │                                                                                  

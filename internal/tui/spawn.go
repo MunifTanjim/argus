@@ -58,7 +58,7 @@ type spawnState struct {
 	query        string                   // model and dir steps: shown rows match this
 	custom       bool                     // dir step: free-text path entry active
 	cwd          dirInput                 // resolved working directory
-	prompt       textarea.Model           // initial prompt (mandatory; multi-line via shift+enter)
+	prompt       textarea.Model           // initial prompt (optional; multi-line via shift+enter)
 	name         textinput.Model          // prompt step: session name (optional)
 	nameFocus    bool                     // prompt step: the name field has focus, not the prompt
 	fixedCwd     bool                     // cwd preset by the caller; skip the dir step

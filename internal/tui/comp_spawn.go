@@ -298,17 +298,14 @@ func (s spawnComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, b
 		case "tab", "shift+tab":
 			cmd = s.toggleNameFocus()
 		case "enter":
-			if strings.TrimSpace(s.prompt.Value()) == "" {
-				// mandatory: don't spawn without a prompt
-				if s.nameFocus {
-					cmd = s.toggleNameFocus()
-				}
-				break
-			}
 			endFlow(c, s)
+			prompt := s.prompt.Value()
+			if strings.TrimSpace(prompt) == "" {
+				prompt = "" // blank: start with no prompt
+			}
 			cmd = c.m.spawnCmd(api.SpawnParams{
 				NodeID: s.nodeID, Cwd: strings.TrimSpace(s.cwd.Value()), Agent: s.agent, Model: s.model,
-				Name: strings.TrimSpace(s.name.Value()), Prompt: s.prompt.Value(),
+				Name: strings.TrimSpace(s.name.Value()), Prompt: prompt,
 			})
 		default:
 			if s.nameFocus {
@@ -420,7 +417,7 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 		in.SetWidth(cardW)
 		nameHead := StyleSecondaryBold.Render("Name") + " " + dimStyle.Render("(optional)")
 		head := nameHead + "\n" + in.View() + "\n\n" +
-			StyleSecondaryBold.Render("Initial prompt") + " " + dimStyle.Render("(required)")
+			StyleSecondaryBold.Render("Initial prompt") + " " + dimStyle.Render("(optional)")
 		rows := avail - 5
 		if s.fixedCwd { // the dir step was skipped, so say where it runs
 			head += "\n" + dimStyle.Render("in "+truncateLeft(s.cwd.Value(), max(1, cardW-3)))
