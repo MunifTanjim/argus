@@ -210,7 +210,7 @@ var createKeys = struct {
 var transcriptKeys = struct {
 	ScrollUp, ScrollDown, PromptNext, PromptPrev, HalfUp, HalfDown, PageUp, PageDown binding
 	Top, Bottom, Collapse, Expand, Detail, Copy                                      binding
-	Answer, Export, Back, Resume                                                     binding
+	Answer, Export, Back, Resume, Refresh                                            binding
 	Redact, RedactSave, RedactList                                                   binding
 	Visual, VisualLine                                                               binding
 }{
@@ -232,6 +232,7 @@ var transcriptKeys = struct {
 	Export:     nm("transcript export", "E", "export"),
 	Back:       nb("back", "<Esc>", "back"),
 	Resume:     nm("session resume", "R", "resume"),
+	Refresh:    nm("refresh", "gr", "refresh"),
 	Redact:     nm("redaction add", "d", "redact"),
 	RedactList: nm("redaction list", "D", "redactions"),
 	RedactSave: nm("redaction save", "W", "save redacted"),

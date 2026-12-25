@@ -23,7 +23,7 @@ import (
 
 func (m model) Init() tea.Cmd {
 	if t, ok := m.baseComp().(transcriptComp); ok && m.viewer {
-		return tea.Batch(m.fetchHistTranscript(t.history.addr()), m.kittyCheckCmd(), tea.Raw(ansi.SetModeLightDark))
+		return tea.Batch(m.fetchHistTranscript(t.history.addr(), false), m.kittyCheckCmd(), tea.Raw(ansi.SetModeLightDark))
 	}
 	// A single session reaches no terminals list. It still loads the projects:
 	// the session's workspace and its setup state come from them.

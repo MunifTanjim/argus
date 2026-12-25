@@ -118,6 +118,7 @@ type histTranscriptMsg struct {
 	addr    histAddr
 	entries []transcript.Entry
 	err     error
+	refresh bool // a refresh of a shown transcript: keep the view
 }
 
 // addProjectNodesMsg carries the server.info reply for a pending "add project"

@@ -36,14 +36,16 @@ func (m model) fetchHistSessions(nodeID, projectDir string, offset int) tea.Cmd 
 	}
 }
 
-func (m model) fetchHistTranscript(addr histAddr) tea.Cmd {
+// fetchHistTranscript fetches the transcript at addr. A refresh keeps the
+// shown view.
+func (m model) fetchHistTranscript(addr histAddr, refresh bool) tea.Cmd {
 	client := m.client
 	return func() tea.Msg {
 		var view transcript.TranscriptView
 		err := client.Call(api.MethodSessionsHistoryTranscript, api.HistoryTranscriptParams{
 			NodeID: addr.nodeID, TranscriptPath: addr.path, Agent: addr.agent,
 		}, &view)
-		return histTranscriptMsg{addr: addr, entries: view.Entries, err: err}
+		return histTranscriptMsg{addr: addr, entries: view.Entries, err: err, refresh: refresh}
 	}
 }
 

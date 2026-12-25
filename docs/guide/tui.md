@@ -351,7 +351,7 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `redaction list` |  | transcript |  | `D` |
 | `redaction remove` |  | transcript |  | `u` |
 | `redaction save` |  | transcript |  | `W` |
-| `refresh` |  | changes, file, file-tree, history, home, node, project, project-tree, settings, sidebar-sessions, terminals, workspace |  | `gr` |
+| `refresh` |  | changes, file, file-tree, history, home, node, project, project-tree, settings, sidebar-sessions, terminals, transcript, workspace |  | `gr` |
 | `scroll down` |  | file, logs, settings, transcript | `<Down>` `j` |  |
 | `scroll half-page-down` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `<C-d>` |  |
 | `scroll half-page-up` |  | add-project, changes, file, file-tree, history, home, logs, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, visual, workspace | `<C-u>` |  |
