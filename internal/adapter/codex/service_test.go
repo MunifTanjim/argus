@@ -631,6 +631,27 @@ func TestSpawnSessionSendsModel(t *testing.T) {
 	}
 }
 
+func TestSpawnSessionSetsName(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	f := modelListDaemon(t)
+	d := newDiscoverer(registry.New(), nil)
+	d.sockPath = func() (string, error) { return f.sock, nil }
+	d.retry = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.ctx = ctx
+	_ = d.ScanOnce(ctx)
+	f.waitConns(t, 1)
+
+	if _, err := d.spawnSession(ctx, "/w/n1", adapter.SpawnOptions{Name: "reviewer"}); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(t, "thread/start")
+	if m := f.expect(t, "thread/name/set"); string(m.Params) != `{"name":"reviewer","threadId":"n1"}` {
+		t.Fatalf("thread/name/set params = %s", m.Params)
+	}
+}
+
 // downDiscoverer returns a discoverer whose pump is running against a missing
 // socket; storing a live socket path in the returned value brings the daemon up.
 func downDiscoverer(t *testing.T) (*discoverer, *atomic.Value, context.Context) {

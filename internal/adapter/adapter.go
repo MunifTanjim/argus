@@ -293,6 +293,7 @@ type SpawnOptions struct {
 	Prompt    string
 	Model     string // a ModelLister id
 	SessionID string // agent session id to start under; used only by a SessionIDPresetter
+	Name      string // the session's name in the agent; "" = the agent's default
 }
 
 // SessionIDPresetter is an adapter whose SpawnCommand starts the session under

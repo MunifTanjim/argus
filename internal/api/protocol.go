@@ -828,7 +828,7 @@ type HostCompleteDirResult struct {
 
 type SpawnParams struct {
 	NodeID  string `json:"node_id,omitempty"` // gateway routing key; ignored node-side
-	Name    string `json:"name,omitempty"`    // tmux session name; blank = node-generated default
+	Name    string `json:"name,omitempty"`    // session name, in the agent and in tmux; blank = the agent's default and a node-generated tmux name
 	Cwd     string `json:"cwd,omitempty"`
 	Agent   string `json:"agent,omitempty"`   // node resolves to a command; blank = default
 	Command string `json:"command,omitempty"` // explicit launch command; overrides Agent when set

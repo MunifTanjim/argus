@@ -348,6 +348,11 @@ func (d *discoverer) spawnSession(ctx context.Context, cwd string, opts adapter.
 		}
 	}
 	id = p.sessionID()
+	if opts.Name != "" {
+		if err := d.rename(ctx, id, opts.Name); err != nil {
+			return id, err
+		}
+	}
 	d.upsert(p, session.StatusWorking, nil, false)
 	if opts.Prompt != "" {
 		if err := d.sendPrompt(ctx, id, opts.Prompt); err != nil {
