@@ -791,6 +791,59 @@ func TestQuestionJKTypesIntoCustomAnswer(t *testing.T) {
 	}
 }
 
+// In a multi-select question, Space on the custom row types a space, and the
+// row is checked exactly while it has text. Space still toggles other rows.
+func TestQuestionMultiSelectCustomTypesSpace(t *testing.T) {
+	ix := question(session.QuestionSpec{Question: "Q", Options: []string{"A", "B"}, MultiSelect: true})
+	q := &ix.Questions[0]
+	m := promptModel(ix)
+	key := func(code rune, text string) {
+		res, _ := m.runKey(tea.KeyPressMsg{Code: code, Text: text})
+		m = res.(model)
+	}
+	key(tea.KeySpace, " ") // on "A": toggles
+	if !m.dock.qToggles(0)[0] {
+		t.Fatal("space on an option must toggle it")
+	}
+	m.dock.sel[0] = otherIndex(q)
+	key(tea.KeySpace, " ")
+	if m.dock.qText(0) != " " || m.dock.questionToggles(q, 0)[otherIndex(q)] {
+		t.Fatalf("a lone space: text=%q checked=%v; want typed and unchecked", m.dock.qText(0), m.dock.questionToggles(q, 0)[otherIndex(q)])
+	}
+	for _, r := range "my idea" {
+		key(r, string(r))
+	}
+	if m.dock.qText(0) != " my idea" || !m.dock.questionToggles(q, 0)[otherIndex(q)] {
+		t.Fatalf("text=%q checked=%v; want the text typed and the row checked", m.dock.qText(0), m.dock.questionToggles(q, 0)[otherIndex(q)])
+	}
+	got, _ := m.dock.questionAnswers(ix).Answers["Q"].([]string)
+	if len(got) != 2 || got[0] != "A" || got[1] != "my idea" {
+		t.Fatalf("answers = %v, want A and my idea", got)
+	}
+	for range " my idea" {
+		key(tea.KeyBackspace, "")
+	}
+	if m.dock.qText(0) != "" || m.dock.questionToggles(q, 0)[otherIndex(q)] {
+		t.Fatalf("cleared: text=%q checked=%v; want unchecked", m.dock.qText(0), m.dock.questionToggles(q, 0)[otherIndex(q)])
+	}
+}
+
+// A paste into a multi-select custom row checks it.
+func TestQuestionMultiSelectCustomPasteChecks(t *testing.T) {
+	ix := question(session.QuestionSpec{Question: "Q", Options: []string{"A"}, MultiSelect: true})
+	q := &ix.Questions[0]
+	m := promptModel(ix)
+	m.dock.sel[0] = otherIndex(q)
+	res, _ := m.Update(tea.PasteMsg{Content: "pasted idea"})
+	m = res.(model)
+	if m.dock.qText(0) != "pasted idea" || !m.dock.questionToggles(q, 0)[otherIndex(q)] {
+		t.Fatalf("text=%q checked=%v; want pasted and checked", m.dock.qText(0), m.dock.questionToggles(q, 0)[otherIndex(q)])
+	}
+	if got, _ := m.dock.questionAnswers(ix).Answers["Q"].([]string); len(got) != 1 || got[0] != "pasted idea" {
+		t.Fatalf("answers = %v, want the pasted text", got)
+	}
+}
+
 func TestQuestionCustomAnswerCursorMotion(t *testing.T) {
 	ix := question(session.QuestionSpec{Question: "Q", Options: []string{"A"}})
 	q := &ix.Questions[0]

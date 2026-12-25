@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -276,6 +277,19 @@ func (d dockComp) qToggles(tab int) map[int]bool {
 	return map[int]bool{}
 }
 
+// questionToggles returns the checked rows of question q. A multi-select
+// question's custom row is checked exactly while it has text: Space types
+// there, so the text is what selects it, and an empty answer is never sent.
+func (d dockComp) questionToggles(q *session.QuestionSpec, tab int) map[int]bool {
+	oi := otherIndex(q)
+	if !q.MultiSelect || oi < 0 {
+		return d.qToggles(tab)
+	}
+	tog := maps.Clone(d.qToggles(tab))
+	tog[oi] = strings.TrimSpace(d.qText(tab)) != ""
+	return tog
+}
+
 func (d dockComp) qText(tab int) string {
 	if tab >= 0 && tab < len(d.text) {
 		return d.text[tab].Value()
@@ -350,7 +364,9 @@ func (d dockComp) questionAnswer(q *session.QuestionSpec, tab int) (any, bool) {
 				labels = append(labels, o)
 			}
 		}
-		if d.qToggles(tab)[oIdx] && custom != "" {
+		// The custom row is checked exactly while it has text (see
+		// questionToggles), so its text alone decides.
+		if oIdx >= 0 && custom != "" {
 			labels = append(labels, custom)
 		}
 		if len(labels) == 0 {
@@ -616,7 +632,7 @@ func (d dockComp) questionLines(c *ctx, ix *session.Interaction, width int) ([]s
 	}
 
 	opts := questionOptions(q)
-	marks := optionMarks{multi: q.MultiSelect, toggles: d.qToggles(tab),
+	marks := optionMarks{multi: q.MultiSelect, toggles: d.questionToggles(q, tab),
 		radio: !q.MultiSelect, chosen: d.qChosen(tab)}
 	base := strings.Count(b.String(), "\n")
 	otherText := d.qText(tab)
