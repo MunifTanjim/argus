@@ -7,6 +7,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/procwalk"
+	"github.com/MunifTanjim/argus/internal/session"
 )
 
 // The hooks below let tests outside this package drive agent orchestration
@@ -53,4 +54,16 @@ func (d *Node) PeerViaForTest(nodeID string) string {
 		return pc.via
 	}
 	return ""
+}
+
+// NoHostForTest detaches the node from the host's multiplexers (tmux and Rex)
+// and agent discovery, so Run neither scans nor reaps real sessions and only
+// seeded sessions exist. Call it before Run. Test-only.
+func (d *Node) NoHostForTest() {
+	d.closeDiscoverers()
+	d.discs = nil
+	d.clients = nil
+	d.caps.SpawnSession = false
+	d.caps.Terminal = false
+	d.paneOf = func(context.Context, int) (session.TmuxServer, string, error) { return "", "", nil }
 }

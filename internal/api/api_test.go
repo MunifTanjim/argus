@@ -97,3 +97,90 @@ func TestServerNotifiesClient(t *testing.T) {
 		t.Fatal("client never received notification")
 	}
 }
+
+// keyedIn orders "in" requests by their Key param.
+func keyedIn(method string, enc Encoding, params []byte) (string, bool) {
+	if method != "in" {
+		return "", false
+	}
+	var p struct{ Key string }
+	_ = enc.Unmarshal(params, &p)
+	return p.Key, true
+}
+
+// A connection serves the requests that InOrder picks one at a time per key
+// in the order they came, each after the one before it has replied.
+func TestServerInOrderServesInArrivalOrder(t *testing.T) {
+	s := NewServer()
+	s.InOrder(keyedIn)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	got := make(chan string, 2)
+	s.Handle("in", func(_ context.Context, params json.RawMessage) (any, error) {
+		var in struct{ Data string }
+		_ = json.Unmarshal(params, &in)
+		if in.Data == "a" {
+			close(started)
+			<-release
+		}
+		got <- in.Data
+		return nil, nil
+	})
+	srvConn, cliConn := net.Pipe()
+	go s.ServeConn(srvConn)
+	c := NewPeer(cliConn, PeerOptions{})
+	defer c.Close()
+
+	done := make(chan error, 2)
+	go func() { done <- c.Call("in", map[string]string{"Data": "a"}, nil) }()
+	<-started
+	sent := make(chan struct{})
+	go func() {
+		done <- c.CallContextWith(context.Background(), "in", map[string]string{"Data": "b"}, nil, CallHooks{Sent: func(error) { close(sent) }})
+	}()
+	<-sent
+	close(release)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatalf("call: %v", err)
+		}
+	}
+	if first, second := <-got, <-got; first != "a" || second != "b" {
+		t.Fatalf("served %q then %q, want \"a\" then \"b\"", first, second)
+	}
+}
+
+// A request waiting in one key's order does not hold back another key's.
+func TestServerInOrderKeysRunApart(t *testing.T) {
+	s := NewServer()
+	s.InOrder(keyedIn)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	s.Handle("in", func(_ context.Context, params json.RawMessage) (any, error) {
+		var in struct{ Key string }
+		_ = json.Unmarshal(params, &in)
+		if in.Key == "x" {
+			close(started)
+			<-release
+		}
+		return nil, nil
+	})
+	srvConn, cliConn := net.Pipe()
+	go s.ServeConn(srvConn)
+	c := NewPeer(cliConn, PeerOptions{})
+	defer c.Close()
+	defer close(release)
+
+	go func() { _ = c.Call("in", map[string]string{"Key": "x"}, nil) }()
+	<-started
+	done := make(chan error, 1)
+	go func() { done <- c.Call("in", map[string]string{"Key": "y"}, nil) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("call: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("key y waited for key x")
+	}
+}

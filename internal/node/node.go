@@ -782,6 +782,7 @@ func newNodeWith(clients map[session.TmuxServer]mux.Mux, choice muxChoice) *Node
 	srv := api.NewServer()
 	d.registerHandlers(srv)
 	srv.OnConnect(d.streamRegistry)
+	srv.InOrder(inOrderKey)
 
 	d.server = srv
 	return d

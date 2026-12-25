@@ -1050,3 +1050,44 @@ func TestResponderTerminalCloseAfterInput(t *testing.T) {
 		t.Fatalf("handled %s then %s, want input then close", first, second)
 	}
 }
+
+// A channel orders terminal input per terminal: input to one terminal that
+// is still running does not hold back input to another.
+func TestResponderTerminalInputOrderedPerTerminal(t *testing.T) {
+	d := newE2ETestNode(t)
+	release := make(chan struct{})
+	got := make(chan string, 2)
+	d.server.Handle(api.MethodTerminalInput, func(_ context.Context, params json.RawMessage) (any, error) {
+		p, err := api.Decode[api.TerminalInputParams](params)
+		if err != nil {
+			return nil, err
+		}
+		if p.TermID == "t1" {
+			<-release
+		}
+		got <- p.TermID
+		return nil, nil
+	})
+	cch, client, fromNode, cleanup := e2eNodePair(t, d)
+	defer cleanup()
+
+	for i, term := range []string{"t1", "t2"} {
+		params, _ := json.Marshal(api.TerminalInputParams{TermID: term, Data: []byte("a")})
+		sendRelayRequest(t, cch, client, api.EncodingJSON, strconv.Itoa(i+1), api.MethodTerminalInput, params)
+	}
+	select {
+	case term := <-got:
+		if term != "t2" {
+			t.Fatalf("handled %s first, want t2", term)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("input to t2 waited for input to t1")
+	}
+	close(release)
+	if term := <-got; term != "t1" {
+		t.Fatalf("handled %s, want t1", term)
+	}
+	for range 2 {
+		awaitRelayFrame(t, cch, fromNode, "")
+	}
+}

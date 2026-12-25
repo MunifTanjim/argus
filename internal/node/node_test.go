@@ -311,3 +311,14 @@ func TestResolvePanelessReturnsNoTerminalControl(t *testing.T) {
 		t.Fatalf("want ErrNoTerminalControl, got %v", err)
 	}
 }
+
+// A node detached from the host advertises neither spawn nor terminals,
+// whatever the host's muxes offered.
+func TestNoHostForTestClearsHostCaps(t *testing.T) {
+	d := New()
+	d.caps.SpawnSession, d.caps.Terminal = true, true
+	d.NoHostForTest()
+	if d.caps.SpawnSession || d.caps.Terminal {
+		t.Fatalf("caps = %+v, want no spawn and no terminals", d.caps)
+	}
+}
