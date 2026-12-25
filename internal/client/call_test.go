@@ -319,3 +319,19 @@ func TestCallAsyncUnknownTerminalHandleErrors(t *testing.T) {
 		t.Fatal("terminal.input for an unknown term_id must error")
 	}
 }
+
+// A request that cannot be written fails CallAsync, every time.
+func TestCallAsyncFailedWriteErrors(t *testing.T) {
+	f, clientConn := newFakeGatewayNode(t, "n1")
+	f.handle = func(string, json.RawMessage) (json.RawMessage, *api.RPCError, *fakeNote) {
+		return json.RawMessage(`null`), nil, nil
+	}
+	c := connectWithTerm(t, clientConn)
+	defer c.Close()
+	clientConn.Close()
+	for range 20 {
+		if err := c.CallAsync(api.MethodTerminalInput, api.TerminalInputParams{TermID: "t1", Data: []byte("a")}); err == nil {
+			t.Fatal("CallAsync returned nil for a request it could not write")
+		}
+	}
+}
