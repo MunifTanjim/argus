@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/result.dart';
 import '../data/session_repository.dart';
+import '../state/gateway.dart' show nodeViasProvider;
 import '../state/grouping.dart';
 import '../state/sessions.dart';
 import 'picker.dart';
@@ -78,6 +79,7 @@ mixin NodeChoice<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   Future<void> _pickNode(List<NodeRef> nodes) async {
+    final vias = ref.read(nodeViasProvider);
     final v = await pickChoice(
       context,
       title: 'Node',
@@ -87,7 +89,10 @@ mixin NodeChoice<T extends ConsumerStatefulWidget> on ConsumerState<T> {
           Choice(
             value: n.id,
             title: n.label,
-            subtitle: requiresSpawn && !n.spawnSupported ? "can't spawn" : null,
+            subtitle: _nodeSubtitle(
+              cantSpawn: requiresSpawn && !n.spawnSupported,
+              via: vias[n.id],
+            ),
             enabled: !requiresSpawn || n.spawnSupported,
           ),
       ],
@@ -96,4 +101,10 @@ mixin NodeChoice<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     setState(() => chosenNodeId = v);
     nodeChanged();
   }
+}
+
+/// A node choice's subtitle, as "can't spawn · via tcp"; null when empty.
+String? _nodeSubtitle({required bool cantSpawn, String? via}) {
+  final parts = [if (cantSpawn) "can't spawn", if (via != null) 'via $via'];
+  return parts.isEmpty ? null : parts.join(' · ');
 }
