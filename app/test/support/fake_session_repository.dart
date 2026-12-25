@@ -38,6 +38,7 @@ class FakeSessionRepository implements SessionRepository {
     String? cwd,
     String? agent,
     String? model,
+    String? name,
     required String prompt,
   }) async =>
       const Result.ok(null);

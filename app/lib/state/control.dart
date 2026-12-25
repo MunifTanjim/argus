@@ -66,6 +66,7 @@ class SessionService {
     String? cwd,
     String? agent,
     String? model,
+    String? name,
     required String prompt,
   }) =>
       _guard((c) => c.call('sessions.spawn', {
@@ -74,6 +75,7 @@ class SessionService {
             if (cwd != null && cwd.isNotEmpty) 'cwd': cwd,
             if (agent != null && agent.isNotEmpty) 'agent': agent,
             if (model != null && model.isNotEmpty) 'model': model,
+            if (name != null && name.isNotEmpty) 'name': name,
           }));
 
   Future<Result<ResumeOutcome>> resume({
