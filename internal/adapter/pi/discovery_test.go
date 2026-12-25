@@ -190,7 +190,7 @@ func snapshotByID(t *testing.T, reg *registry.Registry, id string) session.Sessi
 	return session.Session{}
 }
 
-func TestSpawnTracksWorkingSession(t *testing.T) {
+func TestSpawnTracksSession(t *testing.T) {
 	reg := registry.New()
 	d := newDiscoverer(reg, nil)
 	f := &fakePi{t: t}
@@ -205,7 +205,8 @@ func TestSpawnTracksWorkingSession(t *testing.T) {
 		t.Fatal("empty session id")
 	}
 	s := snapshotByID(t, reg, id)
-	if s.Agent != Agent || s.Status != session.StatusWorking {
+	// No prompt: ready for the first one, with no push.
+	if s.Agent != Agent || s.Status != session.StatusIdle || s.Interaction == nil || s.Interaction.Kind != session.InteractionIdle {
 		t.Fatalf("card = %+v", s)
 	}
 	if s.TranscriptPath != "/tmp/ses-1.jsonl" {

@@ -198,11 +198,17 @@ func TestSpawnSessionWithoutPromptSkipsPrompt(t *testing.T) {
 	reg := registry.New()
 	d := newTestDiscoverer(reg, newClient(serviceInfo{URL: srv.URL}))
 
-	if _, err := d.spawnSession(context.Background(), "", adapter.SpawnOptions{}); err != nil {
+	id, err := d.spawnSession(context.Background(), "", adapter.SpawnOptions{})
+	if err != nil {
 		t.Fatalf("spawnSession: %v", err)
 	}
 	if prompted {
 		t.Fatal("prompt endpoint called for an empty prompt")
+	}
+	// Ready for the first prompt, with no push.
+	s, ok := reg.FindByAgentSession(Agent, id)
+	if !ok || s.Status != session.StatusIdle || s.Interaction == nil || s.Interaction.Kind != session.InteractionIdle {
+		t.Fatalf("card = %+v, %v; want idle with the idle composer", s, ok)
 	}
 }
 

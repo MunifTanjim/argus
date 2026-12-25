@@ -509,11 +509,15 @@ func (d *discoverer) spawnSession(ctx context.Context, cwd string, opts adapter.
 	// Register before prompting: the session already exists on the server, and an
 	// idle (unprompted) session is not in /api/session/active, so a later scan would
 	// not find it. Registering first keeps it tracked even if the prompt fails.
+	if opts.Prompt == "" {
+		// Ready for the first prompt. Idle, not awaiting input: no push for a
+		// session the user just started.
+		d.upsert(id, session.StatusIdle, &session.Interaction{Kind: session.InteractionIdle})
+		return id, nil
+	}
 	d.upsert(id, session.StatusWorking, nil)
-	if opts.Prompt != "" {
-		if err := c.sendPrompt(ctx, id, opts.Prompt, nil); err != nil {
-			return "", err
-		}
+	if err := c.sendPrompt(ctx, id, opts.Prompt, nil); err != nil {
+		return "", err
 	}
 	return id, nil
 }
