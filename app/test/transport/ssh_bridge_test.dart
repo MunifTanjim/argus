@@ -5,7 +5,12 @@ import 'dart:typed_data';
 import 'package:argus/e2e/e2e.dart';
 import 'package:argus/pairing/gateway_store.dart';
 import 'package:argus/state/gateway.dart'
-    show NodeSshPrompter, nodeSshDismissCooldown, nodeSshOpener, noteAppResumed;
+    show
+        NodeSshDeclines,
+        NodeSshPrompter,
+        nodeSshDismissCooldown,
+        nodeSshOpener,
+        noteAppResumed;
 import 'package:argus/transport/connection.dart' show RpcLink;
 import 'package:argus/transport/frame_reader.dart';
 import 'package:argus/transport/ssh_bridge.dart';
@@ -56,6 +61,10 @@ class _SocketNode implements NodeBridge {
   /// When set, requests other than node.identify wait for it.
   Completer<void>? gate;
 
+  /// Issued by node.identify to a client declaring resume when set, which
+  /// makes channel.resume succeed.
+  String? resumeToken;
+
   final _out = StreamController<Uint8List>();
   final _reader = FrameReader();
   final requests = <({String method, Object? params})>[];
@@ -84,12 +93,19 @@ class _SocketNode implements NodeBridge {
     final Object? result;
     switch (method) {
       case 'node.identify':
+        final caps = (j['params'] as Map?)?['capabilities'];
+        final token = caps is Map && caps['resume'] == true
+            ? resumeToken
+            : null;
         result = {
           'id': reportId ?? id,
           if ((reportPub ?? identityPub).isNotEmpty)
             'identity_pubkey': reportPub ?? identityPub,
           'capabilities': <String, Object?>{},
+          'resume_token': ?token,
         };
+      case 'channel.resume' when resumeToken != null:
+        result = {'token': '$resumeToken-next'};
       case 'ping':
         result = null;
       case 'sessions.list':
@@ -104,8 +120,12 @@ class _SocketNode implements NodeBridge {
     _send({'jsonrpc': '2.0', 'id': j['id'], 'result': result});
   }
 
-  void emit(String method, Object? params) =>
-      _send({'jsonrpc': '2.0', 'method': method, 'params': params});
+  void emit(String method, Object? params, {int seq = 0}) => _send({
+    'jsonrpc': '2.0',
+    'method': method,
+    'params': params,
+    if (seq > 0) 'seq': seq,
+  });
 
   void _send(Map<String, Object?> m) {
     if (closed || _out.isClosed) return;
@@ -139,8 +159,16 @@ class _Prompter implements NodeSshPrompter {
   final asked = <(String, String)>[];
   final changed = <String>[];
 
+  /// The node named by each prompt, in order.
+  final nodes = <String>[];
+
   @override
-  Future<bool?> confirmHostKey(String hostPort, String fingerprint) async {
+  Future<bool?> confirmHostKey(
+    String node,
+    String hostPort,
+    String fingerprint,
+  ) async {
+    nodes.add(node);
     asked.add((hostPort, fingerprint));
     await gate?.future;
     if (fail) throw StateError('no dialog');
@@ -148,10 +176,76 @@ class _Prompter implements NodeSshPrompter {
   }
 
   @override
-  Future<bool> hostKeyChanged(String hostPort, String message) async {
+  Future<bool> hostKeyChanged(
+    String node,
+    String hostPort,
+    String message,
+  ) async {
+    nodes.add(node);
     changed.add(hostPort);
     return forget;
   }
+}
+
+/// Fails every prompt: the first ones synchronously, before any await, while
+/// [syncThrows] lasts, then once [gate] completes.
+class _FailingPrompter implements NodeSshPrompter {
+  int syncThrows = 0;
+  Completer<void>? gate;
+  int asked = 0;
+
+  @override
+  Future<bool?> confirmHostKey(
+    String node,
+    String hostPort,
+    String fingerprint,
+  ) {
+    asked++;
+    if (syncThrows > 0) {
+      syncThrows--;
+      throw StateError('no dialog');
+    }
+    return (gate?.future ?? Future<void>.value()).then<bool?>(
+      (_) => throw StateError('no dialog'),
+    );
+  }
+
+  @override
+  Future<bool> hostKeyChanged(String node, String hostPort, String m) async =>
+      false;
+}
+
+/// A bridge whose command died at once, as ssh reports it.
+class _DeadBridge implements NodeBridge, BridgeDiagnostics {
+  @override
+  Stream<Uint8List> get stream => const Stream.empty();
+  @override
+  void add(List<int> data) {}
+  @override
+  Future<void> close() async {}
+  @override
+  Future<BridgeReport> diagnostics() async =>
+      (exit: 'exit status 255', stderr: 'Permission denied (publickey).');
+}
+
+/// A bridge whose command still runs, refusing node.identify.
+class _RefusingBridge extends _SocketNode implements BridgeDiagnostics {
+  _RefusingBridge(super.id, super.identityPub);
+
+  @override
+  Future<void> _handle(String line) async {
+    final j = jsonDecode(line) as Map<String, dynamic>;
+    if (j['method'] != 'node.identify') return super._handle(line);
+    _send({
+      'jsonrpc': '2.0',
+      'id': j['id'],
+      'error': {'code': -32601, 'message': 'no such method'},
+    });
+  }
+
+  @override
+  Future<BridgeReport> diagnostics() async =>
+      (exit: null, stderr: 'banner text');
 }
 
 /// Node ids are upper-case letters; node X is reached at host-x.
@@ -194,8 +288,9 @@ class _SshFleet {
   Future<NodeBridge> open(
     SshNodeTarget t,
     String command,
-    Duration timeout,
-  ) async {
+    Duration timeout, [
+    String node = '',
+  ]) async {
     opened.add((target: t, command: command));
     final id = _nodeFor(t.host);
     final n = _SocketNode(
@@ -330,15 +425,19 @@ void main() {
       hostKeys: hk,
       prompter: () => prompter,
       onTrusted: () => f.client.retryUpgradesNow(),
+      onNotTrusted: () => f.client.retryUpgradesNow(),
       open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
     );
     await f.start();
     await _until(() => prompter.asked.isNotEmpty, reason: 'asked');
     expect(prompter.asked.single, ('host-a:2222', 'SHA256:aaa'));
+    expect(prompter.nodes.single, 'A-box');
     await _settle();
     expect(f.paths, [(nodeId: 'A', via: 'gateway')]);
     expect(await hk.pinned('host-a:2222', _ed), isNull);
     expect(f.bridges, isEmpty);
+    expect(f.client.linkFailures['A']?.kind, 'ssh');
+    expect(f.client.linkFailures['A']?.reason, contains('not trusted'));
 
     // A declined key is not asked again.
     f.client.retryUpgradesNow();
@@ -363,6 +462,36 @@ void main() {
     expect(yes.asked, hasLength(1));
     expect(await hk2.pinned('host-a:2222', _ed), 'SHA256:aaa');
     await g.close();
+  });
+
+  test('ask again prompts once more for a declined key', () async {
+    final prompter = _Prompter(trust: false);
+    final declines = NodeSshDeclines();
+    final f = _SshFleet();
+    f.opener = nodeSshOpener(
+      loadKey: () async => const SshKey('pem'),
+      hostKeys: HostKeyStore(_MemKv()),
+      prompter: () => prompter,
+      onTrusted: () => f.client.retryUpgradesNow(),
+      onNotTrusted: () => f.client.retryUpgradesNow(),
+      open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
+      declines: declines,
+    );
+    await f.start();
+    await _until(
+      () => f.client.linkFailures['A']?.hostKey != null,
+      reason: 'declined',
+    );
+    final hostKey = f.client.linkFailures['A']!.hostKey!;
+    expect(hostKey, 'host-a:2222 SHA256:aaa');
+    expect(prompter.asked, hasLength(1));
+
+    prompter.trust = true;
+    declines.askAgain(hostKey);
+    f.client.retryUpgradesNow();
+    await _until(() => f.paths.any((p) => p.via == 'ssh'), reason: 'ssh');
+    expect(prompter.asked, hasLength(2));
+    await f.close();
   });
 
   test('trusting a first-seen key moves a node from tcp to ssh', () async {
@@ -492,12 +621,295 @@ void main() {
     await f.close();
   });
 
+  test('duplicate names differing by case rejected', () {
+    expect(parseNodeSshLines('a = ssh://h1\nb = ssh://h2'), {
+      'a': 'ssh://h1',
+      'b': 'ssh://h2',
+    });
+    expect(
+      () => parseNodeSshLines('Box = ssh://h1\nb = ssh://h2\nbox = ssh://h3'),
+      throwsA(
+        isA<FormatException>()
+            .having((e) => e.message, 'message', 'duplicate node name')
+            .having((e) => e.source, 'source', 'box = ssh://h3'),
+      ),
+    );
+  });
+
+  test('stderr tail keeps only the last 4 KiB', () {
+    final t = StderrTail();
+    t.add(utf8.encode('${'x' * 5000}\n'));
+    t.add(utf8.encode('last line\n'));
+    expect(t.text.length, lessThanOrEqualTo(stderrTailSize));
+    expect(t.text, endsWith('last line'));
+    expect(StderrTail().text, '');
+  });
+
+  test('stderr tail keeps the last bytes across many chunks', () {
+    final t = StderrTail();
+    final all = StringBuffer();
+    for (var i = 0; i < 3000; i++) {
+      final line = 'line $i\n';
+      all.write(line);
+      t.add(utf8.encode(line));
+    }
+    final s = all.toString();
+    expect(t.text, s.substring(s.length - stderrTailSize).trim());
+    // A chunk of exactly the size, then one larger, replace it all.
+    t.add(List.filled(stderrTailSize, 0x61));
+    expect(t.text, 'a' * stderrTailSize);
+    t.add([...List.filled(stderrTailSize, 0x62), 0x63]);
+    expect(t.text, '${'b' * (stderrTailSize - 1)}c');
+  });
+
+  group('bridge report', () {
+    final tail = StderrTail()..add(utf8.encode('boom\n'));
+    test('exited cleanly', () async {
+      expect(await bridgeReport(Future.value(), () => 0, tail), (
+        exit: 'exited',
+        stderr: 'boom',
+      ));
+    });
+    test('exit status', () async {
+      expect(await bridgeReport(Future.value(), () => 255, tail), (
+        exit: 'exit status 255',
+        stderr: 'boom',
+      ));
+    });
+    test('still running', () async {
+      final sw = Stopwatch()..start();
+      final r = await bridgeReport(
+        Completer<void>().future,
+        () => null,
+        tail,
+        wait: const Duration(milliseconds: 50),
+      );
+      expect(r, (exit: null, stderr: 'boom'));
+      expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
+    });
+  });
+
+  test('bridge failure includes stderr', () async {
+    final f = _SshFleet();
+    f.opener = (t, command, timeout, node) async => _DeadBridge();
+    await f.start();
+    await _until(
+      () => f.client.linkFailures.containsKey('A'),
+      reason: 'failure',
+    );
+    final reason = f.client.linkFailures['A']!.reason;
+    expect(reason, contains('exit status 255'));
+    expect(reason, contains('Permission denied (publickey).'));
+    await f.close();
+  });
+
+  test('bridge failure keeps the cause while the command runs', () async {
+    final f = _SshFleet();
+    f.opener = (t, command, timeout, node) async =>
+        _RefusingBridge('A', base64.encode(f.nodes['A']!.keyPair.publicKey));
+    await f.start();
+    await _until(
+      () => f.client.linkFailures.containsKey('A'),
+      reason: 'failure',
+    );
+    final reason = f.client.linkFailures['A']!.reason;
+    expect(reason, contains('no such method'));
+    expect(reason, contains('(ssh: banner text)'));
+    await f.close();
+  });
+
+  test('pending host key reason while prompt open', () async {
+    final prompter = _Prompter(trust: false)..gate = Completer<void>();
+    final f = _SshFleet();
+    f.opener = nodeSshOpener(
+      loadKey: () async => const SshKey('pem'),
+      hostKeys: HostKeyStore(_MemKv()),
+      prompter: () => prompter,
+      onTrusted: () => f.client.retryUpgradesNow(),
+      onNotTrusted: () => f.client.retryUpgradesNow(),
+      open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
+    );
+    await f.start();
+    await _until(
+      () => f.client.linkFailures.containsKey('A'),
+      reason: 'failure',
+    );
+    expect(
+      f.client.linkFailures['A']!.reason,
+      contains('waiting for you to confirm the host key'),
+    );
+    prompter.gate!.complete();
+    await _until(
+      () => f.client.linkFailures['A']?.reason.contains('not trusted') ?? false,
+      reason: 'declined',
+    );
+    await f.close();
+  });
+
+  test('a prompt shown after one that failed reads as pending', () async {
+    final prompter = _Prompter(trust: false)..fail = true;
+    final f = _SshFleet();
+    f.opener = nodeSshOpener(
+      loadKey: () async => const SshKey('pem'),
+      hostKeys: HostKeyStore(_MemKv()),
+      prompter: () => prompter,
+      onTrusted: () => f.client.retryUpgradesNow(),
+      onNotTrusted: () => f.client.retryUpgradesNow(),
+      open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
+    );
+    await f.start();
+    await _until(
+      () => f.client.linkFailures['A']?.reason.contains('not trusted') ?? false,
+      reason: 'failed prompt',
+    );
+    await _settle();
+    final asked = prompter.asked.length;
+    prompter
+      ..fail = false
+      ..gate = Completer<void>();
+    f.client.retryUpgradesNow();
+    await _until(() => prompter.asked.length > asked, reason: 'shown');
+    await _until(
+      () => f.client.linkFailures['A']?.reason.contains('waiting') ?? false,
+      reason: 'pending while shown',
+    );
+    prompter.gate!.complete();
+    await _until(
+      () => f.client.linkFailures['A']?.reason.contains('not trusted') ?? false,
+      reason: 'declined',
+    );
+    await f.close();
+  });
+
+  test('no waiting reason when the prompt could not be shown', () async {
+    for (final (name, prompter) in <(String, _Prompter?)>[
+      ('no prompter', null),
+      ('prompt failed', _Prompter()..fail = true),
+    ]) {
+      final f = _SshFleet();
+      f.opener = nodeSshOpener(
+        loadKey: () async => const SshKey('pem'),
+        hostKeys: HostKeyStore(_MemKv()),
+        prompter: () => prompter,
+        onTrusted: () => f.client.retryUpgradesNow(),
+        onNotTrusted: () => f.client.retryUpgradesNow(),
+        open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
+      );
+      await f.start();
+      await _until(
+        () => f.client.linkFailures.containsKey('A'),
+        reason: '$name: failure',
+      );
+      await _until(
+        () =>
+            f.client.linkFailures['A']?.reason.contains('not trusted') ?? false,
+        reason: '$name: reason corrected',
+      );
+      // Nobody answered: there is no answer to ask again about.
+      expect(f.client.linkFailures['A']?.hostKey, isNull, reason: name);
+      await f.close();
+    }
+  });
+
+  // A prompt that fails at once, inside the dial, neither redials from
+  // inside it nor leaves a reason behind; one that fails after the dial
+  // reported it pending redials once, without asking, to correct the reason,
+  // even after an earlier failure.
+  test('a failed prompt leaves the right reason in either order', () async {
+    final prompter = _FailingPrompter()..syncThrows = 1;
+    var notTrusted = 0;
+    final f = _SshFleet();
+    f.opener = nodeSshOpener(
+      loadKey: () async => const SshKey('pem'),
+      hostKeys: HostKeyStore(_MemKv()),
+      prompter: () => prompter,
+      onTrusted: () => f.client.retryUpgradesNow(),
+      onNotTrusted: () {
+        notTrusted++;
+        f.client.retryUpgradesNow();
+      },
+      open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
+    );
+    await f.start();
+    String? reason() => f.client.linkFailures['A']?.reason;
+    await _until(
+      () => reason()?.contains('not trusted') ?? false,
+      reason: 'failed at once',
+    );
+    await _settle();
+    expect(notTrusted, 0);
+    expect(prompter.asked, 1);
+
+    // Fails after the dial reported it pending.
+    prompter.gate = Completer<void>();
+    f.client.retryUpgradesNow();
+    await _until(
+      () => reason()?.contains('waiting') ?? false,
+      reason: 'pending',
+    );
+    prompter.gate!.complete();
+    await _until(
+      () => reason()?.contains('not trusted') ?? false,
+      reason: 'corrected',
+    );
+    await _settle();
+    expect(notTrusted, 1);
+    expect(prompter.asked, 2, reason: 'the correcting redial does not ask');
+    await f.close();
+  });
+
+  test('no SSH key is reported as the reason', () async {
+    final f = _SshFleet();
+    f.opener = nodeSshOpener(
+      loadKey: () async => null,
+      hostKeys: HostKeyStore(_MemKv()),
+      prompter: () => null,
+      onTrusted: () {},
+      open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
+    );
+    await f.start();
+    await _until(
+      () => f.client.linkFailures.containsKey('A'),
+      reason: 'failure',
+    );
+    expect(f.client.linkFailures['A'], (
+      kind: 'ssh',
+      reason:
+          'no SSH key configured for node links; pick one in the connection',
+      hostKey: null,
+    ));
+    expect(f.client.nodeVias, {'A': 'gateway'});
+    await f.close();
+  });
+
+  test('a failure clears once the node is on a direct link', () async {
+    final hk = HostKeyStore(_MemKv());
+    final prompter = _Prompter(trust: true)..gate = Completer<void>();
+    final f = _SshFleet();
+    f.opener = nodeSshOpener(
+      loadKey: () async => const SshKey('pem'),
+      hostKeys: hk,
+      prompter: () => prompter,
+      onTrusted: () => f.client.retryUpgradesNow(),
+      open: _hostKeyOpen(f, {'host-a': 'SHA256:aaa'}),
+    );
+    await f.start();
+    await _until(
+      () => f.client.linkFailures.containsKey('A'),
+      reason: 'failure',
+    );
+    prompter.gate!.complete();
+    await _until(() => f.client.nodeVias['A'] == 'ssh', reason: 'ssh');
+    expect(f.client.linkFailures, isEmpty);
+    await f.close();
+  });
+
   testWidgets('the dialog prompter cannot ask without a navigator', (
     tester,
   ) async {
     final p = DialogNodeSshPrompter(GlobalKey<NavigatorState>());
     await expectLater(
-      p.confirmHostKey('h:22', 'SHA256:x'),
+      p.confirmHostKey('A-box', 'h:22', 'SHA256:x'),
       throwsA(isA<StateError>()),
     );
   });
@@ -511,19 +923,22 @@ void main() {
     bool? answer = true;
     var done = false;
     unawaited(
-      p.confirmHostKey('h:22', 'SHA256:x').then((a) {
+      p.confirmHostKey('A-box', 'h:22', 'SHA256:x').then((a) {
         answer = a;
         done = true;
       }),
     );
     await tester.pumpAndSettle();
     expect(find.text('Trust SSH host key?'), findsOneWidget);
+    expect(find.textContaining('node A-box'), findsOneWidget);
     await tester.tapAt(const Offset(5, 5)); // the barrier
     await tester.pumpAndSettle();
     expect(done, isTrue);
     expect(answer, isNull);
 
-    unawaited(p.confirmHostKey('h:22', 'SHA256:x').then((a) => answer = a));
+    unawaited(
+      p.confirmHostKey('A-box', 'h:22', 'SHA256:x').then((a) => answer = a),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('node-ssh-decline')));
     await tester.pumpAndSettle();
@@ -553,14 +968,48 @@ void main() {
     );
     await _until(() => prompter.changed.isNotEmpty, reason: 'surfaced');
     expect(prompter.changed, ['host-a:22']);
+    expect(prompter.nodes, ['A-box']);
     expect(prompter.asked, isEmpty);
     expect(f.client.nodeVias, {'A': 'gateway', 'B': 'ssh'});
+    expect(f.client.linkFailures['A']?.reason, contains('host key changed'));
+    expect(f.client.linkFailures.containsKey('B'), isFalse);
     expect(await hk.pinned('host-a:22', _ed), 'SHA256:old');
 
     // Surfaced once, not on every retry.
     f.client.retryUpgradesNow();
     await _settle();
     expect(prompter.changed, hasLength(1));
+    await f.close();
+  });
+
+  // Like Go holdDirect, each tcp link held starts its SSH retries from the
+  // first delay, however far a previous link's backed off.
+  test('ssh retries start over on each tcp link', () async {
+    final max = E2EClient.p2pRetryMax;
+    addTearDown(() => E2EClient.p2pRetryMax = max);
+    E2EClient.p2pRetryInterval = const Duration(milliseconds: 40);
+    E2EClient.p2pRetryMax = const Duration(minutes: 10);
+    final f = _SshFleet(gatewayP2P: true, tcp: true);
+    var attempts = 0;
+    f.opener = (t, command, timeout, node) async {
+      attempts++;
+      throw StateError('no ssh');
+    };
+    await f.start();
+    await _until(() => f.paths.any((p) => p.via == 'tcp'), reason: 'tcp');
+    // The SSH retries back off past a second.
+    await _until(() => attempts >= 6, reason: 'ssh retries');
+    await f.directsA.last.drop();
+    await _until(
+      () => f.paths.where((p) => p.via == 'tcp').length == 2,
+      reason: 'tcp again',
+    );
+    final before = attempts;
+    await _until(
+      () => attempts > before,
+      timeout: const Duration(milliseconds: 500),
+      reason: 'ssh retried soon on the new tcp link',
+    );
     await f.close();
   });
 
@@ -592,10 +1041,12 @@ void main() {
       'type': 'upsert',
       'session': {'id': 'late'},
     });
-    await _until(() => f.events.isNotEmpty, reason: 'event');
-    expect(f.events.single.nodeId, 'A');
+    Iterable<NodeEvent> sessionEvents() =>
+        f.events.where((e) => e.method == 'session.event');
+    await _until(() => sessionEvents().isNotEmpty, reason: 'event');
+    expect(sessionEvents().single.nodeId, 'A');
     expect(
-      jsonDecode(utf8.decode(f.events.single.params)),
+      jsonDecode(utf8.decode(sessionEvents().single.params)),
       containsPair('session', {'id': 'late'}),
     );
     await f.close();
@@ -612,7 +1063,7 @@ void main() {
       // The first attempt's ssh waits for the node's reopen, then fails and
       // falls through to tcp. The reopen's own attempt waits in ssh, so it
       // never dials tcp.
-      f.opener = (t, command, timeout) async {
+      f.opener = (t, command, timeout, node) async {
         opens++;
         await (opens == 1 ? stale.future : held.future);
         throw StateError('ssh unavailable');
@@ -651,6 +1102,40 @@ void main() {
       held.complete();
     },
   );
+
+  test('an ssh link resumes and numbers notifications', () async {
+    final f = _SshFleet();
+    f.onBridge = (n) => n.resumeToken = 'tok-ssh';
+    await f.start();
+    await _until(() => f.paths.any((p) => p.via == 'ssh'), reason: 'ssh');
+    final sock = f.bridges['A']!.single;
+    expect(sock.requests.first.params, {
+      'capabilities': {'resume': true},
+    });
+    final resume = sock.requests.singleWhere(
+      (r) => r.method == 'channel.resume',
+    );
+    final seq = f.nodes['A']!.sessionSeq('chan-0');
+    expect(resume.params, {'token': 'tok-1', 'last_seq': seq});
+
+    Map<String, Object?> event(String id) => {
+      'type': 'upsert',
+      'session': {'id': id},
+    };
+    sock.emit('session.event', event('one'), seq: seq + 1);
+    sock.emit('session.event', event('again'), seq: seq + 1);
+    sock.emit('session.event', event('two'), seq: seq + 2);
+    List<Object?> ids() => [
+      for (final e in f.events)
+        if (e.method == 'session.event')
+          (jsonDecode(utf8.decode(e.params)) as Map)['session']['id'],
+    ];
+    await _until(() => ids().length == 2, reason: 'events');
+    await _settle();
+    // The link's own early event went with its own session.
+    expect(ids(), ['one', 'two']);
+    await f.close();
+  });
 
   test('identity mismatch stays on relay', () async {
     final f = _SshFleet(gatewayP2P: true, tcp: true);

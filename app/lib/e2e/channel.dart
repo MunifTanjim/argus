@@ -6,6 +6,7 @@ import 'package:cbor/simple.dart';
 import '../transport/frame_reader.dart' show frameCbor;
 import '../transport/jsonrpc.dart'
     show RpcError, RpcMessage, cborToDart, jsonSafe;
+import 'bytes.dart';
 import 'session.dart';
 
 /// Method for a relay frame carrying a raw Noise handshake message (msg1/msg2),
@@ -17,6 +18,19 @@ const String methodE2EHandshake = 'e2e.handshake';
 Uint8List channelPrologue(String nodeId, String chanId) =>
     Uint8List.fromList(utf8.encode('argus-e2e/v1|$nodeId|$chanId'));
 
+/// Length of the big-endian seq prefix of a numbered notification's sealed
+/// plaintext.
+const _seqPrefixLen = 8;
+
+/// [params] prefixed with [seq], as a numbered notification's sealed
+/// plaintext carries it.
+Uint8List seqPrefixed(int seq, List<int> params) {
+  final b = BytesBuilder(copy: false);
+  putUint64(b, seq);
+  b.add(params);
+  return b.takeBytes();
+}
+
 /// Cleartext routing metadata a blind gateway reads to relay a frame.
 class RouteHeader {
   const RouteHeader({
@@ -24,12 +38,16 @@ class RouteHeader {
     this.nodeId,
     this.subId,
     this.termId,
+    this.seq = 0,
   });
 
   final String chanId;
   final String? nodeId;
   final String? subId;
   final String? termId;
+
+  /// Notification sequence number; 0 when the sender does not number it.
+  final int seq;
 
   static RouteHeader? fromJson(Object? j) {
     if (j is! Map) return null;
@@ -40,6 +58,7 @@ class RouteHeader {
       nodeId: j['node_id'] as String?,
       subId: j['sub_id'] as String?,
       termId: j['term_id'] as String?,
+      seq: (j['seq'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -233,6 +252,17 @@ class Channel {
     return true;
   }
 
-  /// The inner params bytes, encoded as the frame is (JSON or CBOR).
-  Uint8List openParams(RelayFrame f) => _openBody(f.body);
+  /// The inner params bytes, encoded as the frame is (JSON or CBOR). A
+  /// numbered frame (route seq > 0) carries the seq as a big-endian prefix
+  /// inside the sealed bytes (see [seqPrefixed]), which must match the route
+  /// header.
+  Uint8List openParams(RelayFrame f) {
+    final inner = _openBody(f.body);
+    final seq = f.route?.seq ?? 0;
+    if (seq == 0) return inner;
+    if (inner.length < _seqPrefixLen || getUint64(inner) != seq) {
+      throw const FormatException('channel seq mismatch');
+    }
+    return Uint8List.sublistView(inner, _seqPrefixLen);
+  }
 }

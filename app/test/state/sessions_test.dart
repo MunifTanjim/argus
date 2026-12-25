@@ -128,4 +128,58 @@ void main() {
     expect(state.containsKey('A:s1'), isTrue);
     expect(state.containsKey('B:s2'), isFalse);
   });
+
+  group('node loss', () {
+    late Duration grace;
+    setUp(() {
+      grace = SessionsNotifier.offlineGrace;
+      SessionsNotifier.offlineGrace = const Duration(milliseconds: 50);
+    });
+    tearDown(() => SessionsNotifier.offlineGrace = grace);
+
+    List<RegistryEvent> added(List<String> sessions) => [
+      for (final s in sessions)
+        RegistryEvent.fromJson(jsonDecode('{"type":"added","session":$s}')),
+    ];
+
+    test(
+      'sweeps a lost node\'s sessions not re-sent within the grace',
+      () async {
+        final c = ProviderContainer();
+        addTearDown(c.dispose);
+        final n = c.read(sessionsProvider.notifier);
+        n.replaceAll(parseSessions(jsonDecode('[$_sA1,$_sA3,$_sB2]')));
+        n.markNodeOffline('A');
+        expect(c.read(sessionsProvider)['A:s1']!.offline, isTrue);
+        expect(c.read(sessionsProvider)['B:s2']!.offline, isFalse);
+        // The node comes back; its snapshot has s1 but not s3.
+        added([_sA1]).forEach(n.apply);
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        final state = c.read(sessionsProvider);
+        expect(state.keys, unorderedEquals(['A:s1', 'B:s2']));
+        expect(state['A:s1']!.offline, isFalse);
+      },
+    );
+
+    test('removeNode drops the node\'s sessions at once', () {
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      final n = c.read(sessionsProvider.notifier);
+      n.replaceAll(parseSessions(jsonDecode('[$_sA1,$_sB2]')));
+      n.markNodeOffline('A');
+      n.removeNode('A');
+      expect(c.read(sessionsProvider).keys, ['B:s2']);
+      expect(n.pendingSweeps, 0);
+    });
+
+    test('clear cancels pending sweeps', () async {
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      final n = c.read(sessionsProvider.notifier);
+      n.replaceAll(parseSessions(jsonDecode('[$_sA1]')));
+      n.markNodeOffline('A');
+      n.clear();
+      expect(n.pendingSweeps, 0);
+    });
+  });
 }
