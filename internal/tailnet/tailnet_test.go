@@ -348,7 +348,7 @@ func TestWatchKicksAndReconnects(t *testing.T) {
 	kicks := make(chan struct{}, 16)
 	go func() {
 		defer close(done)
-		Watch(ctx, w, func() { kicks <- struct{}{} }, slog.New(slog.DiscardHandler))
+		Watch(ctx, w, func(bool) { kicks <- struct{}{} }, slog.New(slog.DiscardHandler))
 	}()
 	first := make(chan ipn.Notify, 1)
 	w.bus <- first
@@ -396,7 +396,7 @@ func TestWatchBacksOffWhileDown(t *testing.T) {
 	w := &fakeWatcher{fail: 1 << 30}
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	Watch(ctx, w, func() {}, slog.New(slog.DiscardHandler))
+	Watch(ctx, w, func(bool) {}, slog.New(slog.DiscardHandler))
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.calls > 15 || w.calls < 3 {
@@ -416,7 +416,7 @@ func TestWatchDropsRateLimitOnBadRequest(t *testing.T) {
 	kicks := make(chan struct{}, 16)
 	go func() {
 		defer close(done)
-		Watch(ctx, w, func() { kicks <- struct{}{} }, slog.New(slog.DiscardHandler))
+		Watch(ctx, w, func(bool) { kicks <- struct{}{} }, slog.New(slog.DiscardHandler))
 	}()
 	first := make(chan ipn.Notify, 1)
 	w.bus <- first
@@ -448,5 +448,51 @@ func TestWatchDropsRateLimitOnBadRequest(t *testing.T) {
 	}
 	if !slices.Equal(w.masks, want) {
 		t.Fatalf("masks = %v, want %v", w.masks, want)
+	}
+}
+
+// Watch reports whether tailscaled is Running: a state other than Running,
+// and a stream that ends, report false.
+func TestWatchReportsRunning(t *testing.T) {
+	b, m := watchRetryBase, watchRetryMax
+	watchRetryBase, watchRetryMax = 5*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { watchRetryBase, watchRetryMax = b, m })
+	w := &fakeWatcher{bus: make(chan chan ipn.Notify, 2)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ups := make(chan bool, 16)
+	go Watch(ctx, w, func(up bool) { ups <- up }, slog.New(slog.DiscardHandler))
+	next := func() bool {
+		t.Helper()
+		select {
+		case up := <-ups:
+			return up
+		case <-time.After(2 * time.Second):
+			t.Fatal("no change reported")
+			return false
+		}
+	}
+	first := make(chan ipn.Notify, 1)
+	w.bus <- first
+	running, stopped := ipn.Running, ipn.Stopped
+	first <- ipn.Notify{State: &running}
+	if !next() {
+		t.Fatal("Running reported as down")
+	}
+	first <- ipn.Notify{NetMap: &netmap.NetworkMap{}}
+	if !next() {
+		t.Fatal("a netmap change while Running reported as down")
+	}
+	first <- ipn.Notify{State: &stopped}
+	if next() {
+		t.Fatal("Stopped reported as up")
+	}
+	first <- ipn.Notify{State: &running}
+	if !next() {
+		t.Fatal("Running again reported as down")
+	}
+	close(first)
+	if next() {
+		t.Fatal("an ended stream reported as up")
 	}
 }

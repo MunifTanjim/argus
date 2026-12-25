@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
+	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/client"
 )
 
 const hostPollEvery = 30 * time.Second
@@ -89,13 +92,13 @@ func (m model) updateHost(msg tea.Msg) (model, tea.Cmd) {
 
 // hostLines renders a node's host details; via is the node's link, "" when
 // it has none.
-func hostLines(e hostEntry, via string, wakelock bool, now time.Time, w int) string {
+func hostLines(e hostEntry, via string, failure *client.LinkFailure, wakelock bool, now time.Time, w int) string {
 	if e.err != nil {
 		return truncateLine(StyleErrorBold.Render("host info error: "+e.err.Error()), w) + "\n\n"
 	}
 	var b strings.Builder
 	row := func(label, value string) {
-		b.WriteString(truncateLine("  "+dimStyle.Render(fmt.Sprintf("%-11s", label))+value, w) + "\n")
+		b.WriteString(truncateLine("  "+dimStyle.Render(fmt.Sprintf("%-*s", hostLabelWidth, label))+value, w) + "\n")
 	}
 	if e.info.OS != "" {
 		row("OS", e.info.OS)
@@ -104,13 +107,53 @@ func hostLines(e hostEntry, via string, wakelock bool, now time.Time, w int) str
 	if bat := e.info.Battery; bat != nil {
 		row("Battery", fmtBattery(*bat))
 	}
-	if via != "" {
+	if via != "" && failure != nil {
+		row("Via", via+" · "+linkFailureTitle(failure.Kind))
+		indent := strings.Repeat(" ", 2+hostLabelWidth)
+		for _, l := range failureReasonLines(failure.Reason, w-len(indent)) {
+			b.WriteString(truncateLine(indent+dimStyle.Render(l), w) + "\n")
+		}
+	} else if via != "" {
 		row("Via", via)
 	}
 	if wakelock {
 		row("Wakelock", fmtWakelock(e.info.Wakelock.Until, now))
 	}
 	return b.String() + "\n"
+}
+
+// failureReasonLines fits a link failure's reason to at most three lines of w
+// cells. The reason can carry a remote host's ssh stderr, so escape sequences
+// and control characters are dropped first.
+func failureReasonLines(reason string, w int) []string {
+	plain := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, xansi.Strip(reason))
+	return wrapLines(plain, w, 3)
+}
+
+// hostLabelWidth is the width of a host line's label column.
+const hostLabelWidth = 11
+
+// linkFailureTitle names what a node lacks for a link failure of kind.
+func linkFailureTitle(kind string) string {
+	if kind == api.ViaSSH {
+		return "no SSH link"
+	}
+	return "no direct link"
+}
+
+// nodeLinkFailure is why nodeID has no direct link, while it is on the
+// gateway.
+func (m model) nodeLinkFailure(nodeID string) *client.LinkFailure {
+	f, ok := m.linkFailures[nodeID]
+	if !ok || m.nodeVias[nodeID] != api.ViaGateway {
+		return nil
+	}
+	return &f
 }
 
 func fmtUptime(secs int64) string {

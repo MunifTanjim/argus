@@ -32,7 +32,7 @@ func TestWithOriginStampsCompositeAndNode(t *testing.T) {
 
 func TestSetStringFieldReplacesOnlyThatField(t *testing.T) {
 	in := json.RawMessage(`{"session_id":"n1:local1","text":"hi","submit":true}`)
-	out, err := setStringField(in, "session_id", "local1")
+	out, err := setField(in, "session_id", "local1")
 	if err != nil {
 		t.Fatalf("rewrite: %v", err)
 	}

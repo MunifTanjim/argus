@@ -1,6 +1,7 @@
 package client
 
 import (
+	"maps"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func connectLinkClient(t *testing.T) (*fakeMultiGateway, *fakeNode, *E2EClient) 
 func TestLoseNodeClosesLink(t *testing.T) {
 	g, _, c := connectLinkClient(t)
 	c.mu.Lock()
-	nc := c.byNode["n1"]
+	nc := c.linkLocked("n1")
 	c.mu.Unlock()
 	if nc == nil || nc.out == nil || nc.via != "gateway" {
 		t.Fatalf("channel link not set: %+v", nc)
@@ -100,7 +101,7 @@ func TestHandshakeTimeoutClosesLink(t *testing.T) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.byChanID) != 0 || len(c.byNode) != 0 {
-		t.Fatalf("channel left registered: byChanID=%d byNode=%d", len(c.byChanID), len(c.byNode))
+	if links := maps.Collect(c.linksLocked()); len(c.byChanID) != 0 || len(links) != 0 {
+		t.Fatalf("channel left registered: byChanID=%d links=%d", len(c.byChanID), len(links))
 	}
 }

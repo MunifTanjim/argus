@@ -145,7 +145,7 @@ func rowSummary(c *ctx, r projectsRow, w int) string {
 	var b strings.Builder
 	if r.kind == rowNode {
 		if e, ok := m.hosts[r.id]; ok {
-			b.WriteString(hostLines(e, m.nodeVias[r.id], m.nodeHasWakelock(r.id), time.Now(), w))
+			b.WriteString(hostLines(e, m.nodeVias[r.id], m.nodeLinkFailure(r.id), m.nodeHasWakelock(r.id), time.Now(), w))
 		}
 		for _, pr := range m.left.tree.data {
 			if pr.NodeID != r.id || (pr.Hidden && !m.left.tree.showHidden) || (pr.IsGone && !m.left.tree.showGone) {

@@ -107,6 +107,7 @@ type peerChan struct {
 	ready  chan struct{}  // closed when the open finishes; err is then set
 	gone   chan struct{}  // closed once pc leaves the pool
 	reset  chan struct{}  // restarts upgradeLoop's backoff; buffered 1
+	wake   chan struct{}  // ends upgradeLoop's wait at once; buffered 1
 	err    error
 	ch     atomic.Pointer[api.Channel]
 
@@ -343,6 +344,7 @@ func (p *peerPool) newChan(nodeID string, uplink uint64) *peerChan {
 		hs:      make(chan error, 1),
 		ready:   make(chan struct{}),
 		reset:   make(chan struct{}, 1),
+		wake:    make(chan struct{}, 1),
 		gone:    make(chan struct{}),
 		pending: map[uint64]chan peerReply{},
 	}
@@ -862,6 +864,8 @@ func (p *peerPool) upgradeWait(pc *peerChan, wait *backoff.Backoff) bool {
 		select {
 		case <-timer.C:
 			return true
+		case <-pc.wake:
+			return true
 		case <-pc.reset:
 			wait.Restart()
 			d = wait.Next()
@@ -973,6 +977,38 @@ func (p *peerPool) resumeFrom(ctx context.Context, pc, from *peerChan) error {
 	}
 	pc.token = res.Token
 	return nil
+}
+
+// dropDirect closes the link of every direct channel without a close
+// handshake. Each channel falls back to the relay as on a remote drop.
+func (p *peerPool) dropDirect() {
+	p.mu.Lock()
+	var links []*api.Peer
+	for _, pc := range p.byChan {
+		if pc.via == api.ViaTCP && pc.out != nil {
+			links = append(links, pc.out)
+		}
+	}
+	p.mu.Unlock()
+	for _, l := range links {
+		_ = l.Abort()
+	}
+}
+
+// wakeUpgrades ends the backoff wait of every relay channel, so each retries
+// its direct link now.
+func (p *peerPool) wakeUpgrades() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, pc := range p.byNode {
+		if pc.via != api.ViaGateway {
+			continue
+		}
+		select {
+		case pc.wake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // reevaluate closes direct channels whose node no longer passes the checks an

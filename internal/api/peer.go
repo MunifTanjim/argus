@@ -169,7 +169,7 @@ func (p *Peer) keepalive(interval, timeout time.Duration, threshold int) {
 				continue
 			}
 			if fails++; fails >= threshold {
-				_ = p.Close()
+				_ = p.Abort() // the remote cannot answer a close handshake
 				return
 			}
 		}
@@ -201,6 +201,17 @@ func (p *Peer) Done() <-chan struct{} { return p.closed }
 // Close terminates the connection and unblocks in-flight calls.
 func (p *Peer) Close() error {
 	p.closeMu.Do(func() { p.cancel() })
+	return p.rwc.Close()
+}
+
+// Abort is Close without a graceful shutdown, for a connection known to be
+// dead: a websocket skips the close handshake, which waits up to 5s for a
+// remote that cannot answer.
+func (p *Peer) Abort() error {
+	p.closeMu.Do(func() { p.cancel() })
+	if c, ok := p.rwc.(interface{ CloseNow() error }); ok {
+		return c.CloseNow()
+	}
 	return p.rwc.Close()
 }
 

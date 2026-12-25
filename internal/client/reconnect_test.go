@@ -179,27 +179,7 @@ func TestReconnectingE2EClientCallErrorsWhileDisconnected(t *testing.T) {
 	}
 }
 
-// A path the dropped client reported is forwarded even though Done is ready
-// too, so the reset that follows covers its node.
-func TestForwardDrainsPathsOnDrop(t *testing.T) {
-	a, b := net.Pipe()
-	defer b.Close()
-	peer := api.NewPeer(a, api.PeerOptions{})
-	peer.Close()
-	<-peer.Done()
-	for i := range 50 {
-		cur := &E2EClient{peer: peer, paths: make(chan NodePath, 4)}
-		cur.paths <- NodePath{NodeID: "n1", Via: "tcp"}
-		c := &ReconnectingE2EClient{ctx: context.Background(), paths: make(chan NodePath, 4), via: map[string]string{}}
-		c.forward(cur)
-		if c.via["n1"] != "tcp" {
-			t.Fatalf("run %d: buffered path lost on drop", i)
-		}
-	}
-}
-
-// A gateway drop reports every node the client had a link to without one,
-// including nodes on the gateway path; the next client reports gateway again.
+// A gateway drop leaves no links; the next client reports gateway again.
 func TestReconnectReportsNoLinkForGatewayNodes(t *testing.T) {
 	n, _ := p2pNode(t, "n1", session.Session{ID: "argus:%1", Agent: "claude"})
 	gws := make(chan *fakeMultiGateway, 4)
@@ -223,11 +203,16 @@ func TestReconnectReportsNoLinkForGatewayNodes(t *testing.T) {
 	select {
 	case up := <-c.States():
 		if up {
-			t.Fatal("state = up, want down before the reset paths")
+			t.Fatal("state = up, want down")
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("no state change on drop")
 	}
-	awaitPath(t, c.Paths(), NodePath{NodeID: "n1"})
+	if v := c.NodeVias(); len(v) != 0 {
+		t.Fatalf("vias while disconnected = %v, want none", v)
+	}
 	awaitPath(t, c.Paths(), NodePath{NodeID: "n1", Via: "gateway"})
+	if v := c.NodeVias(); v["n1"] != "gateway" {
+		t.Fatalf("vias after reconnect = %v", v)
+	}
 }

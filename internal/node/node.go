@@ -117,6 +117,7 @@ type Node struct {
 	direct          *directSet                 // direct listener connections, never nil
 	sessions        *sessionStore              // resumable link sessions by token, never nil
 	tailnetD        tailnet.Daemon             // identifies direct callers; nil rejects all
+	tailnetDown     atomic.Bool                // the last tailnet watch reported tailscaled not Running
 
 	// trustPullTrigger rate-limits pulls a gateway trustlog.changed hint can
 	// provoke, so one untrusted notification amplifies into at most one pull/window.
