@@ -163,6 +163,20 @@ void main() {
       expect(n.haveEntries, 2);
     });
 
+    test('requestResend asks for all entries until the next delta', () {
+      n.setSubId('s1');
+      n.applyDelta(_d('s1', 0, ['a', 'b']));
+      n.requestResend();
+      expect(n.haveEntries, 0);
+      n.setSubId('s2');
+      n.setError('s2', 'boom');
+      expect(n.haveEntries, 0, reason: 'a failed subscribe keeps the resend');
+      expect(c.read(_provider).entries, hasLength(2));
+      n.setSubId('s3');
+      n.applyDelta(_d('s3', 0, ['a', 'b', 'c']));
+      expect(n.haveEntries, 3);
+    });
+
     test('setError stops syncing', () {
       n.setSubId('s1');
       expect(c.read(_provider).syncing, isTrue);

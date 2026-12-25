@@ -723,6 +723,46 @@ void main() {
     expect(fake.killedIds, contains('mac:%1'));
   });
 
+  testWidgets('Refresh Transcript re-opens the stream with a full resend',
+      (tester) async {
+    final repo = _RecordingRepo();
+    await tester.pumpWidget(_app([
+      gatewayProvider.overrideWithValue(null),
+      connStateProvider.overrideWith((ref) => ConnState.connected),
+      transcriptDiskCacheProvider.overrideWithValue(_NoDiskCache()),
+      transcriptRepositoryProvider.overrideWithValue(repo),
+      transcriptProvider('mac:%1').overrideWith(() => _SeededTranscript(const [
+            Entry(id: 'a', kind: EntryKind.user, text: 'cached line'),
+          ])),
+    ]));
+    await tester.pump();
+    final opened = repo.stores.length;
+    expect(repo.stores.last.haveEntries, 1);
+
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Refresh Transcript'));
+    await tester.pumpAndSettle();
+
+    expect(repo.stores, hasLength(opened + 1));
+    expect(repo.stores.last.haveEntries, 0);
+    expect(find.textContaining('cached line'), findsOneWidget);
+  });
+
+  testWidgets('Refresh Transcript is disabled while disconnected',
+      (tester) async {
+    await tester.pumpWidget(_app([
+      ..._baseOverrides(),
+      connStateProvider.overrideWith((ref) => ConnState.disconnected),
+    ]));
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    final item = tester.widget<PopupMenuItem<String>>(find.ancestor(
+        of: find.text('Refresh Transcript'),
+        matching: find.byType(PopupMenuItem<String>)));
+    expect(item.enabled, isFalse);
+  });
+
   testWidgets('re-opens onto the new store when agent session id changes',
       (tester) async {
     final repo = _RecordingRepo();
