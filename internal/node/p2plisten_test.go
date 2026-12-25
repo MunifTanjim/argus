@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/tailnet"
+	"tailscale.com/ipn"
 )
 
 // A listen address that cannot be bound yet (tailscaled has not assigned it)
@@ -242,5 +244,75 @@ func TestNodeUpdateRetries(t *testing.T) {
 	}
 	if n := g.calls.Load(); n != 3 {
 		t.Fatalf("node.update calls = %d, want 3", n)
+	}
+}
+
+// busTailnet is a fakeTailnet whose notification bus is fed by the test.
+type busTailnet struct {
+	*fakeTailnet
+	events chan ipn.Notify
+}
+
+type chanBus struct {
+	ctx    context.Context
+	events chan ipn.Notify
+}
+
+func (b chanBus) Next() (ipn.Notify, error) {
+	select {
+	case n := <-b.events:
+		return n, nil
+	case <-b.ctx.Done():
+		return ipn.Notify{}, b.ctx.Err()
+	}
+}
+func (chanBus) Close() error { return nil }
+
+func (b busTailnet) WatchIPNBus(ctx context.Context, _ ipn.NotifyWatchOpt) (tailnet.Bus, error) {
+	return chanBus{ctx, b.events}, nil
+}
+
+// Endpoints the node could not compute while tailscale was down are announced
+// once tailscaled reports it is running.
+func TestEndpointsRecomputedOnTailscaleUp(t *testing.T) {
+	delay := p2pUpdateDelayNs.Load()
+	p2pUpdateDelayNs.Store(int64(10 * time.Millisecond))
+	t.Cleanup(func() { p2pUpdateDelayNs.Store(delay) })
+	g := startUpdateGateway(t, true)
+	d := newE2ETestNode(t)
+	bt := busTailnet{&fakeTailnet{}, make(chan ipn.Notify, 1)}
+	d.SetTailnet(bt)
+	var up atomic.Bool
+	d.SetP2PEndpointSource(func(_ context.Context, bound []string) []string {
+		if !up.Load() {
+			return nil
+		}
+		return []string{"ws://" + bound[0] + "/p2p"}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	d.ListenP2P(ctx, []string{"127.0.0.1:0"})
+	d.WatchTailnet(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); d.ConnectGateway(ctx, g.url, "tok", nil) }()
+	t.Cleanup(func() { cancel(); <-done })
+	select {
+	case id := <-g.identified:
+		if len(id.P2PEndpoints) != 0 {
+			t.Fatalf("identify endpoints = %v while tailscale is down", id.P2PEndpoints)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("node never identified")
+	}
+
+	up.Store(true)
+	running := ipn.Running
+	bt.events <- ipn.Notify{State: &running}
+	select {
+	case got := <-g.updates:
+		if len(got) != 1 {
+			t.Fatalf("node.update endpoints = %v, want one", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no node.update after tailscale came up")
 	}
 }

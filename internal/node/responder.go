@@ -16,12 +16,15 @@ import (
 
 // chanState is one live E2E channel this node terminates (one client <-> this node).
 type chanState struct {
+	// The held session carries the channel's notifications and per-link
+	// state (transcript subscriptions, terminals, registry stream); reqCtx
+	// names it as the notifier. ctx is the channel's life; sink is a
+	// *channelNotifier.
+	sessionHold
 	ch           *api.Channel
 	sendMu       sync.Mutex // serializes Seal+SendRawFrame so enc nonce order == wire order
-	ctx          context.Context
 	cancel       context.CancelFunc
 	clientStatic []byte // Noise static public key of the authenticated client
-	stopStream   func() // ends the registry event stream; guarded by relayResponder.mu
 	decFails     int    // consecutive decrypt failures; read-loop only, reset on success
 	clientCBOR   atomic.Bool
 	// opener is the node the gateway named as this channel's opener
@@ -30,8 +33,9 @@ type chanState struct {
 	// that node's roster key.
 	opener  string
 	demoted atomic.Bool // a key mismatch for opener was logged
-	// tokenHash is the token a direct client channel was admitted with, and
-	// pins the binding store holding its key's pin; both unset otherwise.
+	// tokenHash is the token a client channel was admitted with: by binding on
+	// a direct link, from channel.opened on a relay channel. pins is the
+	// binding store holding a direct client key's pin.
 	tokenHash string
 	pins      *bindingStore
 }
@@ -190,23 +194,11 @@ func (l relayLink) chanClosed() {}
 // roster on every request, which covers a roster key change whenever it happens.
 func (l relayLink) recheck() {
 	r := l.r
-	if r.d.rejectsChannels() {
-		r.mu.Lock()
-		ids := make([]string, 0, len(r.chans))
-		for id := range r.chans {
-			ids = append(ids, id)
-		}
-		r.mu.Unlock()
-		for _, id := range ids {
-			r.d.log.Warn("closing channel: node is unpinned on a locked network", "chan", id)
-			r.closeChan(id)
-		}
+	authorized := r.d.keyAuthorizer()
+	if authorized == nil {
 		return
 	}
-	st := r.d.trust.Load()
-	if st == nil || st.Disabled() || r.d.localDisabled() {
-		return
-	}
+	quarantined := r.d.rejectsChannels()
 	r.mu.Lock()
 	type ent struct {
 		id     string
@@ -218,14 +210,19 @@ func (l relayLink) recheck() {
 	}
 	r.mu.Unlock()
 	for _, e := range live {
-		if !st.DeviceAuthorized(e.client) {
+		if authorized(e.client) {
+			continue
+		}
+		if quarantined {
+			r.d.log.Warn("closing channel: node is unpinned on a locked network", "chan", e.id)
+		} else {
 			var fp string
 			if len(e.client) >= 8 {
 				fp = base64.StdEncoding.EncodeToString(e.client[:8])
 			}
 			r.d.log.Warn("closing channel to now-unauthorized client", "chan", e.id, "client", fp)
-			r.closeChan(e.id)
 		}
+		r.endChan(e.id)
 	}
 }
 
@@ -335,7 +332,10 @@ func (r *relayResponder) onFrame(_ *api.Peer, f api.RelayFrame) {
 			return
 		}
 		cs.decFails = 0
-		go r.serve(cs, f.Enc, f.ID, f.Method, params)
+		// The request is taken on the read loop, so input reaches its
+		// session's order counted from the moment it is read.
+		ctx, req := cs.request(f.Method)
+		go r.serve(cs, ctx, req, f.Enc, f.ID, f.Method, params)
 	}
 }
 
@@ -365,7 +365,7 @@ func (r *relayResponder) handshake(peer *api.Peer, f api.RelayFrame) {
 	// this. An empty/unsynced store authorizes no one, so it rejects all until the
 	// chain arrives — the correct fail-closed posture. Enforcement is bypassed when
 	// the store is Disabled() or the node's local-disable flag is set.
-	if st := r.d.trust.Load(); st != nil && !st.Disabled() && !r.d.localDisabled() && !st.DeviceAuthorized(clientStatic) {
+	if !r.d.keyAuthorized(clientStatic) {
 		var fp string
 		if len(clientStatic) >= 8 {
 			fp = base64.StdEncoding.EncodeToString(clientStatic[:8])
@@ -382,17 +382,21 @@ func (r *relayResponder) handshake(peer *api.Peer, f api.RelayFrame) {
 	// The gateway names the opener. checkPeer also requires the opener's Noise
 	// key to be that node's roster key, and serves the channel as a client
 	// channel while it is not.
-	base, cancel := context.WithCancel(context.Background())
-	cs := &chanState{ch: api.NewChannel(f.Route.ChanID, sess), cancel: cancel, clientStatic: append([]byte(nil), clientStatic...), opener: opened.from, tokenHash: tokenHash}
-	cn := &channelNotifier{r: r, cs: cs}
-	cs.ctx = api.WithNotifier(base, cn)
+	// A relay client channel records the token the gateway admitted it with,
+	// so a revocation can end its session; only a direct admission pins.
+	chanHash := tokenHash
+	if chanHash == "" && opened.from == "" {
+		chanHash = opened.tokenHash
+	}
+	cs := r.newChanState(api.NewChannel(f.Route.ChanID, sess), append([]byte(nil), clientStatic...), opened.from, chanHash)
 	r.mu.Lock()
 	if _, exists := r.chans[f.Route.ChanID]; exists {
 		// A channel for this id already exists (onFrame's lookup and this insert are
 		// not atomic). Drop the duplicate and free its context rather than overwriting
 		// — an overwrite would orphan the live channel's context until the uplink closes.
 		r.mu.Unlock()
-		cancel()
+		cs.cancel()
+		r.d.sessions.end(cs.sess.Load())
 		return
 	}
 	if tokenHash != "" {
@@ -406,16 +410,16 @@ func (r *relayResponder) handshake(peer *api.Peer, f api.RelayFrame) {
 	// Re-check now that the channel is visible to revocations: one that ran
 	// during the handshake found nothing to close.
 	if !r.link.stillAdmitted(cs) {
-		r.closeChan(f.Route.ChanID)
+		r.endChan(f.Route.ChanID)
 		return
 	}
 	frame, err := api.MarshalHandshakeFrame(f.Route.ChanID, msg2)
 	if err != nil {
-		r.closeChan(f.Route.ChanID)
+		r.endChan(f.Route.ChanID)
 		return
 	}
 	if err := peer.SendRawFrame(api.EncodingJSON, frame); err != nil {
-		r.closeChan(f.Route.ChanID)
+		r.endChan(f.Route.ChanID)
 		return
 	}
 	// Only now, with msg2 on the wire, may sealed frames follow: the client cannot
@@ -423,57 +427,101 @@ func (r *relayResponder) handshake(peer *api.Peer, f api.RelayFrame) {
 	// other way to learn the session list — there is no accept hook on this path.
 	// The handshake completed and passed the locked-mode checks.
 	r.link.handshakeDone(cs, opened)
-	r.startStream(f.Route.ChanID, cs, cn)
+	r.startStream(cs)
+}
+
+// newChanState builds a channel and the session that carries its state.
+func (r *relayResponder) newChanState(ch *api.Channel, clientStatic []byte, opener, tokenHash string) *chanState {
+	ctx, cancel := context.WithCancel(context.Background())
+	cs := &chanState{sessionHold: sessionHold{ctx: ctx}, ch: ch, cancel: cancel, clientStatic: clientStatic, opener: opener, tokenHash: tokenHash}
+	cs.sink = &channelNotifier{r: r, cs: cs}
+	var admitHash string
+	if opener == "" {
+		admitHash = tokenHash
+	}
+	s := r.d.sessions.create(chanPrincipal(cs), admitHash, cs.sink)
+	if opener != "" {
+		s.peerUplink.Store(r.d.roster.uplink(opener))
+	}
+	cs.sess.Store(s)
+	s.addLink(&cs.sessionHold)
+	return cs
+}
+
+// reqCtx is the context of a request on cs. It names cs's session as notifier,
+// so calls create state in the session, and carries cs for channel.resume.
+func (cs *chanState) reqCtx() context.Context {
+	return api.WithNotifier(withLinkReq(cs.ctx, &linkReq{cs: cs, hold: &cs.sessionHold, sess: cs.sess.Load()}), cs.sess.Load())
+}
+
+// request returns the linkReq of a request for method read on cs, and its
+// context, which lets handlers leave work for after the reply.
+func (cs *chanState) request(method string) (context.Context, *linkReq) {
+	r := newLinkReq(cs, &cs.sessionHold, cs.sess.Load(), method)
+	return r.ctx(cs.ctx), r
+}
+
+// chanFrom returns the channel a request arrived on, for requests served by a
+// relayResponder.
+func chanFrom(ctx context.Context) (*chanState, bool) {
+	r := linkReqFrom(ctx)
+	if r == nil || r.cs == nil {
+		return nil, false
+	}
+	return r.cs, true
+}
+
+// chanPrincipal is who cs speaks for: its opener node, else its client's
+// Noise key, else the token hash it was admitted with. A plaintext channel
+// without a hash has the zero principal, whose session identify never makes
+// resumable.
+func chanPrincipal(cs *chanState) principal {
+	switch {
+	case cs.opener != "":
+		return principal{peer: cs.opener}
+	case cs.clientStatic != nil:
+		return principal{key: string(cs.clientStatic)}
+	default:
+		return principal{token: cs.tokenHash}
+	}
 }
 
 // startStream streams the registry and connection broadcasts to a client
-// channel. A channel a node opened gets neither, even while checkPeer serves
-// it as a client channel: its opener only makes calls.
-func (r *relayResponder) startStream(chanID string, cs *chanState, cn *channelNotifier) {
+// channel's session until the session ends. A channel a node opened gets
+// neither, even while checkPeer serves it as a client channel: its opener only
+// makes calls.
+func (r *relayResponder) startStream(cs *chanState) {
 	if cs.opener != "" {
 		return
 	}
-	stop := r.d.streamRegistry(cn)
-	r.mu.Lock()
-	live := r.chans[chanID] == cs
-	if live {
-		cs.stopStream = stop
-	}
-	r.mu.Unlock()
-	if !live {
-		stop() // channel closed while the stream was starting
-	}
+	r.d.streamSession(cs.sess.Load())
 }
 
 // createPlain lazily creates a plain (identity-cipher) channel for plaintext mode.
 // It mirrors the tail of handshake but skips Noise and locked-mode checks. With
 // no key to check, a gateway peer_opened statement alone makes it a peer channel.
 func (r *relayResponder) createPlain(chanID string) *chanState {
-	cs, cn := r.insertPlain(chanID, r.takePeerOpened(chanID).from)
-	r.startStream(chanID, cs, cn)
+	opened := r.takePeerOpened(chanID)
+	cs := r.insertPlain(chanID, opened.from, opened.tokenHash)
+	r.startStream(cs)
 	return cs
 }
 
-// insertPlain adds a plain channel opened by opener ("" for a client).
-func (r *relayResponder) insertPlain(chanID, opener string) (*chanState, *channelNotifier) {
-	base, cancel := context.WithCancel(context.Background())
-	cs := &chanState{
-		ch:     api.NewPlainChannel(chanID),
-		cancel: cancel,
-		opener: opener,
-	}
-	cn := &channelNotifier{r: r, cs: cs}
-	cs.ctx = api.WithNotifier(base, cn)
+// insertPlain adds a plain channel opened by opener ("" for a client) and
+// admitted with tokenHash ("" when unknown).
+func (r *relayResponder) insertPlain(chanID, opener, tokenHash string) *chanState {
+	cs := r.newChanState(api.NewPlainChannel(chanID), nil, opener, tokenHash)
 	r.mu.Lock()
 	r.chans[chanID] = cs
 	r.mu.Unlock()
-	return cs, cn
+	return cs
 }
 
 // serve dispatches a decrypted request and seals the response back on the
 // channel in the request's encoding.
-func (r *relayResponder) serve(cs *chanState, enc api.Encoding, id *json.RawMessage, method string, params []byte) {
-	ctx, dispatch := cs.ctx, r.dispatch
+func (r *relayResponder) serve(cs *chanState, ctx context.Context, req *linkReq, enc api.Encoding, id *json.RawMessage, method string, params []byte) {
+	defer req.done() // after sendMu is released: it may send on cs
+	dispatch := r.dispatch
 	if cs.opener != "" {
 		p, ok := r.link.checkPeer(cs)
 		if !ok {
@@ -497,52 +545,120 @@ func (r *relayResponder) serve(cs *chanState, enc api.Encoding, id *json.RawMess
 	_ = peer.SendRawFrame(enc, frame)
 }
 
-// closeAll cancels every channel's context (dropping its pollers/terminals) and
-// clears the table. Called when the uplink ends.
-func (r *relayResponder) closeAll() {
+// closeMode says why a responder closes all its channels, which decides what
+// happens to their sessions.
+type closeMode int
+
+const (
+	// closeDetach: the link dropped. Sessions detach and wait for a resume.
+	closeDetach closeMode = iota
+	// closeShutdown: the uplink or listener stopped. Each channel ends the
+	// session it still holds; one a resume moved to another link is left to
+	// that link.
+	closeShutdown
+	// closeAdmission: the link lost its admission. Sessions end at once, and a
+	// link a resume moved one to is closed too.
+	closeAdmission
+)
+
+// closeAll cancels every channel's context (aborting its calls), clears the
+// table, and releases the channels' sessions as mode says.
+func (r *relayResponder) closeAll(mode closeMode) {
 	r.mu.Lock()
-	var stops []func()
+	closed := make([]*chanState, 0, len(r.chans))
 	for id, cs := range r.chans {
-		cs.cancel()
-		if cs.stopStream != nil {
-			stops = append(stops, cs.stopStream)
+		if mode == closeAdmission {
+			cs.admissionClosed.Store(true)
 		}
+		cs.cancel()
 		if cs.pins != nil {
 			cs.pins.unpin(cs.clientStatic)
 		}
 		delete(r.chans, id)
+		closed = append(closed, cs)
 	}
 	clear(r.peerOpened)
 	r.mu.Unlock()
 	if r.binds != nil {
 		r.binds.clear()
 	}
-	for _, stop := range stops {
-		stop()
+	for _, cs := range closed {
+		switch mode {
+		case closeDetach:
+			r.releaseSession(cs, false)
+		case closeShutdown:
+			r.d.sessions.endIfHeld(cs.sess.Load(), cs.sink)
+		case closeAdmission:
+			r.releaseSession(cs, true)
+		}
 	}
 }
 
-func (r *relayResponder) closeChan(chanID string) {
+// closeChan closes a channel for a transport reason: its session detaches and
+// waits for a resume, or ends when its client did not declare resume.
+func (r *relayResponder) closeChan(chanID string) { r.dropChanIf(chanID, nil, false) }
+
+// endChan closes a channel for an admission reason: its session ends at once.
+func (r *relayResponder) endChan(chanID string) { r.dropChanIf(chanID, nil, true) }
+
+// dropChanIf closes the channel chanID names, while it is want when want is
+// set, ending its session when end is set (releaseSession).
+func (r *relayResponder) dropChanIf(chanID string, want *chanState, end bool) {
 	r.mu.Lock()
 	cs := r.chans[chanID]
+	if want != nil && cs != want {
+		r.mu.Unlock()
+		return
+	}
 	delete(r.chans, chanID)
 	delete(r.peerOpened, chanID) // relay.closed before the first frame
-	var stop func()
-	if cs != nil {
-		stop = cs.stopStream
-		if cs.pins != nil {
-			cs.pins.unpin(cs.clientStatic)
+	if cs != nil && cs.pins != nil {
+		cs.pins.unpin(cs.clientStatic)
+	}
+	r.mu.Unlock()
+	if cs == nil {
+		return
+	}
+	if end {
+		cs.admissionClosed.Store(true)
+	}
+	cs.cancel()
+	r.releaseSession(cs, end)
+	r.link.chanClosed()
+}
+
+// releaseSession ends cs's session, or detaches it from cs. A session whose
+// client did not declare resume cannot be resumed, so it ends either way.
+// An end for an admission reason also closes the link a resume moved the
+// session to.
+func (r *relayResponder) releaseSession(cs *chanState, end bool) {
+	if end {
+		r.d.sessions.endAdmitted(cs.sess.Load())
+	} else {
+		r.d.sessions.release(cs.sess.Load(), cs.sink)
+	}
+}
+
+// endRevoked ends the relay client channels whose admitting token is no
+// longer valid in r.binds. A channel with no recorded token is left alone.
+func (r *relayResponder) endRevoked() {
+	r.endRevokedBy(func(h string) bool { return h == "" || r.binds.tokenValid(h) }, "closing channel: token revoked")
+}
+
+// endRevokedBy ends the client channels whose admitting token valid rejects,
+// logging msg for each.
+func (r *relayResponder) endRevokedBy(valid func(tokenHash string) bool, msg string) {
+	r.mu.Lock()
+	var ids []string
+	for id, cs := range r.chans {
+		if cs.opener == "" && !valid(cs.tokenHash) {
+			ids = append(ids, id)
 		}
 	}
 	r.mu.Unlock()
-	if cs != nil {
-		cs.cancel()
-	}
-	if stop != nil {
-		stop()
-	}
-	if cs != nil {
-		r.link.chanClosed()
+	for _, id := range ids {
+		r.d.log.Info(msg, "chan", id)
+		r.endChan(id)
 	}
 }
 
@@ -562,35 +678,43 @@ func peerNodeFrom(ctx context.Context) (string, bool) {
 	return id, ok && id != ""
 }
 
-// channelNotifier seals node->client notifications (session.event, transcript.delta,
-// terminal.output, ...) onto its channel. Handlers obtain it via NotifierFrom(cs.ctx),
-// so existing push paths stream over E2E with no handler changes.
+// channelNotifier is a channel's sink for the session it holds: it seals the
+// session's node->client notifications (session.event, transcript.delta,
+// terminal.output, ...) onto the channel.
 type channelNotifier struct {
 	r  *relayResponder
 	cs *chanState
 }
 
+var (
+	_ sessionSink        = (*channelNotifier)(nil)
+	_ api.CBORNegotiator = (*channelNotifier)(nil)
+)
+
 // SetRemoteCBOR records whether the client declared cbor on this channel.
 func (cn *channelNotifier) SetRemoteCBOR(ok bool) { cn.cs.clientCBOR.Store(ok) }
 
-var _ api.CBORNegotiator = (*channelNotifier)(nil)
+// remoteCBOR reports whether a CBOR method may go as CBOR: only when both the
+// client (on this channel) and the gateway (on this uplink) declared cbor. A
+// direct link has no gateway: the client's declaration alone decides.
+func (cn *channelNotifier) remoteCBOR() bool {
+	peer := cn.r.peer.Load()
+	return peer != nil && cn.cs.clientCBOR.Load() && cn.r.link.remoteCBOR(peer)
+}
 
-// Notify uses CBOR for a CBOR method only when both the client (on this channel)
-// and the gateway (on this uplink) declared cbor. A direct link has no gateway:
-// the client's declaration alone decides.
-func (cn *channelNotifier) Notify(method string, params any) error {
+// closeLink closes the channel for an admission reason, unless it already
+// closed.
+func (cn *channelNotifier) closeLink() { cn.r.dropChanIf(cn.cs.ch.ID(), cn.cs, true) }
+
+// sendNote seals one notification.
+func (cn *channelNotifier) sendNote(method string, seq uint64, enc api.Encoding, params []byte) error {
 	peer := cn.r.peer.Load()
 	if peer == nil {
 		return nil
 	}
-	cbor := cn.cs.clientCBOR.Load() && cn.r.link.remoteCBOR(peer)
-	enc, raw, err := api.EncodeParams(method, params, cbor)
-	if err != nil {
-		return err
-	}
 	cn.cs.sendMu.Lock()
 	defer cn.cs.sendMu.Unlock()
-	frame, err := cn.cs.ch.SealNotificationFrame(enc, method, api.RouteHeader{}, raw)
+	frame, err := cn.cs.ch.SealNotificationFrameSeq(enc, method, seq, params)
 	if err != nil {
 		return err
 	}

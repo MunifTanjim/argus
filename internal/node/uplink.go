@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/backoff"
 )
 
 const (
@@ -49,18 +50,25 @@ func (d *Node) ConnectGateway(ctx context.Context, url, token string, httpClient
 // relay responder that terminates channels from clients; the gateway can only
 // issue node.identify, all client requests travel through relay frames.
 func (d *Node) runUplink(ctx context.Context, url, token string, httpClient *http.Client) (connected bool) {
+	link := &uplinkLink{}
 	if d.p2pSource != nil {
-		d.SetP2PEndpoints(d.computeEndpoints(ctx))
+		// Computed during the dial; the gateway's identify waits for it.
+		ready := make(chan struct{})
+		link.endpointsReady = ready
+		go func() {
+			defer close(ready)
+			d.SetP2PEndpoints(d.computeEndpoints(ctx))
+		}()
 	}
 	pool := d.newPeerPool()
 	resp := d.newRelayResponder(pool)
-	link := &uplinkLink{}
 	peer, err := api.DialWSPeer(ctx, url, token, httpClient, api.PeerOptions{
 		Dispatch:     d.uplinkDispatch(link),
 		OnNotify:     d.uplinkNotify(resp),
 		OnRelayFrame: resp.onFrame,
 	})
 	if err != nil {
+		link.waitEndpoints(ctx)
 		pool.closeAll()
 		if ctx.Err() == nil {
 			d.log.Warn("gateway uplink dial failed", "url", url, "err", err)
@@ -73,6 +81,7 @@ func (d *Node) runUplink(ctx context.Context, url, token string, httpClient *htt
 	d.activeUplink.Store(peer)
 	d.peers.Store(pool)
 	pool.watchRoster()
+	d.watchPeerSessions(peer.Done())
 	defer func() {
 		d.activeUplink.CompareAndSwap(peer, nil)
 		d.activeResponder.CompareAndSwap(resp, nil)
@@ -81,7 +90,10 @@ func (d *Node) runUplink(ctx context.Context, url, token string, httpClient *htt
 		// handshake can admit with this uplink's store once these are closed.
 		d.closeAllDirect()
 		pool.closeAll()
-		resp.closeAll()
+		resp.closeAll(closeShutdown)
+		// Roster governs: clients treat the node as lost on its offline
+		// event, so no session waits for a resume, detached ones included.
+		d.sessions.endAll()
 		peer.Close()
 		// Reset only once the read loop has exited, so a late node.event cannot
 		// repopulate the roster of a closed uplink.
@@ -98,7 +110,10 @@ func (d *Node) runUplink(ctx context.Context, url, token string, httpClient *htt
 	// Sync the trust-log chain over this uplink (no-op unless locked mode is on).
 	go d.runTrustSync(ctx, peer)
 	if d.p2pSource != nil {
-		go d.syncEndpoints(ctx, peer, link)
+		go func() {
+			link.waitEndpoints(ctx)
+			d.syncEndpoints(ctx, peer, link)
+		}()
 	}
 
 	select {
@@ -129,10 +144,25 @@ const p2pUpdateRetryMax = time.Minute
 // uplinkLink is what one uplink knows about the gateway: whether it accepts
 // node.update, and the direct URLs it holds for this node.
 type uplinkLink struct {
+	// endpointsReady is closed once the direct URLs computed at the dial are
+	// set; nil without direct listening.
+	endpointsReady chan struct{}
+
 	mu         sync.Mutex
 	identified bool
 	canUpdate  bool
 	sent       []string
+}
+
+// waitEndpoints waits for the direct URLs computed at the dial, or ctx.
+func (l *uplinkLink) waitEndpoints(ctx context.Context) {
+	if l.endpointsReady == nil {
+		return
+	}
+	select {
+	case <-l.endpointsReady:
+	case <-ctx.Done():
+	}
 }
 
 // computeEndpoints returns the direct URLs to announce: none while no listen
@@ -162,7 +192,7 @@ func (d *Node) identified(link *uplinkLink, canUpdate bool, sent []string) {
 // URLs still differ. It runs until the uplink ends.
 func (d *Node) syncEndpoints(ctx context.Context, peer *api.Peer, link *uplinkLink) {
 	var retry <-chan time.Time
-	var backoff time.Duration
+	wait := backoff.New(time.Duration(p2pUpdateRetryBaseNs.Load()), p2pUpdateRetryMax)
 	for {
 		select {
 		case <-d.p2pKick:
@@ -190,23 +220,19 @@ func (d *Node) syncEndpoints(ctx context.Context, peer *api.Peer, link *uplinkLi
 		send := link.identified && link.canUpdate && !sameEndpoints(link.sent, urls)
 		link.mu.Unlock()
 		if !send {
-			backoff = 0
+			wait.Restart()
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := peer.CallContext(cctx, api.MethodNodeUpdate, api.NodeUpdateParams{P2PEndpoints: urls}, nil)
 		cancel()
 		if err != nil {
-			if backoff == 0 {
-				backoff = time.Duration(p2pUpdateRetryBaseNs.Load())
-			} else if backoff = backoff * 2; backoff > p2pUpdateRetryMax {
-				backoff = p2pUpdateRetryMax
-			}
-			d.log.Warn("direct endpoint update failed; retrying", "err", err, "backoff", backoff)
-			retry = time.After(backoff)
+			delay := wait.Next()
+			d.log.Warn("direct endpoint update failed; retrying", "err", err, "backoff", delay)
+			retry = time.After(delay)
 			continue
 		}
-		backoff = 0
+		wait.Restart()
 		d.log.Info("direct endpoints updated", "endpoints", urls)
 		link.mu.Lock()
 		link.sent = urls

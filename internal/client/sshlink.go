@@ -151,7 +151,7 @@ func (m *E2EClient) callSSH(nc *nodeChan, method string, params, out any, inline
 			inline(pendingReply{result: result, rpcErr: rpcErr, enc: enc})
 		}
 	}
-	err := nc.out.CallContextInline(ctx, method, params, out, hook)
+	err := nc.out.CallContextWith(ctx, method, params, out, api.CallHooks{Inline: hook})
 	if err != nil && ctx.Err() != nil {
 		select {
 		case <-nc.done:

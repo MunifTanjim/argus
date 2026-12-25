@@ -206,7 +206,7 @@ func TestNoChannelOpenedNoBind(t *testing.T) {
 	locked := buildLockedResponder(t, mustKeyPair(t).Public)
 	locked.binds.setValid([]string{"h1"})
 	locked.notePeerOpened("enforce-test-chan", "", "h1")
-	if runClientHandshake(t, locked, bad) {
+	if runClientHandshake(t, locked, bad, false) {
 		t.Fatal("unauthorized client must be rejected")
 	}
 

@@ -176,6 +176,10 @@ const (
 	// Plaintext direct admission. The client proves which token it holds
 	// without sending its hash, the node proves it knows that hash, and only
 	// then does the client send the token.
+	// Session resume. A client moving to another link to the same node keeps its
+	// transcript and terminal handles by resuming the held session.
+	MethodChannelResume  = "channel.resume"  // client->node request: ChannelResumeParams; result: ChannelResumeResult
+	MethodChannelEnd     = "channel.end"     // client->node request: params null; result: null (ends the session now)
 	MethodTokenChallenge = "token.challenge" // client->node request on a direct link: TokenChallengeParams; result: TokenChallengeResult
 	MethodTokenPresent   = "token.present"   // client->node request on a direct link: TokenPresentParams; result: null
 	// Trust-log distribution (locked mode). Cleartext, self-authenticating chain
@@ -727,6 +731,21 @@ func capabilityKeys(known knownCapabilities) (map[string]json.RawMessage, error)
 type PeerCapabilities struct {
 	CBOR bool `json:"cbor"`
 	P2P  bool `json:"p2p,omitempty"`
+	// Resume means the peer holds sessions across link switches: it issues
+	// resume tokens and accepts channel.resume.
+	Resume bool `json:"resume,omitempty"`
+}
+
+// ChannelResumeParams asks a node to move the held session Token onto this
+// link. LastSeq is the highest notification seq the client has applied.
+type ChannelResumeParams struct {
+	Token   string `json:"token"`
+	LastSeq uint64 `json:"last_seq"`
+}
+
+// ChannelResumeResult carries the token for the next resume.
+type ChannelResumeResult struct {
+	Token string `json:"token"`
 }
 
 // ChannelOpenedParams tells a p2p-capable node who opened a relay channel.
@@ -854,6 +873,7 @@ type IdentifyResult struct {
 	Tip            []byte           `json:"tip,omitempty"`             // resolved trust-log tip (nil when locked mode is off)
 	LockDisabled   bool             `json:"lock_disabled,omitempty"`   // see NodeDescriptor.LockDisabled
 	P2PEndpoints   []string         `json:"p2p_endpoints,omitempty"`   // direct URLs clients may dial; see NodeDescriptor.P2PEndpoints
+	ResumeToken    string           `json:"resume_token,omitempty"`    // session token the client presents to channel.resume on another link
 }
 
 // NodeInfo identifies a node connected to the gateway (the unit in server.info).
@@ -1098,6 +1118,10 @@ type InputParams struct {
 	Prepare   bool   `json:"prepare"`
 	// Attachments are ids from file.upload, attached to the prompt in order.
 	Attachments []string `json:"attachments,omitempty"`
+	// InputSeq, when non-zero, numbers the input among the link session's
+	// sessions.input and sessions.key for the session, which the node
+	// starts in that order (see input_seq in docs/protocol.md).
+	InputSeq uint64 `json:"input_seq,omitempty"`
 }
 
 // InputResult is the result of sessions.input.
@@ -1120,6 +1144,10 @@ type FileUploadResult struct {
 type KeyParams struct {
 	SessionID string   `json:"session_id"`
 	Keys      []string `json:"keys"`
+	// InputSeq, when non-zero, numbers the input among the link session's
+	// sessions.input and sessions.key for the session, which the node
+	// starts in that order (see input_seq in docs/protocol.md).
+	InputSeq uint64 `json:"input_seq,omitempty"`
 }
 
 // RespondParams answers a pending interaction (see session.Interaction). Preferred
@@ -1170,6 +1198,10 @@ type RouteHeader struct {
 	NodeID string `json:"node_id,omitempty"` // target node (set on the channel-open request)
 	SubID  string `json:"sub_id,omitempty"`  // streaming handle; the client demuxes on it
 	TermID string `json:"term_id,omitempty"` // terminal handle; the client demuxes on it
+	// Seq numbers a session notification so a resumed link replays only what the
+	// client missed. When set, the sealed plaintext starts with the same value as
+	// an 8-byte big-endian prefix, so the gateway cannot alter it unnoticed.
+	Seq uint64 `json:"seq,omitempty"`
 }
 
 // message is the unified JSON-RPC envelope. A request has Method and ID; a
@@ -1185,6 +1217,8 @@ type message struct {
 	Params  json.RawMessage  `json:"params,omitempty"`
 	Result  json.RawMessage  `json:"result,omitempty"`
 	Error   *RPCError        `json:"error,omitempty"`
+	// Seq numbers a notification on a plain (non-relayed) link.
+	Seq uint64 `json:"seq,omitempty"`
 
 	// enc is the frame encoding; when CBOR, Params and Result hold CBOR bytes.
 	enc Encoding
@@ -1316,10 +1350,22 @@ const (
 	TermExitedEvicted = "evicted"
 )
 
+// InputMethods carry a user's input, which a node applies in the order it
+// was sent when numbered with input_seq.
+var InputMethods = map[string]bool{
+	MethodTerminalInput: true,
+	MethodSessionInput:  true,
+	MethodSessionKey:    true,
+}
+
 // TerminalInputParams sends input data to a terminal session.
 type TerminalInputParams struct {
 	TermID string `json:"term_id"`
 	Data   []byte `json:"data"`
+	// InputSeq, when non-zero, numbers the input among the link session's
+	// input for the terminal, which the node starts in that order (see
+	// input_seq in docs/protocol.md).
+	InputSeq uint64 `json:"input_seq,omitempty"`
 }
 
 // TerminalResizeParams resizes a terminal session.

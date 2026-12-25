@@ -41,6 +41,8 @@ import (
 
 // Node holds the wired-up core.
 type Node struct {
+	peerTiming peerTiming // test-only
+
 	reg         *registry.Registry
 	uploads     *uploadStore
 	mcpListener net.Listener
@@ -100,6 +102,7 @@ type Node struct {
 	peers           atomic.Pointer[peerPool]   // channels to peer nodes on the current uplink; nil when down
 	roster          *peerRoster                // gateway roster mirror, never nil
 	direct          *directSet                 // direct listener connections, never nil
+	sessions        *sessionStore              // resumable link sessions by token, never nil
 	tailnetD        tailnet.Daemon             // identifies direct callers; nil rejects all
 
 	// trustPullTrigger rate-limits pulls a gateway trustlog.changed hint can
@@ -421,6 +424,61 @@ func (d *Node) reevaluateTrustChannels() {
 		r.reevaluate()
 	}
 	d.peers.Load().reevaluate()
+	d.endUnauthorizedSessions()
+}
+
+// endUnauthorizedSessions ends the channel sessions, detached or moved to
+// another link, that admission no longer allows: the channel rechecks find
+// only the sessions their channels still hold. A quarantined node ends every
+// session but the owner's; otherwise the trust store decides on a client's key
+// and, with E2EE, on a peer's roster key.
+func (d *Node) endUnauthorizedSessions() {
+	if d.rejectsChannels() {
+		d.sessions.endWhere(func(s *linkSession) bool { return !s.principal.owner })
+		return
+	}
+	if authorized := d.keyAuthorizer(); authorized != nil {
+		d.sessions.endUnauthorized(authorized, d.peerKey)
+	}
+}
+
+// peerKey returns the identity key the roster lists for node id, the key its
+// E2EE channels open with; nil if none, or in plaintext mode, where a peer
+// channel carries no key.
+func (d *Node) peerKey(id string) []byte {
+	if !d.e2ee {
+		return nil
+	}
+	n, ok := d.roster.get(id)
+	if !ok || n.IdentityPubKey == "" {
+		return nil
+	}
+	key, err := base64.StdEncoding.DecodeString(n.IdentityPubKey)
+	if err != nil {
+		return nil
+	}
+	return key
+}
+
+// keyAuthorizer is the rule a client's Noise key must pass to hold a channel,
+// or nil when every key passes: a quarantined node accepts none; open mode
+// (no trust store), a disabled store and the local-disable flag accept all;
+// otherwise the trust store decides.
+func (d *Node) keyAuthorizer() func(key []byte) bool {
+	if d.rejectsChannels() {
+		return func([]byte) bool { return false }
+	}
+	st := d.trust.Load()
+	if st == nil || st.Disabled() || d.localDisabled() {
+		return nil
+	}
+	return st.DeviceAuthorized
+}
+
+// keyAuthorized reports whether key passes keyAuthorizer.
+func (d *Node) keyAuthorized(key []byte) bool {
+	authorized := d.keyAuthorizer()
+	return authorized == nil || authorized(key)
 }
 
 // remoteDispatch rejects lock.*, orch.* and server.stop (local-only) and dispatches the rest.
@@ -453,6 +511,7 @@ func (d *Node) uplinkDispatch(link *uplinkLink) api.DispatchFunc {
 	return func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		switch method {
 		case api.MethodNodeIdentify:
+			link.waitEndpoints(ctx)
 			res, err := full(ctx, method, params)
 			if r, ok := res.(api.IdentifyResult); ok && err == nil {
 				p, _ := api.Decode[api.IdentifyParams](params)
@@ -609,6 +668,7 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 		sessionTerms: map[string]*term{},
 		resuming:     map[string]string{},
 		p2pKick:      make(chan struct{}, 1),
+		sessions:     newSessionStore(sessionGrace, sessionRingBytes),
 	}
 	d.paneOf = func(ctx context.Context, pid int) (session.TmuxServer, string, error) {
 		return procwalk.PaneOf(ctx, clients, pid)
@@ -628,16 +688,68 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 
 	srv := api.NewServer()
 	d.registerHandlers(srv)
-	srv.OnConnect(d.streamRegistry)
+	srv.OnServe(d.serveSocket)
 
 	d.server = srv
 	return d
 }
 
+// serveSocket gives a local socket connection (a local client, or an SSH link
+// through argus bridge) an owner session, held like a channel holds one: its
+// requests name the session as notifier and may resume or end sessions. On
+// disconnect the session detaches if its client declared resume, else ends.
+func (d *Node) serveSocket(p *api.Peer) api.ConnHooks {
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &sessionHold{ctx: ctx}
+	h.sink = &socketSink{peer: p, hold: h}
+	sess := d.sessions.create(principal{owner: true}, "", h.sink)
+	h.sess.Store(sess)
+	sess.addLink(h)
+	d.streamSession(sess)
+	return api.ConnHooks{
+		Request: func(ctx context.Context, method string) (context.Context, func()) {
+			r := newLinkReq(nil, h, h.sess.Load(), method)
+			return r.ctx(ctx), r.done
+		},
+		Cleanup: func() {
+			cancel()
+			d.sessions.release(h.sess.Load(), h.sink)
+		},
+	}
+}
+
+// socketSink is a local socket connection's sink for the session it holds.
+type socketSink struct {
+	peer *api.Peer
+	hold *sessionHold
+}
+
+var (
+	_ sessionSink        = (*socketSink)(nil)
+	_ api.CBORNegotiator = (*socketSink)(nil)
+)
+
+func (k *socketSink) SetRemoteCBOR(ok bool) { k.peer.SetRemoteCBOR(ok) }
+
+func (k *socketSink) remoteCBOR() bool { return k.peer.RemoteCBOR() }
+
+// closeLink closes the connection for an admission reason.
+func (k *socketSink) closeLink() {
+	k.hold.admissionClosed.Store(true)
+	k.peer.Close()
+}
+
+func (k *socketSink) sendNote(method string, seq uint64, enc api.Encoding, params []byte) error {
+	return k.peer.NotifyEncoded(method, seq, enc, params)
+}
+
+// streamSession streams the registry to sess until it ends.
+func (d *Node) streamSession(sess *linkSession) {
+	context.AfterFunc(sess.Context(), d.streamRegistry(sess))
+}
+
 // streamRegistry pushes the current session snapshot to n, then every subsequent
-// registry change, until the returned stop func runs. Both transports use it: a
-// direct socket connection (via OnConnect) and an E2E channel terminated from the
-// gateway uplink.
+// registry change, until the returned stop func runs.
 func (d *Node) streamRegistry(n api.Notifier) func() {
 	d.registerConn(n)
 	events, cancel := d.reg.Subscribe()

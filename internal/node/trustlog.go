@@ -504,7 +504,11 @@ func (d *Node) uplinkNotify(r *relayResponder) func(api.Notification) {
 		if n.Method == api.MethodTokenListChanged {
 			if p, err := api.Decode[api.TokenListChangedParams](n.Params); err == nil {
 				r.binds.setValid(p.Hashes)
+				r.endRevoked()
 				d.closeRevokedDirect(r.binds)
+				// relay.closed may have beaten this list here and detached
+				// a revoked channel's session; end those too.
+				d.sessions.endRevoked(r.binds.tokenValid)
 			}
 			return
 		}

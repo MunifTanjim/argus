@@ -184,6 +184,7 @@ func runStart(ctx context.Context, stop context.CancelFunc, cmd *cobra.Command, 
 		// Listen first, so the first uplink announces the addresses that bound.
 		if len(cfg.P2P.Listen) > 0 {
 			d.ListenP2P(ctx, cfg.P2P.Listen)
+			d.WatchTailnet(ctx)
 		}
 		if err := connectGateway(ctx, cfg, d); err != nil {
 			return fail(cmd, err)

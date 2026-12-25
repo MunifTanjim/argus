@@ -106,7 +106,7 @@ func (d *Node) connSubsFor(n api.Notifier) *connSubs {
 // getOrCreateConnSubs returns the per-connection registry for n, creating it on
 // first use. Direct clients are pre-registered in OnConnect; the gateway uplink
 // reaches handlers another way, so its connections are registered lazily here
-// and dropped when their context ends.
+// and dropped when their connection context ends.
 func (d *Node) getOrCreateConnSubs(ctx context.Context, n api.Notifier) *connSubs {
 	d.subsMu.Lock()
 	cs, ok := d.conns[n]
@@ -116,9 +116,20 @@ func (d *Node) getOrCreateConnSubs(ctx context.Context, n api.Notifier) *connSub
 	}
 	d.subsMu.Unlock()
 	if !ok {
-		go func() { <-ctx.Done(); d.dropConn(n) }()
+		done := connContext(ctx, n).Done()
+		go func() { <-done; d.dropConn(n) }()
 	}
 	return cs
+}
+
+// connContext is the context n's per-connection state lives in: a link
+// session's own, which outlives the channel a request arrived on, else the
+// request's.
+func connContext(ctx context.Context, n api.Notifier) context.Context {
+	if s, ok := n.(*linkSession); ok {
+		return s.Context()
+	}
+	return ctx
 }
 
 // transcriptSession returns the session, failing when it is unknown or has no
@@ -272,7 +283,7 @@ func (d *Node) handleTranscriptSubscribe(ctx context.Context, params json.RawMes
 	driveStatus := p.AgentID == ""
 
 	// Start the poller bound to the connection ctx.
-	pollCtx, cancel := context.WithCancel(ctx)
+	pollCtx, cancel := context.WithCancel(connContext(ctx, n))
 	entry := cs.add(p.SubID, cancel)
 	var queue *[]transcript.QueuedPrompt
 	if p.AgentID == "" {

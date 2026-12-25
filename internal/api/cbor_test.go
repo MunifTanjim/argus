@@ -116,3 +116,14 @@ func TestFileUploadParamsCBORRoundTrip(t *testing.T) {
 		t.Errorf("decoded %+v", got)
 	}
 }
+
+// Absent params encode the same however they are spelled: omitted, never as
+// JSON null, which JSON-RPC does not allow for params.
+func TestEncodeParamsNilRawIsAbsent(t *testing.T) {
+	for _, params := range []any{nil, json.RawMessage(nil), json.RawMessage{}} {
+		enc, b, err := EncodeParams(MethodTerminalOutput, params, true)
+		if err != nil || enc != EncodingJSON || b != nil {
+			t.Fatalf("EncodeParams(%#v) = %v, %q, %v; want JSON, nil", params, enc, b, err)
+		}
+	}
+}
