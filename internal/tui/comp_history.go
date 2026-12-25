@@ -291,7 +291,7 @@ func (h historyComp) openSession(c *ctx) tea.Cmd {
 	}
 	t := newHistoryTranscript(h.project, s)
 	c.open(t)
-	return c.m.fetchHistTranscript(t.history.addr())
+	return c.m.fetchHistTranscript(t.history.addr(), false)
 }
 
 func (h historyComp) export(c *ctx) tea.Cmd {

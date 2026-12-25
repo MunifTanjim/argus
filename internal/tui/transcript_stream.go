@@ -93,6 +93,20 @@ func (m *model) resyncLive() tea.Cmd {
 	return tea.Batch(m.unsubscribeCmd(old.subID), rebind, m.subscribeCmd(ref, m.haveEntries(ref)))
 }
 
+// refreshLive fetches the open live stream again in full, on the user's
+// request. The cached entries stay on screen until the catch-up replaces them.
+func (m *model) refreshLive() tea.Cmd {
+	t, ok := m.liveTranscript()
+	if !ok || t.activeSub.subID == "" {
+		return nil
+	}
+	if c, ok := m.transcriptCache[t.activeSub.key()]; ok {
+		c.resend = true
+		m.transcriptCache[t.activeSub.key()] = c
+	}
+	return m.resyncLive()
+}
+
 // markAllResend makes the next subscribe of every cached transcript ask for
 // all its entries. A dropped delta can leave any entry wrong, not only the
 // open turn's, and the catch-up of a usual subscribe resends only that turn.

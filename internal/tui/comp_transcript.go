@@ -152,6 +152,7 @@ func (t transcriptComp) commands(c *ctx) []binding {
 		return bindingsOf(append(out, detailKeys)...)
 	}
 	out = append(out, transcriptViewKeys...)
+	out = append(out, transcriptKeys.Refresh)
 	if !t.live {
 		out = append(out, historySessionsKeys.Info)
 	}
@@ -366,6 +367,10 @@ func (m tview) liveKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.historyView == histDetail {
 		return m.handleDetailKey(msg)
 	}
+	if m.c.m.matches(msg, transcriptKeys.Refresh) {
+		m.c.refreshLiveTranscript()
+		return nil
+	}
 	return m.handleTranscriptKey(msg)
 }
 
@@ -421,6 +426,9 @@ func (m tview) historyKey(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.historyView == histDetail {
 		return m.handleDetailKey(msg)
+	}
+	if m.c.m.matches(msg, transcriptKeys.Refresh) && m.historyView == histTranscript {
+		return m.c.m.fetchHistTranscript(m.history.addr(), true)
 	}
 	if m.c.m.matches(msg, transcriptKeys.Export) && m.historyView == histTranscript {
 		if !m.c.m.viewer {
@@ -496,6 +504,15 @@ func (m tview) updateMsg(msg tea.Msg) tea.Cmd {
 		m.restoreEntryCursor(prevID, atBottom, wasLast)
 		return cmd
 	case histTranscriptMsg:
+		if msg.refresh {
+			if msg.err != nil {
+				m.c.setFlash("refresh failed: " + msg.err.Error())
+				return nil
+			}
+			m.setEntries(msg.entries)
+			m.transcript.err = nil
+			return m.refetchStaleToolBodies(msg.entries, "")
+		}
 		m.setEntries(msg.entries)
 		m.transcript.err = msg.err
 		m.transcript.cursor, m.transcript.scroll = 0, 0

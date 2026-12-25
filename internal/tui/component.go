@@ -190,6 +190,7 @@ const (
 	actRunNamed
 	actLeaveSession
 	actOpenWorkspace
+	actRefreshLiveTranscript
 )
 
 type action struct {
@@ -337,6 +338,11 @@ func sessionAction(c *ctx, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, false
 	}
 	return nil, true
+}
+
+// refreshLiveTranscript fetches the open live transcript again in full.
+func (c *ctx) refreshLiveTranscript() {
+	c.actions = append(c.actions, action{kind: actRefreshLiveTranscript})
 }
 
 // cycleGroupBy steps the home sessions list to its next grouping.
@@ -554,6 +560,8 @@ func (m *model) apply(c *ctx) tea.Cmd {
 			m.cycleGroupBy()
 		case actSetSessionFilter:
 			m.setSessionFilter(a.id)
+		case actRefreshLiveTranscript:
+			cmds = append(cmds, m.refreshLive())
 		}
 	}
 	c.actions = nil
