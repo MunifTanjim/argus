@@ -82,6 +82,53 @@ SshTunnelException authTimeoutException(String hostPort, Duration timeout) =>
     SshTunnelException(
         'SSH authentication timed out after ${timeout.inSeconds}s for $hostPort');
 
+/// Connects to [host]:[port] and authenticates as [user] (root when null) with
+/// [key], within [timeout]. [verify] checks the host key's OpenSSH-style
+/// `SHA256:<base64>` fingerprint; [failure] maps a failed authentication's
+/// cause to the exception thrown.
+Future<SSHClient> connectSshClient(
+  String host,
+  int port,
+  String? user,
+  SshKey key, {
+  required String hostPort,
+  required Duration timeout,
+  required Future<bool> Function(String type, String fingerprint) verify,
+  required SshTunnelException Function(Object cause) failure,
+}) async {
+  final identities = parseIdentities(key); // throws SshTunnelException
+  final socket = await SSHSocket.connect(host, port, timeout: timeout);
+
+  // SSHClient takes ownership of the socket and destroys it on close(). Until
+  // it is constructed the socket is ours to clean up, so guard construction
+  // to avoid leaking the connection if the constructor throws.
+  final SSHClient client;
+  try {
+    client = SSHClient(
+      socket,
+      username: user ?? 'root',
+      identities: identities,
+      // dartssh2 gives the fingerprint UTF-8 encoded.
+      onVerifyHostKey: (type, fingerprint) =>
+          verify(type, utf8.decode(fingerprint)),
+    );
+  } catch (_) {
+    socket.destroy();
+    rethrow;
+  }
+
+  try {
+    await client.authenticated.timeout(timeout);
+  } on TimeoutException {
+    client.close(); // destroys the underlying socket; no leaked stalled auth
+    throw authTimeoutException(hostPort, timeout);
+  } catch (e) {
+    client.close(); // destroys the underlying socket
+    throw failure(e);
+  }
+  return client;
+}
+
 /// An SSH connection plus a loopback forwarder. Binds `127.0.0.1:<ephemeral>`
 /// on the device and forwards each accepted connection through SSH to
 /// `127.0.0.1:<gatewayPort>` on the host (the `ssh -L` pattern), so the plain
@@ -105,47 +152,24 @@ class SshTunnel {
     // accepted for the probe but not pinned. A real connect pins (TOFU).
     bool pinHostKey = true,
   }) async {
-    final identities = parseIdentities(key); // throws SshTunnelException
     final hostPort = sshHostPort(cfg);
-    final sshPort = cfg.sshPort ?? kDefaultSshPort;
-
-    final socket = await SSHSocket.connect(cfg.host, sshPort, timeout: timeout);
-
-    // SSHClient takes ownership of the socket and destroys it on close(). Until
-    // it is constructed the socket is ours to clean up, so guard construction
-    // to avoid leaking the connection if the constructor throws.
     var hostKeyRejected = false;
-    final SSHClient client;
-    try {
-      client = SSHClient(
-        socket,
-        username: cfg.user ?? 'root',
-        identities: identities,
-        onVerifyHostKey: (type, fingerprint) async {
-          // dartssh2 gives the OpenSSH-style "SHA256:<base64>" fingerprint,
-          // UTF-8 encoded.
-          final fp = utf8.decode(fingerprint);
-          final decision = await verifyHostKey(hostKeys, hostPort, type, fp,
-              pinUnseen: pinHostKey);
-          if (decision == HostKeyDecision.reject) hostKeyRejected = true;
-          return decision == HostKeyDecision.accept;
-        },
-      );
-    } catch (_) {
-      socket.destroy();
-      rethrow;
-    }
-
-    try {
-      await client.authenticated.timeout(timeout);
-    } on TimeoutException {
-      client.close(); // destroys the underlying socket; no leaked stalled auth
-      throw authTimeoutException(hostPort, timeout);
-    } catch (e) {
-      client.close(); // destroys the underlying socket
-      throw authFailureException(hostPort,
-          hostKeyRejected: hostKeyRejected, cause: e);
-    }
+    final client = await connectSshClient(
+      cfg.host,
+      cfg.sshPort ?? kDefaultSshPort,
+      cfg.user,
+      key,
+      hostPort: hostPort,
+      timeout: timeout,
+      verify: (type, fp) async {
+        final decision = await verifyHostKey(hostKeys, hostPort, type, fp,
+            pinUnseen: pinHostKey);
+        if (decision == HostKeyDecision.reject) hostKeyRejected = true;
+        return decision == HostKeyDecision.accept;
+      },
+      failure: (e) => authFailureException(hostPort,
+          hostKeyRejected: hostKeyRejected, cause: e),
+    );
 
     try {
       final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);

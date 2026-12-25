@@ -130,7 +130,11 @@ class SettingsScreen extends ConsumerWidget {
                     .maybeWhen(
                       data: (info) => info == null
                           ? _unavailable(context)
-                          : _serverInfo(context, info),
+                          : _serverInfo(
+                              context,
+                              info,
+                              ref.watch(nodeViasProvider),
+                            ),
                       loading: () => _versionRow(context),
                       orElse: () => _unavailable(context),
                     ),
@@ -199,7 +203,11 @@ Widget _unavailable(BuildContext context) => _LabeledField(
 );
 
 /// Renders the server version plus the connected-node list from server.info.
-Widget _serverInfo(BuildContext context, ServerInfo info) {
+Widget _serverInfo(
+  BuildContext context,
+  ServerInfo info,
+  Map<String, String> vias,
+) {
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -224,7 +232,7 @@ Widget _serverInfo(BuildContext context, ServerInfo info) {
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final n in info.nodes) _nodeRow(context, n),
+                  for (final n in info.nodes) _nodeRow(context, n, vias[n.id]),
                 ],
               ),
       ),
@@ -233,7 +241,7 @@ Widget _serverInfo(BuildContext context, ServerInfo info) {
 }
 
 /// A node line; a tap opens the node's info screen.
-Widget _nodeRow(BuildContext context, NodeRef n) => InkWell(
+Widget _nodeRow(BuildContext context, NodeRef n, String? via) => InkWell(
   key: Key('settings-node-${n.id}'),
   borderRadius: BorderRadius.circular(context.tokens.radius),
   onTap: () => Navigator.of(context).push(
@@ -245,17 +253,19 @@ Widget _nodeRow(BuildContext context, NodeRef n) => InkWell(
     padding: const EdgeInsets.symmetric(vertical: 6),
     child: Row(
       children: [
-        Expanded(child: Text(_nodeLine(n), style: _monoStyle(context))),
+        Expanded(child: Text(_nodeLine(n, via), style: _monoStyle(context))),
         Icon(Icons.chevron_right, size: 16, color: context.tokens.textDim),
       ],
     ),
   ),
 );
 
-/// One node as "label · version · no tmux" (or "outdated"), omitting absent parts.
-String _nodeLine(NodeRef n) => [
+/// One node as "label · version · via tcp · no tmux" (or "outdated"),
+/// omitting absent parts.
+String _nodeLine(NodeRef n, String? via) => [
   n.label,
   if (n.version.isNotEmpty) n.version,
+  if (via != null) 'via $via',
   if (n.outdated)
     'outdated, needs $minNodeVersion+'
   else if (!n.spawnSupported)

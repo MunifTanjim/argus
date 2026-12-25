@@ -8,6 +8,7 @@ import 'package:argus/core/result.dart';
 import 'package:argus/data/session_repository.dart';
 import 'package:argus/models/history.dart';
 import 'package:argus/state/grouping.dart';
+import 'package:argus/state/gateway.dart' show nodeViasProvider;
 import 'package:argus/state/history_view_model.dart';
 import 'package:argus/state/voice.dart';
 import 'package:argus/ui/spawn_dialog.dart';
@@ -587,6 +588,26 @@ void main() {
       await spawnWith(tester);
       expect(repo.spawnedModel, isNull);
     });
+  });
+
+  testWidgets('the node picker names each node\'s link', (tester) async {
+    final repo = _NodesRepo(const [
+      NodeRef('a', 'A'),
+      NodeRef('b', 'B', spawnSupported: false),
+    ]);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        historyProjectsProvider.overrideWith(() => _FakeProjects(const [])),
+        sessionRepositoryProvider.overrideWithValue(repo),
+        nodeViasProvider.overrideWith((ref) => {'a': 'tcp', 'b': 'gateway'}),
+      ],
+      child: const MaterialApp(home: Scaffold(body: SpawnDialogBody())),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A'));
+    await tester.pumpAndSettle();
+    expect(find.text('via tcp'), findsOneWidget);
+    expect(find.text('no tmux · via gateway'), findsOneWidget);
   });
 
   testWidgets('node without tmux disables spawn and shows a hint',
