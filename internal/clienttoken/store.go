@@ -53,6 +53,8 @@ type Store struct {
 
 	mu       sync.Mutex
 	pendings map[string]*pending
+	// onPromote, when set, runs after Authorize promotes a pending token.
+	onPromote func()
 }
 
 // New returns a Store persisting tokens under dir (created lazily on first write).
@@ -84,15 +86,18 @@ func validToken(tok string) bool {
 	return true
 }
 
-// hashToken maps a raw token to its at-rest id. A 256-bit random secret needs no
+// HashToken maps a raw token to its at-rest id. A 256-bit random secret needs no
 // salt/KDF (those defend low-entropy passwords), so a fast unsalted hash suffices.
-func hashToken(tok string) string {
+func HashToken(tok string) string {
 	sum := sha256.Sum256([]byte(tok))
 	return hex.EncodeToString(sum[:])
 }
 
+// Dir is the directory holding the token files.
+func (s *Store) Dir() string { return s.dir }
+
 // path takes an on-disk id (hashed token); a caller holding a raw token must
-// hashToken first.
+// HashToken first.
 func (s *Store) path(id string) string { return filepath.Join(s.dir, id+".json") }
 
 // Pend registers a minted token as accepted for the pairing window and returns a
@@ -133,6 +138,14 @@ func (s *Store) Connected(tok string) bool {
 	return ok && p.connected
 }
 
+// OnPromote sets fn to run, without the store's lock, each time Authorize
+// promotes a pending token.
+func (s *Store) OnPromote(fn func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onPromote = fn
+}
+
 // Authorize reports whether tok may open a /client connection. A pending token is
 // promoted (file persisted, waiter signalled); an active token is accepted if its
 // file still exists.
@@ -151,12 +164,25 @@ func (s *Store) Authorize(tok string) bool {
 			p.connected = true
 			close(p.ch)
 		}
+		promoted := s.onPromote
 		s.mu.Unlock()
+		if promoted != nil {
+			promoted()
+		}
 		return true
 	}
 	s.mu.Unlock()
 
-	_, err := os.Stat(s.path(hashToken(tok)))
+	_, err := os.Stat(s.path(HashToken(tok)))
+	return err == nil
+}
+
+// Has reports whether a token with on-disk id (see HashToken) is stored.
+func (s *Store) Has(id string) bool {
+	if !validToken(id) {
+		return false
+	}
+	_, err := os.Stat(s.path(id))
 	return err == nil
 }
 
@@ -169,7 +195,7 @@ func (s *Store) persist(tok string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path(hashToken(tok)), b, 0o600)
+	return os.WriteFile(s.path(HashToken(tok)), b, 0o600)
 }
 
 // List returns the persisted tokens, newest first.
@@ -195,6 +221,27 @@ func (s *Store) List() ([]Record, error) {
 		out = append(out, Record{Token: tok, CreatedAt: fd.CreatedAt})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	return out, nil
+}
+
+// Hashes returns the on-disk ids of the persisted tokens, sorted, without
+// reading their files.
+func (s *Store) Hashes() ([]string, error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || filepath.Ext(name) != ".json" {
+			continue
+		}
+		out = append(out, name[:len(name)-len(".json")])
+	}
 	return out, nil
 }
 
