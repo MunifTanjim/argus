@@ -107,6 +107,11 @@ class _ProfileEditScreenState extends ConsumerState<ProfileEditScreen> {
         setState(() => _error = 'Gateway URL is required');
         return null;
       }
+      // No connection key to fall back to.
+      if (nodeSsh.isNotEmpty && _nodeSshKeyId == null) {
+        setState(() => _error = 'Pick an SSH key for node SSH links');
+        return null;
+      }
       return Profile(
           id: id, name: name, mode: ProfileMode.direct, token: token, url: url,
           e2eEnabled: _e2eEnabled,

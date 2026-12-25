@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../e2e/aggregate.dart' show splitCompositeId;
-import '../e2e/e2e_client.dart' show followNodeSwitches;
 import '../models/entry.dart';
 import '../transport/jsonrpc.dart';
 import '../transport/gateway_client.dart';
@@ -100,30 +98,15 @@ class TranscriptController implements TranscriptSubscription {
   final String? agentId;
 
   StreamSubscription<RpcMessage>? _sub;
-  StreamSubscription<Object?>? _switchSub;
 
   // This controller's own subscription. A screen that replaces this one can
   // subscribe the same store before this one is disposed, so the store's
   // current sub id can belong to the replacement.
-  String _subId = newSubId();
+  final String _subId = newSubId();
 
   void start() {
     store.attach();
     _sub = client.notifications.listen((m) => dispatchDelta(m, store));
-    // The node drops the old link's subscriptions when it moves to another.
-    _switchSub = followNodeSwitches(
-      client,
-      splitCompositeId(sessionId).$1,
-      _resubscribe,
-    );
-    subscribeTranscript(client, store,
-        sessionId: sessionId, agentId: agentId, subId: _subId);
-  }
-
-  // A fresh sub id, so the unsubscribe of the dropped one cannot close it.
-  void _resubscribe() {
-    unsubscribeTranscript(client, _subId);
-    _subId = newSubId();
     subscribeTranscript(client, store,
         sessionId: sessionId, agentId: agentId, subId: _subId);
   }
@@ -132,7 +115,6 @@ class TranscriptController implements TranscriptSubscription {
   void dispose() {
     store.detach();
     _sub?.cancel();
-    _switchSub?.cancel();
     unsubscribeTranscript(client, _subId);
   }
 }

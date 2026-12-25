@@ -44,3 +44,11 @@ void putUint64(BytesBuilder b, int n) {
   bd.setUint32(4, n & 0xffffffff, Endian.big);
   b.add(h);
 }
+
+/// Reads the big-endian uint64 at the start of [b] as two 32-bit halves, as
+/// [putUint64] writes it, so it also works under dart2js.
+int getUint64(Uint8List b) {
+  final bd = ByteData.sublistView(b);
+  return bd.getUint32(0, Endian.big) * 0x100000000 +
+      bd.getUint32(4, Endian.big);
+}

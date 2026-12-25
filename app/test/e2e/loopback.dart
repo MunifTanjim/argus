@@ -10,6 +10,20 @@ import 'package:cbor/simple.dart';
 
 typedef NodeHandler = List<int> Function(String method, Uint8List params);
 
+/// A fake node's link session: every notification is numbered, the number is
+/// sent once the client declared resume, and all are kept for a resume.
+class _FakeSession {
+  _FakeSession(this.token, this.holder);
+  String token;
+
+  /// The channel the session's notifications go to.
+  String holder;
+  int seq = 0;
+  bool numbered = false;
+  bool ended = false;
+  final ring = <({int seq, String method, List<int> params, bool cbor})>[];
+}
+
 /// The response/notification sealing lives here (test-only); the production
 /// client `Channel` intentionally has no node-side seal.
 class LoopbackNode {
@@ -53,6 +67,10 @@ class LoopbackNode {
   /// Lets a test hold one node's response open while another answers.
   Completer<void>? gate;
 
+  /// When set, a request waits for the future it returns, if any, before the
+  /// user [handler] runs. Holds single requests by method and channel.
+  Future<void>? Function(String method, String chanId)? hold;
+
   /// When set, the node waits for this gate before answering the handshake, so
   /// a test can hold its channel open while others connect.
   Completer<void>? handshakeGate;
@@ -64,6 +82,38 @@ class LoopbackNode {
 
   /// Reported as `capabilities` in the node.identify result when set.
   Map<String, Object?>? capabilities;
+
+  /// Reported by node.identify instead of [id] / the node's real identity key
+  /// when set, as a different node behind the same endpoint would.
+  String? identifyId;
+  String? identifyPub;
+
+  /// Whether node.identify issues resume tokens and channel.resume works.
+  bool resumeCapable = true;
+
+  /// Refuses every channel.resume.
+  bool refuseResume = false;
+
+  /// The params of every channel.resume, in arrival order.
+  final resumes = <Map<String, Object?>>[];
+
+  /// Sessions ended by channel.end.
+  int ends = 0;
+
+  /// When set, sent as a session.event right behind each handshake reply,
+  /// as a real node streams its session snapshot.
+  List<int>? snapshotEvent;
+
+  // The session each channel took last, by chan id.
+  final _sessOf = <String, _FakeSession>{};
+  int _tokens = 0;
+
+  void _openSession(String chanId) {
+    _sessOf[chanId] = _FakeSession('tok-${++_tokens}', chanId);
+  }
+
+  /// The last sequence number the session [chanId] took last assigned.
+  int sessionSeq(String chanId) => _sessOf[chanId]!.seq;
 
   /// Every opened request, in arrival order.
   final requests =
@@ -96,13 +146,18 @@ class LoopbackNode {
       _sinks[chanId] = reply ?? (l) => sendToClient(l);
       _byteSinks[chanId] = replyBytes ?? (f) => sendBytesToClient(f);
       _chanId = chanId;
+      _openSession(chanId);
       _sinks[chanId]!('${utf8.decode(marshalHandshakeFrame(chanId, msg2))}\n');
+      // A real node streams its session snapshot right behind msg2.
+      final snap = snapshotEvent;
+      if (snap != null) _notify(chanId, 'session.event', snap, isCbor: false);
       return;
     }
     if (plaintext && !_sinks.containsKey(chanId)) {
       _sinks[chanId] = reply ?? (l) => sendToClient(l);
       _byteSinks[chanId] = replyBytes ?? (f) => sendBytesToClient(f);
       _chanId = chanId;
+      _openSession(chanId);
     }
     if (dropRequests) return;
     // A real node drops undecryptable frames rather than crashing; mirror that.
@@ -125,24 +180,43 @@ class LoopbackNode {
     final sink = _sinks[chanId]!;
     final byteSink = _byteSinks[chanId]!;
     (List<int>? ok, ({int code, String message})? err) handlerResult;
+    // Runs once the reply is written: a resume's resend follows its reply.
+    void Function()? afterReply;
     if (m.method == 'node.identify') {
+      final held = hold?.call(m.method!, chanId);
+      if (held != null) await held;
       // Answer node.identify with this node's id and (optional) trust-log tip,
       // over the authenticated channel — the source the client's tip check trusts.
       final t = tip;
+      final token = _identifySession(chanId, params);
       handlerResult = (
         utf8.encode(
           jsonEncode({
-            'id': id,
+            'id': identifyId ?? id,
+            if (!plaintext)
+              'identity_pubkey':
+                  identifyPub ?? base64.encode(keyPair.publicKey),
             if (t != null) 'tip': base64.encode(t),
             if (capabilities != null) 'capabilities': capabilities,
+            'resume_token': ?token,
           }),
         ),
         null,
       );
     } else {
       if (gate != null) await gate!.future;
+      final held = hold?.call(m.method!, chanId);
+      if (held != null) await held;
       try {
-        handlerResult = (handler(m.method!, params), null);
+        if (m.method == 'channel.resume') {
+          final (res, after) = _resume(chanId, params);
+          handlerResult = (res, null);
+          afterReply = after;
+        } else if (m.method == 'channel.end') {
+          handlerResult = (_end(chanId), null);
+        } else {
+          handlerResult = (handler(m.method!, params), null);
+        }
       } catch (e) {
         final code = e is RpcError ? e.code : -32000;
         final msg = e is RpcError ? e.message : '$e';
@@ -170,6 +244,7 @@ class LoopbackNode {
           ),
         ),
       );
+      afterReply?.call();
       return;
     }
     final inner = handlerResult.$2 != null
@@ -186,37 +261,147 @@ class LoopbackNode {
         'body': body,
       })}\n',
     );
+    afterReply?.call();
   }
 
-  /// Sends a notification on [chanId], the latest channel by default.
-  void emitNotification(String method, List<int> params, {String? chanId}) {
-    final ch = chanId ?? _chanId!;
-    final body = base64.encode(_seal(ch, params));
-    (_sinks[ch] ?? sendToClient)(
-      '${jsonEncode({
-        'jsonrpc': '2.0',
-        'method': method,
-        'route': {'chan_id': ch},
-        'body': body,
-      })}\n',
+  /// Numbers notifications on [chanId]'s session when [params] declare
+  /// resume, and returns the session's token then.
+  String? _identifySession(String chanId, Uint8List params) {
+    final s = _sessOf[chanId];
+    Object? p;
+    try {
+      p = jsonDecode(utf8.decode(params));
+    } catch (_) {}
+    final caps = p is Map ? p['capabilities'] : null;
+    if (s == null || caps is! Map) return null;
+    s.numbered = resumeCapable && caps['resume'] == true;
+    return s.numbered ? s.token : null;
+  }
+
+  /// Moves the session named by the token onto [chanId], whose own session
+  /// ends. The resend of what the client lacks runs after the reply.
+  (List<int>, void Function()) _resume(String chanId, Uint8List params) {
+    final p = jsonDecode(utf8.decode(params)) as Map<String, dynamic>;
+    resumes.add(p);
+    final token = p['token'];
+    final lastSeq = (p['last_seq'] as num?)?.toInt() ?? 0;
+    final own = _sessOf[chanId];
+    final s = _sessOf.values
+        .where((s) => !s.ended && s.token == token)
+        .firstOrNull;
+    if (!resumeCapable ||
+        refuseResume ||
+        s == null ||
+        s == own ||
+        lastSeq > s.seq) {
+      throw const RpcError(-32600, 'resume refused');
+    }
+    s.token = 'tok-${++_tokens}';
+    own?.ended = true;
+    s.holder = chanId;
+    _sessOf[chanId] = s;
+    return (
+      utf8.encode(jsonEncode({'token': s.token})),
+      () {
+        for (final e in s.ring) {
+          if (e.seq > lastSeq) {
+            sendNote(chanId, e.method, e.seq, e.params, isCbor: e.cbor);
+          }
+        }
+      },
     );
   }
 
-  void emitNotificationCbor(String method, Object? params) {
-    final ch = _chanId!;
-    (_byteSinks[ch] ?? sendBytesToClient)(
-      frameCbor(
-        Uint8List.fromList(
-          cbor.encode({
-            'jsonrpc': '2.0',
-            'method': method,
-            'route': {'chan_id': ch},
-            'body': _seal(ch, cbor.encode(params)),
-          }),
+  /// Ends [chanId]'s session while the channel holds it.
+  List<int> _end(String chanId) {
+    final s = _sessOf[chanId];
+    if (s != null && !s.ended && s.holder == chanId) {
+      s.ended = true;
+      ends++;
+    }
+    return utf8.encode('null');
+  }
+
+  /// Sends a notification through the session [chanId] took last (the latest
+  /// channel by default), on the channel that holds the session now.
+  void emitNotification(String method, List<int> params, {String? chanId}) =>
+      _notify(chanId ?? _chanId!, method, params, isCbor: false);
+
+  /// Sends a notification through the session [chanId] took last after
+  /// [lost] notifications the client never gets, as when they were dropped.
+  void emitAfterLoss(String chanId, int lost, String method, List<int> params) {
+    _sessOf[chanId]!.seq += lost;
+    _notify(chanId, method, params, isCbor: false);
+  }
+
+  void emitNotificationCbor(String method, Object? params) =>
+      _notify(_chanId!, method, cbor.encode(params), isCbor: true);
+
+  void _notify(
+    String chanId,
+    String method,
+    List<int> params, {
+    required bool isCbor,
+  }) {
+    final s = _sessOf[chanId];
+    if (s == null) {
+      sendNote(chanId, method, 0, params, isCbor: isCbor);
+      return;
+    }
+    if (s.ended) return;
+    s.seq++;
+    s.ring.add((seq: s.seq, method: method, params: params, cbor: isCbor));
+    sendNote(s.holder, method, s.numbered ? s.seq : 0, params, isCbor: isCbor);
+  }
+
+  /// Sends a notification frame on [chanId] numbered [seq] (0: unnumbered),
+  /// bypassing the sessions.
+  void sendNote(
+    String chanId,
+    String method,
+    int seq,
+    List<int> params, {
+    bool isCbor = false,
+  }) {
+    final inner = seq > 0 ? seqPrefixed(seq, params) : params;
+    final route = {'chan_id': chanId, if (seq > 0) 'seq': seq};
+    if (isCbor) {
+      (_byteSinks[chanId] ?? sendBytesToClient)(
+        frameCbor(
+          Uint8List.fromList(
+            cbor.encode({
+              'jsonrpc': '2.0',
+              'method': method,
+              'route': route,
+              'body': _seal(chanId, inner),
+            }),
+          ),
         ),
-      ),
+      );
+      return;
+    }
+    (_sinks[chanId] ?? sendToClient)(
+      '${jsonEncode({'jsonrpc': '2.0', 'method': method, 'route': route, 'body': base64.encode(_seal(chanId, inner))})}\n',
     );
   }
+}
+
+/// Seals a notification on the plaintext channel [chanId] into wire frame
+/// bytes, numbered [seq] (0: unnumbered).
+Uint8List sealPlainNotificationSeq(
+  String chanId,
+  String method,
+  int seq,
+  List<int> params,
+) {
+  final inner = seq > 0 ? seqPrefixed(seq, params) : params;
+  final frame = {
+    'jsonrpc': '2.0',
+    'method': method,
+    'route': {'chan_id': chanId, if (seq > 0) 'seq': seq},
+    'body': base64.encode(inner),
+  };
+  return Uint8List.fromList(utf8.encode(jsonEncode(frame)));
 }
 
 RpcMessage _fromCborFrame(Uint8List framed) =>
@@ -348,6 +533,10 @@ class MultiNodeLoopbackLink implements RpcLink {
   /// Every chan id a handshake frame was sent on, in order.
   final handshakeChans = <String>[];
 
+  /// How many relay.open calls to come fail, as for a node the gateway
+  /// briefly cannot reach.
+  int failRelayOpens = 0;
+
   /// Runs after relay.open is answered, while the client waits for the handshake.
   void Function(String nodeId)? onRelayOpen;
 
@@ -437,7 +626,11 @@ class MultiNodeLoopbackLink implements RpcLink {
       case 'relay.open':
         final nodeId = (j['params'] as Map)['node_id'] as String;
         relayOpenCalls.add(nodeId);
-        if (_offline.contains(nodeId) || _failRelayOpen.contains(nodeId)) {
+        final failOnce = failRelayOpens > 0;
+        if (failOnce) failRelayOpens--;
+        if (failOnce ||
+            _offline.contains(nodeId) ||
+            _failRelayOpen.contains(nodeId)) {
           _push(
             jsonEncode({
               'jsonrpc': '2.0',
@@ -556,6 +749,12 @@ class LoopbackDirectLink implements RpcLink {
   /// Every line the client sent on this link.
   final sent = <String>[];
 
+  /// Pings left unanswered before the link answers them again.
+  int mutePings = 0;
+
+  /// Pings the link answered.
+  int pongs = 0;
+
   /// The client's replies to this link's node.identify requests.
   final identifyReplies = <RpcMessage>[];
 
@@ -616,6 +815,11 @@ class LoopbackDirectLink implements RpcLink {
     final p = params is Map ? params : const {};
     switch (method) {
       case 'ping':
+        if (mutePings > 0) {
+          mutePings--;
+          return;
+        }
+        pongs++;
         _reply(id);
       case 'token.challenge':
         final hash = tokenHash;

@@ -242,7 +242,7 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
           return;
         }
         if (_gone) setState(() => _gone = false);
-        final back = !next.offline && (prev == null || prev.offline);
+        final back = sessionCameOnline(prev, next);
         final prevKey = _openKey;
         if (_cacheKey(next) == prevKey && !back) return;
         _open();

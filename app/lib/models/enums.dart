@@ -68,7 +68,9 @@ InteractionKind interactionKindFromWire(String? s) {
   }
 }
 
-enum TerminalExitReason { exited, evicted }
+/// [detached]: the client lost the terminal's node, so the attach is gone;
+/// only the client reports it, never a node.
+enum TerminalExitReason { exited, evicted, detached }
 
 // Absent/unknown reasons mean the attach simply ended, so default to exited
 // (mirrors the node's empty-reason == process-exit contract).
@@ -76,6 +78,8 @@ TerminalExitReason terminalExitReasonFromWire(String? s) {
   switch (s) {
     case 'evicted':
       return TerminalExitReason.evicted;
+    case 'detached':
+      return TerminalExitReason.detached;
     default:
       return TerminalExitReason.exited;
   }

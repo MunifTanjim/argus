@@ -241,6 +241,21 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a lost node shows "detached" and leaves the screen',
+      (tester) async {
+    final repo = _FakeTerminalRepo();
+    await _pumpPushed(tester, repo);
+    expect(find.byType(LiveScreenScreen), findsOneWidget);
+
+    repo.onExited!(TerminalExitReason.detached);
+    await tester.pump(); // show the snackbar and start the pop
+    expect(find.text('terminal detached'), findsAtLeastNWidgets(1));
+
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveScreenScreen), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('shows "not connected" when open returns null', (tester) async {
     final repo = _FakeTerminalRepo(returnNull: true);
     await _pump(tester, repo);

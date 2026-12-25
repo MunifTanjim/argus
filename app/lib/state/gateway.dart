@@ -159,6 +159,11 @@ final credentialsProvider = StateProvider<GatewayCredentials?>((ref) => null);
 /// id. A node without a link is absent.
 final nodeViasProvider = StateProvider<Map<String, String>>((ref) => const {});
 
+/// Why each node on the relay is not on a direct link, by node id.
+final nodeLinkFailuresProvider = StateProvider<Map<String, LinkFailure>>(
+  (ref) => const {},
+);
+
 /// Retries the upgrade of every node on the relay now: the retry timer is
 /// frozen while the app is in the background.
 void resumeDirectLinks(GatewayClient? client) {
@@ -173,15 +178,26 @@ Future<RpcLink> dialDirect(String url, Duration timeout) =>
 abstract interface class NodeSshPrompter {
   /// Whether to trust a node host's first-seen key: true to trust, false for
   /// an explicit decline, null when the user dismissed the prompt. Throws when
-  /// it cannot ask.
-  Future<bool?> confirmHostKey(String hostPort, String fingerprint);
+  /// it cannot ask. [node] is the node's label, or its id without one.
+  Future<bool?> confirmHostKey(
+    String node,
+    String hostPort,
+    String fingerprint,
+  );
 
   /// Tells the user a node host's pinned key changed; returns whether to
   /// forget the pinned key.
-  Future<bool> hostKeyChanged(String hostPort, String message);
+  Future<bool> hostKeyChanged(String node, String hostPort, String message);
 }
 
 final nodeSshPrompterProvider = Provider<NodeSshPrompter?>((ref) => null);
+
+/// Forgets the user's answer for a node host key they did not trust and
+/// retries the node links, so the key is asked about again. Null while the
+/// connection has no node SSH links.
+final nodeSshAskAgainProvider = StateProvider<void Function(String hostKey)?>(
+  (ref) => null,
+);
 
 /// How long a dismissed node host-key prompt stays quiet, unless the app
 /// resumes first.
@@ -193,29 +209,55 @@ var _appResumes = 0;
 /// prompts may be asked again.
 void noteAppResumed() => _appResumes++;
 
+/// The node host keys the user did not trust while these credentials are
+/// active: declined, or dismissed for a while. [askAgain] forgets the answer,
+/// so the next dial asks again.
+class NodeSshDeclines {
+  final _declined = <String>{};
+  final _dismissed = <String, ({DateTime until, int resumes})>{};
+
+  /// Forgets the answer for [hostKey] (`host:port fingerprint`).
+  void askAgain(String hostKey) {
+    _declined.remove(hostKey);
+    _dismissed.remove(hostKey);
+  }
+}
+
 /// Opens node SSH links with the profile's key and the pinned host keys. A
 /// first-seen host key fails the dial at once and asks the user in the
 /// background; once trusted, [onTrusted] retries the upgrades and the key is
 /// pinned on that dial. An explicitly declined key is not asked again while
 /// these credentials stay active. A dismissed prompt is not asked again for
-/// [dismissCooldown] or until the app resumes. A prompt that could not be
+/// [dismissCooldown] or until the app resumes. Either is asked again once
+/// [declines] forgets it. A prompt that could not be
 /// shown (no UI, failed) is asked again on a later dial. A changed key is
-/// reported once per host.
+/// reported once per host. [onNotTrusted] runs when a prompt ends without
+/// trust (declined, dismissed, or failed after a dial reported it pending),
+/// so the dial is retried and reports the right reason. Neither callback runs
+/// inside a dial.
 SshOpener nodeSshOpener({
   required Future<SshKey?> Function() loadKey,
   required HostKeyStore hostKeys,
   required NodeSshPrompter? Function() prompter,
   required void Function() onTrusted,
+  void Function()? onNotTrusted,
   SshBridgeOpen open = SshBridge.open,
   Duration dismissCooldown = nodeSshDismissCooldown,
   DateTime Function() now = DateTime.now,
   int Function() resumes = _resumeCount,
+  NodeSshDeclines? declines,
 }) {
   final trusted = <String>{};
-  final declined = <String>{};
+  final answers = declines ?? NodeSshDeclines();
+  final declined = answers._declined;
   final asking = <String>{};
+  // Keys whose prompt in flight a failed dial reported as pending.
+  final reportedPending = <String>{};
+  // Keys whose next dial only corrects the reason a failed prompt left: it
+  // does not ask, so a prompt that keeps failing cannot redial in a loop.
+  final noAsk = <String>{};
   final reported = <String>{};
-  final dismissed = <String, ({DateTime until, int resumes})>{};
+  final dismissed = answers._dismissed;
 
   bool quiet(String k) {
     final d = dismissed[k];
@@ -225,29 +267,44 @@ SshOpener nodeSshOpener({
     return false;
   }
 
-  Future<void> ask(String hostPort, String fingerprint, String k) async {
+  Future<void> ask(
+    String node,
+    String hostPort,
+    String fingerprint,
+    String k,
+  ) async {
     final p = prompter();
     bool? answer;
     var shown = p != null;
     try {
-      answer = await p?.confirmHostKey(hostPort, fingerprint);
+      // A prompter that throws before its first await fails here, inside
+      // the dial: the dial then reports the key as not trusted.
+      if (p != null)
+        answer = await p.confirmHostKey(node, hostPort, fingerprint);
     } catch (_) {
       shown = false;
     }
     asking.remove(k);
+    final pending = reportedPending.remove(k);
     if (answer == true) {
       trusted.add(k);
       onTrusted();
     } else if (answer == false) {
       declined.add(k);
+      onNotTrusted?.call();
     } else if (shown) {
       dismissed[k] = (until: now().add(dismissCooldown), resumes: resumes());
+      onNotTrusted?.call();
+    } else if (pending && onNotTrusted != null) {
+      // The prompt could not be shown after a dial reported it pending.
+      noAsk.add(k);
+      onNotTrusted();
     }
   }
 
-  Future<void> report(String hostPort, String message) async {
+  Future<void> report(String node, String hostPort, String message) async {
     try {
-      if (await prompter()?.hostKeyChanged(hostPort, message) ?? false) {
+      if (await prompter()?.hostKeyChanged(node, hostPort, message) ?? false) {
         await hostKeys.forget(hostPort);
         reported.remove(hostPort);
         onTrusted();
@@ -255,10 +312,11 @@ SshOpener nodeSshOpener({
     } catch (_) {}
   }
 
-  return (target, command, timeout) async {
+  return (target, command, timeout, node) async {
     final key = await loadKey();
-    if (key == null) throw StateError('no SSH key for node links');
+    if (key == null) throw const NodeSshKeyMissingException();
     final hostPort = target.hostPort;
+    String? asked;
     try {
       return await open(
         target,
@@ -269,14 +327,29 @@ SshOpener nodeSshOpener({
         confirmHostKey: (fingerprint) async {
           final k = '$hostPort $fingerprint';
           if (trusted.contains(k)) return true;
-          if (!declined.contains(k) && !quiet(k) && asking.add(k)) {
-            unawaited(ask(hostPort, fingerprint, k));
+          if (!noAsk.remove(k) &&
+              !declined.contains(k) &&
+              !quiet(k) &&
+              asking.add(k)) {
+            unawaited(ask(node, hostPort, fingerprint, k));
           }
+          asked = k;
           return false;
         },
       );
+    } on HostKeyDeclinedException catch (e) {
+      // Pending while its prompt is still out; a prompt that fails later
+      // redials to correct this.
+      final k = asked;
+      if (k != null && asking.contains(k)) {
+        reportedPending.add(k);
+        throw HostKeyPendingException(e.message);
+      }
+      // Only a declined or dismissed key is an answer to ask again about.
+      if (k == null || declined.contains(k) || quiet(k)) rethrow;
+      throw HostKeyDeclinedException(e.message);
     } on HostKeyChangedException catch (e) {
-      if (reported.add(hostPort)) unawaited(report(hostPort, e.message));
+      if (reported.add(hostPort)) unawaited(report(node, hostPort, e.message));
       rethrow;
     }
   };
@@ -351,6 +424,38 @@ Future<void> _loadSessions(
   store.replaceAll(parseSessions(await client.call(method)));
 }
 
+/// Keeps app state in step with [client]'s node links: a node that lost its
+/// handles has its sessions marked offline (dropped if it left the roster),
+/// and a reconcile replaces them. A session view then opens its streams
+/// again as when its node comes back. A switch needs no reload: the node
+/// resumes the link's subscriptions and terminal attaches on the new link.
+///
+/// Nothing is written once [stopped] returns true: a client that is closing
+/// must not write into the next profile's state.
+void bindNodeLinks(
+  E2EClient client,
+  SessionsNotifier store, {
+  required StateController<Map<String, String>> vias,
+  required StateController<Map<String, LinkFailure>> failures,
+  required bool Function() stopped,
+}) {
+  vias.state = client.nodeVias;
+  failures.state = client.linkFailures;
+  client.nodePaths.listen((_) {
+    if (!stopped()) vias.state = client.nodeVias;
+  });
+  client.linkFailureChanges.listen((_) {
+    if (!stopped()) failures.state = client.linkFailures;
+  });
+  client.nodeHandlesLost.listen((l) {
+    if (stopped()) return;
+    l.gone ? store.removeNode(l.nodeId) : store.markNodeOffline(l.nodeId);
+  });
+  client.sessionReconciles.listen((r) {
+    if (!stopped()) store.mergeNode(r.nodeId, parseSessions(r.sessions));
+  });
+}
+
 /// Applies a session.event. [onAwaiting] gets each session that
 /// [awaitsNewInput] says changed to need the user.
 void dispatchEvent(
@@ -402,6 +507,7 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
   final terminals = ref.read(terminalsProvider.notifier);
   final rosterRevision = ref.read(rosterRevisionProvider.notifier);
   final nodeVias = ref.read(nodeViasProvider.notifier);
+  final linkFailures = ref.read(nodeLinkFailuresProvider.notifier);
   final keyStore = ref.read(sshKeyStoreProvider);
   final hostKeys = ref.read(hostKeyStoreProvider);
   final push = ref.read(pushControllerProvider);
@@ -422,8 +528,10 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
   var disposed = false;
   final keyLibrary = ref.read(keyLibraryStoreProvider);
   final prompter = ref.read(nodeSshPrompterProvider);
+  final askAgain = ref.read(nodeSshAskAgainProvider.notifier);
   ConnectionManager? current;
   final nodeSsh = creds.nodeSsh;
+  final declines = NodeSshDeclines();
   final SshOpener? sshOpener = (nodeSsh == null || nodeSsh.targets.isEmpty)
       ? null
       : nodeSshOpener(
@@ -435,6 +543,8 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
           hostKeys: hostKeys,
           prompter: () => prompter,
           onTrusted: () => resumeDirectLinks(current?.client),
+          onNotTrusted: () => resumeDirectLinks(current?.client),
+          declines: declines,
         );
   final sshTargets = nodeSsh?.targets ?? const <String, String>{};
   final sshCommand = nodeSsh?.effectiveCommand ?? defaultNodeSshCommand;
@@ -475,22 +585,13 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
     onConnected: (client) async {
       if (disposed) return;
       if (client is E2EClient) {
-        nodeVias.state = client.nodeVias;
-        client.sessionReconciles.listen(
-          (r) => store.mergeNode(r.nodeId, parseSessions(r.sessions)),
+        bindNodeLinks(
+          client,
+          store,
+          vias: nodeVias,
+          failures: linkFailures,
+          stopped: () => disposed,
         );
-        client.nodePaths.listen((p) {
-          final prev = nodeVias.state[p.nodeId] ?? '';
-          nodeVias.state = {
-            for (final e in nodeVias.state.entries)
-              if (e.key != p.nodeId) e.key: e.value,
-            if (p.via.isNotEmpty) p.nodeId: p.via,
-          };
-          // The node dropped the old link's terminal attaches.
-          if (prev.isNotEmpty && p.via.isNotEmpty && p.via != prev) {
-            unawaited(terminals.load(client));
-          }
-        });
       }
       // Not awaited, so an open session subscribes as soon as the link is up
       // instead of after every node's list.
@@ -557,6 +658,8 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
       equivocation.state = false;
       trustSignature.state = '';
       nodeVias.state = const {};
+      linkFailures.state = const {};
+      askAgain.state = null;
       sessionsLoading.state = false;
       store.clear();
       projects.clear();
@@ -564,6 +667,15 @@ final gatewayProvider = Provider<ConnectionManager?>((ref) {
     });
   });
   current = manager;
+  if (sshOpener != null) {
+    // Deferred: Riverpod forbids modifying other providers during a build.
+    Future.microtask(
+      () => askAgain.state = (hostKey) {
+        declines.askAgain(hostKey);
+        resumeDirectLinks(current?.client);
+      },
+    );
+  }
   manager.start();
   return manager;
 });
