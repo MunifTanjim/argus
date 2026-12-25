@@ -353,11 +353,15 @@ func (d *discoverer) spawnSession(ctx context.Context, cwd string, opts adapter.
 			return id, err
 		}
 	}
+	if opts.Prompt == "" {
+		// Ready for the first prompt. Idle, not awaiting input: no push for a
+		// session the user just started.
+		d.upsert(p, session.StatusIdle, &session.Interaction{Kind: session.InteractionIdle}, true)
+		return id, nil
+	}
 	d.upsert(p, session.StatusWorking, nil, false)
-	if opts.Prompt != "" {
-		if err := d.sendPrompt(ctx, id, opts.Prompt); err != nil {
-			return id, err
-		}
+	if err := d.sendPrompt(ctx, id, opts.Prompt); err != nil {
+		return id, err
 	}
 	return id, nil
 }
