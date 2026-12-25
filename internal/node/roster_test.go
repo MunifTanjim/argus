@@ -140,3 +140,35 @@ func TestRosterSeenWithin(t *testing.T) {
 		t.Fatal("a node not seen for the window is not seen")
 	}
 }
+
+// updated replaces a node's descriptor on its current uplink: the uplink
+// count and identity key stay, so channels to the node stay valid.
+func TestRosterUpdatedKeepsUplinkAndKey(t *testing.T) {
+	r := newTestRoster()
+	r.apply(api.NodeEvent{Type: api.NodeEventAdded, Node: api.NodeDescriptor{ID: "a", Online: true, IdentityPubKey: "k1"}})
+	up := r.uplink("a")
+	r.apply(api.NodeEvent{Type: api.NodeEventUpdated, Node: api.NodeDescriptor{ID: "a", Online: true, IdentityPubKey: "k2", P2PEndpoints: []string{"ws://a/p2p"}}})
+	n, _ := r.get("a")
+	if len(n.P2PEndpoints) != 1 || n.IdentityPubKey != "k1" || !n.Online {
+		t.Fatalf("a = %+v, want new endpoints with key k1", n)
+	}
+	if r.uplink("a") != up {
+		t.Fatalf("uplink = %d, want %d", r.uplink("a"), up)
+	}
+	r.apply(api.NodeEvent{Type: api.NodeEventUpdated, Node: api.NodeDescriptor{ID: "b", Online: true}})
+	if _, ok := r.get("b"); ok {
+		t.Fatal("updated added an unknown node")
+	}
+	// An updated that arrives for an offline node does not bring it back.
+	r.apply(rosterEv(api.NodeEventOffline, "a", false))
+	r.mu.Lock()
+	seen := r.seen["a"]
+	r.mu.Unlock()
+	r.apply(api.NodeEvent{Type: api.NodeEventUpdated, Node: api.NodeDescriptor{ID: "a", Online: true}})
+	r.mu.Lock()
+	seenAfter := r.seen["a"]
+	r.mu.Unlock()
+	if n, _ := r.get("a"); n.Online || !seenAfter.Equal(seen) {
+		t.Fatalf("a = %+v, seen moved %v -> %v; want offline, seen unchanged", n, seen, seenAfter)
+	}
+}

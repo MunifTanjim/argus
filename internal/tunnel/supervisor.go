@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/MunifTanjim/argus/internal/backoff"
 	"io"
 	"log/slog"
 	"os/exec"
@@ -54,7 +55,7 @@ func (s Supervisor) killGrace() time.Duration {
 // be started (returning that error).
 func (s Supervisor) Run(ctx context.Context, p Provider, origin string, report func(url string)) error {
 	log := s.logger()
-	backoff := s.minBackoff()
+	wait := backoff.New(s.minBackoff(), s.maxBackoff())
 
 	// One-time setup (create/route a named tunnel). A provider that knows its URL
 	// ahead of time reports it here instead of via output scanning.
@@ -125,12 +126,12 @@ func (s Supervisor) Run(ctx context.Context, p Provider, origin string, report f
 			return ctx.Err()
 		}
 
-		log.Warn("tunnel exited; restarting", "provider", p.Name(), "err", waitErr, "backoff", backoff)
+		delay := wait.Next()
+		log.Warn("tunnel exited; restarting", "provider", p.Name(), "err", waitErr, "backoff", delay)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(backoff):
+		case <-time.After(delay):
 		}
-		backoff = min(backoff*2, s.maxBackoff())
 	}
 }
