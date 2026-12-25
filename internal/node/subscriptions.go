@@ -136,9 +136,18 @@ func (d *Node) transcriptSession(id string) (session.Session, error) {
 
 // resolveTranscriptPath returns the file to tail for a subscription: the session
 // transcript, or a subagent file when AgentID is set.
+//
+// A main-transcript subscription to a starting session with no path yet gets
+// the empty path: a Claude at its startup prompts writes its session file only
+// after them. Such a subscription reads as empty until the poller finds the
+// path (see nextTranscript), so a client that opened the session early needs
+// no subscribe again.
 func (d *Node) resolveTranscriptPath(p api.TranscriptSubscribeParams) (string, session.Session, error) {
 	s, err := d.transcriptSession(p.SessionID)
 	if err != nil {
+		if p.AgentID == "" && s.TranscriptPath == "" && s.Status == session.StatusStarting {
+			return "", s, nil
+		}
 		return "", s, err
 	}
 	if p.AgentID == "" {
@@ -288,8 +297,14 @@ func (d *Node) handleTranscriptSubscribe(ctx context.Context, params json.RawMes
 	return api.TranscriptDelta{SubID: p.SubID, FromIndex: from, Entries: entries[from:], Queue: queue}, nil
 }
 
+// openTranscript acquires the shared transcript for path and reads it. An
+// empty path opens the shared pendingTranscript: every path-less
+// subscription shares it, and no real file has that key.
 func (d *Node) openTranscript(a adapter.Adapter, agent, path, root string, isSub bool) (*sharedTranscript, []transcript.Entry, error) {
 	st := d.transcripts.acquire(transcriptKey{path: path, isSubagent: isSub}, agent, func() adapter.StreamingTranscript {
+		if path == "" {
+			return pendingTranscript{}
+		}
 		return a.NewStreamingTranscript(path, root, isSub)
 	})
 	entries, err := st.Refresh()
@@ -299,6 +314,15 @@ func (d *Node) openTranscript(a adapter.Adapter, agent, path, root string, isSub
 	}
 	return st, entries, nil
 }
+
+// pendingTranscript stands in for a transcript whose path is not known yet. It
+// reads as empty, with an empty queue, so the poller follows the queue once it
+// switches to the real file.
+type pendingTranscript struct{}
+
+func (pendingTranscript) Refresh() ([]transcript.Entry, error) { return nil, nil }
+func (pendingTranscript) Queue() []transcript.QueuedPrompt     { return []transcript.QueuedPrompt{} }
+func (pendingTranscript) ClearQueue()                          {}
 
 func (d *Node) handleTranscriptUnsubscribe(ctx context.Context, params json.RawMessage) (any, error) {
 	p, err := api.Decode[api.TranscriptUnsubscribeParams](params)
@@ -331,7 +355,7 @@ func (d *Node) surfaceIdleAfterInterrupt(sessionID string) {
 // (the caller keeps the old file and retries next tick).
 func (d *Node) nextTranscript(sessionID string, a adapter.Adapter, path string) (string, *sharedTranscript, []transcript.Entry, bool) {
 	next, s, err := d.resolveTranscriptPath(api.TranscriptSubscribeParams{SessionID: sessionID})
-	if err != nil || next == path {
+	if err != nil || next == "" || next == path {
 		return "", nil, nil, false
 	}
 	st, entries, err := d.openTranscript(a, s.Agent, next, s.TranscriptPath, false)

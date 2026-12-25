@@ -247,6 +247,62 @@ func TestSubscribeBeforeTranscriptExists(t *testing.T) {
 	}
 }
 
+// A client can open a Claude at its startup prompts, before the session has a
+// transcript path. The subscription reads as empty and follows the path once
+// discovery finds it, with no subscribe again: the agent session id, preset at
+// spawn, does not change.
+func TestSubscribeToStartingSessionFollowsItsPath(t *testing.T) {
+	d := newNode(nil)
+	pane := registry.DiscoveredSession{HasPane: true, Server: session.TmuxServerArgus, PaneID: "%9"}
+	d.reg.ReconcileSessions("claude", []registry.DiscoveredSession{pane})
+	s, _ := d.reg.Get("argus:%9")
+	if s.Status != session.StatusStarting || s.TranscriptPath != "" {
+		t.Fatalf("setup: status %q path %q", s.Status, s.TranscriptPath)
+	}
+	fn := &fakeNotifier{ch: make(chan api.Notification, 8)}
+	d.registerConn(fn)
+	defer d.dropConn(fn)
+	ctx := api.WithNotifier(context.Background(), fn)
+	res, err := d.handleTranscriptSubscribe(ctx, mustJSON(api.TranscriptSubscribeParams{SubID: "x", SessionID: s.ID}))
+	if err != nil {
+		t.Fatalf("handleTranscriptSubscribe: %v", err)
+	}
+	if got := res.(api.TranscriptDelta); len(got.Entries) != 0 || got.Queue == nil {
+		t.Fatalf("catch-up = %+v, want no entries and a queue", got)
+	}
+
+	// Past the prompts: discovery finds the session file and its transcript.
+	path := writeTempTranscript(t)
+	pane.AgentSessionID, pane.TranscriptPath = "c1", path
+	d.reg.ReconcileSessions("claude", []registry.DiscoveredSession{pane})
+	select {
+	case n := <-fn.ch:
+		var got api.TranscriptDelta
+		if err := json.Unmarshal(n.Params, &got); err != nil {
+			t.Fatalf("unmarshal delta: %v", err)
+		}
+		if n.Method != api.MethodTranscriptDelta || got.FromIndex != 0 || len(got.Entries) == 0 {
+			t.Fatalf("got %s from %d with %d entries, want the transcript from 0", n.Method, got.FromIndex, len(got.Entries))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no delta after the session got its transcript path")
+	}
+}
+
+// A session that is not starting and has no transcript still fails.
+func TestSubscribeWithoutTranscriptFailsWhenNotStarting(t *testing.T) {
+	d := newNode(nil)
+	d.reg.ReconcileSessions("claude", []registry.DiscoveredSession{{AgentSessionID: "c1", Frontend: session.FrontendVSCode}})
+	s, ok := d.reg.FindByAgentSession("claude", "c1")
+	if !ok || s.Status == session.StatusStarting || s.TranscriptPath != "" {
+		t.Fatalf("setup: %+v %v", s, ok)
+	}
+	ctx := api.WithNotifier(context.Background(), &fakeNotifier{ch: make(chan api.Notification, 1)})
+	if _, err := d.handleTranscriptSubscribe(ctx, mustJSON(api.TranscriptSubscribeParams{SubID: "x", SessionID: s.ID})); err == nil {
+		t.Fatal("want an error for a session with no transcript")
+	}
+}
+
 func TestSubscribePushesDeltaOnAppend(t *testing.T) {
 	d := newNode(nil)
 	// d.conns is already initialized by newNode (after our node.go change);
