@@ -1348,6 +1348,9 @@ const (
 	// TermExitedEvicted: booted because the same session was opened elsewhere
 	// (single-viewer enforcement; last opener wins).
 	TermExitedEvicted = "evicted"
+	// TermExitedDetached: the client lost the node, so the attach is gone.
+	// Clients synthesize it; nodes never send it.
+	TermExitedDetached = "detached"
 )
 
 // InputMethods carry a user's input, which a node applies in the order it

@@ -13,6 +13,7 @@ type swapFakeClient struct {
 	events      chan api.Notification
 	states      chan bool
 	paths       chan client.NodePath
+	vias        map[string]string
 	quarantined bool
 
 	mu     sync.Mutex
@@ -40,6 +41,7 @@ func (c *swapFakeClient) States() <-chan bool             { return c.states }
 func (c *swapFakeClient) Reconnect()                      {}
 func (c *swapFakeClient) Quarantined() bool               { return c.quarantined }
 func (c *swapFakeClient) Paths() <-chan client.NodePath   { return c.paths }
+func (c *swapFakeClient) NodeVias() map[string]string     { return c.vias }
 func (c *swapFakeClient) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -207,31 +209,32 @@ func TestSwapClientLatestInnerStateWinsOverThePendingConnected(t *testing.T) {
 	}
 }
 
-func TestSwapClientForgetsOldNodePaths(t *testing.T) {
+// Links signals each path the current client reports, and NodeVias reads
+// the current client's state, so a swap drops the old client's links.
+func TestSwapClientReportsTheCurrentClientsLinks(t *testing.T) {
 	old, next := newSwapFakeClient(false), newSwapFakeClient(false)
+	old.vias = map[string]string{"n1": "tcp"}
+	next.vias = map[string]string{"n2": "gateway"}
 	s := newSwapClient(old)
 	defer s.Close()
-	recv := func() client.NodePath {
+	recv := func() {
 		t.Helper()
 		select {
-		case p := <-s.Paths():
-			return p
+		case <-s.Links():
 		case <-time.After(time.Second):
-			t.Fatal("no path")
-			return client.NodePath{}
+			t.Fatal("no link change")
 		}
 	}
 
 	old.paths <- client.NodePath{NodeID: "n1", Via: "tcp"}
-	if p := recv(); p.NodeID != "n1" || p.Via != "tcp" {
-		t.Fatalf("got %+v", p)
+	recv()
+	if v := s.NodeVias(); v["n1"] != "tcp" || len(v) != 1 {
+		t.Fatalf("vias = %v", v)
 	}
 	s.swap(next)
+	if v := s.NodeVias(); v["n2"] != "gateway" || len(v) != 1 {
+		t.Fatalf("vias after swap = %v", v)
+	}
 	next.paths <- client.NodePath{NodeID: "n2", Via: "gateway"}
-	if p := recv(); p.NodeID != "n1" || p.Via != "" {
-		t.Fatalf("old node must be forgotten first, got %+v", p)
-	}
-	if p := recv(); p.NodeID != "n2" || p.Via != "gateway" {
-		t.Fatalf("got %+v", p)
-	}
+	recv()
 }

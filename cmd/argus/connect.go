@@ -30,17 +30,8 @@ func connect(ctx context.Context, cfg *config.Config, gatewayURL, token, socket 
 }
 
 // dialClient is connect without the printing: the error text carries what connect prints.
+// The TUI and every CLI command use it, with or without a local node.
 func dialClient(ctx context.Context, cfg *config.Config, gatewayURL, token, socket string, head []byte) (tui.Client, error) {
-	return dialNodeClient(ctx, cfg, gatewayURL, token, socket, head, false)
-}
-
-// dialOneShotClient is dialClient for a one-shot command: it reaches nodes
-// over SSH when configured, else the relay, and never dials tcp.
-func dialOneShotClient(ctx context.Context, cfg *config.Config, gatewayURL, token, socket string, head []byte) (tui.Client, error) {
-	return dialNodeClient(ctx, cfg, gatewayURL, token, socket, head, true)
-}
-
-func dialNodeClient(ctx context.Context, cfg *config.Config, gatewayURL, token, socket string, head []byte, oneShot bool) (tui.Client, error) {
 	dial, err := gatewayDialer(gatewayURL, token, socket)
 	if err != nil {
 		return nil, err
@@ -65,26 +56,19 @@ func dialNodeClient(ctx context.Context, cfg *config.Config, gatewayURL, token, 
 				return nil, fmt.Errorf("cannot connect to gateway at %s: %w", gatewayURL, err)
 			}
 		}
-		c.SetP2POptions(p2pOptions(cfg, token, oneShot))
+		c.SetP2POptions(p2pOptions(cfg, token))
 		return c, nil
 	}
 	c, err := api.NewReconnectingClient(ctx, dial) // local unix socket only
 	if err != nil {
 		return nil, fmt.Errorf("cannot connect to argusd at %s: %w", socket, err)
 	}
-	return localClient{c}, nil
+	return c, nil
 }
 
-// localClient is the local socket client: it has no direct links to report.
-type localClient struct{ *api.ReconnectingClient }
-
-func (localClient) Paths() <-chan client.NodePath { return nil }
-
-// p2pOptions is the client's direct-link config; a one-shot client uses SSH
-// links only.
-func p2pOptions(cfg *config.Config, token string, oneShot bool) client.P2POptions {
+// p2pOptions is the client's direct-link config.
+func p2pOptions(cfg *config.Config, token string) client.P2POptions {
 	return client.P2POptions{
-		NoTCP:      oneShot,
 		Enabled:    cfg.P2P.Enabled,
 		Endpoints:  cfg.P2P.Endpoints,
 		SSH:        cfg.P2P.SSH,

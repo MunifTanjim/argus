@@ -11,6 +11,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/bundle"
+	"github.com/MunifTanjim/argus/internal/client"
 	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/logbuf"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -91,11 +92,12 @@ type model struct {
 	statePath     string                  // tui.json; empty: UI state is not saved (tests, viewer)
 	terminals     []api.Terminal          // every node's terminals, from the last load
 	terminalsErr  error
-	terminalsDone bool                 // a terminal load has finished
-	nodeInfo      []api.NodeInfo       // nodes and their capabilities, from the last load
-	hosts         map[string]hostEntry // node id -> last host.info reply
-	nodeVias      map[string]string    // node id -> link it uses (gateway, tcp, ssh); absent: none
-	terminalLoads *loadCoalescer       // coalesces terminal loads; nil runs each one
+	terminalsDone bool                          // a terminal load has finished
+	nodeInfo      []api.NodeInfo                // nodes and their capabilities, from the last load
+	hosts         map[string]hostEntry          // node id -> last host.info reply
+	nodeVias      map[string]string             // node id -> link it uses (gateway, tcp, ssh); absent: none
+	linkFailures  map[string]client.LinkFailure // node id -> why it has no direct link
+	terminalLoads *loadCoalescer                // coalesces terminal loads; nil runs each one
 	hostGen       int
 	width         int
 	height        int

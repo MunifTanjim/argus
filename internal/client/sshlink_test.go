@@ -228,6 +228,7 @@ func startSSHFleet(t *testing.T, id, label string, plaintext bool) sshFleet {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.hooks.watcher = noWatcher
 	t.Cleanup(func() { c.Close() })
 	if err := c.Connect(); err != nil {
 		t.Fatalf("Connect: %v", err)
@@ -385,7 +386,16 @@ func TestSSHBridgeMissingStaysOnRelay(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(prevOut) })
 
 	s.c.SetP2POptions(P2POptions{Enabled: true, SSH: map[string]string{"ssh-node": "ssh://box"}})
-	waitUntil(t, "ssh stderr logged", func() bool { return strings.Contains(logs.String(), "argus: not found") })
+	// The link failure names ssh's exit status and stderr, not only the
+	// closed link.
+	waitUntil(t, "ssh failure explained", func() bool {
+		return strings.Contains(logs.String(), "ssh link unavailable: ssh to box: exit status 127: sh: 1: argus: not found")
+	})
+	// Why tcp cannot be tried does not replace the ssh failure.
+	want := LinkFailure{Kind: "ssh", Reason: "ssh to box: exit status 127: sh: 1: argus: not found"}
+	if got := s.c.LinkFailures()["ssh-node"]; got != want {
+		t.Fatalf("link failure = %+v, want %+v", got, want)
+	}
 	// Retried on the relay cadence.
 	waitUntil(t, "ssh retried", func() bool {
 		b, _ := os.ReadFile(count)
@@ -532,17 +542,17 @@ func TestSSHKeepsTipState(t *testing.T) {
 
 func TestSSHAmbiguousLabelSkipped(t *testing.T) {
 	m := &E2EClient{
-		p2pWarned: map[string]bool{},
-		desc: map[string]api.NodeDescriptor{
-			"a": {ID: "a", Label: "Box"},
-			"b": {ID: "b", Label: "box"},
+		p2pLogged: map[string]string{},
+		nodes: map[string]*nodeState{
+			"a": {desc: api.NodeDescriptor{ID: "a", Label: "Box"}, hasDesc: true},
+			"b": {desc: api.NodeDescriptor{ID: "b", Label: "box"}, hasDesc: true},
 		},
 		p2p: P2POptions{SSH: map[string]string{"box": "ssh://box", "b": "ssh://b"}},
 	}
-	if _, ok := m.sshTargetFor(m.desc["a"]); ok {
+	if _, ok := m.sshTargetFor(m.nodes["a"].desc); ok {
 		t.Fatal("ambiguous label matched")
 	}
-	if got, ok := m.sshTargetFor(m.desc["b"]); !ok || got != "ssh://b" {
+	if got, ok := m.sshTargetFor(m.nodes["b"].desc); !ok || got != "ssh://b" {
 		t.Fatalf("id lookup = %q, %v", got, ok)
 	}
 }

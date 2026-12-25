@@ -3,11 +3,11 @@ package client
 import (
 	"context"
 	"errors"
-	"sort"
 	"sync"
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/backoff"
 	"github.com/MunifTanjim/argus/internal/e2e"
 	"github.com/MunifTanjim/argus/internal/trustpin"
 )
@@ -34,8 +34,8 @@ type ReconnectingE2EClient struct {
 	drops  api.DropSignal // follows a drop on events with api.MethodEventsDropped
 	states chan bool
 	paths  chan NodePath
+	fails  chan string
 	kick   chan struct{}
-	via    map[string]string // last forwarded via per node; supervise goroutine only
 
 	mu  sync.Mutex
 	cur *E2EClient // nil while disconnected
@@ -81,7 +81,7 @@ func newReconnecting(ctx context.Context, dial api.Dialer, genesisHash []byte, s
 		events:      make(chan api.Notification, 256),
 		states:      make(chan bool, 8),
 		paths:       make(chan NodePath, 256),
-		via:         map[string]string{},
+		fails:       make(chan string, 256),
 		kick:        make(chan struct{}, 1),
 	}
 	cur, err := c.connectOnce()
@@ -143,10 +143,7 @@ func (c *ReconnectingE2EClient) supervise() {
 		c.mu.Lock()
 		c.cur = nil
 		c.mu.Unlock()
-		// The state goes first, so a consumer never acts on the reset paths
-		// while it still thinks the connection is up.
 		c.emitState(false)
-		c.resetPaths()
 
 		next := c.reconnect()
 		if next == nil {
@@ -165,7 +162,6 @@ func (c *ReconnectingE2EClient) forward(cur *E2EClient) {
 		case <-c.ctx.Done():
 			return
 		case <-cur.Done():
-			c.drainPaths(cur)
 			return
 		case ev := <-cur.Events():
 			select {
@@ -175,54 +171,28 @@ func (c *ReconnectingE2EClient) forward(cur *E2EClient) {
 			}
 		case p := <-cur.Paths():
 			c.sendPath(p)
+		case id := <-cur.LinkFailureChanges():
+			// A dropped one is covered by the next LinkFailures read.
+			select {
+			case c.fails <- id:
+			default:
+			}
 		}
 	}
 }
 
-// drainPaths forwards the paths cur reported before it dropped, so none is
-// lost to select picking Done first.
-func (c *ReconnectingE2EClient) drainPaths(cur *E2EClient) {
-	for {
-		select {
-		case p := <-cur.Paths():
-			c.sendPath(p)
-		default:
-			return
-		}
-	}
-}
-
-// sendPath forwards p and tracks it; an empty Via (link lost) drops the node,
-// so resetPaths reports only nodes that had a link.
+// sendPath forwards p; a dropped one is covered by the next NodeVias read.
 func (c *ReconnectingE2EClient) sendPath(p NodePath) {
-	if p.Via == "" {
-		delete(c.via, p.NodeID)
-	} else {
-		c.via[p.NodeID] = p.Via
-	}
 	select {
 	case c.paths <- p:
 	default:
 	}
 }
 
-// resetPaths reports every tracked node without a link once the dropped
-// client stops forwarding; the next client reports each node as it opens.
-func (c *ReconnectingE2EClient) resetPaths() {
-	ids := make([]string, 0, len(c.via))
-	for id := range c.via {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		c.sendPath(NodePath{NodeID: id})
-	}
-}
-
 // reconnect re-dials + re-handshakes with capped backoff; a Reconnect() kick short-
 // circuits the wait. Returns nil if ctx ended first.
 func (c *ReconnectingE2EClient) reconnect() *E2EClient {
-	backoff := reconnectBaseBackoff
+	wait := backoff.New(reconnectBaseBackoff, reconnectMaxBackoff)
 	for {
 		if cur, err := c.connectOnce(); err == nil {
 			return cur
@@ -231,11 +201,8 @@ func (c *ReconnectingE2EClient) reconnect() *E2EClient {
 		case <-c.ctx.Done():
 			return nil
 		case <-c.kick:
-			backoff = reconnectBaseBackoff
-		case <-time.After(backoff):
-			if backoff *= 2; backoff > reconnectMaxBackoff {
-				backoff = reconnectMaxBackoff
-			}
+			wait.Restart()
+		case <-time.After(wait.Next()):
 		}
 	}
 }
@@ -290,6 +257,19 @@ func (c *ReconnectingE2EClient) NodeVias() map[string]string {
 		return cur.NodeVias()
 	}
 	return map[string]string{}
+}
+
+// LinkFailureChanges reports node link failure changes, stable across
+// reconnects.
+func (c *ReconnectingE2EClient) LinkFailureChanges() <-chan string { return c.fails }
+
+// LinkFailures returns why each node on the relay has no direct link (empty
+// while disconnected).
+func (c *ReconnectingE2EClient) LinkFailures() map[string]LinkFailure {
+	if cur := c.current(); cur != nil {
+		return cur.LinkFailures()
+	}
+	return map[string]LinkFailure{}
 }
 
 // SetP2POptions sets the direct-link options for the live client and every

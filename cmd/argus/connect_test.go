@@ -28,10 +28,10 @@ func TestLocalNodeRunningAbsent(t *testing.T) {
 	}
 }
 
-// TestOneShotUsesSSH: a client built by dialClient reaches a node through the
+// TestCLIClientUsesSSH: a client built by dialClient reaches a node through the
 // ssh link p2p.ssh configures for it, end to end: ssh (a stand-in that runs
 // its remote command locally), `argus bridge`, and the node's local socket.
-func TestOneShotUsesSSH(t *testing.T) {
+func TestCLIClientUsesSSH(t *testing.T) {
 	sandboxChild(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -42,7 +42,7 @@ func TestOneShotUsesSSH(t *testing.T) {
 
 	sock := shortSocket(t)
 	n := node.New()
-	n.SetIdentity("oneshot-node", "oneshot-node")
+	n.SetIdentity("cli-node", "cli-node")
 	n.SetVersion("itest")
 	runDone := make(chan struct{})
 	go func() {
@@ -71,7 +71,7 @@ func TestOneShotUsesSSH(t *testing.T) {
 
 	cfg := &config.Config{}
 	cfg.P2P.Enabled = true
-	cfg.P2P.SSH = map[string]string{"oneshot-node": "ssh://oneshot-host"}
+	cfg.P2P.SSH = map[string]string{"cli-node": "ssh://cli-host"}
 	cfg.P2P.SSHCommand = "argus bridge"
 	waitFor(t, "node rostered", 10*time.Second, func() bool {
 		roster, err := fetchRoster(ctx, &config.Config{Gateway: config.GatewayConfig{URL: gwURL}})
@@ -85,7 +85,7 @@ func TestOneShotUsesSSH(t *testing.T) {
 	defer c.Close()
 	vias := c.(interface{ NodeVias() map[string]string })
 	waitFor(t, "node on ssh", 10*time.Second, func() bool {
-		return vias.NodeVias()["oneshot-node"] == "ssh"
+		return vias.NodeVias()["cli-node"] == "ssh"
 	}, func() string { return fmt.Sprint(vias.NodeVias()) })
 	var agents api.AgentsListResult
 	if err := c.Call(api.MethodAgentsList, nil, &agents); err != nil {

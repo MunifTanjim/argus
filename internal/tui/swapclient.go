@@ -7,17 +7,25 @@ import (
 	"github.com/MunifTanjim/argus/internal/client"
 )
 
+// linkSource is a Client with links to nodes to report.
+type linkSource interface {
+	Paths() <-chan client.NodePath
+	NodeVias() map[string]string
+}
+
+// failureSource is a Client that reports why nodes have no direct link.
+type failureSource interface {
+	LinkFailureChanges() <-chan string
+	LinkFailures() map[string]client.LinkFailure
+}
+
 // swapClient lets the TUI replace its connection while it runs. Events,
-// States and Paths stay the same channels across swaps; only one forwarder goroutine
+// States and Links stay the same channels across swaps; only one forwarder goroutine
 // writes to them at a time.
 type swapClient struct {
 	events chan api.Notification
 	states chan bool
-	paths  chan client.NodePath
-
-	// vias is the nodes the forwarder has reported a link for. Only the
-	// forwarder writes it; swap reads it once the forwarder has stopped.
-	vias map[string]bool
+	links  chan struct{}
 
 	mu     sync.RWMutex
 	cur    Client
@@ -30,11 +38,10 @@ func newSwapClient(c Client) *swapClient {
 	s := &swapClient{
 		events: make(chan api.Notification),
 		states: make(chan bool),
-		paths:  make(chan client.NodePath),
-		vias:   map[string]bool{},
+		links:  make(chan struct{}, 1),
 		cur:    c,
 	}
-	s.forward(c, false, nil)
+	s.forward(c, false)
 	return s
 }
 
@@ -50,9 +57,30 @@ func (s *swapClient) Call(method string, params, out any) error {
 
 func (s *swapClient) Events() <-chan api.Notification { return s.events }
 func (s *swapClient) States() <-chan bool             { return s.states }
-func (s *swapClient) Paths() <-chan client.NodePath   { return s.paths }
-func (s *swapClient) Reconnect()                      { s.current().Reconnect() }
-func (s *swapClient) Quarantined() bool               { return s.current().Quarantined() }
+
+// Links signals that a node's link, or why it has no direct link, changed;
+// NodeVias and LinkFailures are the state.
+func (s *swapClient) Links() <-chan struct{} { return s.links }
+
+// NodeVias returns the link each node uses, or nil when the client has none.
+func (s *swapClient) NodeVias() map[string]string {
+	if ls, ok := s.current().(linkSource); ok {
+		return ls.NodeVias()
+	}
+	return nil
+}
+
+// LinkFailures returns why each node has no direct link, or nil when the
+// client does not report it.
+func (s *swapClient) LinkFailures() map[string]client.LinkFailure {
+	if fs, ok := s.current().(failureSource); ok {
+		return fs.LinkFailures()
+	}
+	return nil
+}
+
+func (s *swapClient) Reconnect()        { s.current().Reconnect() }
+func (s *swapClient) Quarantined() bool { return s.current().Quarantined() }
 
 func (s *swapClient) swap(next Client) {
 	s.mu.Lock()
@@ -64,13 +92,7 @@ func (s *swapClient) swap(next Client) {
 	old := s.cur
 	s.stopForwarding()
 	s.cur = next
-	// The new client reports its own links; the old one's are forgotten.
-	var resets []client.NodePath
-	for id := range s.vias {
-		resets = append(resets, client.NodePath{NodeID: id})
-	}
-	clear(s.vias)
-	s.forward(next, true, resets)
+	s.forward(next, true)
 	s.mu.Unlock()
 	_ = old.Close()
 }
@@ -87,8 +109,17 @@ func (s *swapClient) Close() error {
 	s.mu.Unlock()
 	close(s.events)
 	close(s.states)
-	close(s.paths)
+	close(s.links)
 	return cur.Close()
+}
+
+// signalLinks tells the program to read the links again. A signal already
+// waiting covers this one: the program reads the state when it takes it.
+func (s *swapClient) signalLinks() {
+	select {
+	case s.links <- struct{}{}:
+	default:
+	}
 }
 
 // stopForwarding must be called with mu held.
@@ -99,24 +130,24 @@ func (s *swapClient) stopForwarding() {
 
 // forward must be called with mu held. When connected is set, true is sent on
 // States before any later state from c, so the program resyncs after a swap.
-// resets are sent on Paths before any path from c.
-func (s *swapClient) forward(c Client, connected bool, resets []client.NodePath) {
+func (s *swapClient) forward(c Client, connected bool) {
 	stop, done := make(chan struct{}), make(chan struct{})
 	s.stop, s.done = stop, done
 	go func() {
 		defer close(done)
-		events, states, paths := c.Events(), c.States(), c.Paths()
+		events, states := c.Events(), c.States()
+		var paths <-chan client.NodePath
+		if ls, ok := c.(linkSource); ok {
+			paths = ls.Paths()
+		}
+		var fails <-chan string
+		if fs, ok := c.(failureSource); ok {
+			fails = fs.LinkFailureChanges()
+		}
 		var out chan bool
 		var pending bool
 		if connected {
 			out, pending = s.states, true
-		}
-		for _, r := range resets {
-			select {
-			case s.paths <- r:
-			case <-stop:
-				return
-			}
 		}
 		for {
 			select {
@@ -133,21 +164,18 @@ func (s *swapClient) forward(c Client, connected bool, resets []client.NodePath)
 				case <-stop:
 					return
 				}
-			case np, ok := <-paths:
+			case _, ok := <-paths:
 				if !ok {
 					paths = nil
 					continue
 				}
-				select {
-				case s.paths <- np:
-					if np.Via == "" {
-						delete(s.vias, np.NodeID)
-					} else {
-						s.vias[np.NodeID] = true
-					}
-				case <-stop:
-					return
+				s.signalLinks()
+			case _, ok := <-fails:
+				if !ok {
+					fails = nil
+					continue
 				}
+				s.signalLinks()
 			case st, ok := <-states:
 				if !ok {
 					return

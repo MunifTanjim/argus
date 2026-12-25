@@ -42,38 +42,20 @@ func newPingCmd() *cobra.Command {
 				return fail(cmd, err)
 			}
 
-			dial, err := gatewayDialer(cfg.Gateway.URL, cfg.Token, cfg.Socket)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// The TUI's client, so the pings and the link snapshot see the
+			// links any command uses.
+			head, err := clientHead(cfg)
 			if err != nil {
 				return fail(cmd, err)
 			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			var client pinger
-			var links nodeLinks
-			if asJSON && cfg.Gateway.URL != "" {
-				// One connection for the pings and the link snapshot.
-				head, err := clientHead(cfg)
-				if err != nil {
-					return fail(cmd, err)
-				}
-				c, err := dialOneShotClient(ctx, cfg, cfg.Gateway.URL, cfg.Token, cfg.Socket, head)
-				if err != nil {
-					return fail(cmd, err)
-				}
-				defer c.Close()
-				client = c
-				if l, ok := c.(nodeLinks); ok {
-					links = l
-				}
-			} else {
-				conn, err := dial(ctx)
-				if err != nil {
-					return fail(cmd, fmt.Errorf("connect: %w", err))
-				}
-				c := api.NewClient(conn)
-				defer c.Close()
-				client = c
+			c, err := dialClient(ctx, cfg, cfg.Gateway.URL, cfg.Token, cfg.Socket, head)
+			if err != nil {
+				return fail(cmd, err)
 			}
+			defer c.Close()
+			links, _ := c.(nodeLinks)
 
 			target := cfg.Gateway.URL
 			if target == "" {
@@ -83,7 +65,7 @@ func newPingCmd() *cobra.Command {
 				shell.StdOutF("pinging %s\n", target)
 			}
 
-			rtts := runPings(ctx, client, count, interval, func(i int, rtt time.Duration, err error) {
+			rtts := runPings(ctx, c, count, interval, func(i int, rtt time.Duration, err error) {
 				if asJSON {
 					return
 				}
@@ -137,7 +119,7 @@ func newPingCmd() *cobra.Command {
 	addClientFlags(f) // --socket / --gateway / --token, shared with the root client
 	f.IntVar(&count, "count", 5, "number of pings to send")
 	f.DurationVar(&interval, "interval", time.Second, "delay between pings")
-	f.BoolVar(&asJSON, "json", false, "output as JSON, with the link each node uses (gateway, tcp, ssh, or unknown when a node is online but its link is not settled)")
+	f.BoolVar(&asJSON, "json", false, "output as JSON, with the link each node uses (gateway, tcp, ssh, or unknown when a node is online but has no link yet)")
 	return cmd
 }
 
@@ -182,10 +164,10 @@ type pingNode struct {
 	Via string `json:"via"`
 }
 
-// pingUnknownVia marks a node that is online but whose link has not settled.
+// pingUnknownVia marks a node that is online but has no link yet.
 const pingUnknownVia = "unknown"
 
-// pingSettle bounds the wait for every online node to report its link.
+// pingSettle bounds the wait for every online node to have a link.
 const pingSettle = 3 * time.Second
 
 // nodeLinks is a gateway client that reports the link of each open node.
@@ -194,12 +176,13 @@ type nodeLinks interface {
 	NodeVias() map[string]string
 }
 
-// awaitPingNodes lists every node the roster reports online with its link. It
-// waits up to settle for each to have one; a node still without one is listed
-// as unknown rather than left out. A roster that cannot be listed by then is
-// returned as the error, with only the nodes that have a link.
+// awaitPingNodes lists every node the roster reports online with the link
+// it uses now; an upgrade still running is not waited for. A node without a
+// link is waited for up to settle, then listed as unknown rather than left
+// out. A roster that cannot be listed by settle is returned as the error,
+// with only the nodes that have a link.
 func awaitPingNodes(ctx context.Context, c nodeLinks, settle time.Duration) ([]pingNode, error) {
-	deadline := time.After(settle)
+	start := time.Now()
 	var roster api.NodesListResult
 	err := errors.New("nodes not listed")
 	for {
@@ -210,33 +193,35 @@ func awaitPingNodes(ctx context.Context, c nodeLinks, settle time.Duration) ([]p
 			err = c.Call(api.MethodNodesList, nil, &roster)
 		}
 		vias := c.NodeVias()
+		linksDue := time.Since(start) >= settle
+		settled := err == nil || linksDue
+		viaOf := func(id string) string {
+			if via := vias[id]; via != "" {
+				return via
+			}
+			settled = settled && linksDue
+			return pingUnknownVia
+		}
 		out := []pingNode{}
-		settled := err == nil
 		seen := map[string]bool{}
 		for _, n := range roster.Nodes {
 			if !n.Online {
 				continue
 			}
 			seen[n.ID] = true
-			via := vias[n.ID]
-			if via == "" {
-				via, settled = pingUnknownVia, false
-			}
-			out = append(out, pingNode{ID: n.ID, Via: via})
+			out = append(out, pingNode{ID: n.ID, Via: viaOf(n.ID)})
 		}
 		for id, via := range vias {
 			if via != "" && !seen[id] {
-				out = append(out, pingNode{ID: id, Via: via})
+				out = append(out, pingNode{ID: id, Via: viaOf(id)})
 			}
 		}
 		slices.SortFunc(out, func(a, b pingNode) int { return strings.Compare(a.ID, b.ID) })
 		if settled {
-			return out, nil
+			return out, err
 		}
 		select {
 		case <-time.After(100 * time.Millisecond):
-		case <-deadline:
-			return out, err
 		case <-ctx.Done():
 			return out, err
 		}
