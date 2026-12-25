@@ -10,16 +10,29 @@
 
 # ---- builder -----------------------------------------------------------------
 FROM golang:1.26-alpine AS builder
-RUN apk add --no-cache git
+RUN apk add --no-cache bash git pkgconf xz
+# Zig builds libghostty-vt and links argus. Keep the version and checksums in
+# step with scripts/libghostty.env.
+ARG ZIG_VERSION=0.17.1
+ARG ZIG_SHA256_X86_64=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+ARG ZIG_SHA256_AARCH64=a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+RUN arch=$(uname -m) && \
+    case "$arch" in x86_64) sum=$ZIG_SHA256_X86_64 ;; aarch64) sum=$ZIG_SHA256_AARCH64 ;; *) exit 1 ;; esac && \
+    wget -q -O /tmp/zig.tar.xz "https://ziglang.org/download/${ZIG_VERSION}/zig-${arch}-linux-${ZIG_VERSION}.tar.xz" && \
+    echo "${sum}  /tmp/zig.tar.xz" | sha256sum -c - && \
+    mkdir /opt/zig && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 && \
+    ln -s /opt/zig/zig /usr/local/bin/zig && rm /tmp/zig.tar.xz
 ARG VERSION=docker-dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
-# CGO off: modernc.org/sqlite is pure Go, so the binary is static and runs on
-# both Alpine (musl) and Debian.
+# argus links libghostty-vt with cgo. scripts/libghostty.sh targets musl and
+# links statically, so the binary runs on both Alpine (musl) and Debian.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -ldflags "-X main.version=${VERSION}" -o /out/argus ./cmd/argus
+    --mount=type=cache,target=/src/.cache --mount=type=cache,target=/root/.cache/zig \
+    eval "$(scripts/libghostty.sh env)" && \
+    go build -ldflags "-X main.version=${VERSION}" -o /out/argus ./cmd/argus
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -o /out/claude ./cmd/fakeclaude
 

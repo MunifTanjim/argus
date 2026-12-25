@@ -10,19 +10,17 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/charmbracelet/x/vt"
 )
 
-// A device-attributes query (ESC [ c) in the PTY stream makes the emulator write a
-// reply to its internal io.Pipe, which blocks until drained. enterScreen must start
-// a drain goroutine; otherwise applyEvent (and the whole UI) deadlocks on it.
-func TestScreenAttachDrainsEmulatorReplies(t *testing.T) {
+// Queries in the PTY stream (device attributes, cursor position) must not
+// block applyEvent, or the whole UI hangs on the first query.
+func TestScreenAttachDoesNotBlockOnQueries(t *testing.T) {
 	c := &recordingClient{}
 	m := testModel()
 	m.client = c
 	m.sessions = map[string]session.Session{"s1": {ID: "s1", Tmux: session.TmuxLocation{PaneID: "%0"}}}
 	m = withView(m, viewHome)
-	m2, _ := m.enterScreen("s1") // starts the drain goroutine
+	m2, _ := m.enterScreen("s1")
 
 	data := []byte("hi\x1b[c\x1b[>c\x1b[6n more")
 	params, _ := json.Marshal(api.TerminalOutput{TermID: scr(m2).termID, Data: data})
@@ -34,12 +32,12 @@ func TestScreenAttachDrainsEmulatorReplies(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("applyEvent hung on a device-attributes query: emulator reply pipe not drained")
+		t.Fatal("applyEvent hung on a query in the PTY stream")
 	}
-	if !strings.Contains(scr(m2).term.Render(), "hi") {
-		t.Errorf("render missing written text; got %q", scr(m2).term.Render())
+	if !strings.Contains(screenText(scr(m2).term), "hi") {
+		t.Errorf("render missing written text; got %q", screenText(scr(m2).term))
 	}
-	_, _ = leaveScreen(m2) // ends the drain goroutine
+	_, _ = leaveScreen(m2)
 }
 
 func TestTerminalExitedLeavesScreen(t *testing.T) {
@@ -169,12 +167,12 @@ func TestWindowResizeWhileAttached(t *testing.T) {
 	m := testModel()
 	m.client = c
 	m = withView(m, viewScreen)
-	m = withTerm(m, "s1", vt.NewEmulator(80, 24))
+	m = withTerm(m, "s1", testScreen(80, 24))
 
 	res, cmd := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	m = res.(model)
-	if cols, _ := m.termDims(); scr(m).term.Width() != cols {
-		t.Errorf("emulator width=%d want %d", scr(m).term.Width(), cols)
+	if cols, _ := m.termDims(); termWidth(scr(m).term) != cols {
+		t.Errorf("emulator width=%d want %d", termWidth(scr(m).term), cols)
 	}
 	runCmd(cmd)
 	if !slices.Contains(c.calledMethods(), api.MethodTerminalResize) {
@@ -185,7 +183,7 @@ func TestWindowResizeWhileAttached(t *testing.T) {
 func TestDisconnectLeavesScreen(t *testing.T) {
 	m := testModel()
 	m = withViews(m, viewHome, viewScreen)
-	m = withTerm(m, "s1", vt.NewEmulator(80, 24))
+	m = withTerm(m, "s1", testScreen(80, 24))
 
 	res, _ := m.Update(connStateMsg{connected: false})
 	m = res.(model)
@@ -200,20 +198,20 @@ func TestDisconnectLeavesScreen(t *testing.T) {
 func TestApplyEventWritesTerminalOutput(t *testing.T) {
 	m := testModel()
 	m = withView(m, viewScreen)
-	m = withTerm(m, "s1", vt.NewEmulator(80, 24))
+	m = withTerm(m, "s1", testScreen(80, 24))
 
 	data := []byte("hello")
 	params, _ := json.Marshal(api.TerminalOutput{TermID: "s1", Data: data})
 	m.applyEvent(api.Notification{Method: api.MethodTerminalOutput, Params: params})
 
-	if !strings.Contains(scr(m).term.Render(), "hello") {
-		t.Errorf("render=%q want to contain hello", scr(m).term.Render())
+	if !strings.Contains(screenText(scr(m).term), "hello") {
+		t.Errorf("render=%q want to contain hello", screenText(scr(m).term))
 	}
 
 	// Output for a different term id is ignored.
 	other, _ := json.Marshal(api.TerminalOutput{TermID: "other", Data: []byte("zzz")})
 	m.applyEvent(api.Notification{Method: api.MethodTerminalOutput, Params: other})
-	if strings.Contains(scr(m).term.Render(), "zzz") {
-		t.Errorf("render=%q must not contain output for another term", scr(m).term.Render())
+	if strings.Contains(screenText(scr(m).term), "zzz") {
+		t.Errorf("render=%q must not contain output for another term", screenText(scr(m).term))
 	}
 }

@@ -542,14 +542,14 @@ func TestVersionTakesFeatures(t *testing.T) {
 	}
 }
 
-func TestAttachCommandDeclaresSync(t *testing.T) {
+func TestAttachCommandDeclaresFeatures(t *testing.T) {
 	c := testClient(t)
 	v, err := c.Version(context.Background())
 	if err != nil {
 		t.Skipf("tmux unavailable: %v", err)
 	}
 	args := c.AttachCommand(context.Background(), "work").Args
-	if got := slices.Contains(args, "sync"); got != versionTakesFeatures(v) {
+	if got := slices.Contains(args, "sync,hyperlinks"); got != versionTakesFeatures(v) {
 		t.Fatalf("AttachCommand args = %#v for %q", args, v)
 	}
 }

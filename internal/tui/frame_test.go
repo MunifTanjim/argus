@@ -10,7 +10,6 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/logbuf"
@@ -83,8 +82,8 @@ func liveScreenModelWith(edit func(m *model)) model {
 	m.sessions["n1:s1"] = s
 	m = withScreenOf(withViews(m, viewHome, viewScreen), "n1:s1")
 	cols, rows := m.termDims()
-	term := vt.NewEmulator(cols, rows)
-	_, _ = term.Write([]byte("$ go test ./...\r\nok  \tgithub.com/MunifTanjim/argus\r\n$ "))
+	term := testScreen(cols, rows)
+	term.Write([]byte("$ go test ./...\r\nok  \tgithub.com/MunifTanjim/argus\r\n$ "))
 	return withTerm(m, "t1", term)
 }
 

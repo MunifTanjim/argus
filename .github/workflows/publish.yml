@@ -18,18 +18,27 @@ jobs:
     strategy:
       matrix:
         include:
+          # macOS targets build on macOS, which has the SDK that the link needs.
           - os: ubuntu-latest
             goos: linux
             goarch: amd64
+            target: x86_64-linux-musl
+            file: ELF 64-bit .* x86-64, .* statically linked
           - os: ubuntu-latest
             goos: linux
             goarch: arm64
+            target: aarch64-linux-musl
+            file: ELF 64-bit .* ARM aarch64, .* statically linked
           - os: macos-latest
             goos: darwin
             goarch: amd64
+            target: x86_64-macos
+            file: Mach-O 64-bit executable x86_64
           - os: macos-latest
             goos: darwin
             goarch: arm64
+            target: aarch64-macos
+            file: Mach-O 64-bit executable arm64
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -39,16 +48,31 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Setup libghostty
+        uses: ./.github/actions/libghostty
+        with:
+          target: ${{ matrix.target }}
       - name: Build
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
           TAG_NAME: ${{ inputs.tag }}
           PUSHPORT_APP_ID: ${{ secrets.PUSHPORT_APP_ID }}
         run: |
+          eval "$(scripts/libghostty.sh env ${{ matrix.target }})"
           mkdir -p build
           asset=argus-${TAG_NAME}-${{ matrix.goos }}-${{ matrix.goarch }}
           go build -trimpath -ldflags "-s -w -X main.version=${TAG_NAME} -X main.pushPortAppID=${PUSHPORT_APP_ID}" -o build/${asset} ./cmd/argus
+          kind=$(file -b "build/${asset}")
+          echo "${asset}: ${kind}"
+          if ! echo "${kind}" | grep -Eq '${{ matrix.file }}'; then
+            echo "want: ${{ matrix.file }}"
+            exit 1
+          fi
+          # A Mach-O binary that loads libghostty at run time does not work on
+          # other machines; `file` cannot tell, so ask the loader.
+          if command -v otool >/dev/null && otool -L "build/${asset}" | grep -qi ghostty; then
+            echo "${asset} links libghostty dynamically"
+            exit 1
+          fi
           cd build
           if command -v sha256sum >/dev/null; then
             sha256sum "${asset}" > "${asset}.sha256"

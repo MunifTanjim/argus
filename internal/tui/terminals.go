@@ -125,7 +125,7 @@ func attachTerminal(c *ctx, t api.Terminal, row string) tea.Cmd {
 		terminalID: t.ID, title: terminalTitle(t), node: nodeName(t.NodeLabel, t.NodeID), row: row,
 		clientPane: terminalClientPane(t, host, os.Getenv("TMUX"), os.Getenv("TMUX_PANE")),
 	}
-	s = s.attached(cols, rows)
+	s = s.attached(cols, rows, m.palette)
 	c.open(s)
 	return m.termOpenCmd(s.openParams(cols, rows))
 }

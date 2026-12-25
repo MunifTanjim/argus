@@ -8,7 +8,6 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/charmbracelet/x/vt"
 )
 
 func screenModel() (model, *recordingClient) {
@@ -17,7 +16,7 @@ func screenModel() (model, *recordingClient) {
 	m.client = c
 	m.sessions = map[string]session.Session{"s1": {ID: "s1", Tmux: session.TmuxLocation{PaneID: "%0"}}}
 	m = withScreenOf(withViews(m, viewHome, viewScreen), "s1")
-	m = withTerm(m, "s1", vt.NewEmulator(80, 24))
+	m = withTerm(m, "s1", testScreen(80, 24))
 	return m, c
 }
 

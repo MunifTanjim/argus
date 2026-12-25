@@ -27,6 +27,8 @@ jobs:
               - '**/*.sql'
               - 'sqlc.yaml'
               - 'Makefile'
+              - 'scripts/libghostty.*'
+              - '.github/actions/libghostty/**'
               - '.github/workflows/ci.yml'
             app:
               - 'app/**'
@@ -46,6 +48,8 @@ jobs:
           go-version-file: go.mod
       - name: Install Dependencies
         run: go mod download
+      - name: Setup libghostty
+        uses: ./.github/actions/libghostty
       - name: Check Format
         run: make fmt-check
       - name: Vet

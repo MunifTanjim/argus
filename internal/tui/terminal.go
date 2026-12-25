@@ -5,15 +5,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/vterm"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 )
 
 // ptyBytesFor encodes a key press to the raw bytes a PTY expects.
@@ -182,20 +180,28 @@ func attachScreen(c *ctx, id string) tea.Cmd {
 	cols, rows := m.termDims()
 	host, _ := os.Hostname()
 	s := screenComp{sessionID: id, clientPane: clientPaneFor(m.sessions[id], host, os.Getenv("TMUX"), os.Getenv("TMUX_PANE"))}
-	s = s.attached(cols, rows)
+	s = s.attached(cols, rows, m.palette)
 	c.open(s)
 	return m.termOpenCmd(s.openParams(cols, rows))
 }
 
-// attached is s on a new attach: a new term id and an empty cols×rows
-// emulator, with its drain goroutine running.
-func (s screenComp) attached(cols, rows int) screenComp {
+// attached is s on a new attach: a new term id and an empty cols×rows screen
+// that reports the user's terminal colors p to the program's queries.
+func (s screenComp) attached(cols, rows int, p termPalette) screenComp {
 	s.termID = newTermID()
-	s.term, s.cursorState, s.frame = newScreenEmulator(cols, rows)
-	s.stop = make(chan struct{})
-	s.err, s.gone = nil, false
-	go drainEmulator(s.term, s.stop)
+	s.term, s.frame, s.err = newScreen(cols, rows)
+	s.gone = false
+	s.setColors(p)
 	return s
+}
+
+// setColors makes the screen report the user's terminal colors p to the
+// program's queries. It returns a color scheme report to send, or nil.
+func (s screenComp) setColors(p termPalette) []byte {
+	if s.term == nil {
+		return nil
+	}
+	return s.term.SetColors(p.fg, p.bg, p.bg != nil && relLuminance(p.bg) < 0.5)
 }
 
 // openParams is the terminal.open request for s's attach.
@@ -222,7 +228,7 @@ func (m *model) reattachScreens(termIDs []string) tea.Cmd {
 		if !ok || s.term == nil || s.gone || (len(termIDs) > 0 && !slices.Contains(termIDs, s.termID)) {
 			continue
 		}
-		next := s.attached(cols, rows)
+		next := s.attached(cols, rows, m.palette)
 		m.main = m.main.replaceAt(i, next)
 		cmds = append(cmds, s.close(c), m.termOpenCmd(next.openParams(cols, rows)))
 	}
@@ -241,84 +247,50 @@ func openLiveScreen(c *ctx) tea.Cmd {
 	return attachScreen(c, id)
 }
 
-// screenCursor is the cursor that the program on the live screen sets: it can
-// hide it and change its shape and blinking.
-type screenCursor struct {
-	hidden atomic.Bool
-	style  atomic.Int32 // a vt.CursorStyle
-	steady atomic.Bool
-}
-
 // syncFrameTimeout bounds how long a synchronized update holds the last frame
 // when the program never ends it.
 var syncFrameTimeout = time.Second
 
 // screenFrame is the last whole frame, held while the program draws a
 // synchronized update (mode 2026) so a half-drawn redraw never shows. The
-// emulator calls into it from Write, on the same goroutine as view.
+// screen calls into it from Write, on the same goroutine as view.
 type screenFrame struct {
 	since  time.Time // zero outside a synchronized update
-	body   string
-	cursor uv.Position
-	hidden bool
+	lines  []string
+	cursor vterm.Cursor
 }
 
 func (f *screenFrame) held() bool {
 	return f != nil && !f.since.IsZero() && time.Since(f.since) < syncFrameTimeout
 }
 
-func newScreenEmulator(cols, rows int) (*vt.Emulator, *screenCursor, *screenFrame) {
-	e := vt.NewEmulator(cols, rows)
-	c := &screenCursor{}
+// newScreen returns an empty cols×rows screen and the frame it holds during a
+// synchronized update.
+func newScreen(cols, rows int) (*vterm.Screen, *screenFrame, error) {
+	t, err := vterm.New(cols, rows)
+	if err != nil {
+		return nil, nil, err
+	}
 	f := &screenFrame{}
-	e.SetCallbacks(vt.Callbacks{
-		CursorVisibility: func(visible bool) { c.hidden.Store(!visible) },
-		// vt passes "steady" despite the parameter's documented name (blink):
-		// Screen.setCursorStyle calls the callback with !blink.
-		CursorStyle: func(style vt.CursorStyle, steady bool) {
-			c.style.Store(int32(style))
-			c.steady.Store(steady)
-		},
-		EnableMode: func(mode ansi.Mode) {
-			if mode == ansi.ModeSynchronizedOutput && !f.held() {
-				f.since, f.body, f.cursor, f.hidden = time.Now(), e.Render(), e.CursorPosition(), c.hidden.Load()
-			}
-		},
-		DisableMode: func(mode ansi.Mode) {
-			if mode == ansi.ModeSynchronizedOutput {
-				f.since = time.Time{}
-			}
-		},
+	t.OnHold(func(held bool) {
+		switch {
+		case held && !f.held():
+			f.since, f.lines, f.cursor = time.Now(), t.Lines(), t.Cursor()
+		case !held:
+			f.since = time.Time{}
+		}
 	})
-	return e, c, f
+	return t, f, nil
 }
 
-func (c *screenCursor) shape() tea.CursorShape {
-	switch vt.CursorStyle(c.style.Load()) {
-	case vt.CursorUnderline:
+func cursorShape(s vterm.CursorShape) tea.CursorShape {
+	switch s {
+	case vterm.CursorUnderline:
 		return tea.CursorUnderline
-	case vt.CursorBar:
+	case vterm.CursorBar:
 		return tea.CursorBar
 	}
 	return tea.CursorBlock
-}
-
-// drainEmulator discards the emulator's auto-generated query replies (DA/DSR/
-// in-band resize); undrained, it deadlocks a Write on the first query. Also owns
-// Close (vt's closed flag isn't goroutine-safe), so screenComp.close pokes InputPipe.
-func drainEmulator(e *vt.Emulator, stop <-chan struct{}) {
-	buf := make([]byte, 4096)
-	for {
-		if _, err := e.Read(buf); err != nil {
-			return
-		}
-		select {
-		case <-stop:
-			_ = e.Close()
-			return
-		default:
-		}
-	}
 }
 
 func (m model) termOpenCmd(p api.TerminalOpenParams) tea.Cmd {
