@@ -19,6 +19,7 @@ abstract class SessionRepository {
     String? cwd,
     String? agent,
     String? model,
+    String? name,
     required String prompt,
   });
   Future<Result<void>> kill(String sessionId);
@@ -78,10 +79,16 @@ class SessionRepositoryRemote implements SessionRepository {
     String? cwd,
     String? agent,
     String? model,
+    String? name,
     required String prompt,
   }) =>
       _service.spawn(
-          nodeId: nodeId, cwd: cwd, agent: agent, model: model, prompt: prompt);
+          nodeId: nodeId,
+          cwd: cwd,
+          agent: agent,
+          model: model,
+          name: name,
+          prompt: prompt);
 
   @override
   Future<Result<void>> kill(String sessionId) => _service.kill(sessionId);

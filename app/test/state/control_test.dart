@@ -163,6 +163,23 @@ void main() {
     expect(await frameFor(model: 'sonnet'), contains('"model":"sonnet"'));
   });
 
+  test('spawn sends name only when set', () async {
+    Future<String> frameFor({String? name}) async {
+      final frames = <String>[];
+      final client = RpcClient(
+          incoming: StreamController<RpcMessage>().stream,
+          sendFrame: frames.add);
+      // ignore: unawaited_futures
+      SessionService(() => client).spawn(name: name, prompt: 'p');
+      await Future<void>.delayed(Duration.zero);
+      return frames.single;
+    }
+
+    expect(await frameFor(), isNot(contains('"name"')));
+    expect(await frameFor(name: ''), isNot(contains('"name"')));
+    expect(await frameFor(name: 'reviewer'), contains('"name":"reviewer"'));
+  });
+
   test('listModels sends agent and node and parses the models', () async {
     final frames = <String>[];
     final incoming = StreamController<RpcMessage>();

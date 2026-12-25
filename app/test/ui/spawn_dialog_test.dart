@@ -32,6 +32,7 @@ class _RecordingSpawnRepo extends FakeSessionRepository {
   final bool modelsError;
   String? spawnedModel;
   String? spawnedPrompt;
+  String? spawnedName;
   String? spawnedAgent;
   String? spawnedNode;
   String? spawnedCwd;
@@ -41,10 +42,12 @@ class _RecordingSpawnRepo extends FakeSessionRepository {
     String? cwd,
     String? agent,
     String? model,
+    String? name,
     required String prompt,
   }) async {
     spawnedModel = model;
     spawnedPrompt = prompt;
+    spawnedName = name;
     spawnedAgent = agent;
     spawnedNode = nodeId;
     spawnedCwd = cwd;
@@ -100,6 +103,7 @@ class _FailingSpawnRepo extends FakeSessionRepository {
     String? cwd,
     String? agent,
     String? model,
+    String? name,
     required String prompt,
   }) async =>
       const Result.error('backend error');
@@ -113,6 +117,7 @@ class _PendingSpawnRepo extends FakeSessionRepository {
     String? cwd,
     String? agent,
     String? model,
+    String? name,
     required String prompt,
   }) =>
       done.future;
@@ -185,18 +190,17 @@ void main() {
     expect(tester.widget<FilledButton>(spawnFinder).onPressed, isNotNull);
   });
 
-  testWidgets('name and command fields are gone', (tester) async {
+  testWidgets('the text fields are the name and the prompt', (tester) async {
     await tester.pumpWidget(_app(const [
       HistoryProject(
           projectDir: '/a', cwd: '/home/u/argus', label: 'argus',
           sessionCount: 1, lastActivity: '2026-06-29T10:00:00Z'),
     ]));
     await tester.pumpAndSettle();
-    // Use the labels that actually existed before this change.
-    expect(find.widgetWithText(TextField, 'Name'), findsNothing);
     expect(find.widgetWithText(TextField, 'Command'), findsNothing);
-    // The only text field is the prompt; any re-added field would trip this.
-    expect(find.byType(TextField), findsOneWidget);
+    // Any other re-added field would trip this.
+    expect(find.byType(TextField), findsNWidgets(2));
+    expect(find.byKey(const Key('spawn-name')), findsOneWidget);
     expect(find.byKey(const Key('spawn-prompt')), findsOneWidget);
   });
 
@@ -396,6 +400,20 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repo.spawnedPrompt, equals('the text'));
+  });
+
+  testWidgets('spawn sends the typed name, trimmed', (tester) async {
+    final repo = _RecordingSpawnRepo();
+    await tester.pumpWidget(_appWithRepo(repo));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('spawn-name')), ' reviewer ');
+    await tester.enterText(find.byKey(const Key('spawn-prompt')), 'the text');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Spawn'));
+    await tester.pumpAndSettle();
+
+    expect(repo.spawnedName, 'reviewer');
   });
 
   testWidgets('single agent is auto-selected and sent without a picker',

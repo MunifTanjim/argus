@@ -8,6 +8,7 @@ class SpawnRequest {
     this.cwd,
     this.agent,
     this.model,
+    this.name,
     required this.prompt,
   });
 
@@ -15,6 +16,7 @@ class SpawnRequest {
   final String? cwd;
   final String? agent;
   final String? model;
+  final String? name;
   final String prompt;
 }
 
@@ -30,6 +32,7 @@ class SpawnViewModel {
       cwd: r.cwd,
       agent: r.agent,
       model: r.model,
+      name: r.name,
       prompt: r.prompt,
     ),
   );

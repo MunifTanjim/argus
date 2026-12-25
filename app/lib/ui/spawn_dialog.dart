@@ -82,6 +82,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
   String? _selectedCwd; // resolved when projects load or the user picks
   bool _customCwd = false;
   final _pathCtl = TextEditingController();
+  final _nameCtl = TextEditingController();
 
   @override
   void initState() {
@@ -166,6 +167,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
     _vm.spawn.removeListener(_onCommand);
     _vm.dispose();
     _promptCtl.dispose();
+    _nameCtl.dispose();
     _pathCtl.dispose();
     super.dispose();
   }
@@ -183,6 +185,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
       cwd: _effectiveCwd(),
       agent: _agent,
       model: _model,
+      name: _nameCtl.text.trim(),
       prompt: _prompt.trim(),
     ));
     if (!mounted) return;
@@ -303,6 +306,20 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
                 onChanged: (_) => setState(() {}),
               ),
             ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: TextField(
+              key: const Key('spawn-name'),
+              controller: _nameCtl,
+              enabled: !busy,
+              decoration: const InputDecoration(
+                labelText: 'Name',
+                hintText: 'Optional',
+              ),
+              textCapitalization: TextCapitalization.sentences,
+              textInputAction: TextInputAction.next,
+            ),
+          ),
           VoiceInputField(
             controller: _promptCtl,
             onChanged: (v) => setState(() => _prompt = v),
