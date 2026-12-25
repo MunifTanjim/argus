@@ -87,7 +87,9 @@ func (m model) updateHost(msg tea.Msg) (model, tea.Cmd) {
 	return m, nil
 }
 
-func hostLines(e hostEntry, wakelock bool, now time.Time, w int) string {
+// hostLines renders a node's host details; via is the node's link, "" when
+// it has none.
+func hostLines(e hostEntry, via string, wakelock bool, now time.Time, w int) string {
 	if e.err != nil {
 		return truncateLine(StyleErrorBold.Render("host info error: "+e.err.Error()), w) + "\n\n"
 	}
@@ -101,6 +103,9 @@ func hostLines(e hostEntry, wakelock bool, now time.Time, w int) string {
 	row("Uptime", fmtUptime(e.info.UptimeSeconds))
 	if bat := e.info.Battery; bat != nil {
 		row("Battery", fmtBattery(*bat))
+	}
+	if via != "" {
+		row("Via", via)
 	}
 	if wakelock {
 		row("Wakelock", fmtWakelock(e.info.Wakelock.Until, now))
