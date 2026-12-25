@@ -64,10 +64,9 @@ class SpawnDialogBody extends ConsumerStatefulWidget {
 class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
     with NodeChoice {
   late final SpawnViewModel _vm;
-  late String _prompt = widget.target?.prompt ?? '';
-  // Dictation writes into the field directly, so the prompt needs a controller
-  // as well as the mirrored _prompt the Spawn button gates on.
-  late final _promptCtl = TextEditingController(text: _prompt);
+  // Dictation writes into the field directly, so the prompt needs a controller.
+  late final _promptCtl =
+      TextEditingController(text: widget.target?.prompt ?? '');
 
   // null while probing; picker shows only when >=2.
   List<AgentInfo>? _agents;
@@ -186,7 +185,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
       agent: _agent,
       model: _model,
       name: _nameCtl.text.trim(),
-      prompt: _prompt.trim(),
+      prompt: _promptCtl.text.trim(),
     ));
     if (!mounted) return;
     switch (_vm.spawn.result) {
@@ -322,20 +321,18 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
           ),
           VoiceInputField(
             controller: _promptCtl,
-            onChanged: (v) => setState(() => _prompt = v),
             builder: voiceFieldWithToolbar(
               TextField(
                 key: const Key('spawn-prompt'),
                 controller: _promptCtl,
                 decoration: const InputDecoration(
                   labelText: 'Prompt',
-                  hintText: 'What should this session work on?',
+                  hintText: 'Optional. What should this session work on?',
                 ),
                 minLines: 3,
                 maxLines: null,
                 keyboardType: TextInputType.multiline,
                 textCapitalization: TextCapitalization.sentences,
-                onChanged: (v) => setState(() => _prompt = v),
               ),
             ),
           ),
@@ -355,7 +352,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
             busy: busy,
             // Block while agent probe is in flight: agent isn't known yet.
             onPressed:
-                (busy || _prompt.trim().isEmpty || !spawnable || agents == null)
+                (busy || !spawnable || agents == null)
                     ? null
                     : _spawn,
           ),

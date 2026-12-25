@@ -20,7 +20,7 @@ abstract class SessionRepository {
     String? agent,
     String? model,
     String? name,
-    required String prompt,
+    String? prompt,
   });
   Future<Result<void>> kill(String sessionId);
   Future<Result<int>> descendantCount(String sessionId);
@@ -80,7 +80,7 @@ class SessionRepositoryRemote implements SessionRepository {
     String? agent,
     String? model,
     String? name,
-    required String prompt,
+    String? prompt,
   }) =>
       _service.spawn(
           nodeId: nodeId,

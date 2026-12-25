@@ -131,6 +131,17 @@ void main() {
     expect(frames.single, isNot(contains('"cwd"')));
   });
 
+  test('spawn with no prompt sends no prompt key', () async {
+    final frames = <String>[];
+    final client = RpcClient(
+        incoming: StreamController<RpcMessage>().stream, sendFrame: frames.add);
+    // ignore: unawaited_futures
+    SessionService(() => client).spawn(prompt: '');
+    await Future<void>.delayed(Duration.zero);
+    expect(frames.single, contains('"method":"sessions.spawn"'));
+    expect(frames.single, isNot(contains('"prompt"')));
+  });
+
   test('spawn with all args includes prompt, node_id, cwd', () async {
     final frames = <String>[];
     final incoming = StreamController<RpcMessage>();

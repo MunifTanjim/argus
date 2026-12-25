@@ -43,7 +43,7 @@ class _RecordingSpawnRepo extends FakeSessionRepository {
     String? agent,
     String? model,
     String? name,
-    required String prompt,
+    String? prompt,
   }) async {
     spawnedModel = model;
     spawnedPrompt = prompt;
@@ -104,7 +104,7 @@ class _FailingSpawnRepo extends FakeSessionRepository {
     String? agent,
     String? model,
     String? name,
-    required String prompt,
+    String? prompt,
   }) async =>
       const Result.error('backend error');
 }
@@ -118,7 +118,7 @@ class _PendingSpawnRepo extends FakeSessionRepository {
     String? agent,
     String? model,
     String? name,
-    required String prompt,
+    String? prompt,
   }) =>
       done.future;
 }
@@ -178,16 +178,18 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('Spawn is disabled until a prompt is entered', (tester) async {
-    await tester.pumpWidget(_app(const []));
+  testWidgets('Spawn needs no prompt', (tester) async {
+    final repo = _RecordingSpawnRepo();
+    await tester.pumpWidget(_appWithRepo(repo));
     await tester.pumpAndSettle();
 
-    final spawnFinder = find.widgetWithText(FilledButton, 'Spawn');
-    expect(tester.widget<FilledButton>(spawnFinder).onPressed, isNull);
-
-    await tester.enterText(find.byKey(const Key('spawn-prompt')), 'do the thing');
+    await tester.enterText(find.byKey(const Key('spawn-prompt')), '  \n');
     await tester.pump();
+    final spawnFinder = find.widgetWithText(FilledButton, 'Spawn');
     expect(tester.widget<FilledButton>(spawnFinder).onPressed, isNotNull);
+    await tester.tap(spawnFinder);
+    await tester.pumpAndSettle();
+    expect(repo.spawnedPrompt, '');
   });
 
   testWidgets('the text fields are the name and the prompt', (tester) async {

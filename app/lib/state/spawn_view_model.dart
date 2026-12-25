@@ -9,7 +9,7 @@ class SpawnRequest {
     this.agent,
     this.model,
     this.name,
-    required this.prompt,
+    this.prompt,
   });
 
   final String? nodeId;
@@ -17,7 +17,7 @@ class SpawnRequest {
   final String? agent;
   final String? model;
   final String? name;
-  final String prompt;
+  final String? prompt;
 }
 
 /// View model for the spawn dialog. Exposes the spawn action as a [Command] so

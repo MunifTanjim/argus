@@ -67,10 +67,10 @@ class SessionService {
     String? agent,
     String? model,
     String? name,
-    required String prompt,
+    String? prompt,
   }) =>
       _guard((c) => c.call('sessions.spawn', {
-            'prompt': prompt,
+            if (prompt != null && prompt.isNotEmpty) 'prompt': prompt,
             if (nodeId != null && nodeId.isNotEmpty) 'node_id': nodeId,
             if (cwd != null && cwd.isNotEmpty) 'cwd': cwd,
             if (agent != null && agent.isNotEmpty) 'agent': agent,
