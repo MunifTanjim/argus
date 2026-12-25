@@ -16,6 +16,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/bundle"
+	"github.com/MunifTanjim/argus/internal/client"
 	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/logbuf"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -27,6 +28,8 @@ type Client interface {
 	Call(method string, params, out any) error
 	Events() <-chan api.Notification
 	States() <-chan bool
+	// Paths reports each node's link; nil when the client has no direct links.
+	Paths() <-chan client.NodePath
 	Reconnect()
 	Close() error
 	// Quarantined reports whether this device is unpinned on a network that has a
@@ -113,6 +116,11 @@ func runLive(swap *swapClient, m model, logs *logbuf.Buffer) error {
 	p := tea.NewProgram(m, tea.WithFilter(f.filter))
 	f.send = p.Send
 	go pumpEvents(swap.Events(), swap.States(), p.Send)
+	go func() {
+		for np := range swap.Paths() {
+			p.Send(nodePathMsg(np))
+		}
+	}()
 	if logs != nil {
 		go func() {
 			for range logs.Notify() {
