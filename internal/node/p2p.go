@@ -252,7 +252,7 @@ func (d *Node) SetTailnet(t tailnet.Daemon) { d.tailnetD = t }
 // daemon cannot be watched. Call after SetTailnet.
 func (d *Node) WatchTailnet(ctx context.Context) {
 	if w, ok := d.tailnetD.(tailnet.Watcher); ok {
-		go tailnet.Watch(ctx, w, d.kickP2P, d.log)
+		go tailnet.Watch(ctx, w, d.tailnetChanged, d.log)
 	}
 }
 
@@ -319,6 +319,24 @@ func (d *Node) serveP2PListener(srv *http.Server, ln net.Listener, addr string) 
 		d.p2pMu.Unlock()
 		d.kickP2P()
 	}()
+}
+
+// tailnetChanged recomputes the announced direct endpoints. When tailscaled
+// is not up, it also drops every direct peer channel: they run only over the
+// tailnet, and the keepalive takes many seconds to see them dead. When it
+// comes back up, relay peer channels retry their direct link at once.
+func (d *Node) tailnetChanged(up bool) {
+	d.kickP2P()
+	wasDown := d.tailnetDown.Swap(!up)
+	pool := d.peers.Load()
+	if pool == nil {
+		return
+	}
+	if !up {
+		pool.dropDirect()
+	} else if wasDown {
+		pool.wakeUpgrades()
+	}
 }
 
 func (d *Node) kickP2P() {

@@ -56,9 +56,10 @@ var ErrUserspace = errors.New("tailscale runs in userspace-networking mode")
 
 // Watch calls onChange when tailscaled reports a new backend state or a new
 // name or addresses for this node, and on each (re)connect to it, until ctx
-// ends. A lost or absent tailscaled is retried with backoff from
+// ends. up tells whether tailscaled is Running; a stream that ends reports
+// false. A lost or absent tailscaled is retried with backoff from
 // watchRetryBase to watchRetryMax.
-func Watch(ctx context.Context, w Watcher, onChange func(), log *slog.Logger) {
+func Watch(ctx context.Context, w Watcher, onChange func(up bool), log *slog.Logger) {
 	wait := backoff.New(watchRetryBase, watchRetryMax)
 	logged := false
 	mask := ipn.NotifyInitialState | ipn.NotifyRateLimit
@@ -88,12 +89,12 @@ func Watch(ctx context.Context, w Watcher, onChange func(), log *slog.Logger) {
 					changed = swapIfNew(&self, fmt.Sprint(n.NetMap.SelfName(), n.NetMap.GetAddresses().AsSlice())) || changed
 				}
 				if changed {
-					onChange()
+					onChange(state != nil && *state == ipn.Running.String())
 				}
 			}
 			_ = bus.Close()
 			// The state may have changed while disconnected.
-			onChange()
+			onChange(false)
 		} else {
 			delay = wait.Next()
 			if !logged && ctx.Err() == nil {

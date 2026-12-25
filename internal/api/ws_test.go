@@ -292,3 +292,64 @@ func TestWSAcceptsFullSizeFrames(t *testing.T) {
 		}
 	}
 }
+
+// Abort closes a websocket peer at once, without the close handshake that
+// Close waits up to 5s for when the remote does not answer.
+func TestWSAbortSkipsCloseHandshake(t *testing.T) {
+	stop := make(chan struct{})
+	defer close(stop)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		<-stop // never reads, so never answers a close frame
+	}))
+	defer ts.Close()
+	conn, err := dialWS(context.Background(), wsURL(ts.URL), "", nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	p := NewPeer(conn, PeerOptions{})
+	start := time.Now()
+	_ = p.Abort()
+	select {
+	case <-p.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("peer not done after Abort")
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("Abort took %v", d)
+	}
+}
+
+// A keepalive that finds the remote dead closes at once, without waiting
+// for a close handshake the remote cannot answer.
+func TestWSKeepaliveClosesWithoutHandshake(t *testing.T) {
+	stop := make(chan struct{})
+	defer close(stop)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		<-stop // never reads, so never answers a ping or a close frame
+	}))
+	defer ts.Close()
+	conn, err := dialWS(context.Background(), wsURL(ts.URL), "", nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	p := NewPeer(conn, PeerOptions{
+		KeepaliveInterval:         50 * time.Millisecond,
+		KeepaliveTimeout:          50 * time.Millisecond,
+		KeepaliveFailureThreshold: 1,
+	})
+	select {
+	case <-p.Done():
+	case <-time.After(2 * time.Second): // a close handshake waits 5s
+		t.Fatal("peer not done after the keepalive failed")
+	}
+}

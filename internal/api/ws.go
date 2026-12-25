@@ -258,6 +258,9 @@ func (w *wsConn) write(typ websocket.MessageType, p []byte) error {
 
 func (w *wsConn) Close() error { return w.c.Close(websocket.StatusNormalClosure, "") }
 
+// CloseNow closes the connection without the close handshake.
+func (w *wsConn) CloseNow() error { return w.c.CloseNow() }
+
 func (w *wsConn) SetDeadline(t time.Time) error {
 	_ = w.SetReadDeadline(t)
 	return w.SetWriteDeadline(t)

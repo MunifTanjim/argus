@@ -1138,3 +1138,40 @@ func TestPeerUserspaceSkipsDirectDial(t *testing.T) {
 		t.Fatalf("b holds %d direct connections", n)
 	}
 }
+
+// Tailscale leaving Running on this node drops its direct peer channels at
+// once, without waiting for the keepalive: calls on them fail and the
+// channel falls back to the relay.
+func TestPeerDirectDropsWhenTailnetDown(t *testing.T) {
+	forModes(t, func(t *testing.T, e2ee bool) {
+		dp := newDirectPair(t, e2ee, nil)
+		dp.pingDirect(t)
+		errc := dp.slowCall(t)
+		dp.a.tailnetChanged(false)
+		wantPromptFailure(t, errc)
+		pool := dp.a.peers.Load()
+		waitFor(t, func() bool { return dp.a.PeerViaForTest("b") == api.ViaGateway && pool.chanCountForTest() == 1 })
+	})
+}
+
+// Tailscale coming back up retries a relay channel's direct link at once,
+// not after the upgrade backoff.
+func TestPeerUpgradesWhenTailnetUp(t *testing.T) {
+	forModes(t, func(t *testing.T, e2ee bool) {
+		dp := newDirectPair(t, e2ee, nil)
+		dp.a.peerTiming.upgradeInterval = time.Hour
+		dp.a.peerTiming.upgradeMax = time.Hour
+		dp.aNet.deny.Store(true)
+		pool := dp.a.peers.Load()
+		if err := pool.call(peerCtx(t), "b", api.MethodPing, nil, nil); err != nil {
+			t.Fatalf("ping b: %v", err)
+		}
+		if via := dp.a.PeerViaForTest("b"); via != api.ViaGateway {
+			t.Fatalf("via = %q, want %q", via, api.ViaGateway)
+		}
+		dp.aNet.deny.Store(false)
+		dp.a.tailnetChanged(false)
+		dp.a.tailnetChanged(true)
+		waitFor(t, func() bool { return dp.a.PeerViaForTest("b") == api.ViaTCP })
+	})
+}
