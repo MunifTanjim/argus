@@ -33,6 +33,9 @@ type PeerOptions struct {
 	// BaseContext is the parent of each served request's context (so values like
 	// an auth Principal flow to handlers). Defaults to context.Background().
 	BaseContext context.Context
+	// InOrder, when set, picks the requests that are served one at a time per
+	// key in the order they arrive; others are served concurrently.
+	InOrder OrderKey
 	// KeepaliveInterval > 0 pings the remote every interval; used to detect a
 	// half-open link that never errors on read. Zero disables keepalive.
 	KeepaliveInterval time.Duration
@@ -85,10 +88,13 @@ type Peer struct {
 	mu      sync.Mutex
 	nextID  int
 	pending map[int]chan message
+	inline  map[int]func(Encoding, json.RawMessage, *RPCError)
 
 	dispatch     DispatchFunc
 	onNotify     func(Notification)
 	onRelayFrame func(*Peer, RelayFrame)
+	inOrder      OrderKey
+	ordered      Serial // serves the requests inOrder picks
 	writeTimeout time.Duration
 	remoteCBOR   atomic.Bool
 
@@ -113,9 +119,11 @@ func NewPeer(rwc io.ReadWriteCloser, opts PeerOptions) *Peer {
 		rwc:          rwc,
 		bw:           bufio.NewWriter(rwc),
 		pending:      make(map[int]chan message),
+		inline:       make(map[int]func(Encoding, json.RawMessage, *RPCError)),
 		dispatch:     opts.Dispatch,
 		onNotify:     opts.OnNotify,
 		onRelayFrame: opts.OnRelayFrame,
+		inOrder:      opts.InOrder,
 		writeTimeout: writeTimeout,
 		ctx:          ctx,
 		cancel:       cancel,
@@ -199,8 +207,28 @@ func (p *Peer) Call(method string, params, out any) error {
 // CallContext is Call with a context: on cancel/deadline it abandons the request
 // and returns ctx.Err(), reclaiming the pending slot so a late reply isn't leaked.
 func (p *Peer) CallContext(ctx context.Context, method string, params, out any) error {
+	return p.CallContextWith(ctx, method, params, out, CallHooks{})
+}
+
+// CallHooks are a call's optional hooks.
+type CallHooks struct {
+	// Inline sees the reply on the read loop before any later frame is read.
+	Inline func(enc Encoding, result json.RawMessage, rpcErr *RPCError)
+	// Sent runs once the request is written, with nil, or once the call
+	// failed before it was, with the error.
+	Sent func(error)
+}
+
+// CallContextWith is CallContext with hooks.
+func (p *Peer) CallContextWith(ctx context.Context, method string, params, out any, hooks CallHooks) error {
+	sent := hooks.Sent
+	if sent == nil {
+		sent = func(error) {}
+	}
+	inline := hooks.Inline
 	enc, rawParams, err := EncodeParams(method, params, p.RemoteCBOR())
 	if err != nil {
+		sent(err)
 		return err
 	}
 
@@ -210,15 +238,21 @@ func (p *Peer) CallContext(ctx context.Context, method string, params, out any) 
 	idRaw := json.RawMessage(strconv.Itoa(id))
 	resCh := make(chan message, 1)
 	p.pending[id] = resCh
+	if inline != nil {
+		p.inline[id] = inline
+	}
 	p.mu.Unlock()
 
 	forget := func() {
 		p.mu.Lock()
 		delete(p.pending, id)
+		delete(p.inline, id)
 		p.mu.Unlock()
 	}
 
-	if err := p.send(message{enc: enc, ID: &idRaw, Method: method, Params: rawParams}); err != nil {
+	err = p.send(message{enc: enc, ID: &idRaw, Method: method, Params: rawParams})
+	sent(err)
+	if err != nil {
 		forget()
 		return err
 	}
@@ -310,7 +344,11 @@ func (p *Peer) readLoop() {
 		}
 		switch {
 		case m.isRequest():
-			go p.serveRequest(m)
+			if key, ok := p.orderKey(m); ok {
+				p.ordered.Go(key, func() { p.serveRequest(m) })
+			} else {
+				go p.serveRequest(m)
+			}
 		case m.isNotification():
 			if p.onNotify != nil {
 				p.onNotify(Notification{Method: m.Method, Params: m.Params, Enc: m.enc})
@@ -322,13 +360,26 @@ func (p *Peer) readLoop() {
 			}
 			p.mu.Lock()
 			ch := p.pending[id]
+			inline := p.inline[id]
 			delete(p.pending, id)
+			delete(p.inline, id)
 			p.mu.Unlock()
 			if ch != nil {
+				if inline != nil {
+					inline(m.enc, m.Result, m.Error)
+				}
 				ch <- m
 			}
 		}
 	}
+}
+
+// orderKey returns the key request m is served in order under, if it is.
+func (p *Peer) orderKey(m message) (string, bool) {
+	if p.inOrder == nil {
+		return "", false
+	}
+	return p.inOrder(m.Method, m.enc, m.Params)
 }
 
 func (p *Peer) serveRequest(m message) {

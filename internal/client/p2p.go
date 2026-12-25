@@ -53,9 +53,9 @@ var p2pRetryInterval = 60 * time.Second
 
 // Keepalive on direct links, so a half-open link is detected.
 var (
-	p2pKeepaliveInterval = 15 * time.Second
-	p2pKeepaliveTimeout  = 5 * time.Second
-	p2pKeepaliveFailures = 2
+	p2pKeepaliveInterval = api.DefaultKeepaliveInterval
+	p2pKeepaliveTimeout  = api.DefaultKeepaliveTimeout
+	p2pKeepaliveFailures = api.DefaultKeepaliveFailures
 )
 
 // switchSettleTimeout bounds how long a replaced link stays open for its
@@ -63,6 +63,9 @@ var (
 var switchSettleTimeout = 5 * time.Second
 
 const dialableTimeout = 3 * time.Second
+
+// errNoDirect is dialTCP's error for a node that is not eligible for tcp.
+var errNoDirect = errors.New("no direct endpoint")
 
 // SetP2POptions sets the direct-link options and starts upgrading the nodes
 // already open on the relay.
@@ -164,7 +167,7 @@ func (m *E2EClient) upgradeLoop(nd api.NodeDescriptor, run *upgradeRun) {
 			return
 		}
 		if direct := m.tryUpgrade(nd, run); direct != nil {
-			if !m.holdDirect(nd, direct) {
+			if !m.holdDirect(nd, direct, run) {
 				m.endUpgrade(id, run)
 				return
 			}
@@ -207,43 +210,53 @@ func (m *E2EClient) p2pEligible(nd api.NodeDescriptor, run *upgradeRun) (P2POpti
 	return o, eps, cur, len(eps) > 0
 }
 
-// endpointsFor returns the configured override for nd, by id then by label
-// (config keys are lowercased by the loader), else the roster's endpoints.
+// endpointsFor returns the configured override for nd, else the roster's
+// endpoints.
 func endpointsFor(nd api.NodeDescriptor, overrides map[string][]string) []string {
-	for k, v := range overrides {
-		if strings.EqualFold(k, nd.ID) {
-			return v
-		}
-	}
-	if nd.Label != "" {
-		for k, v := range overrides {
-			if strings.EqualFold(k, nd.Label) {
-				return v
-			}
-		}
+	if v, _, ok := configFor(overrides, nd); ok {
+		return v
 	}
 	return nd.P2PEndpoints
 }
 
-// tryUpgrade dials nd directly and switches the node onto the new link. It
-// returns the direct link, or nil when the node stays on the relay.
+// configFor looks nd up in a per-node config map, by id then by label (config
+// keys are lowercased by the loader). byLabel is the matched key when the
+// label matched.
+func configFor[V any](m map[string]V, nd api.NodeDescriptor) (v V, byLabel string, ok bool) {
+	for k, v := range m {
+		if strings.EqualFold(k, nd.ID) {
+			return v, "", true
+		}
+	}
+	if nd.Label != "" {
+		for k, v := range m {
+			if strings.EqualFold(k, nd.Label) {
+				return v, k, true
+			}
+		}
+	}
+	return v, "", false
+}
+
+// tryUpgrade switches nd onto SSH when p2p.ssh configures it, else onto TCP
+// direct. It returns the new link, or nil when the node stays on the relay.
 func (m *E2EClient) tryUpgrade(nd api.NodeDescriptor, run *upgradeRun) *nodeChan {
 	if h := upgradeTryHook.Load(); h != nil {
 		defer (*h)(nd.ID)()
 	}
-	if _, _, _, ok := m.p2pEligible(nd, run); !ok {
-		return nil
+	if nc := m.trySSH(nd, run); nc != nil {
+		return nc
 	}
-	var direct *nodeChan
-	var err error
-	if m.plaintext {
-		direct, err = m.dialPlainTCP(nd, run)
-	} else {
-		var pub []byte
+	var pub []byte
+	if !m.plaintext {
+		var err error
 		if pub, err = base64.StdEncoding.DecodeString(nd.IdentityPubKey); err != nil {
 			return nil
 		}
-		direct, err = m.dialTCP(nd, pub, run)
+	}
+	direct, err := m.dialTCP(nd, pub, run)
+	if errors.Is(err, errNoDirect) {
+		return nil
 	}
 	if err != nil {
 		m.logOnce(nd.ID+"\x00"+err.Error(), "client: node %s direct link unavailable: %v", nd.ID, err)
@@ -256,24 +269,43 @@ func (m *E2EClient) tryUpgrade(nd api.NodeDescriptor, run *upgradeRun) *nodeChan
 }
 
 // holdDirect waits for the direct link to end. A remote drop falls back to
-// the relay; a link closed by the client (roster, trust, Close) does not. It
-// reports whether the upgrade loop should go on.
-func (m *E2EClient) holdDirect(nd api.NodeDescriptor, direct *nodeChan) bool {
-	select {
-	case <-direct.out.Done():
-	case <-direct.done:
-	case <-m.trustCtx.Done():
-		return false
-	case <-m.peer.Done():
-		// Gateway loss drops every link; the node has none until a reconnect
-		// reopens it.
-		m.mu.Lock()
-		if m.byNode[nd.ID] == direct {
-			m.sendPath(NodePath{NodeID: nd.ID})
+// the relay; a link closed by the client (roster, trust, Close) does not. While
+// the link is tcp and p2p.ssh configures the node, ssh is retried every
+// p2pRetryInterval and replaces the tcp link once it answers. It reports
+// whether the upgrade loop should go on.
+func (m *E2EClient) holdDirect(nd api.NodeDescriptor, direct *nodeChan, run *upgradeRun) bool {
+	retry := time.NewTimer(p2pRetryInterval)
+	defer retry.Stop()
+	for {
+		var tick <-chan time.Time
+		if direct.via == viaTCP {
+			if _, ok := m.sshTargetFor(nd); ok {
+				tick = retry.C
+			}
 		}
-		m.mu.Unlock()
-		direct.close()
-		return false
+		select {
+		case <-tick:
+			if nc := m.trySSH(nd, run); nc != nil {
+				direct = nc
+			}
+			retry.Reset(p2pRetryInterval)
+			continue
+		case <-direct.out.Done():
+		case <-direct.done:
+		case <-m.trustCtx.Done():
+			return false
+		case <-m.peer.Done():
+			// Gateway loss drops every link; the node has none until a reconnect
+			// reopens it.
+			m.mu.Lock()
+			if m.byNode[nd.ID] == direct {
+				m.sendPath(NodePath{NodeID: nd.ID})
+			}
+			m.mu.Unlock()
+			direct.close()
+			return false
+		}
+		break
 	}
 	if !m.isLink(nd.ID, direct) {
 		return true // closed by the client; upgradeTarget decides
@@ -325,7 +357,7 @@ func (m *E2EClient) fallBack(nd api.NodeDescriptor, direct *nodeChan) error {
 func (m *E2EClient) dialTCP(nd api.NodeDescriptor, pub []byte, run *upgradeRun) (*nodeChan, error) {
 	o, eps, cur, ok := m.p2pEligible(nd, run)
 	if !ok {
-		return nil, errors.New("no direct endpoint")
+		return nil, errNoDirect
 	}
 	dialable := o.dialable
 	if dialable == nil {
@@ -382,7 +414,7 @@ func (m *E2EClient) dialEndpoint(nd api.NodeDescriptor, pub []byte, rawURL strin
 		return nil, err
 	}
 	nc := &nodeChan{nodeID: nd.ID, desc: nd, identityPub: append([]byte(nil), pub...), init: init, hs: make(chan error, 1), standby: true}
-	m.useDirectLink(nc, peer, chanID)
+	m.useDirectLink(nc, peer, chanID, viaTCP)
 	m.mu.Lock()
 	m.byChanID[chanID] = nc
 	m.mu.Unlock()
@@ -418,12 +450,6 @@ func (m *E2EClient) dialDirectPeer(ctx context.Context, rawURL string, ip netip.
 	})
 }
 
-// dialPlainTCP opens and identifies a plaintext direct link to nd on the first
-// reachable ws/wss endpoint that is a tailnet peer.
-func (m *E2EClient) dialPlainTCP(nd api.NodeDescriptor, run *upgradeRun) (*nodeChan, error) {
-	return m.dialTCP(nd, nil, run)
-}
-
 // dialPlainEndpoint connects to rawURL at ip and admits the client with its token,
 // which is written only after the node proved it holds the token's hash. The
 // hash itself is never sent. The node is not switched onto the new link.
@@ -445,7 +471,7 @@ func (m *E2EClient) dialPlainEndpoint(nd api.NodeDescriptor, token, rawURL strin
 	cancel()
 
 	nc := &nodeChan{nodeID: nd.ID, desc: nd, hs: make(chan error, 1), standby: true}
-	m.useDirectLink(nc, peer, chanID)
+	m.useDirectLink(nc, peer, chanID, viaTCP)
 	nc.ch.Store(api.NewPlainChannel(chanID))
 	m.mu.Lock()
 	m.byChanID[chanID] = nc
@@ -469,9 +495,9 @@ func (m *E2EClient) dialPlainEndpoint(nd api.NodeDescriptor, token, rawURL strin
 
 // useDirectLink binds nc to its own direct connection. Its close drops the
 // connection and removes nc from the client's maps.
-func (m *E2EClient) useDirectLink(nc *nodeChan, peer *api.Peer, chanID string) {
+func (m *E2EClient) useDirectLink(nc *nodeChan, peer *api.Peer, chanID, via string) {
 	nc.out = peer
-	nc.via = viaTCP
+	nc.via = via
 	nc.done = make(chan struct{})
 	var once sync.Once
 	nc.close = func() {
@@ -533,19 +559,21 @@ func (m *E2EClient) swapLink(nodeID string, next *nodeChan) error {
 // retire closes a replaced link once its pending calls settle, or after
 // switchSettleTimeout.
 func retire(nc *nodeChan) {
+	ch := make(chan struct{})
+	nc.drained.Store(&ch)
+	// Whoever takes ch back first owns it: a call that ended meanwhile closes
+	// it, or no call was pending.
+	if nc.calls.Load() == 0 && nc.drained.Swap(nil) != nil {
+		nc.close()
+		return
+	}
 	deadline := time.NewTimer(switchSettleTimeout)
 	defer deadline.Stop()
-	tick := time.NewTicker(20 * time.Millisecond)
-	defer tick.Stop()
-	for nc.calls.Load() > 0 {
-		select {
-		case <-deadline.C:
-			nc.close()
-			return
-		case <-nc.done:
-			return
-		case <-tick.C:
-		}
+	select {
+	case <-ch:
+	case <-deadline.C:
+	case <-nc.done:
+		return
 	}
 	nc.close()
 }

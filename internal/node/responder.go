@@ -31,11 +31,8 @@ type chanState struct {
 	opener  string
 	demoted atomic.Bool // a key mismatch for opener was logged
 
-	// The terminal.input and terminal.close requests that wait, handled one
-	// at a time in the order they came. A client sends input without waiting
-	// for each reply, and a close must not end the PTY before that input.
-	inputMu sync.Mutex
-	inputQ  []func() // the head runs while it stays in the queue
+	// input serves the channel's requests that inOrderKey picks.
+	input api.Serial
 
 	// tokenHash is the token a direct client channel was admitted with, and
 	// pins the binding store holding its key's pin; both unset otherwise.
@@ -43,29 +40,19 @@ type chanState struct {
 	pins      *bindingStore
 }
 
-// inOrder runs fn after the functions that inOrder got before it.
-func (cs *chanState) inOrder(fn func()) {
-	cs.inputMu.Lock()
-	cs.inputQ = append(cs.inputQ, fn)
-	idle := len(cs.inputQ) == 1
-	cs.inputMu.Unlock()
-	if !idle {
-		return
+// inOrderKey picks the requests a link serves one at a time per terminal, in
+// the order they came: a client sends terminal input without waiting for each
+// reply, and a close must not end the PTY before that input. Each terminal
+// has its own order, so a wait on one does not hold back another.
+func inOrderKey(method string, enc api.Encoding, params []byte) (string, bool) {
+	if method != api.MethodTerminalInput && method != api.MethodTerminalClose {
+		return "", false
 	}
-	go func() {
-		next := fn
-		for next != nil {
-			next()
-			cs.inputMu.Lock()
-			cs.inputQ[0] = nil
-			cs.inputQ = cs.inputQ[1:]
-			next = nil
-			if len(cs.inputQ) > 0 {
-				next = cs.inputQ[0]
-			}
-			cs.inputMu.Unlock()
-		}
-	}()
+	var p struct {
+		TermID string `json:"term_id"`
+	}
+	_ = enc.Unmarshal(params, &p) // undecodable params share the "" order
+	return p.TermID, true
 }
 
 // decryptWedgeWarnAfter is the run of consecutive decrypt failures that signals a
@@ -367,9 +354,9 @@ func (r *relayResponder) onFrame(_ *api.Peer, f api.RelayFrame) {
 			return
 		}
 		cs.decFails = 0
-		if f.Method == api.MethodTerminalInput || f.Method == api.MethodTerminalClose {
+		if key, ok := inOrderKey(f.Method, f.Enc, params); ok {
 			enc, id, method := f.Enc, f.ID, f.Method
-			cs.inOrder(func() { r.serve(cs, enc, id, method, params) })
+			cs.input.Go(key, func() { r.serve(cs, enc, id, method, params) })
 			return
 		}
 		go r.serve(cs, f.Enc, f.ID, f.Method, params)

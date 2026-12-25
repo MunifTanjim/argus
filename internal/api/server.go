@@ -25,6 +25,7 @@ type Server struct {
 	handlers   map[string]HandlerFunc
 	onConnect  func(n Notifier) (cleanup func())
 	relayFrame func(*Peer, RelayFrame) // installed via SetRelayFrameHandler; nil drops relay frames
+	inOrder    OrderKey                // requests each connection serves in arrival order
 	log        *slog.Logger            // optional per-request logging; nil disables it
 }
 
@@ -67,6 +68,15 @@ func (s *Server) SetRelayFrameHandler(fn func(*Peer, RelayFrame)) {
 	s.relayFrame = fn
 }
 
+// InOrder makes each connection serve the requests that key picks one at a
+// time per key, in the order they arrive, each after the one before it has
+// replied. Other requests are served concurrently.
+func (s *Server) InOrder(key OrderKey) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inOrder = key
+}
+
 // Serve accepts connections on l until the listener is closed.
 func (s *Server) Serve(l net.Listener) error {
 	for {
@@ -102,8 +112,9 @@ func (s *Server) ServeConn(netConn net.Conn) {
 func (s *Server) ServeConnContext(ctx context.Context, netConn net.Conn) {
 	s.mu.RLock()
 	relayFrame := s.relayFrame
+	inOrder := s.inOrder
 	s.mu.RUnlock()
-	peer := NewPeer(netConn, PeerOptions{Dispatch: s.dispatch, BaseContext: ctx, OnRelayFrame: relayFrame})
+	peer := NewPeer(netConn, PeerOptions{Dispatch: s.dispatch, BaseContext: ctx, OnRelayFrame: relayFrame, InOrder: inOrder})
 	defer peer.Close()
 
 	s.mu.RLock()
