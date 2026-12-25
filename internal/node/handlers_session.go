@@ -467,7 +467,7 @@ func (d *Node) resolveSpawnCommand(p api.SpawnParams, presetID string) (command 
 		}
 		return p.Command, args
 	}
-	return d.adapterFor(p.Agent).SpawnCommand(adapter.SpawnOptions{Prompt: p.Prompt, Model: p.Model, SessionID: presetID})
+	return d.adapterFor(p.Agent).SpawnCommand(adapter.SpawnOptions{Prompt: p.Prompt, Model: p.Model, SessionID: presetID, Name: p.Name})
 }
 
 func (d *Node) handleAgentModelList(ctx context.Context, params json.RawMessage) (any, error) {
@@ -601,6 +601,12 @@ func (d *Node) spawnAgent(ctx context.Context, a adapter.Adapter, p api.SpawnPar
 func (d *Node) spawn(ctx context.Context, p api.SpawnParams, presetID string) (api.SpawnResult, error) {
 	home, _ := os.UserHomeDir()
 	p.Cwd = expandHome(p.Cwd, home)
+	// The name also names the session in the agent, as a rename does.
+	name, err := sessionName(p.Name)
+	if err != nil {
+		return api.SpawnResult{}, err
+	}
+	p.Name = name
 	// Checked for every agent; tmux would silently fall back to $HOME.
 	if err := d.cwdError("cannot spawn", p.Cwd); err != nil {
 		return api.SpawnResult{}, err
@@ -619,14 +625,18 @@ func (d *Node) spawn(ctx context.Context, p api.SpawnParams, presetID string) (a
 	// session over its service API and register it under the canonical agent-keyed
 	// id. This path needs no tmux, so it runs ahead of the pane-spawn tmux guard.
 	if sp, ok := a.(adapter.Spawner); ok {
-		id, err := sp.SpawnSession(ctx, p.Cwd, adapter.SpawnOptions{Prompt: p.Prompt, Model: p.Model})
+		id, err := sp.SpawnSession(ctx, p.Cwd, adapter.SpawnOptions{Prompt: p.Prompt, Model: p.Model, Name: p.Name})
 		if err != nil {
 			return api.SpawnResult{}, &api.RPCError{
 				Code:    api.CodeInvalidRequest,
 				Message: "cannot spawn " + a.AgentName() + " session: " + err.Error(),
 			}
 		}
-		return api.SpawnResult{SessionID: registry.AgentSessionKey(p.Agent, id)}, nil
+		sid := registry.AgentSessionKey(p.Agent, id)
+		if p.Name != "" {
+			d.reg.RenameSession(sid, p.Name) // ahead of the agent's own event
+		}
+		return api.SpawnResult{SessionID: sid}, nil
 	}
 	if !d.caps.SpawnSession {
 		return api.SpawnResult{}, &api.RPCError{
@@ -1005,15 +1015,25 @@ func (d *Node) handleSessionRename(ctx context.Context, params json.RawMessage) 
 	return d.renameSession(ctx, s, p.Name)
 }
 
+// sessionName trims a session name and rejects control characters. An empty
+// name passes: the caller decides whether a name is required.
+func sessionName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return "", &api.RPCError{Code: api.CodeInvalidRequest, Message: "name must not contain control characters"}
+	}
+	return name, nil
+}
+
 // renameSession names s through its agent; the registry follows once the agent
 // has applied it.
 func (d *Node) renameSession(ctx context.Context, s session.Session, name string) (api.SessionRenameResult, error) {
-	name = strings.TrimSpace(name)
+	name, err := sessionName(name)
+	if err != nil {
+		return api.SessionRenameResult{}, err
+	}
 	if name == "" {
 		return api.SessionRenameResult{}, &api.RPCError{Code: api.CodeInvalidRequest, Message: "session_id and name are required"}
-	}
-	if strings.ContainsFunc(name, unicode.IsControl) {
-		return api.SessionRenameResult{}, &api.RPCError{Code: api.CodeInvalidRequest, Message: "name must not contain control characters"}
 	}
 	r, ok := d.adapterFor(s.Agent).(adapter.Renamer)
 	if !ok {

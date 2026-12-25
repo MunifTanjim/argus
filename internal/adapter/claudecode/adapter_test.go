@@ -31,6 +31,14 @@ func TestSpawnCommandPresetSessionID(t *testing.T) {
 	}
 }
 
+func TestSpawnCommandName(t *testing.T) {
+	var a ccAdapter
+	_, args := a.SpawnCommand(adapter.SpawnOptions{Prompt: "fix it", Name: "reviewer"})
+	if !slices.Equal(args, []string{"--name", "reviewer", "fix it"}) {
+		t.Fatalf("got %q", args)
+	}
+}
+
 func TestListModelsClaudeAliases(t *testing.T) {
 	got, err := ccAdapter{}.ListModels(context.Background())
 	want := []api.ModelInfo{

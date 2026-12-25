@@ -888,6 +888,11 @@ func (d *discoverer) spawnSession(ctx context.Context, cwd string, opts adapter.
 	d.subs[id] = true
 	d.mu.Unlock()
 	d.adopt(res.Thread)
+	if opts.Name != "" {
+		if err := d.renameSession(ctx, id, opts.Name); err != nil {
+			return "", err
+		}
+	}
 	if opts.Prompt == "" {
 		return id, nil
 	}

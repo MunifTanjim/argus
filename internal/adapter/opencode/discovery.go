@@ -498,6 +498,14 @@ func (d *discoverer) spawnSession(ctx context.Context, cwd string, opts adapter.
 			return "", err
 		}
 	}
+	// Name the session before the prompt: OpenCode titles an untitled session
+	// from its first prompt.
+	if opts.Name != "" {
+		if err := c.updateTitle(ctx, id, opts.Name); err != nil {
+			_ = c.deleteSession(ctx, id) // best effort: don't leave an unnamed session
+			return "", err
+		}
+	}
 	// Register before prompting: the session already exists on the server, and an
 	// idle (unprompted) session is not in /api/session/active, so a later scan would
 	// not find it. Registering first keeps it tracked even if the prompt fails.

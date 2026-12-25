@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -698,8 +699,9 @@ func TestAdapterSendPromptRefusesBusySession(t *testing.T) {
 // switchModel, and prompt, recording each request body.
 type modelSpawnServer struct {
 	createBody, switchBody, promptBody    string
+	titleBody                             string
 	switchCalls, promptCalls, deleteCalls int
-	switchStatus                          int
+	switchStatus, titleStatus             int
 	order                                 []string
 }
 
@@ -719,6 +721,11 @@ func (m *modelSpawnServer) handler(createModel string) http.Handler {
 			m.promptCalls++
 			m.promptBody = string(b)
 			m.order = append(m.order, "prompt")
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/session/ses_m":
+			m.titleBody = string(b)
+			m.order = append(m.order, "title")
+			w.WriteHeader(cmp.Or(m.titleStatus, 200))
 			_, _ = w.Write([]byte(`{}`))
 		case r.Method == http.MethodDelete && r.URL.Path == "/api/session/ses_m":
 			m.deleteCalls++
@@ -799,6 +806,39 @@ func TestSpawnSessionFailsWhenSwitchModelFails(t *testing.T) {
 	}
 	if m.deleteCalls != 1 {
 		t.Fatalf("delete called %d times, want the created session removed once", m.deleteCalls)
+	}
+}
+
+// The name applies before the prompt: OpenCode titles an untitled session
+// from its first prompt.
+func TestSpawnSessionNamesBeforePrompt(t *testing.T) {
+	m := &modelSpawnServer{}
+	srv := httptest.NewServer(m.handler(`{"id":"x","providerID":"p"}`))
+	defer srv.Close()
+	d := newTestDiscoverer(registry.New(), newClient(serviceInfo{URL: srv.URL}))
+
+	if _, err := d.spawnSession(context.Background(), "/repo", adapter.SpawnOptions{Prompt: "go", Name: "reviewer"}); err != nil {
+		t.Fatalf("spawnSession: %v", err)
+	}
+	if m.titleBody != `{"title":"reviewer"}` {
+		t.Fatalf("title body = %q", m.titleBody)
+	}
+	if strings.Join(m.order, ",") != "title,prompt" {
+		t.Fatalf("call order = %v, want title before prompt", m.order)
+	}
+}
+
+func TestSpawnSessionFailsWhenNameFails(t *testing.T) {
+	m := &modelSpawnServer{titleStatus: 400}
+	srv := httptest.NewServer(m.handler(`{"id":"x","providerID":"p"}`))
+	defer srv.Close()
+	d := newTestDiscoverer(registry.New(), newClient(serviceInfo{URL: srv.URL}))
+
+	if _, err := d.spawnSession(context.Background(), "/repo", adapter.SpawnOptions{Prompt: "go", Name: "reviewer"}); err == nil {
+		t.Fatal("expected error when the name cannot be applied")
+	}
+	if m.promptCalls != 0 || m.deleteCalls != 1 {
+		t.Fatalf("prompt calls = %d, delete calls = %d; want 0 and 1", m.promptCalls, m.deleteCalls)
 	}
 }
 

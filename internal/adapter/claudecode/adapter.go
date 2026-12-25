@@ -76,6 +76,9 @@ func (ccAdapter) SpawnCommand(opts adapter.SpawnOptions) (string, []string) {
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
 	}
+	if opts.Name != "" {
+		args = append(args, "--name", opts.Name)
+	}
 	if opts.Prompt != "" {
 		args = append(args, opts.Prompt)
 	}

@@ -899,6 +899,25 @@ func TestSpawnPassesModel(t *testing.T) {
 	}
 }
 
+func TestSpawnSetsName(t *testing.T) {
+	reg := registry.New()
+	d := newDiscoverer(reg, nil)
+	f := &fakePi{t: t}
+	stubSpawn(t, f)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	id, err := d.spawnSession(ctx, "/w", adapter.SpawnOptions{Name: "reviewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := f.call("set_session_name"); c == nil || c["name"] != "reviewer" {
+		t.Fatalf("set_session_name = %v", c)
+	}
+	if s := snapshotByID(t, reg, id); s.Name != "reviewer" {
+		t.Fatalf("name = %q", s.Name)
+	}
+}
+
 func TestRenameOwnedSetsSessionName(t *testing.T) {
 	reg := registry.New()
 	d := newDiscoverer(reg, nil)

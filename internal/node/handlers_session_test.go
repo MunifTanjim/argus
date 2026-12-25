@@ -43,6 +43,7 @@ type fakeSpawner struct {
 	adapter.Adapter
 	gotCwd, gotPrompt string
 	gotModel          string
+	gotName           string
 	id                string
 	err               error
 	models            []api.ModelInfo
@@ -67,7 +68,7 @@ func (fakeSpawner) AgentName() string                                    { retur
 func (fakeSpawner) AgentColor() string                                   { return "#000000" }
 func (fakeSpawner) SpawnCommand(adapter.SpawnOptions) (string, []string) { return "sh", nil } // sh exists in PATH
 func (f *fakeSpawner) SpawnSession(_ context.Context, cwd string, opts adapter.SpawnOptions) (string, error) {
-	f.gotCwd, f.gotPrompt, f.gotModel = cwd, opts.Prompt, opts.Model
+	f.gotCwd, f.gotPrompt, f.gotModel, f.gotName = cwd, opts.Prompt, opts.Model, opts.Name
 	return f.id, f.err
 }
 
@@ -92,6 +93,33 @@ func TestHandleSessionSpawnHeadlessUsesServiceNoTmux(t *testing.T) {
 	}
 	if fs.gotCwd != repo || fs.gotPrompt != "hi" {
 		t.Fatalf("SpawnSession args: cwd=%q prompt=%q", fs.gotCwd, fs.gotPrompt)
+	}
+}
+
+// The spawn name names the session in the agent, trimmed.
+func TestHandleSessionSpawnPassesName(t *testing.T) {
+	fs := &fakeSpawner{id: "ses_x"}
+	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d.adapters["fake"] = fs
+	params, _ := json.Marshal(api.SpawnParams{Agent: "fake", Cwd: t.TempDir(), Name: " reviewer "})
+	if _, err := d.handleSessionSpawn(context.Background(), params); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if fs.gotName != "reviewer" {
+		t.Fatalf("SpawnSession name = %q, want reviewer", fs.gotName)
+	}
+}
+
+func TestHandleSessionSpawnRejectsControlCharsInName(t *testing.T) {
+	fs := &fakeSpawner{id: "ses_x"}
+	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d.adapters["fake"] = fs
+	params, _ := json.Marshal(api.SpawnParams{Agent: "fake", Cwd: t.TempDir(), Name: "a\nb"})
+	if _, err := d.handleSessionSpawn(context.Background(), params); err == nil || !strings.Contains(err.Error(), "control characters") {
+		t.Fatalf("err = %v, want a control character error", err)
+	}
+	if fs.gotCwd != "" {
+		t.Fatal("the agent must not start")
 	}
 }
 
