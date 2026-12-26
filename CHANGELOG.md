@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.1.11](https://github.com/MunifTanjim/argus/compare/0.1.10...0.1.11) (2026-12-26)
+
+
+### Features
+
+* **node:** name a spawned session in its agent ([a97c964](https://github.com/MunifTanjim/argus/commit/a97c9643691878d53b90bb7b91c1958caedd8588))
+* **opencode:** answer subagent prompts from the root session ([8fb81d9](https://github.com/MunifTanjim/argus/commit/8fb81d9138f710467b7895fde2c3bb286302435b))
+* **opencode:** hide subagent sessions from the session list ([3e6e006](https://github.com/MunifTanjim/argus/commit/3e6e006614e2160dc181ddfda925caa36bd3ab60))
+* **opencode:** show running subagents on the root session ([9213bfe](https://github.com/MunifTanjim/argus/commit/9213bfe67aacd24978264bf4135cd7d6c878db0a))
+* **tui:** add a name field to the spawn form ([9101f23](https://github.com/MunifTanjim/argus/commit/9101f23924e62dd1ed0230c20fd535926d455a2d))
+* **tui:** make the spawn prompt optional ([f9f8dd8](https://github.com/MunifTanjim/argus/commit/f9f8dd84d138628a1680bc00a79c7020e49c44d8))
+* **tui:** mark the session card cursor with a wide stripe ([458d7d7](https://github.com/MunifTanjim/argus/commit/458d7d73da63c6a712f34948906dd18606f0c830))
+* **tui:** refresh the transcript with gr ([629822c](https://github.com/MunifTanjim/argus/commit/629822c1cfe7236338e761cbce7293787841feb0))
+* **tui:** render the live screen with libghostty ([296f20d](https://github.com/MunifTanjim/argus/commit/296f20d66292b1641eaf8dbcaea1416b05ae1622))
+
+
+### Bug Fixes
+
+* **claude:** make scans safe to stop and swap ([5f5c2ed](https://github.com/MunifTanjim/argus/commit/5f5c2ed8a7970491bb1da633f9abe4dd0fd6fa9c))
+* **claude:** skip caching unsettled file stamps ([a09d516](https://github.com/MunifTanjim/argus/commit/a09d5163e726bfce846475c5cf5676dba4417bac))
+* **codex:** ask the owning node's daemon ([f08e4fc](https://github.com/MunifTanjim/argus/commit/f08e4fc6dc032174beeb46b00899c992155ed46a))
+* **node:** group a mirror with a session that stays ([02e1c55](https://github.com/MunifTanjim/argus/commit/02e1c552300e4c4c461c34dacc4bd7943db718fd))
+* **node:** keep a spawned claude starting until it reports its transcript ([c3dbee9](https://github.com/MunifTanjim/argus/commit/c3dbee957d4f51e4e4e8be595e50433b4866d59d))
+* **node:** keep a stream resubscribed under the same id ([90524c6](https://github.com/MunifTanjim/argus/commit/90524c6759aee1d5b904ee96a4200ae1dd6d2226))
+* **node:** report a new terminal's directory ([adbf0d6](https://github.com/MunifTanjim/argus/commit/adbf0d6d27b976c0c2335c5247ed9a3f50d6ca3b))
+* **node:** send one notice for a child's claude question ([4d3133f](https://github.com/MunifTanjim/argus/commit/4d3133f8a219b0981266f0c54256e532a60ec366))
+* **node:** show a spawned opencode or pi session without a prompt as idle ([bfd43be](https://github.com/MunifTanjim/argus/commit/bfd43bebff2369fbebb6f197cfc1bd5ee90a6249))
+* **node:** stop discoverer pumps and rescans ([76f8f28](https://github.com/MunifTanjim/argus/commit/76f8f28dd2c512ba94ce046238d9345592d32f51))
+* **tui:** hide the composer in a subagent's trace ([6cec56b](https://github.com/MunifTanjim/argus/commit/6cec56b4fe5e1a468b904826380d9acdeaae920d))
+* **tui:** load a node that joins after the reconnect ([33fb59e](https://github.com/MunifTanjim/argus/commit/33fb59e2b8c3dfdb42da39465f5a2f16a40ceccd))
+* **tui:** paste only plain text ([8671501](https://github.com/MunifTanjim/argus/commit/8671501deff6f9fb01978bfa168dc35684709c48))
+* **tui:** read any clipboard image type ([d9f3be6](https://github.com/MunifTanjim/argus/commit/d9f3be64681ce15121c67b810a20f82f13a5becb))
+* **tui:** resync after the client drops events ([38d2594](https://github.com/MunifTanjim/argus/commit/38d2594873a5996dedd769597637566c5140a04e))
+* **tui:** type a space in a multi-select question's custom answer ([2b2fcf0](https://github.com/MunifTanjim/argus/commit/2b2fcf0152b0c5cb82ee2ae70ef98019d8970c2a))
+
+
+### Performance Improvements
+
+* **tui:** read the model through a pointer ([5e91fcd](https://github.com/MunifTanjim/argus/commit/5e91fcde09981e9a5951ba2b2eeb1bb1a75e5271))
+
 ## [0.1.10](https://github.com/MunifTanjim/argus/compare/0.1.9...0.1.10) (2026-12-20)
 
 
