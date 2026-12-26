@@ -22,9 +22,9 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/gittree"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 // spawnProc starts an owned pi under its relay; a var so tests can run the
@@ -164,7 +164,7 @@ type discoverer struct {
 	seq atomic.Uint64
 }
 
-func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) *discoverer {
+func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) *discoverer {
 	return &discoverer{
 		reg:     reg,
 		procs:   map[string]*sessionProc{},

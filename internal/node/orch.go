@@ -13,10 +13,10 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/orch"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 const (
@@ -722,20 +722,20 @@ func (d *Node) paneBusy(ctx context.Context, s session.Session) bool {
 	return ok && dr.HasDraft(screen)
 }
 
-// probePane reads the last client activity of s's tmux session and, when the
-// agent can read a draft, the visible pane.
+// probePane reads the last client activity of s's session, when its mux knows
+// it, and, when the agent can read a draft, the visible pane.
 func (d *Node) probePane(ctx context.Context, s session.Session) (time.Time, string, error) {
 	_, c, err := d.resolve(s.ID)
 	if err != nil {
 		return time.Time{}, "", err
 	}
-	activity, err := c.LastClientActivity(ctx, s.Tmux.PaneID)
+	activity, err := lastActivity(ctx, c, s.Tmux.PaneID)
 	if err != nil {
 		return time.Time{}, "", err
 	}
 	if _, ok := d.adapterFor(s.Agent).(adapter.DraftReader); !ok {
 		return activity, "", nil
 	}
-	screen, err := c.CapturePane(ctx, s.Tmux.PaneID, tmux.CaptureOpts{})
+	screen, err := c.CapturePane(ctx, s.Tmux.PaneID, mux.CaptureOpts{})
 	return activity, screen, err
 }

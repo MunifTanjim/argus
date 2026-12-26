@@ -15,6 +15,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/spawn"
@@ -122,7 +123,11 @@ func (d *Node) recoverViewerPane(ctx context.Context, s session.Session) (sessio
 	if err != nil {
 		return s, nil, false
 	}
-	return s2, c2, true
+	tc, err := tmuxOf(c2)
+	if err != nil {
+		return s, nil, false
+	}
+	return s2, tc, true
 }
 
 // binaryAvailable memoizes a PATH lookup for an agent binary. It backs the
@@ -238,7 +243,7 @@ func (d *Node) handleSessionCapture(ctx context.Context, params json.RawMessage)
 		return nil, err
 	}
 	// NoJoin: keep physical rows so the app renders the pane exactly (no wrap).
-	screen, err := c.CapturePane(ctx, s.Tmux.PaneID, tmux.CaptureOpts{Escapes: true, NoJoin: true})
+	screen, err := c.CapturePane(ctx, s.Tmux.PaneID, mux.CaptureOpts{Escapes: true, NoJoin: true})
 	if err != nil {
 		return nil, err
 	}
@@ -294,6 +299,10 @@ func (d *Node) deliverPrompt(ctx context.Context, s session.Session, text string
 	return err
 }
 
+// tmux pastes images. sendImageInput checks for ImagePane at run time, so this
+// check makes a change to the interface fail at compile time.
+var _ adapter.ImagePane = (*tmux.Client)(nil)
+
 // sendImageInput delivers a prompt with uploaded images. Once the adapter was
 // called the uploads are removed whatever it returned: on success the agent has
 // read them, on failure the client re-uploads from its own copy.
@@ -309,15 +318,20 @@ func (d *Node) sendImageInput(ctx context.Context, s session.Session, p api.Inpu
 		}
 		paths[i] = path
 	}
+	cannotAttach := fmt.Errorf("%s: %w", s.ID, api.ErrCannotAttachImage)
 	ip, ok := d.imagePrompter(s)
 	if !ok {
-		return nil, fmt.Errorf("%s: %w", s.ID, api.ErrCannotAttachImage)
+		return nil, cannotAttach
 	}
 	_, c, err := d.resolve(s.ID)
 	if err != nil {
 		return nil, err
 	}
-	warning, err := ip.SendImagePrompt(ctx, c, s, p.Text, paths)
+	pane, ok := c.(adapter.ImagePane)
+	if !ok {
+		return nil, cannotAttach
+	}
+	warning, err := ip.SendImagePrompt(ctx, pane, s, p.Text, paths)
 	for _, id := range p.Attachments {
 		d.uploads.Remove(id)
 	}
@@ -742,7 +756,7 @@ func spawnEnv(command string) []string {
 	return nil
 }
 
-// launchPane opens a new tmux pane running command in cwd. A blank sessionName
+// launchPane opens a new pane on the private server, running command in cwd. A blank sessionName
 // gets a node-generated default; the terminals' session name gets a suffix.
 // Discovery registers the pane shortly; a scan is triggered for immediacy.
 func (d *Node) launchPane(ctx context.Context, sessionName, command string, args []string, cwd string) (string, error) {
@@ -752,7 +766,7 @@ func (d *Node) launchPane(ctx context.Context, sessionName, command string, args
 	} else {
 		sessionName = spawn.AvoidReserved(ctx, c, sessionName)
 	}
-	paneID, err := c.NewSession(ctx, tmux.NewSessionOpts{Name: sessionName, Cwd: cwd, Command: command, Args: args, Env: spawnEnv(command)})
+	paneID, err := c.NewSession(ctx, mux.NewSessionOpts{Name: sessionName, Cwd: cwd, Command: command, Args: args, Env: spawnEnv(command)})
 	if err != nil {
 		return "", err
 	}

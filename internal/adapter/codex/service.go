@@ -17,10 +17,10 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/gittree"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/shell"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -41,7 +41,7 @@ type threadEntry struct {
 
 type serverClient struct {
 	server session.TmuxServer
-	client *tmux.Client
+	client mux.Mux
 }
 
 type paneRef struct {
@@ -90,10 +90,10 @@ type discoverer struct {
 	modelNames  map[string]string
 	modelsMtime time.Time
 
-	listPanes func(ctx context.Context, sc serverClient) ([]tmux.Pane, error)
+	listPanes func(ctx context.Context, sc serverClient) ([]mux.Pane, error)
 }
 
-func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) *discoverer {
+func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) *discoverer {
 	ctx, stop := context.WithCancel(context.Background())
 	d := &discoverer{
 		reg:      reg,
@@ -112,7 +112,7 @@ func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.
 
 		fileChanges: map[string]string{},
 		dismissed:   map[string]time.Time{},
-		listPanes: func(ctx context.Context, sc serverClient) ([]tmux.Pane, error) {
+		listPanes: func(ctx context.Context, sc serverClient) ([]mux.Pane, error) {
 			return sc.client.ListPanes(ctx)
 		},
 	}

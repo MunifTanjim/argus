@@ -15,6 +15,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -74,7 +75,7 @@ func (f *fakeSpawner) SpawnSession(_ context.Context, cwd string, opts adapter.S
 
 func TestHandleSessionSpawnHeadlessUsesServiceNoTmux(t *testing.T) {
 	fs := &fakeSpawner{id: "ses_x"}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.caps.SpawnSession = false // no tmux; the service path must not require it
 	d.adapters["fake"] = fs
 
@@ -99,7 +100,7 @@ func TestHandleSessionSpawnHeadlessUsesServiceNoTmux(t *testing.T) {
 // The spawn name names the session in the agent, trimmed.
 func TestHandleSessionSpawnPassesName(t *testing.T) {
 	fs := &fakeSpawner{id: "ses_x"}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["fake"] = fs
 	params, _ := json.Marshal(api.SpawnParams{Agent: "fake", Cwd: t.TempDir(), Name: " reviewer "})
 	if _, err := d.handleSessionSpawn(context.Background(), params); err != nil {
@@ -112,7 +113,7 @@ func TestHandleSessionSpawnPassesName(t *testing.T) {
 
 func TestHandleSessionSpawnRejectsControlCharsInName(t *testing.T) {
 	fs := &fakeSpawner{id: "ses_x"}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["fake"] = fs
 	params, _ := json.Marshal(api.SpawnParams{Agent: "fake", Cwd: t.TempDir(), Name: "a\nb"})
 	if _, err := d.handleSessionSpawn(context.Background(), params); err == nil || !strings.Contains(err.Error(), "control characters") {
@@ -125,7 +126,7 @@ func TestHandleSessionSpawnRejectsControlCharsInName(t *testing.T) {
 
 func TestHandleSessionSpawnHeadlessSurfacesError(t *testing.T) {
 	fs := &fakeSpawner{err: errors.New("service unavailable")}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["fake"] = fs
 
 	params, _ := json.Marshal(api.SpawnParams{Agent: "fake", Cwd: t.TempDir(), Prompt: "hi"})
@@ -136,7 +137,7 @@ func TestHandleSessionSpawnHeadlessSurfacesError(t *testing.T) {
 }
 
 func TestHandleAgentsListSpawnerSpawnableWithoutTmux(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.caps.SpawnSession = false
 	d.adapterList = append(d.adapterList, &fakeSpawner{})
 
@@ -167,7 +168,7 @@ func mustSpawnJSON(t *testing.T, v any) json.RawMessage {
 }
 
 func TestHandleSessionSpawnNonHeadlessRequiresTmux(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.caps.SpawnSession = false
 
 	params, _ := json.Marshal(api.SpawnParams{Agent: "claude", Cwd: t.TempDir(), Prompt: "hi"})
@@ -179,7 +180,7 @@ func TestHandleSessionSpawnNonHeadlessRequiresTmux(t *testing.T) {
 
 func TestHandleSessionInputPromptFallback(t *testing.T) {
 	fp := &fakePrompter{}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["opencode"] = fp
 
 	input := func(id, text string) error {
@@ -229,7 +230,7 @@ func TestCanSpawnViewer(t *testing.T) {
 }
 
 func TestHandleSessionInputPanelessNonPrompter(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["ghost"] = &fakeNonPrompter{}
 
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "ghost", AgentSessionID: "g1", Status: session.StatusIdle})
@@ -270,7 +271,7 @@ func TestSpawnEnvDisablesOpencodeTabs(t *testing.T) {
 // The post-spawn rescan must retry until the session is registered, then stop as
 // soon as it appears (not run the full backoff schedule).
 func TestRescanUntilRegisteredStopsWhenFound(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{
+	d := newNode(map[session.TmuxServer]mux.Mux{
 		session.TmuxServerArgus: tmux.New("argus-rescan-test"),
 	})
 	id := "argus:%7"
@@ -295,7 +296,7 @@ func TestRescanUntilRegisteredStopsWhenFound(t *testing.T) {
 // A node without tmux must advertise no spawn support and reject sessions.spawn
 // with an error, even if a client bypasses the UI gating.
 func TestSpawnGuardAndIdentifyReportTmux(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{
+	d := newNode(map[session.TmuxServer]mux.Mux{
 		session.TmuxServerArgus: tmux.New("argus-guard-test"),
 	})
 
@@ -317,7 +318,7 @@ func TestSpawnGuardAndIdentifyReportTmux(t *testing.T) {
 // (addressed implicitly, no routing namespace) carrying its spawn capability, so a
 // direct client can show the version and gate the spawn UI.
 func TestServerInfoReportsSelf(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{
+	d := newNode(map[session.TmuxServer]mux.Mux{
 		session.TmuxServerArgus: tmux.New("argus-list-test"),
 	})
 	d.label = "boxy"
@@ -386,7 +387,7 @@ func TestHandleAgentsList(t *testing.T) {
 }
 
 func TestWithCapsStampsCanPrompt(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	working := func(agent string, in session.InputMode) session.Session {
 		return session.Session{Agent: agent, Input: in, Status: session.StatusWorking}
 	}
@@ -612,7 +613,7 @@ func TestHandleNodeIdentifyTip(t *testing.T) {
 
 func TestHandleSessionSpawnRejectsMissingDir(t *testing.T) {
 	fs := &fakeSpawner{id: "ses_x"}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.label = "boxy"
 	d.adapters["fake"] = fs
 	gone := filepath.Join(t.TempDir(), "gone")
@@ -634,7 +635,7 @@ func TestHandleSessionSpawnExpandsHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	fs := &fakeSpawner{id: "ses_x"}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["fake"] = fs
 
 	params, _ := json.Marshal(api.SpawnParams{Agent: "fake", Cwd: "~/proj", Prompt: "hi"})
@@ -716,7 +717,7 @@ func TestCwdError(t *testing.T) {
 }
 
 func TestHandleAgentModelList(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["fake"] = &fakeSpawner{models: []api.ModelInfo{{ID: "m1", Name: "M1"}}}
 	d.adapters["plain"] = fakePlain{}
 	d.adapters["broken"] = &fakeSpawner{modelsErr: errors.New("boom")}
@@ -756,7 +757,7 @@ func TestHandleAgentModelList(t *testing.T) {
 
 func TestHandleSessionSpawnRejectsUnusableModel(t *testing.T) {
 	fs := &fakeSpawner{id: "ses_x"}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["fake"] = fs
 	d.adapters["plain"] = fakePlain{}
 	repo := t.TempDir()
@@ -815,7 +816,7 @@ func TestBusyPaneSessionIsFilledThenSubmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: tc})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: tc})
 	ff := &fakeFiller{}
 	d.adapters["opencode"] = ff
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "opencode", Server: session.TmuxServerArgus, PaneID: paneID,
@@ -890,7 +891,7 @@ func TestSendPromptIsUsedWhenNoFillApplies(t *testing.T) {
 			Server: session.TmuxServerArgus, PaneID: "%1"}, "hi"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newNode(map[session.TmuxServer]*tmux.Client{})
+			d := newNode(map[session.TmuxServer]mux.Mux{})
 			ff := &fakeFiller{}
 			d.adapters["opencode"] = ff
 			tc.hook.Agent, tc.hook.Input = "opencode", session.InputAPI
@@ -941,7 +942,7 @@ func TestShellInputRouting(t *testing.T) {
 			nil, "", "hi"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newNode(map[session.TmuxServer]*tmux.Client{})
+			d := newNode(map[session.TmuxServer]mux.Mux{})
 			fs := &fakeShell{}
 			d.adapters["opencode"] = fs
 			tc.hook.Agent, tc.hook.Input = "opencode", session.InputAPI
@@ -981,7 +982,7 @@ func promptComplete(t *testing.T, d *Node, id, trigger string) (api.PromptComple
 }
 
 func TestHandleSessionPromptCompleteReturnsAdapterItems(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	fc := &fakeCompleter{items: []api.PromptCompletion{{Name: "compact"}}}
 	d.adapters["fake"] = fc
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "fake", AgentSessionID: "f1", Status: session.StatusIdle})
@@ -996,7 +997,7 @@ func TestHandleSessionPromptCompleteReturnsAdapterItems(t *testing.T) {
 }
 
 func TestHandleSessionPromptCompleteWithoutCompleterIsEmpty(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["plain"] = fakePlain{}
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "plain", AgentSessionID: "p1", Status: session.StatusIdle})
 
@@ -1010,7 +1011,7 @@ func TestHandleSessionPromptCompleteWithoutCompleterIsEmpty(t *testing.T) {
 }
 
 func TestHandleSessionPromptCompleteUnknownSession(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	_, err := promptComplete(t, d, "nope", "/")
 	var rpcErr *api.RPCError
 	if !errors.As(err, &rpcErr) || rpcErr.Code != api.CodeInvalidRequest || rpcErr.Message != "unknown session nope" {
@@ -1029,7 +1030,7 @@ func TestStagedShellInputIsSubmitted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: tc})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: tc})
 	fs := &fakeShell{submit: true}
 	d.adapters["opencode"] = fs
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "opencode", Server: session.TmuxServerArgus, PaneID: paneID,
@@ -1045,7 +1046,7 @@ func TestStagedShellInputIsSubmitted(t *testing.T) {
 }
 
 func TestControllableForFindsAgentRecord(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.reg.ApplyHook(registry.HookUpdate{
 		Agent: "pi", AgentSessionID: "x", Server: session.TmuxServerArgus, PaneID: "%9",
 		Input: session.InputAPI, Status: session.StatusAwaitingInput,
@@ -1059,7 +1060,7 @@ func TestControllableForFindsAgentRecord(t *testing.T) {
 }
 
 func TestControllableForFindsASwitchedPiSession(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.reg.ApplyHook(registry.HookUpdate{
 		Agent: "pi", AgentSessionID: "a", Server: session.TmuxServerArgus, PaneID: "%9",
 		Input: session.InputAPI, Status: session.StatusAwaitingInput,
@@ -1103,7 +1104,7 @@ func TestHeldInputIsFilledAndSubmittedInThePane(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: tc})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: tc})
 	// The agent refuses argus's prompts until someone types in its pane, as
 	// Claude does after the user stops a turn.
 	hf := &fakeFiller{fakePrompter: fakePrompter{sendErr: api.ErrInputHeld}}
@@ -1143,7 +1144,7 @@ func TestUnfilledInputErrors(t *testing.T) {
 		{name: "held without pane", sendErr: api.ErrInputHeld},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newNode(map[session.TmuxServer]*tmux.Client{})
+			d := newNode(map[session.TmuxServer]mux.Mux{})
 			hf := &fakeFiller{fakePrompter: fakePrompter{sendErr: tc.sendErr}}
 			d.adapters["opencode"] = hf
 			s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "opencode", Server: session.TmuxServerArgus, PaneID: tc.paneID,
@@ -1178,7 +1179,7 @@ func (f *fakeImagePrompter) SendImagePrompt(_ context.Context, _ adapter.ImagePa
 
 func imageNode(t *testing.T, fi *fakeImagePrompter) (*Node, session.Session) {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: tmux.New("argus-image-test")})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: tmux.New("argus-image-test")})
 	d.adapters["claude"] = fi
 	d.uploads = newUploadStore(filepath.Join(t.TempDir(), "uploads"), 1<<20, time.Hour, time.Now)
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "claude", Server: session.TmuxServerArgus, PaneID: "%1",

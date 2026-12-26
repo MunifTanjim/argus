@@ -9,9 +9,9 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 func bashPermission(agentID string) claudecode.HookEvent {
@@ -21,7 +21,7 @@ func bashPermission(agentID string) claudecode.HookEvent {
 
 func awaitNode(t *testing.T) (*Node, string) {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{
 		Agent: "claude", Server: session.TmuxServerDefault, PaneID: "%9",
 		Status: session.StatusWorking,

@@ -5,9 +5,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/shell"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 // NormalizeTTY returns tty as ps names it: without the "/dev/" that tmux gives,
@@ -30,10 +30,10 @@ func TTY(ctx context.Context, pid int) (string, error) {
 	return NormalizeTTY(cmd.StdOut().String()), nil
 }
 
-// PaneOf finds the live tmux pane on pid's controlling terminal. It returns no
+// PaneOf finds the live mux pane on pid's controlling terminal. It returns no
 // pane when pid has no terminal or no pane has it. It returns an error when ps
 // fails, or when a server's panes cannot be read and no other server has it.
-func PaneOf(ctx context.Context, clients map[session.TmuxServer]*tmux.Client, pid int) (session.TmuxServer, string, error) {
+func PaneOf(ctx context.Context, clients map[session.TmuxServer]mux.Mux, pid int) (session.TmuxServer, string, error) {
 	tty, err := TTY(ctx, pid)
 	if err != nil || tty == "" {
 		return "", "", err
@@ -54,7 +54,7 @@ func PaneOf(ctx context.Context, clients map[session.TmuxServer]*tmux.Client, pi
 
 // paneOnTTY returns the live pane in panes whose terminal is tty, a normalized
 // terminal.
-func paneOnTTY(panes []tmux.Pane, tty string) (string, bool) {
+func paneOnTTY(panes []mux.Pane, tty string) (string, bool) {
 	for _, p := range panes {
 		if !p.Dead && NormalizeTTY(p.TTY) == tty {
 			return p.PaneID, true

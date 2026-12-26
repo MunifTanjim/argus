@@ -14,6 +14,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
@@ -58,7 +59,7 @@ func TestCaptureAndInputEndToEnd(t *testing.T) {
 	restorePS := claudecode.SetRunPSForTest(func() (string, error) { return "  4242 " + tty + " S+ claude", nil })
 	t.Cleanup(restorePS)
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{
+	d := newNode(map[session.TmuxServer]mux.Mux{
 		session.TmuxServerArgus: tmuxClient,
 	})
 	// Pane input is agent-agnostic; drop Claude's mod-only input policy to exercise it.
@@ -132,7 +133,7 @@ func TestSessionInputDelaysEnterAfterText(t *testing.T) {
 		t.Fatalf("NewSession: %v", err)
 	}
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: tmuxClient})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: tmuxClient})
 	// Pane input is agent-agnostic; drop Claude's mod-only input policy to exercise it.
 	d.reg.SetInputPolicy(claudecode.Agent, nil)
 
@@ -181,7 +182,7 @@ func TestSpawnAndKillEndToEnd(t *testing.T) {
 	tmuxClient := tmux.New("argus-spawn-test")
 	t.Cleanup(func() { _ = tmuxClient.KillServer(context.Background()) })
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: tmuxClient})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: tmuxClient})
 	socket := shortSocket(t)
 	serveNode(t, ctx, d, socket)
 	client := dialWithRetry(t, socket)
@@ -258,7 +259,7 @@ func TestRunRefusesWhenAlreadyRunning(t *testing.T) {
 
 // TestMirrorName verifies mirrorName composes the expected reaper-recognizable name.
 func TestMirrorName(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.SetMirrorAffixes("_", "_")
 	got := d.mirrorName("t1")
 	want := "_argus-mirror-t1_"
@@ -298,7 +299,7 @@ func dialWithRetry(t *testing.T, socket string) *api.Client {
 }
 
 func TestResolvePanelessReturnsNoTerminalControl(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{
+	d := newNode(map[session.TmuxServer]mux.Mux{
 		session.TmuxServerDefault: tmux.New(""),
 	})
 	d.reg.ApplyHook(registry.HookUpdate{

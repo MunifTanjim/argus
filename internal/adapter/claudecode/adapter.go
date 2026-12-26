@@ -11,10 +11,10 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter/hookdecision"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/modbridge"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -60,7 +60,7 @@ func (ccAdapter) IsAgentProcess(p procwalk.Proc, env map[string]string) bool {
 
 // NewDiscoverer also wires the mod bridge: the node calls it once, so the bridge
 // and the input policy live on the node's adapter instance.
-func (a *ccAdapter) NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) adapter.Discoverer {
+func (a *ccAdapter) NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) adapter.Discoverer {
 	a.bridge = modbridge.New(modGrace, modAckTimeout, reg.RefreshInput)
 	reg.SetInputPolicy(Agent, a.inputMode)
 	return NewDiscoverer(reg, clients)

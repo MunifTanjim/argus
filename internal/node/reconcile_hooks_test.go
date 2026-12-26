@@ -16,8 +16,8 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/MunifTanjim/argus/internal/adapter"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 // fakeCodexDaemon answers every request on the Codex app-server control socket
@@ -77,7 +77,7 @@ func TestReconcileHooksReloadsCodexMCPServers(t *testing.T) {
 	t.Setenv("CODEX_HOME", codexHome)
 	methods := fakeCodexDaemon(t, codexHome)
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.ReconcileHooks(slog.New(slog.NewTextHandler(io.Discard, nil)), adapter.InstallOptions{
 		MCPURL: "http://127.0.0.1:7777/mcp", MCPToken: "tok",
 	})

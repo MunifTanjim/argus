@@ -10,15 +10,15 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/bundle"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 // newTestNode builds a Node with real adapters and a test version stamp.
 // It uses an empty tmux-client map so no tmux binary is required.
 func newTestNode(t *testing.T) *Node {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.SetVersion("test")
 	return d
 }

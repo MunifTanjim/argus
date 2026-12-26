@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
 )
@@ -27,7 +28,7 @@ func TestNormalizeTTY(t *testing.T) {
 }
 
 func TestPaneOnTTY(t *testing.T) {
-	panes := []tmux.Pane{{PaneID: "%7", TTY: "/dev/ttys003"}, {PaneID: "%8", TTY: "/dev/ttys004", Dead: true}}
+	panes := []mux.Pane{{PaneID: "%7", TTY: "/dev/ttys003"}, {PaneID: "%8", TTY: "/dev/ttys004", Dead: true}}
 	for _, tc := range []struct {
 		tty  string
 		want string
@@ -58,7 +59,7 @@ func TestPaneOf(t *testing.T) {
 	if err != nil || len(panes) != 1 {
 		t.Fatalf("ListPanes: err=%v len=%d", err, len(panes))
 	}
-	clients := map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: c}
+	clients := map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: c}
 
 	server, got, err := PaneOf(ctx, clients, panes[0].PanePID)
 	if err != nil || server != session.TmuxServerArgus || got != pane {

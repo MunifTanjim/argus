@@ -6,27 +6,24 @@ import (
 	"testing"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
-// focusTestNode builds a node with one local session and a recording revealFn.
+// focusTestNode builds a node with one local session on a mux that records
+// the revealed pane.
 func focusTestNode(t *testing.T, sessID, paneID string) (*Node, *string) {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{
-		session.TmuxServerDefault: tmux.New("focus-test"),
+	revealed := new(string)
+	d := newNode(map[session.TmuxServer]mux.Mux{
+		session.TmuxServerDefault: revealMux{revealed: revealed},
 	})
 	d.SetIdentity("nodeA", "nodeA")
 	d.reg.ReconcileSessions("claude", []registry.DiscoveredSession{
 		{HasPane: true, Server: session.TmuxServerDefault, PaneID: paneID, AgentSessionID: sessID, Frontend: session.FrontendTmux},
 	})
 	// ReconcileSessions sets ID = "default:<paneID>".
-	revealed := new(string)
-	d.revealFn = func(_ context.Context, _ *tmux.Client, pane string) error {
-		*revealed = pane
-		return nil
-	}
 	return d, revealed
 }
 

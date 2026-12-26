@@ -8,10 +8,10 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -63,7 +63,7 @@ func (ocAdapter) RootSession(ctx context.Context, id string) (string, error) {
 	return "", fmt.Errorf("session %s: parent chain exceeds %d steps", id, maxParentDepth)
 }
 
-func (a *ocAdapter) NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) adapter.Discoverer {
+func (a *ocAdapter) NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) adapter.Discoverer {
 	a.disc = newDiscoverer(reg, clients)
 	return a.disc
 }

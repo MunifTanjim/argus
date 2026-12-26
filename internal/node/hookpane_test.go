@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/MunifTanjim/argus/internal/adapter"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 func TestHookPane(t *testing.T) {
@@ -20,7 +20,7 @@ func TestHookPane(t *testing.T) {
 		err  error
 	}
 	setup := func(answers ...answer) (*Node, *int) {
-		d := newNode(map[session.TmuxServer]*tmux.Client{})
+		d := newNode(map[session.TmuxServer]mux.Mux{})
 		calls := 0
 		d.paneOf = func(context.Context, int) (session.TmuxServer, string, error) {
 			a := answers[min(calls, len(answers)-1)]
@@ -87,7 +87,7 @@ func TestModPeerPID(t *testing.T) {
 	defer cancel()
 	t.Setenv("HOME", t.TempDir())
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	var pid atomic.Int64
 	d.paneOf = func(_ context.Context, p int) (session.TmuxServer, string, error) {
 		pid.Store(int64(p))

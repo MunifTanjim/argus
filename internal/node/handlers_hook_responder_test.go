@@ -7,9 +7,9 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 type fakeResponder struct {
@@ -24,7 +24,7 @@ func (f *fakeResponder) Respond(_ context.Context, _ session.Session, p api.Resp
 
 func TestHandleSessionRespond_CallsResponderWhenNoParkedDecision(t *testing.T) {
 	fr := &fakeResponder{}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["opencode"] = fr
 
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{
@@ -53,7 +53,7 @@ func (*fakeOwningResponder) OwnsInteraction() bool { return true }
 
 func respondTo(t *testing.T, a adapter.Adapter, agent string) session.Session {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters[agent] = a
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{
 		Agent:          agent,

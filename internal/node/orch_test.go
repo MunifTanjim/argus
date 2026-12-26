@@ -8,15 +8,15 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/db"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/orch"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 func orchNode(t *testing.T) (*Node, *orch.Store) {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	sqlDB, err := db.Open(t.TempDir() + "/argus.db")
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +30,7 @@ func orchNode(t *testing.T) (*Node, *orch.Store) {
 
 func orchNodeDB(t *testing.T, id string) (*Node, *sql.DB) {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.id = id
 	sqlDB, err := db.Open(t.TempDir() + "/argus.db")
 	if err != nil {

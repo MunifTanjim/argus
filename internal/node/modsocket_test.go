@@ -18,15 +18,15 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode"
 	"github.com/MunifTanjim/argus/internal/modbridge"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 func modTestNode(t *testing.T) (*Node, *httptest.Server) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir()) // ProcessHook reads ~/.claude/sessions
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	srv := httptest.NewServer(d.modHandler())
 	t.Cleanup(srv.Close)
 	return d, srv
@@ -469,7 +469,7 @@ func TestRunServesModSocket(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	socket := shortSocket(t)
 	serveNode(t, ctx, d, socket)
 
@@ -509,7 +509,7 @@ func TestModSocketPathIsNamedAfterSocket(t *testing.T) {
 
 func TestRunRefusesTooLongModSocket(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), strings.Repeat("x", maxSocketPath))
-	err := newNode(map[session.TmuxServer]*tmux.Client{}).Run(context.Background(), filepath.Join(dir, "d.sock"))
+	err := newNode(map[session.TmuxServer]mux.Mux{}).Run(context.Background(), filepath.Join(dir, "d.sock"))
 	if err == nil || !strings.Contains(err.Error(), "unix socket limit") {
 		t.Fatalf("err = %v, want the socket length error", err)
 	}
@@ -519,7 +519,7 @@ func TestRunRefusesTooLongModSocket(t *testing.T) {
 }
 
 func TestModAckCompletesSend(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	b := d.adapterFor(claudecode.Agent).(adapter.ModBridged).ModBridge()
 	cmds := make(chan []modbridge.Command, 1)
 	go func() { cmds <- b.Wait(context.Background(), "s1", time.Minute, nil) }()
@@ -549,7 +549,7 @@ func TestModAckCompletesSend(t *testing.T) {
 
 // An ack says whether the command ran or was only accepted to run later.
 func TestModAckReportsWhetherTheCommandRan(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	b := d.adapterFor(claudecode.Agent).(adapter.ModBridged).ModBridge()
 	for _, tc := range []struct {
 		body func(id string) string
@@ -640,7 +640,7 @@ func TestModPollRecordsKinds(t *testing.T) {
 }
 
 func TestModAckCarriesData(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	b := d.adapterFor(claudecode.Agent).(adapter.ModBridged).ModBridge()
 	cmds := make(chan []modbridge.Command, 1)
 	go func() { cmds <- b.Wait(context.Background(), "s1", time.Minute, []string{modbridge.KindCommands}) }()

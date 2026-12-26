@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/gateway"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 
 	"net/http/httptest"
 )
@@ -48,7 +48,7 @@ func TestUplinkLogsEstablished(t *testing.T) {
 	ts := httptest.NewServer(hsrv.Handler())
 	defer ts.Close()
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.SetIdentity("home", "home-box")
 	var logs syncBuffer
 	d.SetLogger(debugLogger(&logs))
@@ -64,7 +64,7 @@ func TestUplinkLogsEstablished(t *testing.T) {
 }
 
 func TestUplinkLogsDialFailure(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	var logs syncBuffer
 	d.SetLogger(debugLogger(&logs))
 
@@ -77,7 +77,7 @@ func TestUplinkLogsDialFailure(t *testing.T) {
 }
 
 func TestRunLogsServingLocalAPI(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	var logs syncBuffer
 	d.SetLogger(debugLogger(&logs))
 

@@ -42,5 +42,5 @@ func (d *Node) sessionFocused(ctx context.Context, id string) (bool, error) {
 	if err != nil {
 		return false, nil // not local / unknown -> can't be focused on this machine
 	}
-	return d.focusedFn(ctx, c, s.Tmux.PaneID)
+	return paneFocused(ctx, c, s.Tmux.PaneID)
 }

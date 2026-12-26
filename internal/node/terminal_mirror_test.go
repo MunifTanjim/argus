@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
 )
@@ -45,7 +46,7 @@ func TestSetupAndRestoreMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerDefault: c})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerDefault: c})
 	d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 	s := session.Session{Tmux: session.TmuxLocation{Server: session.TmuxServerDefault, PaneID: pane, SessionName: "origin", WindowIndex: 0}}
 
@@ -83,7 +84,7 @@ func TestSetupMirrorUsesThePanesLiveSession(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerDefault: c})
+			d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerDefault: c})
 			d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 			s := session.Session{Tmux: session.TmuxLocation{Server: session.TmuxServerDefault, PaneID: pane, SessionName: tc.recorded}}
 
@@ -149,7 +150,7 @@ func TestSetupMirror_MultiWindow(t *testing.T) {
 		t.Fatalf("select-window origin:%d: %v", firstWindowIdx, err)
 	}
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerDefault: c})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerDefault: c})
 	d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 	s := session.Session{Tmux: session.TmuxLocation{
 		Server:      session.TmuxServerDefault,
@@ -190,7 +191,7 @@ func TestLockdownMirror(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerDefault: c})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerDefault: c})
 	d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 	s := session.Session{Tmux: session.TmuxLocation{
 		Server: session.TmuxServerDefault, PaneID: pane,
@@ -238,7 +239,7 @@ func TestReapMirrorsKillsOrphans(t *testing.T) {
 	if err := c.NewGroupedSession(ctx, "_argus-mirror-orphan_", "origin"); err != nil {
 		t.Fatal(err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerDefault: c})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerDefault: c})
 	d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 	d.reapMirrors(ctx)
 	if _, err := c.WindowInfo(ctx, "_argus-mirror-orphan_"); err == nil {

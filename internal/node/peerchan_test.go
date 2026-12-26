@@ -14,8 +14,8 @@ import (
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/e2e"
 	"github.com/MunifTanjim/argus/internal/gateway"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/trustlog"
 )
 
@@ -38,7 +38,7 @@ func startPeerNode(t *testing.T, url, id string, kp e2e.KeyPair, e2ee bool) (*No
 // startPeerNodeWith is startPeerNode with setup run on the node before it uplinks.
 func startPeerNodeWith(t *testing.T, url, id string, kp e2e.KeyPair, e2ee bool, setup func(*Node)) (*Node, func()) {
 	t.Helper()
-	n := newNode(map[session.TmuxServer]*tmux.Client{})
+	n := newNode(map[session.TmuxServer]mux.Mux{})
 	n.SetIdentity(id, id)
 	if e2ee {
 		n.SetIdentityKey(kp)

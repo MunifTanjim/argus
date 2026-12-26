@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/push"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 // The VAPID key is a gateway-only concern. The node must not serve push.vapidKey,
@@ -29,11 +29,11 @@ type fakeSink struct{ got []push.Notification }
 func (f *fakeSink) Notify(_ context.Context, n push.Notification) { f.got = append(f.got, n) }
 
 // desktopNodeWithSession builds an opted-in node holding one local session whose
-// pane reports focused via the focusedFn seam, and routes rendering to sink.
+// pane reports focused through its mux, and routes rendering to sink.
 func desktopNodeWithSession(t *testing.T, paneID string, focused bool, sink push.Sink) *Node {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{
-		session.TmuxServerDefault: tmux.New("desktop-test"),
+	d := newNode(map[session.TmuxServer]mux.Mux{
+		session.TmuxServerDefault: revealMux{revealed: new(string), focused: focused},
 	})
 	d.SetIdentity("nodeA", "nodeA")
 	d.reg.ReconcileSessions("claude", []registry.DiscoveredSession{
@@ -41,7 +41,6 @@ func desktopNodeWithSession(t *testing.T, paneID string, focused bool, sink push
 	})
 	d.SetDesktopNotify(true, nil) // builds an OSNotifier; replaced below
 	d.notifier = sink
-	d.focusedFn = func(context.Context, *tmux.Client, string) (bool, error) { return focused, nil }
 	return d
 }
 
@@ -111,7 +110,7 @@ func TestPushDesktopRendersWhenSessionNotFocused(t *testing.T) {
 }
 
 // A broadcast for a session this node doesn't own can't be focused here, so it
-// renders even though focusedFn would say "focused" for a local pane.
+// renders even though the mux would say "focused" for a local pane.
 func TestPushDesktopRendersForeignSession(t *testing.T) {
 	sink := &fakeSink{}
 	d := desktopNodeWithSession(t, "%7", true, sink)
