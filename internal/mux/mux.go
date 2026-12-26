@@ -1,0 +1,93 @@
+// Package mux defines the terminal multiplexer interface that the node and the
+// adapters use to find, drive, and read agent panes. tmux implements it.
+package mux
+
+import (
+	"context"
+	"time"
+)
+
+// Mux is one terminal multiplexer server.
+type Mux interface {
+	Available(ctx context.Context) bool
+
+	// ListPanes returns every pane on the server. If no server runs, it
+	// returns no panes and no error.
+	ListPanes(ctx context.Context) ([]Pane, error)
+
+	// NewSession creates a detached session and returns the ID of its pane.
+	NewSession(ctx context.Context, opts NewSessionOpts) (paneID string, err error)
+
+	// SendText types literal text. It does not submit.
+	SendText(ctx context.Context, paneID, text string) error
+	// PasteText sends text as a bracketed paste, so newlines survive. It does
+	// not submit.
+	PasteText(ctx context.Context, paneID, text string) error
+	// SendKeys sends named keys. The names use the tmux key syntax, such as
+	// "Enter", "BSpace", or "C-c", and every mux must accept that syntax.
+	SendKeys(ctx context.Context, paneID string, keys ...string) error
+	// PaneInMode reports whether the mux intercepts input to the pane, as
+	// tmux copy mode does.
+	PaneInMode(ctx context.Context, paneID string) (bool, error)
+	// CancelMode ends the mode that PaneInMode reports.
+	CancelMode(ctx context.Context, paneID string) error
+
+	CapturePane(ctx context.Context, paneID string, opts CaptureOpts) (string, error)
+	KillPane(ctx context.Context, paneID string) error
+}
+
+// Pane is one pane and the process that runs in it.
+type Pane struct {
+	PaneID         string // stable identifier, such as tmux "%N"
+	SessionName    string
+	WindowIndex    int
+	PaneIndex      int
+	PanePID        int
+	CurrentCommand string // foreground process name (may be disguised, e.g. a version string)
+	CurrentPath    string
+	TTY            string // pane tty, e.g. "/dev/ttys002"; discovery matches processes by it
+	Active         bool
+	Dead           bool
+	InMode         bool // the mux intercepts input, as in tmux copy mode
+}
+
+// CaptureOpts controls what CapturePane returns.
+type CaptureOpts struct {
+	// Escapes includes the color and attribute escape sequences.
+	Escapes bool
+	// FullScrollback captures from the start of history, not only the visible
+	// area.
+	FullScrollback bool
+	// NoJoin returns each pane row as one line, so wrapped lines stay wrapped,
+	// as the pane shows them. Without it, a wrapped line is joined into one.
+	NoJoin bool
+}
+
+// NewSessionOpts configures a detached session.
+type NewSessionOpts struct {
+	Name    string   // session name; required
+	Command string   // optional command to run (empty = default shell)
+	Args    []string // optional arguments passed to Command as separate argv; ignored when Command is empty
+	Cwd     string   // optional working directory for the session
+	Env     []string // optional environment assignments ("KEY=VALUE") set on the session
+	Width   int      // optional geometry; defaults to a TUI-friendly 120x40
+	Height  int
+}
+
+// The interfaces below are features that only some muxes have. Callers check
+// for them with a type assertion.
+
+// Revealer is a mux that can show a pane in the user's own client.
+type Revealer interface {
+	// Reveal selects the pane in its session and window.
+	Reveal(ctx context.Context, paneID string) error
+	// IsFocused reports whether an attached client shows the pane.
+	IsFocused(ctx context.Context, paneID string) (bool, error)
+}
+
+// ActivityReader is a mux that knows when a person last typed in the clients
+// that show a pane.
+type ActivityReader interface {
+	// LastClientActivity is the zero time when no client is attached.
+	LastClientActivity(ctx context.Context, paneID string) (time.Time, error)
+}

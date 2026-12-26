@@ -40,7 +40,11 @@ type mirrorState struct {
 // on every configured tmux server. Origin window zoom/pane-selection lost to an
 // unclean exit is not recovered — accepted edge.
 func (d *Node) reapMirrors(ctx context.Context) {
-	for _, c := range d.clients {
+	for _, mc := range d.clients {
+		c, err := tmuxOf(mc)
+		if err != nil {
+			continue
+		}
 		names, err := c.ListSessions(ctx)
 		if err != nil {
 			continue

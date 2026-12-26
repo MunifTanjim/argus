@@ -21,7 +21,7 @@ func (d *Node) handleSessionFocus(ctx context.Context, params json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
-	if err := d.revealFn(ctx, c, s.Tmux.PaneID); err != nil {
+	if err := revealPane(ctx, c, s.Tmux.PaneID); err != nil {
 		return nil, err
 	}
 	return nil, nil

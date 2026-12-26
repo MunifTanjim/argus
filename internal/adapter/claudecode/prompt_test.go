@@ -9,16 +9,16 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/modbridge"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 func newWiredAdapter(t *testing.T) (*ccAdapter, *registry.Registry) {
 	t.Helper()
 	reg := registry.New()
 	a := New().(*ccAdapter)
-	a.NewDiscoverer(reg, map[session.TmuxServer]*tmux.Client{})
+	a.NewDiscoverer(reg, map[session.TmuxServer]mux.Mux{})
 	return a, reg
 }
 

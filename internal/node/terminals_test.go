@@ -13,6 +13,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/db"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/projectreg"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
@@ -40,7 +41,7 @@ func terminalNode(t *testing.T) (*Node, *tmux.Client) {
 	t.Setenv("HOME", home)
 	c, socket := newTestClientSocket(t)
 	termSockets.Store(c, socket)
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: c})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: c})
 	d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 	if !d.caps.Terminal {
 		t.Skip("tmux unavailable")
@@ -166,7 +167,7 @@ func TestTerminalCreateInWorkspace(t *testing.T) {
 }
 
 func TestTerminalsUnsupportedWithoutTmux(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	if got := listTerminals(t, d); len(got) != 0 {
 		t.Fatalf("list = %+v, want empty", got)
 	}

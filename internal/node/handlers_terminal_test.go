@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/spawn"
@@ -73,7 +74,7 @@ func TestTerminalOpenStreamsAndCloses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerDefault: c})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerDefault: c})
 	d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 
 	sessionID := seedSession(t, d, session.TmuxLocation{
@@ -120,7 +121,7 @@ func TestTerminalOpenSharedWindowGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerDefault: c})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerDefault: c})
 	d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 	sessionID := seedSession(t, d, session.TmuxLocation{
 		Server: session.TmuxServerDefault, PaneID: pane,
@@ -171,7 +172,7 @@ func TestTerminalOpenSharedWindowGuard(t *testing.T) {
 // then owns the per-session index. Pipes stand in for PTYs so eviction is asserted
 // without depending on a real tmux mirror staying alive between the two opens.
 func TestTerminalOpenEvictsExistingViewer(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.restoreMirrorFn = func(*tmux.Client, *mirrorState) {}
 
 	// Viewer A on connection ctA, registered as the sole viewer of session "s".
@@ -240,7 +241,7 @@ func TestSessionEndBootsViewer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerDefault: c})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerDefault: c})
 	d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 
 	sessionID := seedSession(t, d, session.TmuxLocation{
@@ -285,7 +286,7 @@ func TestSessionEndBootsViewer(t *testing.T) {
 // TestTeardownTermIsIdempotent verifies teardownTerm runs exactly once even when
 // called twice (eviction + client close racing). The guard stops a double restore.
 func TestTeardownTermIsIdempotent(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	var restores int32
 	d.restoreMirrorFn = func(*tmux.Client, *mirrorState) { atomic.AddInt32(&restores, 1) }
 
@@ -315,7 +316,7 @@ func TestConcurrentOpenSameSessionKeepsSingleViewer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := newNode(map[session.TmuxServer]*tmux.Client{session.TmuxServerDefault: c})
+	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerDefault: c})
 	d.mirrorPrefix, d.mirrorSuffix = "_", "_"
 	sessionID := seedSession(t, d, session.TmuxLocation{
 		Server: session.TmuxServerDefault, PaneID: pane,
@@ -428,7 +429,7 @@ func (b *blockingNotifier) Notify(string, any) error {
 // off its critical path: a stuck evicted viewer must not block bootSessionTerm
 // (which runs under openMu).
 func TestBootSessionTermDoesNotBlockOnStuckViewer(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.restoreMirrorFn = func(*tmux.Client, *mirrorState) {}
 
 	bn := &blockingNotifier{release: make(chan struct{})}
@@ -461,7 +462,7 @@ func TestBootSessionTermDoesNotBlockOnStuckViewer(t *testing.T) {
 // closing the pty, so the pump's now-failing read finds it no longer owns the
 // term and must not emit a second exited{process} past the boot's evicted.
 func TestEvictedViewerGetsOnlyEvictedReason(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.restoreMirrorFn = func(*tmux.Client, *mirrorState) {}
 
 	n := newRecordingNotifier()
@@ -716,7 +717,7 @@ func TestTerminalWheelScrollsTheShellHistory(t *testing.T) {
 }
 
 func TestDropAllTermsTearsDownEveryConnection(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	var restores int32
 	d.restoreMirrorFn = func(*tmux.Client, *mirrorState) { atomic.AddInt32(&restores, 1) }
 	for _, n := range []api.Notifier{newRecordingNotifier(), newRecordingNotifier()} {
@@ -747,7 +748,7 @@ func TestDropAllTermsTearsDownEveryConnection(t *testing.T) {
 }
 
 func TestTerminalInputBadBase64KeepsError(t *testing.T) {
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	_, err := d.handleTerminalInput(context.Background(), json.RawMessage(`{"term_id":"t1","data":"!!"}`))
 	var rpcErr *api.RPCError
 	if !errors.As(err, &rpcErr) || rpcErr.Code != api.CodeInvalidRequest || rpcErr.Message != "bad base64" {
@@ -789,7 +790,7 @@ func (o *orderedNotifier) snapshot() []api.Notification {
 // write end and a channel closed when the pump returns.
 func startPump(t *testing.T, n api.Notifier) (*os.File, *term, chan struct{}) {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.restoreMirrorFn = func(*tmux.Client, *mirrorState) {}
 	r, w, err := os.Pipe()
 	if err != nil {

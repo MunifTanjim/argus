@@ -9,9 +9,9 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 type fakeRenamer struct {
@@ -34,7 +34,7 @@ func (f *fakeRenamer) RenameSession(_ context.Context, sess session.Session, nam
 
 func renameTestNode(t *testing.T, agent string, r adapter.Adapter) (*Node, session.Session) {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters[agent] = r
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{
 		Agent:              agent,
@@ -123,7 +123,7 @@ func TestHandleSessionRenamePendingLeavesTheRegistry(t *testing.T) {
 
 func TestHandleSessionRenameReportsUnsupportedAgents(t *testing.T) {
 	// antigravity wires the real adapter, which has no rename feature.
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{
 		Agent:          "antigravity",
 		AgentSessionID: "c1",
@@ -137,7 +137,7 @@ func TestHandleSessionRenameReportsUnsupportedAgents(t *testing.T) {
 
 func TestHandleSessionRenameClaudeWithoutModSurfacesTheModError(t *testing.T) {
 	// The real claude adapter has no mod connection here.
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	s, _ := d.reg.ApplyHook(registry.HookUpdate{
 		Agent:          "claude",
 		AgentSessionID: "ses_9",

@@ -11,10 +11,10 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/gittree"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/shell"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 )
@@ -49,8 +49,8 @@ type discoverer struct {
 	seeded      atomic.Bool // idle-seed done (set only after a successful seed, so a transient error retries)
 	ctx         context.Context
 
-	argusTmux   *tmux.Client // argus tmux server, for adopting spawned terminal panes
-	reconcileMu sync.Mutex   // serializes pane reconcile passes (concurrent scans must not interleave)
+	argusTmux   mux.Mux    // argus tmux server, for adopting spawned terminal panes
+	reconcileMu sync.Mutex // serializes pane reconcile passes (concurrent scans must not interleave)
 
 	mu       sync.Mutex
 	presence map[string]*presenceEntry          // opencode session id -> entry
@@ -84,7 +84,7 @@ type pendingField struct {
 
 // clients supplies the argus tmux server, used only to adopt spawned terminal
 // panes; the live session list itself stays presence-driven, not pane-driven.
-func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) *discoverer {
+func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) *discoverer {
 	ctx, stop := context.WithCancel(context.Background())
 	d := &discoverer{
 		reg:       reg,

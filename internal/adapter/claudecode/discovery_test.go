@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/gittree"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
@@ -46,7 +47,7 @@ func TestScanOnceAttachesPaneFromProcSession(t *testing.T) {
 	t.Cleanup(SetRunPSForTest(func() (string, error) { return "  4242 " + tty + " S+ claude", nil }))
 
 	reg := registry.New()
-	d := NewDiscoverer(reg, map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: client})
+	d := NewDiscoverer(reg, map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: client})
 	if err := d.ScanOnce(ctx); err != nil {
 		t.Fatalf("ScanOnce: %v", err)
 	}
@@ -283,7 +284,7 @@ func TestScanOnceSurfacesStuckPaneThenUpgrades(t *testing.T) {
 	t.Cleanup(SetRunPSForTest(func() (string, error) { return "  4242 " + tty + " S+ claude", nil }))
 
 	reg := registry.New()
-	d := NewDiscoverer(reg, map[session.TmuxServer]*tmux.Client{session.TmuxServerArgus: client})
+	d := NewDiscoverer(reg, map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: client})
 
 	// Stuck at the gate: live claude on the pane, no proc-session file yet.
 	if err := d.ScanOnce(ctx); err != nil {

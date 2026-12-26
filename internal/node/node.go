@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -25,6 +26,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/forge"
 	"github.com/MunifTanjim/argus/internal/host"
 	"github.com/MunifTanjim/argus/internal/mcphttp"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/orch"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/projectreg"
@@ -51,9 +53,9 @@ type Node struct {
 	discs       []adapter.Discoverer
 	bg          background // rescans and other work that must end with the node
 	server      *api.Server
-	clients     map[session.TmuxServer]*tmux.Client
+	clients     map[session.TmuxServer]mux.Mux
 
-	// paneOf finds the tmux pane an agent process runs in. agentPanes keeps its
+	// paneOf finds the mux pane an agent process runs in. agentPanes keeps its
 	// answers per process.
 	paneOf       func(ctx context.Context, pid int) (session.TmuxServer, string, error)
 	agentPanesMu sync.Mutex
@@ -119,9 +121,7 @@ type Node struct {
 	pushStore       *push.Store                                                       // per-node Web Push subscription store; nil = push disabled
 	pushDeliverer   atomic.Pointer[push.Deliverer]                                    // egress for encrypted mobile pushes over the uplink RPC
 
-	revealFn        func(ctx context.Context, c *tmux.Client, paneID string) error         // seam for tests; defaults to (*tmux.Client).Reveal
-	focusedFn       func(ctx context.Context, c *tmux.Client, paneID string) (bool, error) // seam for tests; defaults to (*tmux.Client).IsFocused
-	restoreMirrorFn func(c *tmux.Client, m *mirrorState)                                   // seam for tests; defaults to (*Node).restoreMirror
+	restoreMirrorFn func(c *tmux.Client, m *mirrorState) // seam for tests; defaults to (*Node).restoreMirror
 
 	instanceID string                                                                                 // tells mods this node process from a restarted one
 	spawnFn    func(ctx context.Context, p api.SpawnParams, presetID string) (api.SpawnResult, error) // seam for tests; defaults to (*Node).spawn
@@ -472,27 +472,66 @@ func (d *Node) Registry() *registry.Registry { return d.reg }
 // only from the local unix socket (CLI).
 func (d *Node) DispatchFunc() api.DispatchFunc { return d.remoteDispatch() }
 
-// clientFor returns the tmux client for a session's server.
-func (d *Node) clientFor(s session.Session) (*tmux.Client, error) {
+// clientFor returns the mux for a session's server.
+func (d *Node) clientFor(s session.Session) (mux.Mux, error) {
 	c, ok := d.clients[s.Tmux.Server]
 	if !ok {
-		return nil, fmt.Errorf("no tmux client for server %q", s.Tmux.Server)
+		return nil, fmt.Errorf("no mux for server %q", s.Tmux.Server)
 	}
 	return c, nil
+}
+
+// revealPane shows paneID in the user's own client of c.
+func revealPane(ctx context.Context, c mux.Mux, paneID string) error {
+	r, ok := c.(mux.Revealer)
+	if !ok {
+		return fmt.Errorf("reveal pane %s: %w", paneID, errors.ErrUnsupported)
+	}
+	return r.Reveal(ctx, paneID)
+}
+
+// paneFocused reports whether a client of c shows paneID. A mux that cannot
+// tell reports false.
+func paneFocused(ctx context.Context, c mux.Mux, paneID string) (bool, error) {
+	r, ok := c.(mux.Revealer)
+	if !ok {
+		return false, nil
+	}
+	return r.IsFocused(ctx, paneID)
+}
+
+// lastActivity returns the last time a client of c was active. A mux that
+// cannot tell reports the zero time.
+func lastActivity(ctx context.Context, c mux.Mux, paneID string) (time.Time, error) {
+	r, ok := c.(mux.ActivityReader)
+	if !ok {
+		return time.Time{}, nil
+	}
+	return r.LastClientActivity(ctx, paneID)
+}
+
+// tmuxOf returns c as a tmux client, for the features that only tmux has: the
+// live-terminal mirror and the persistent terminals.
+func tmuxOf(c mux.Mux) (*tmux.Client, error) {
+	t, ok := c.(*tmux.Client)
+	if !ok {
+		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "not supported on this terminal multiplexer"}
+	}
+	return t, nil
 }
 
 // resolveLocal resolves a bare or composite "<nodeID>:<localID>" id to a local
 // session, stripping this node's own prefix first. Foreign/unknown ids yield
 // resolve's error. Shared by the focus-click and focus-suppression paths.
-func (d *Node) resolveLocal(id string) (session.Session, *tmux.Client, error) {
+func (d *Node) resolveLocal(id string) (session.Session, mux.Mux, error) {
 	if nodeID, local, ok := session.SplitCompositeID(id); ok && nodeID == d.id {
 		id = local
 	}
 	return d.resolve(id)
 }
 
-// resolve looks up a session and its tmux client and pane.
-func (d *Node) resolve(id string) (session.Session, *tmux.Client, error) {
+// resolve looks up a session and the mux of its pane.
+func (d *Node) resolve(id string) (session.Session, mux.Mux, error) {
 	s, ok := d.reg.Get(id)
 	if !ok {
 		return session.Session{}, nil, fmt.Errorf("unknown session: %s", id)
@@ -507,7 +546,7 @@ func (d *Node) resolve(id string) (session.Session, *tmux.Client, error) {
 // New builds a Node watching the user's default tmux server and argus's
 // private "-L argus" socket.
 func New() *Node {
-	return newNode(map[session.TmuxServer]*tmux.Client{
+	return newNode(map[session.TmuxServer]mux.Mux{
 		session.TmuxServerDefault: tmux.New(""),
 		session.TmuxServerArgus:   tmux.New("argus"),
 	})
@@ -515,7 +554,7 @@ func New() *Node {
 
 // newNode wires a Node over the given tmux clients. Exposed for tests that
 // inject isolated tmux servers.
-func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
+func newNode(clients map[session.TmuxServer]mux.Mux) *Node {
 	reg := registry.New()
 
 	adapterList := adapters.All()
@@ -573,12 +612,6 @@ func newNode(clients map[session.TmuxServer]*tmux.Client) *Node {
 	d.roster = newPeerRoster(func() string { return d.id })
 	d.notifier = push.NewOSNotifier(nil, nil)
 	d.scripts = wsscript.NewRunner(d.notifyProjectsChanged)
-	d.revealFn = func(ctx context.Context, c *tmux.Client, paneID string) error {
-		return c.Reveal(ctx, paneID)
-	}
-	d.focusedFn = func(ctx context.Context, c *tmux.Client, paneID string) (bool, error) {
-		return c.IsFocused(ctx, paneID)
-	}
 	d.restoreMirrorFn = d.restoreMirror
 	d.spawnFn = d.spawn
 

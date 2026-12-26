@@ -13,10 +13,10 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/modbridge"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -91,7 +91,7 @@ type HookEvent struct {
 	Env map[string]string `json:"env,omitempty"`
 }
 
-// PaneController is the tmux pane interface used by input preparation.
+// PaneController is the part of a mux that input preparation uses.
 type PaneController interface {
 	PaneInMode(ctx context.Context, paneID string) (bool, error)
 	CancelMode(ctx context.Context, paneID string) error
@@ -245,7 +245,9 @@ type PaneFiller interface {
 	FillPrompt(ctx context.Context, sess session.Session, text string) (filled bool, err error)
 }
 
-// ImagePane is a pane controller that can also paste text through a tmux buffer.
+// ImagePane is a pane controller that can also paste text with its LFs kept.
+// Unlike PasteText, which turns LFs into CRs and always brackets the text,
+// PasteBuffer brackets the text only when the app enabled bracketed paste.
 type ImagePane interface {
 	PaneController
 	PasteBuffer(ctx context.Context, paneID, text string) error
@@ -340,7 +342,7 @@ type Adapter interface {
 	// it; when false, the pane is the session's own process and losing it ends it.
 	IsHeadless() bool
 
-	NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) Discoverer
+	NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) Discoverer
 
 	// SpawnCommand returns the CLI command to launch a session.
 	// An empty name means the agent cannot be spawned.

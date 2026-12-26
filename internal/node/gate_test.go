@@ -12,8 +12,8 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 // shortSocket returns a unix socket path under a short temp dir. t.TempDir()
@@ -70,7 +70,7 @@ func TestPermissionRequestParksWithoutViewer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	socket := shortSocket(t)
 	serveNode(t, ctx, d, socket)
 
@@ -119,7 +119,7 @@ func TestPermissionRequestUnblocksOnHookDisconnect(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	socket := shortSocket(t)
 	serveNode(t, ctx, d, socket)
 

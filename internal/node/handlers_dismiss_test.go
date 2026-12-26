@@ -7,6 +7,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
@@ -24,7 +25,7 @@ func (f *fakeDismisser) IsHeadless() bool                               { return
 // (matching pane kill for other agents) regardless of its status or interaction.
 func TestHandleSessionKillDismissesPanelessSession(t *testing.T) {
 	fd := &fakeDismisser{}
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.adapters["opencode"] = fd
 
 	set := func(status session.Status, in *session.Interaction) session.Session {
@@ -93,7 +94,7 @@ func TestHandleSessionKillKeepsUserPane(t *testing.T) {
 			t.Fatal(err)
 		}
 		fd := &fakeDismisser{}
-		d := newNode(map[session.TmuxServer]*tmux.Client{tc.server: c})
+		d := newNode(map[session.TmuxServer]mux.Mux{tc.server: c})
 		d.adapters["pi"] = fd
 		s, _ := d.reg.ApplyHook(registry.HookUpdate{
 			Agent: "pi", AgentSessionID: "p1", Server: tc.server, PaneID: paneID,

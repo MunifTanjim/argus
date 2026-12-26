@@ -248,7 +248,11 @@ func (d *Node) handleTerminalOpen(ctx context.Context, params json.RawMessage) (
 			return nil, err
 		}
 	}
-	s, c, err := d.resolve(p.SessionID)
+	s, mc, err := d.resolve(p.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	c, err := tmuxOf(mc)
 	if err != nil {
 		return nil, err
 	}

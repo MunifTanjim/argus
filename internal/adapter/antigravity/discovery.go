@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	"github.com/MunifTanjim/argus/internal/gittree"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/shell"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 type paneInfo struct {
@@ -24,7 +24,7 @@ type paneInfo struct {
 
 type serverClient struct {
 	server session.TmuxServer
-	client *tmux.Client
+	client mux.Mux
 }
 
 // Discoverer scans for live `agy` processes and reconciles them into the registry.
@@ -33,7 +33,7 @@ type Discoverer struct {
 	servers []serverClient
 }
 
-func NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) *Discoverer {
+func NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) *Discoverer {
 	d := &Discoverer{reg: reg}
 	for server, client := range clients {
 		d.servers = append(d.servers, serverClient{server: server, client: client})

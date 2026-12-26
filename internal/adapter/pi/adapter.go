@@ -13,10 +13,10 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/mcphttp"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -42,7 +42,7 @@ func (piAdapter) AgentName() string  { return "Pi" }
 func (piAdapter) AgentColor() string { return "#b294bb" } // muted purple
 func (piAdapter) IsHeadless() bool   { return true }
 
-func (a *piAdapter) NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) adapter.Discoverer {
+func (a *piAdapter) NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) adapter.Discoverer {
 	a.disc = newDiscoverer(reg, clients)
 	return a.disc
 }

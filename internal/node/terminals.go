@@ -23,7 +23,7 @@ func (d *Node) terminalClient() (*tmux.Client, error) {
 	if !ok || !d.caps.Terminal {
 		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "terminals not supported on this node"}
 	}
-	return c, nil
+	return tmuxOf(c)
 }
 
 // terminalWindow refuses any window outside the terminal session: agent sessions share

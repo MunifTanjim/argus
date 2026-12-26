@@ -13,11 +13,11 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapters"
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/db"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/orch"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/transcript"
 	"github.com/google/uuid"
 )
@@ -753,7 +753,7 @@ func TestSessionKillReturnsKilled(t *testing.T) {
 		{"session id", registry.HookUpdate{Server: session.TmuxServerDefault, PaneID: "%7"}, func(s session.Session) string { return s.ID }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newNode(map[session.TmuxServer]*tmux.Client{})
+			d := newNode(map[session.TmuxServer]mux.Mux{})
 			d.SetIdentity("home", "")
 			d.adapters["opencode"] = &fakeDismisser{}
 			tc.hook.Agent, tc.hook.Status = "opencode", session.StatusIdle

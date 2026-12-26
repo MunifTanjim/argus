@@ -22,12 +22,19 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/shell"
 )
 
 // fieldSep (ASCII unit separator) delimits -F format fields so values containing
 // spaces/tabs (e.g. paths) parse unambiguously.
 const fieldSep = "\x1f"
+
+var (
+	_ mux.Mux            = (*Client)(nil)
+	_ mux.Revealer       = (*Client)(nil)
+	_ mux.ActivityReader = (*Client)(nil)
+)
 
 // Client drives a single tmux server. A zero socket targets the user's default
 // server; a non-empty socket targets a private "tmux -L <socket>" server that
@@ -163,19 +170,7 @@ func (c *Client) Available(ctx context.Context) bool {
 }
 
 // Pane is one tmux pane and the process running in it.
-type Pane struct {
-	PaneID         string // stable "%N" identifier
-	SessionName    string
-	WindowIndex    int
-	PaneIndex      int
-	PanePID        int
-	CurrentCommand string // foreground process name (may be disguised, e.g. a version string)
-	CurrentPath    string
-	TTY            string // pane tty, e.g. "/dev/ttys002"
-	Active         bool
-	Dead           bool
-	InMode         bool // in copy/choose mode; input is intercepted
-}
+type Pane = mux.Pane
 
 // panePathFormat is a pane's working directory. tmux reads it from the pane's
 // process, which may not have started yet; until then, the directory the pane
@@ -343,16 +338,7 @@ func panesShareWindow(out, a, b string) (bool, error) {
 }
 
 // CaptureOpts controls capture-pane behavior.
-type CaptureOpts struct {
-	// Escapes includes color/attribute escape sequences (-e).
-	Escapes bool
-	// FullScrollback captures from the start of history (-S -), not just the
-	// visible area.
-	FullScrollback bool
-	// NoJoin omits -J, so each output line is a physical pane row (wrapped lines
-	// stay wrapped) — matches exactly what the pane shows.
-	NoJoin bool
-}
+type CaptureOpts = mux.CaptureOpts
 
 // CapturePane returns the rendered text of a pane. Wrapped lines are joined and
 // trailing spaces preserved (-J) unless NoJoin is set.
@@ -433,15 +419,7 @@ func (c *Client) SendKeys(ctx context.Context, paneID string, keys ...string) er
 }
 
 // NewSessionOpts configures a detached session.
-type NewSessionOpts struct {
-	Name    string   // session name; required
-	Command string   // optional command to run (empty = default shell)
-	Args    []string // optional arguments passed to Command as separate argv; ignored when Command is empty
-	Cwd     string   // optional working directory for the session
-	Env     []string // optional environment assignments ("KEY=VALUE") set on the session
-	Width   int      // optional geometry; defaults to a TUI-friendly 120x40
-	Height  int
-}
+type NewSessionOpts = mux.NewSessionOpts
 
 // NewSession creates a detached session and returns the pane id of its first pane.
 func (c *Client) NewSession(ctx context.Context, opts NewSessionOpts) (string, error) {

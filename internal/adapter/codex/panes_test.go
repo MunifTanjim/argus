@@ -6,9 +6,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 func TestParseCodexResumeProcs(t *testing.T) {
@@ -64,7 +64,7 @@ func TestScanPanesKeepsPanesOnListError(t *testing.T) {
 		server: session.TmuxServerArgus,
 		client: nil, // not used; listPanes is stubbed
 	})
-	d.listPanes = func(ctx context.Context, sc serverClient) ([]tmux.Pane, error) {
+	d.listPanes = func(ctx context.Context, sc serverClient) ([]mux.Pane, error) {
 		return nil, errors.New("ListPanes failed")
 	}
 

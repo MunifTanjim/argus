@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 // discovererPumps counts the running codex and opencode event pumps.
@@ -37,7 +37,7 @@ func TestRunStopsDiscovererPumps(t *testing.T) {
 	t.Cleanup(restorePS)
 	before := discovererPumps()
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{
+	d := newNode(map[session.TmuxServer]mux.Mux{
 		session.TmuxServerArgus: newTestClient(t),
 	})
 	ctx, cancel := context.WithCancel(context.Background())

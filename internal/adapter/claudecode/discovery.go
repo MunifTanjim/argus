@@ -15,10 +15,10 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode/parser"
 	"github.com/MunifTanjim/argus/internal/gittree"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/shell"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 // Agent is the adapter's coding-agent identifier, stored on every session it owns.
@@ -177,7 +177,7 @@ func bindPane(d *registry.DiscoveredSession, pi paneInfo) {
 // serverClient pairs a logical tmux server with its CLI client.
 type serverClient struct {
 	server session.TmuxServer
-	client *tmux.Client
+	client mux.Mux
 }
 
 // Discoverer scans one or more tmux servers for Claude panes and reconciles
@@ -200,7 +200,7 @@ type summaryEntry struct {
 
 // NewDiscoverer builds a Discoverer. clients maps each logical server to its
 // tmux client (e.g. default → tmux.New(""), argus → tmux.New("argus")).
-func NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) *Discoverer {
+func NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) *Discoverer {
 	d := &Discoverer{reg: reg, sumCache: map[string]summaryEntry{}}
 	for server, client := range clients {
 		d.servers = append(d.servers, serverClient{server: server, client: client})

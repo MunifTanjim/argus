@@ -6,9 +6,9 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -23,7 +23,7 @@ func (agAdapter) AgentName() string  { return "Antigravity" }
 func (agAdapter) AgentColor() string { return "#83a598" } // blue
 func (agAdapter) IsHeadless() bool   { return false }
 
-func (agAdapter) NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]*tmux.Client) adapter.Discoverer {
+func (agAdapter) NewDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) adapter.Discoverer {
 	return NewDiscoverer(reg, clients)
 }
 

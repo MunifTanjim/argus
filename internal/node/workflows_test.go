@@ -14,9 +14,9 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
@@ -70,7 +70,7 @@ func (t fakeTracker) Refresh() ([]transcript.WorkflowRef, error) {
 
 func newWorkflowNode(t *testing.T) (*Node, *fakeWorkflows) {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	f := &fakeWorkflows{
 		Adapter: d.adapters["claude"],
 		refs:    map[string][]transcript.WorkflowRef{},

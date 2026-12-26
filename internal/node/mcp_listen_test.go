@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 func postToolsList(port int, token string) (*http.Response, error) {
@@ -28,7 +28,7 @@ func postToolsList(port int, token string) (*http.Response, error) {
 func TestMCPListenerServesTools(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	if err := d.ListenMCP(0, "tok"); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestMCPPortInUseKeepsNodeRunning(t *testing.T) {
 	defer occupied.Close()
 	port := occupied.Addr().(*net.TCPAddr).Port
 
-	d := newNode(map[session.TmuxServer]*tmux.Client{})
+	d := newNode(map[session.TmuxServer]mux.Mux{})
 	if err := d.ListenMCP(port, "tok"); err == nil || !strings.Contains(err.Error(), fmt.Sprintf(":%d", port)) {
 		t.Fatalf("ListenMCP on a busy port: err = %v", err)
 	}
