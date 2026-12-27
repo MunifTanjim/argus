@@ -26,6 +26,7 @@ func TestFlagsAreMappedToConfigKeys(t *testing.T) {
 		"timeout":          true, // `pair` only: device-connect wait
 		"agent":            true, // `hook` only: selects the adapter, not a config key
 		"detach":           true, // `spawn` only: per-invocation background spawn, not a config key
+		"mux":              true, // `spawn` only: per-invocation mux; spawn reads mux.spawn itself when unset
 		"argus-managed":    true, // `hook` only: install marker, parsed and ignored
 		"argus-log-file":   true, // `start` only: detached child's log path, set by the TUI
 		"redact":           true, // `view` only: offline viewer flag, not a node/client setting
@@ -53,6 +54,7 @@ func TestFlagsAreMappedToConfigKeys(t *testing.T) {
 		"option":           true, // `session respond` only: per-invocation answer
 		"answer":           true, // `session respond` only: per-invocation answer
 		"last":             true, // `session transcript` only: per-invocation entry count
+		"block":            true, // `rex attach` only: per-invocation block ID
 	}
 
 	seen := map[string]bool{}

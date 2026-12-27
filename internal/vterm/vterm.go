@@ -73,32 +73,36 @@ type cell struct {
 }
 
 // New returns a cols×rows screen. Call Close to free it.
-func New(cols, rows int) (_ *Screen, err error) {
-	s := &Screen{}
-	if s.layout, err = cells(); err != nil {
+func New(cols, rows int) (*Screen, error) {
+	term, err := libghostty.NewTerminal(libghostty.WithSize(uint16(cols), uint16(rows)))
+	if err != nil {
 		return nil, err
 	}
+	return setup(term)
+}
+
+// setup returns a screen on term and takes ownership of it.
+func setup(term *libghostty.Terminal) (_ *Screen, err error) {
+	s := &Screen{term: term}
 	defer func() {
 		if err != nil {
 			s.Close()
 		}
 	}()
-	if s.term, err = libghostty.NewTerminal(
-		libghostty.WithSize(uint16(cols), uint16(rows)),
-		libghostty.WithRenderHold(func(_ *libghostty.Terminal, held bool) {
-			if s.onHold != nil {
-				s.onHold(held)
-			}
-		}),
-		libghostty.WithWritePty(func(_ *libghostty.Terminal, b []byte) {
-			s.reply = append(s.reply, b...)
-		}),
-		libghostty.WithColorScheme(func(*libghostty.Terminal) (libghostty.ColorScheme, bool) {
-			return s.scheme, s.schemeKnown
-		}),
-	); err != nil {
+	if s.layout, err = cells(); err != nil {
 		return nil, err
 	}
+	term.SetEffectRenderHold(func(_ *libghostty.Terminal, held bool) {
+		if s.onHold != nil {
+			s.onHold(held)
+		}
+	})
+	term.SetEffectWritePty(func(_ *libghostty.Terminal, b []byte) {
+		s.reply = append(s.reply, b...)
+	})
+	term.SetEffectColorScheme(func(*libghostty.Terminal) (libghostty.ColorScheme, bool) {
+		return s.scheme, s.schemeKnown
+	})
 	// A blinking block, as in xterm, for programs that never set a cursor
 	// style or that reset it with DECSCUSR 0.
 	blink := true

@@ -4,6 +4,7 @@ package mux
 
 import (
 	"context"
+	"os/exec"
 	"time"
 )
 
@@ -98,4 +99,11 @@ type Notifier interface {
 type ActivityReader interface {
 	// LastClientActivity is the zero time when no client is attached.
 	LastClientActivity(ctx context.Context, paneID string) (time.Time, error)
+}
+
+// Viewer is a mux that gives a command which attaches a terminal to a pane.
+type Viewer interface {
+	// ViewCommand never starts the server. ctx bounds the checks it makes
+	// before it returns; the end of life stops the command.
+	ViewCommand(ctx, life context.Context, paneID string) (*exec.Cmd, error)
 }

@@ -70,17 +70,26 @@ func (d *Node) agentPane(ctx context.Context, pid int, forget bool) (paneRef, er
 		return ref, nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, hookPaneTimeout)
-	defer cancel()
-	server, pane, err := d.paneOf(ctx, pid)
+	ref, err := d.livePane(ctx, pid)
 	if err != nil {
 		return paneRef{}, err
 	}
-	ref = paneRef{server, pane}
 	if !forget {
 		d.agentPanesMu.Lock()
 		d.agentPanes[pid] = ref
 		d.agentPanesMu.Unlock()
 	}
 	return ref, nil
+}
+
+// livePane looks up the pane of agent process pid now, without the cache. A
+// new process can reuse the PID of one that crashed before its session ended.
+func (d *Node) livePane(ctx context.Context, pid int) (paneRef, error) {
+	ctx, cancel := context.WithTimeout(ctx, hookPaneTimeout)
+	defer cancel()
+	server, pane, err := d.paneOf(ctx, pid)
+	if err != nil {
+		return paneRef{}, err
+	}
+	return paneRef{server, pane}, nil
 }

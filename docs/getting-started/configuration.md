@@ -98,7 +98,21 @@ rex:
   directory. It starts with an empty config, and it does not restore sessions
   after a restart.
 - The live terminal, `argus spawn`, and Claude Code bash mode (`!` input) work
-  only with tmux for now.
+  with tmux and with Rex. Bash mode runs in a Rex block when the session is in
+  Rex.
+- The live terminal of a session in a Rex block runs `argus rex attach` in a
+  terminal. When you close the view, the block keeps running and gets back its
+  size, unless another client resized it since.
+- `argus spawn --mux tmux|rex` picks the kind for one run. Without the flag,
+  `argus spawn` uses `mux.spawn`. An unknown value is an error. If Argus cannot
+  read the config file, it shows a warning and uses tmux (or
+  `ARGUS_MUX_SPAWN`, if you set it). If you pick `rex` and no `rex` CLI is found,
+  the command fails and asks you to set `rex.path`. On Rex, `argus spawn` draws
+  on the alternate screen; when it ends, your terminal gets back its screen and
+  its modes.
+- When another client, such as the Rex app, takes the block of `argus spawn`,
+  `argus spawn` takes it back when its terminal gets focus. Inside tmux, this
+  needs `set -g focus-events on`.
 - When you close a pane or a Rex block, the program that runs in it gets a
   hangup signal. If you started an agent from the shell of that pane, the agent
   can keep running after the pane closes. Argus shows its session until the

@@ -504,9 +504,14 @@ func (d *Node) DispatchFunc() api.DispatchFunc { return d.remoteDispatch() }
 
 // clientFor returns the mux for a session's server.
 func (d *Node) clientFor(s session.Session) (mux.Mux, error) {
-	c, ok := d.clients[s.Tmux.Server]
+	return d.clientOn(s.Tmux.Server)
+}
+
+// clientOn returns the mux for server.
+func (d *Node) clientOn(server session.TmuxServer) (mux.Mux, error) {
+	c, ok := d.clients[server]
 	if !ok {
-		return nil, fmt.Errorf("no mux for server %q", s.Tmux.Server)
+		return nil, fmt.Errorf("no mux for server %q", server)
 	}
 	return c, nil
 }
@@ -554,11 +559,15 @@ func tmuxOf(c mux.Mux) (*tmux.Client, error) {
 // multiplexer does not have.
 var errMuxUnsupported = &api.RPCError{Code: api.CodeInvalidRequest, Message: "not supported on this terminal multiplexer"}
 
-// mirrors reports whether the live terminal can show a pane on server. Only
-// tmux has the mirror.
-func (d *Node) mirrors(server session.TmuxServer) bool {
-	_, err := tmuxOf(d.clients[server])
-	return err == nil
+// viewable reports whether the live terminal can show a pane on server: tmux
+// with its mirror, or a mux that gives a view command.
+func (d *Node) viewable(server session.TmuxServer) bool {
+	c := d.clients[server]
+	if _, err := tmuxOf(c); err == nil {
+		return true
+	}
+	_, ok := c.(mux.Viewer)
+	return ok
 }
 
 // resolveLocal resolves a bare or composite "<nodeID>:<localID>" id to a local

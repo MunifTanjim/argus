@@ -520,3 +520,296 @@ func TestSetColorsReportsTheFirstKnownScheme(t *testing.T) {
 		t.Errorf("first known scheme report = %q, want %q", got, "\x1b[?997;1n")
 	}
 }
+
+// snapshotOf returns a libghostty snapshot of s, as Rex sends it.
+func snapshotOf(t *testing.T, s *Screen) []byte {
+	t.Helper()
+	snap, err := s.term.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	return snap
+}
+
+func fromSnapshot(t *testing.T, s *Screen) *Screen {
+	t.Helper()
+	got, err := FromSnapshot(snapshotOf(t, s))
+	if err != nil {
+		t.Fatalf("FromSnapshot: %v", err)
+	}
+	t.Cleanup(got.Close)
+	return got
+}
+
+// replayed returns a cols×rows screen that got SoftReset and then the replay
+// of s.
+func replayed(t *testing.T, s *Screen, cols, rows int) *Screen {
+	t.Helper()
+	dst := newScreen(t, cols, rows)
+	dst.Write(append([]byte(SoftReset), s.Replay()...))
+	return dst
+}
+
+func mode(t *testing.T, s *Screen, m libghostty.Mode) bool {
+	t.Helper()
+	on, err := s.term.Mode(m)
+	if err != nil {
+		t.Fatalf("Mode(%v): %v", m, err)
+	}
+	return on
+}
+
+func TestReplayRebuildsScreen(t *testing.T) {
+	src := newScreen(t, 20, 5)
+	write(src, "\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[?1h\x1b[1;31mred\x1b[0m 漢字\x1b[3;7H")
+	got := fromSnapshot(t, src)
+	if c, r := got.Size(); c != 20 || r != 5 {
+		t.Fatalf("FromSnapshot size %dx%d, want 20x5", c, r)
+	}
+	dst := replayed(t, got, 20, 5)
+	if !slices.Equal(dst.Lines(), src.Lines()) {
+		t.Fatalf("lines %q, want %q", dst.Lines(), src.Lines())
+	}
+	if dst.Cursor() != src.Cursor() {
+		t.Fatalf("cursor %+v, want %+v", dst.Cursor(), src.Cursor())
+	}
+	if !dst.MouseTracking() {
+		t.Fatal("mouse tracking lost")
+	}
+	for _, m := range []libghostty.Mode{
+		libghostty.ModeAltScreenSaveCursorClearEnter,
+		libghostty.ModeBracketedPaste,
+		libghostty.ModeMouseEventNormal,
+		libghostty.ModeMouseFormatSGR,
+		libghostty.ModeCursorKeys,
+		libghostty.ModeCursorVisible,
+	} {
+		if !mode(t, dst, m) {
+			t.Errorf("mode %v is off after replay", m)
+		}
+	}
+}
+
+func TestFocusReporting(t *testing.T) {
+	s := newScreen(t, 20, 5)
+	if s.FocusReporting() {
+		t.Fatal("focus reporting is on at the start")
+	}
+	write(s, "\x1b[?1004h")
+	if !s.FocusReporting() {
+		t.Fatal("focus reporting is off after CSI ? 1004 h")
+	}
+	if !fromSnapshot(t, s).FocusReporting() {
+		t.Error("focus reporting is off in the snapshot")
+	}
+	write(s, "\x1b[?1004l")
+	if s.FocusReporting() {
+		t.Error("focus reporting is on after CSI ? 1004 l")
+	}
+}
+
+func TestAltScreen(t *testing.T) {
+	for _, m := range []string{"1049", "1047", "47"} {
+		s := newScreen(t, 20, 5)
+		if s.AltScreen() {
+			t.Fatalf("%s: alternate screen at the start", m)
+		}
+		write(s, "\x1b[?"+m+"h")
+		if !s.AltScreen() {
+			t.Errorf("%s: no alternate screen after CSI ? %s h", m, m)
+		}
+		if m == "1049" && !fromSnapshot(t, s).AltScreen() {
+			t.Errorf("%s: no alternate screen in the snapshot", m)
+		}
+		write(s, "\x1b[?"+m+"l")
+		if s.AltScreen() {
+			t.Errorf("%s: alternate screen after CSI ? %s l", m, m)
+		}
+	}
+}
+
+func TestReplayKeepsModesOff(t *testing.T) {
+	src := newScreen(t, 20, 5)
+	write(src, "hello\x1b[?25l")
+	dst := replayed(t, fromSnapshot(t, src), 20, 5)
+	if !slices.Equal(dst.Lines(), src.Lines()) {
+		t.Fatalf("lines %q, want %q", dst.Lines(), src.Lines())
+	}
+	if dst.Cursor() != src.Cursor() {
+		t.Fatalf("cursor %+v, want %+v", dst.Cursor(), src.Cursor())
+	}
+	if dst.MouseTracking() {
+		t.Error("mouse tracking is on after replay")
+	}
+	if mode(t, dst, libghostty.ModeAltScreenSaveCursorClearEnter) {
+		t.Error("alternate screen is on after replay")
+	}
+}
+
+func TestReplayKeepsCursorStyleAndMouseModes(t *testing.T) {
+	src := newScreen(t, 20, 5)
+	write(src, "\x1b[6 q\x1b[?1002h\x1b[?1006h")
+	dst := replayed(t, fromSnapshot(t, src), 20, 5)
+	if dst.Cursor() != src.Cursor() {
+		t.Fatalf("cursor %+v, want %+v", dst.Cursor(), src.Cursor())
+	}
+	if !mode(t, dst, libghostty.ModeMouseEventButton) {
+		t.Error("mode 1002 is off after replay")
+	}
+	src = newScreen(t, 20, 5)
+	write(src, "\x1b[?1003h")
+	if dst := replayed(t, fromSnapshot(t, src), 20, 5); !mode(t, dst, libghostty.ModeMouseEventAny) {
+		t.Error("mode 1003 is off after replay")
+	}
+}
+
+func TestReplayShowsOnlyTheScreen(t *testing.T) {
+	src := newScreen(t, 10, 3)
+	for i := range 8 {
+		write(src, "line "+strconv.Itoa(i)+"\r\n")
+	}
+	write(src, "end")
+	dst := replayed(t, fromSnapshot(t, src), 10, 3)
+	if !slices.Equal(dst.Lines(), src.Lines()) {
+		t.Fatalf("lines %q, want %q", dst.Lines(), src.Lines())
+	}
+	if dst.Cursor() != src.Cursor() {
+		t.Fatalf("cursor %+v, want %+v", dst.Cursor(), src.Cursor())
+	}
+}
+
+func TestFromSnapshotKeepsScreenSettings(t *testing.T) {
+	src := newScreen(t, 20, 5)
+	got := fromSnapshot(t, src)
+	if c := got.Cursor(); !c.Blink {
+		t.Errorf("cursor %+v, want the blinking default", c)
+	}
+	if reply := got.Write([]byte("\x1b_Gi=1,a=q;\x1b\\")); len(reply) != 0 {
+		t.Errorf("image query reply %q, want none", reply)
+	}
+	if reply := got.Write([]byte("\x1b[6n")); string(reply) != "\x1b[1;1R" {
+		t.Errorf("cursor position reply %q", reply)
+	}
+}
+
+func TestMouseTrackingFollowsTheProgram(t *testing.T) {
+	s := newScreen(t, 20, 5)
+	if s.MouseTracking() {
+		t.Fatal("mouse tracking on at start")
+	}
+	write(s, "\x1b[?1000h")
+	if !s.MouseTracking() {
+		t.Fatal("mouse tracking off after 1000h")
+	}
+	write(s, "\x1b[?1000l")
+	if s.MouseTracking() {
+		t.Fatal("mouse tracking on after 1000l")
+	}
+}
+
+func TestFrameCropsAndPads(t *testing.T) {
+	s := newScreen(t, 10, 3)
+	write(s, "0123456789\r\nab")
+	small := newScreen(t, 4, 2)
+	small.Write(s.Frame(4, 2))
+	if want := []string{"0123", "ab"}; !slices.Equal(small.Lines(), want) {
+		t.Fatalf("small lines %q, want %q", small.Lines(), want)
+	}
+	if c := small.Cursor(); c.X != 2 || c.Y != 1 || !c.Visible {
+		t.Errorf("small cursor %+v, want visible at 2,1", c)
+	}
+	big := newScreen(t, 12, 4)
+	write(big, "junk\r\njunk\r\njunk\r\njunk")
+	big.Write(s.Frame(12, 4))
+	if want := []string{"0123456789", "ab", "", ""}; !slices.Equal(big.Lines(), want) {
+		t.Fatalf("big lines %q, want %q", big.Lines(), want)
+	}
+	if c := big.Cursor(); c.X != 2 || c.Y != 1 || !c.Visible {
+		t.Errorf("big cursor %+v, want visible at 2,1", c)
+	}
+}
+
+func TestFrameHidesCursorOutsideTheRegion(t *testing.T) {
+	s := newScreen(t, 10, 3)
+	write(s, "\x1b[1;31m0123456789\x1b[0m\r\n漢字漢字\x1b[3;9H")
+	small := newScreen(t, 5, 2)
+	small.Write(s.Frame(5, 2))
+	if want := []string{"\x1b[1;31m01234\x1b[0m", "漢字"}; !slices.Equal(small.Lines(), want) {
+		t.Fatalf("lines %q, want %q", small.Lines(), want)
+	}
+	if small.Cursor().Visible {
+		t.Error("cursor outside the region is visible")
+	}
+}
+
+// TestReplayKeepsPenStyle checks that the style the program set last, after
+// the cells, still holds for the output after the replay.
+func TestReplayKeepsPenStyle(t *testing.T) {
+	src := newScreen(t, 20, 5)
+	write(src, "\x1b[1;31mred")
+	dst := replayed(t, fromSnapshot(t, src), 20, 5)
+	write(src, "more")
+	write(dst, "more")
+	if !slices.Equal(dst.Lines(), src.Lines()) {
+		t.Fatalf("lines %q, want %q", dst.Lines(), src.Lines())
+	}
+}
+
+// TestReplayKeepsWrappedLinesWithAutowrapOff checks a line that wrapped while
+// autowrap was on, in a screen that has it off at the snapshot.
+func TestReplayKeepsWrappedLinesWithAutowrapOff(t *testing.T) {
+	src := newScreen(t, 5, 3)
+	write(src, "abcdefg\x1b[?7l")
+	dst := replayed(t, fromSnapshot(t, src), 5, 3)
+	if !slices.Equal(dst.Lines(), src.Lines()) {
+		t.Fatalf("lines %q, want %q", dst.Lines(), src.Lines())
+	}
+	if mode(t, dst, libghostty.ModeWraparound) {
+		t.Error("autowrap is on after replay")
+	}
+}
+
+// TestSoftResetClearsModes checks that SoftReset, in a terminal that a
+// program left in many modes, makes the replay of a plain screen show the
+// same as in a new terminal.
+func TestSoftResetClearsModes(t *testing.T) {
+	src := newScreen(t, 20, 5)
+	write(src, "hello\r\nworld")
+	dst := newScreen(t, 20, 5)
+	write(dst, "junk\x1b[?1049h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[>1u"+
+		"\x1b[?1h\x1b=\x1b[?6h\x1b[?7l\x1b[2;4r\x1b[?25l\x1b[1;31m\x1b[5 qmore")
+	dst.Write(append([]byte(SoftReset), fromSnapshot(t, src).Replay()...))
+	if !slices.Equal(dst.Lines(), src.Lines()) {
+		t.Fatalf("lines %q, want %q", dst.Lines(), src.Lines())
+	}
+	if dst.Cursor() != src.Cursor() {
+		t.Fatalf("cursor %+v, want %+v", dst.Cursor(), src.Cursor())
+	}
+	if dst.MouseTracking() {
+		t.Error("mouse tracking is on")
+	}
+	for _, m := range []libghostty.Mode{
+		libghostty.ModeMouseFormatSGR,
+		libghostty.ModeFocusEvent,
+		libghostty.ModeBracketedPaste,
+		libghostty.ModeCursorKeys,
+		libghostty.ModeKeypadKeys,
+		libghostty.ModeOrigin,
+	} {
+		if mode(t, dst, m) {
+			t.Errorf("mode %v is on", m)
+		}
+	}
+	if !mode(t, dst, libghostty.ModeWraparound) {
+		t.Error("autowrap is off")
+	}
+	if flags, err := dst.term.KittyKeyboardFlags(); err != nil || flags != libghostty.KittyKeyDisabled {
+		t.Errorf("Kitty keyboard flags %v (%v), want none", flags, err)
+	}
+	// The cells after the reset get the default style.
+	write(src, "!")
+	write(dst, "!")
+	if !slices.Equal(dst.Lines(), src.Lines()) {
+		t.Fatalf("lines after more output %q, want %q", dst.Lines(), src.Lines())
+	}
+}
