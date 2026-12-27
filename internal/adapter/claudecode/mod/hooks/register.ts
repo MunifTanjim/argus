@@ -386,7 +386,7 @@ async function post($: EngineInterface, path: string, body: unknown): Promise<st
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (!res.ok) throw new Error(`argusd ${path}: ${res.status}`)
+  if (!res.ok) throw new Error(`argusd ${path}: ${[res.status, res.text.trim()].filter(Boolean).join(' ')}`)
   return res.text
 }
 
@@ -968,24 +968,54 @@ function refused(r: { refusal?: string }): string {
   return r.refusal === 'dialog' ? FAIL_BUSY : `the input box refused the text (${r.refusal ?? 'unknown'})`
 }
 
+// Types into Claude's terminal once ready: tmux key names, or literal text.
+type Typer = {
+  ready(): Promise<unknown>
+  keys(keys: string[]): Promise<unknown>
+  text(text: string): Promise<unknown>
+}
+
+// A typer for Claude's tmux pane, which ready takes out of copy mode, or for
+// its Rex block through argusd, as Rex has no server-side copy mode. Undefined
+// with neither.
+function typer($: EngineInterface, { tmuxPane, tmux, rexBlock }: Env): Typer | undefined {
+  if (tmuxPane !== '') {
+    const run = (...args: string[]) => tmuxRun($, tmux, args)
+    return {
+      ready: async () => {
+        if ((await run('display-message', '-p', '-t', tmuxPane, '#{pane_in_mode}')).trim() === '1') {
+          await run('send-keys', '-t', tmuxPane, '-X', 'cancel')
+        }
+      },
+      keys: keys => run('send-keys', '-t', tmuxPane, '--', ...keys),
+      text: text => run('send-keys', '-t', tmuxPane, '-l', '--', text),
+    }
+  }
+  if (rexBlock !== '') {
+    return {
+      ready: async () => undefined,
+      keys: keys => post($, '/claude/keys', { keys }),
+      text: text => post($, '/claude/keys', { text }),
+    }
+  }
+  return undefined
+}
+
 // Runs "!" bash mode input: only a typed "!" turns the mode on. The draft is
 // never put back while the Enter may still submit it. Resolves with the
 // failure, or '' once submitted.
 async function shell($: EngineInterface, c: Command): Promise<string> {
-  const { tmuxPane, tmux } = await readEnv($)
-  if (tmuxPane === '') return 'bash mode needs a tmux pane'
-  const run = (...args: string[]) => tmuxRun($, tmux, args)
+  const type = typer($, await readEnv($))
+  if (!type) return 'bash mode needs a tmux pane or a Rex block'
   const box = await $.prompt.read()
   const cleared = await $.prompt.fill({ text: '', mode: 'replace' })
   if (!cleared.isFilled) return refused(cleared)
   let entered = false
   try {
-    if ((await run('display-message', '-p', '-t', tmuxPane, '#{pane_in_mode}')).trim() === '1') {
-      await run('send-keys', '-t', tmuxPane, '-X', 'cancel')
-    }
+    await type.ready()
     // Lands in vim INSERT from any state, typing nothing.
-    await run('send-keys', '-t', tmuxPane, '--', 'i', 'BSpace')
-    await run('send-keys', '-t', tmuxPane, '-l', '--', '!')
+    await type.keys(['i', 'BSpace'])
+    await type.text('!')
     await $.clock.sleep(BANG_MS)
     // Bash mode keeps the "!" out of the box's text.
     if ((await $.prompt.read()).text !== '') return 'bash mode did not turn on'
@@ -993,7 +1023,7 @@ async function shell($: EngineInterface, c: Command): Promise<string> {
     // A replacing fill would leave bash mode.
     const f = await $.prompt.fill({ text: command, mode: 'insert' })
     if (!f.isFilled) return refused(f)
-    await run('send-keys', '-t', tmuxPane, '--', 'Enter')
+    await type.keys(['Enter'])
     entered = true
     if (!(await submitted($, command))) return 'claude did not take the command: the draft was dropped'
     entered = false

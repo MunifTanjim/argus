@@ -7,8 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/mux"
@@ -71,7 +75,18 @@ type Mux struct {
 var (
 	_ mux.Mux      = (*Mux)(nil)
 	_ mux.Notifier = (*Mux)(nil)
+	_ mux.Viewer   = (*Mux)(nil)
 )
+
+// executable is the argus binary that ViewCommand runs.
+var executable = os.Executable
+
+// SetExecutableForTest makes ViewCommand run path. Test-only.
+func SetExecutableForTest(path string) (restore func()) {
+	prev := executable
+	executable = func() (string, error) { return path, nil }
+	return func() { executable = prev }
+}
 
 // New returns a Mux for the server in opts. It does not connect until used.
 func New(opts Options) *Mux {
@@ -112,6 +127,39 @@ func (m *Mux) Available(ctx context.Context) bool {
 	}
 	_, err := m.conn(ctx, false)
 	return err == nil
+}
+
+// viewCheckTimeout caps the server check of ViewCommand. A variable for tests.
+var viewCheckTimeout = 5 * time.Second
+
+// errNoBlock is the error of ViewCommand for a block that is gone or ended.
+var errNoBlock = errors.New("rex: block is not running")
+
+// ViewCommand returns `argus rex attach` for the block paneID. It never starts
+// the server, and it fails when paneID is not a running block. ctx bounds that
+// check. The end of life stops the command with SIGTERM, so it gives the block
+// back its size.
+func (m *Mux) ViewCommand(ctx, life context.Context, paneID string) (*exec.Cmd, error) {
+	cctx, cancel := context.WithTimeout(ctx, viewCheckTimeout)
+	defer cancel()
+	if _, err := m.conn(cctx, false); err != nil {
+		return nil, err
+	}
+	panes, err := m.ListPanes(cctx)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(panes, func(p mux.Pane) bool { return p.PaneID == paneID && !p.Dead }) {
+		return nil, fmt.Errorf("%w: %s", errNoBlock, paneID)
+	}
+	exe, err := executable()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(life, exe, "rex", "attach", "--socket", m.opts.Socket, "--block", paneID)
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = viewWaitDelay
+	return cmd, nil
 }
 
 // Close ends the connection to the server. The server keeps running.
@@ -261,19 +309,47 @@ func (m *Mux) invalidateLocked() {
 	m.gen++
 }
 
+type sessionInfo struct {
+	SessionID string `json:"session_id"`
+	Label     string `json:"label"`
+}
+
 type sessionList struct {
-	Sessions []struct {
-		SessionID string `json:"session_id"`
-		Label     string `json:"label"`
-	} `json:"sessions"`
+	Sessions []sessionInfo `json:"sessions"`
+}
+
+type blockInfo struct {
+	BlockID     string `json:"block_id"`
+	CreatorName string `json:"creator_name"`
+	HostID      string `json:"host_id"`
 }
 
 type blockList struct {
-	Blocks []struct {
-		BlockID     string `json:"block_id"`
-		CreatorName string `json:"creator_name"`
-		HostID      string `json:"host_id"`
-	} `json:"blocks"`
+	Blocks []blockInfo `json:"blocks"`
+}
+
+// eachSession calls fn with each session on the server of ctl and its blocks,
+// until fn returns stop or an error. It skips a session destroyed since
+// session.list. session.list_blocks needs a connection attached to the
+// session.
+func eachSession(ctx context.Context, ctl *rex.Control, fn func(s sessionInfo, blocks []blockInfo) (stop bool, err error)) error {
+	var sl sessionList
+	if err := ctl.Call(ctx, "session.list", nil, &sl); err != nil {
+		return err
+	}
+	for _, s := range sl.Sessions {
+		var bl blockList
+		if err := ctl.Call(ctx, "session.list_blocks", map[string]string{"session_id": s.SessionID}, &bl); err != nil {
+			if rex.IsCode(err, "not_found") || rex.IsCode(err, "session_not_found") {
+				continue // destroyed since session.list
+			}
+			return err
+		}
+		if stop, err := fn(s, bl.Blocks); stop || err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type procInfo struct {
@@ -282,8 +358,12 @@ type procInfo struct {
 	Cwd  string `json:"cwd"`
 }
 
+type exitInfo struct {
+	ExitCode int `json:"exit_code"`
+}
+
 type processResult struct {
-	LastExit   *struct{} `json:"last_exit"`
+	LastExit   *exitInfo `json:"last_exit"`
 	Child      *procInfo `json:"child"`
 	Foreground *procInfo `json:"foreground"`
 }
@@ -312,24 +392,13 @@ func (m *Mux) ListPanes(ctx context.Context) ([]mux.Pane, error) {
 	m.mu.Lock()
 	gen, hostID := m.gen, m.hostID
 	m.mu.Unlock()
-	var sl sessionList
-	if err := ctl.Call(ctx, "session.list", nil, &sl); err != nil {
-		return nil, err
-	}
 	private := m.opts.Private
 	blocks := map[string]string{}
 	panes := []mux.Pane{}
 	var pids []int
-	for _, s := range sl.Sessions {
-		var bl blockList
-		if err := ctl.Call(ctx, "session.list_blocks", map[string]string{"session_id": s.SessionID}, &bl); err != nil {
-			if rex.IsCode(err, "not_found") || rex.IsCode(err, "session_not_found") {
-				continue // destroyed since session.list
-			}
-			return nil, err
-		}
+	err = eachSession(ctx, ctl, func(s sessionInfo, sessionBlocks []blockInfo) (bool, error) {
 		kept := 0 // the blocks left in the session
-		for _, b := range bl.Blocks {
+		for _, b := range sessionBlocks {
 			if b.CreatorName != terminalCreator {
 				kept++
 				continue
@@ -349,7 +418,7 @@ func (m *Mux) ListPanes(ctx context.Context) ([]mux.Pane, error) {
 					continue
 				}
 				// The connection or ctx ended: the list is not complete.
-				return nil, err
+				return false, err
 			}
 			p := mux.Pane{PaneID: b.BlockID, SessionName: s.Label}
 			if pr.Child != nil {
@@ -382,6 +451,10 @@ func (m *Mux) ListPanes(ctx context.Context) ([]mux.Pane, error) {
 			// private server, so it removes the session, as tmux does.
 			destroySession(ctx, ctl, s.SessionID)
 		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	ttys := procwalk.TTYs(ctx, pids)
 	for i := range panes {

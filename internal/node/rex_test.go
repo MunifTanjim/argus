@@ -2,13 +2,19 @@ package node
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/MunifTanjim/argus/internal/adapter"
+	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
@@ -137,7 +143,7 @@ func (a capsAdapter) IsHeadless() bool { return a.headless }
 func (a capsAdapter) ResumeCommand(string) (string, []string, bool) { return "sh", nil, true }
 
 // TestRexSessionCaps checks that a session offers the terminal and image
-// attach only when its mux has them: tmux has both, Rex has neither.
+// attach only when its mux has them: tmux has both, Rex has the terminal only.
 func TestRexSessionCaps(t *testing.T) {
 	d := newNode(map[session.TmuxServer]mux.Mux{
 		session.TmuxServerDefault: tmux.New("caps-test"),
@@ -150,34 +156,247 @@ func TestRexSessionCaps(t *testing.T) {
 	})
 	for _, s := range d.reg.Snapshot() {
 		s = d.withCaps(s)
-		want := s.Tmux.Server == session.TmuxServerDefault
-		if s.CanOpenTerminal != want || s.CanAttachImage != want {
-			t.Errorf("%s on %s: CanOpenTerminal=%v CanAttachImage=%v, want both %v", s.AgentSessionID, s.Tmux.Server, s.CanOpenTerminal, s.CanAttachImage, want)
+		wantImage := s.Tmux.Server == session.TmuxServerDefault
+		if !s.CanOpenTerminal || s.CanAttachImage != wantImage {
+			t.Errorf("%s on %s: CanOpenTerminal=%v CanAttachImage=%v, want true and %v", s.AgentSessionID, s.Tmux.Server, s.CanOpenTerminal, s.CanAttachImage, wantImage)
 		}
 	}
 }
 
-// TestViewerNeedsMirror checks that a headless session offers a viewer
-// terminal only when the spawn server is tmux, which can mirror the viewer.
-func TestViewerNeedsMirror(t *testing.T) {
-	for _, c := range []struct {
-		spawn session.TmuxServer
-		want  bool
-	}{
-		{session.TmuxServerArgus, true},
-		{session.TmuxServerRexArgus, false},
-	} {
+func TestRexSessionCanOpenTerminal(t *testing.T) {
+	d := newNode(map[session.TmuxServer]mux.Mux{
+		session.TmuxServerRex:      rexmux.New(rexmux.Options{}),
+		session.TmuxServerRexArgus: rexmux.New(rexmux.Options{}),
+	})
+	for _, server := range []session.TmuxServer{session.TmuxServerRex, session.TmuxServerRexArgus} {
+		s := session.Session{Tmux: session.TmuxLocation{Server: server, PaneID: "block:1"}}
+		if !d.canOpenTerminal(s) {
+			t.Errorf("%s: canOpenTerminal = false, want true", server)
+		}
+	}
+	s := session.Session{Tmux: session.TmuxLocation{Server: session.TmuxServerDefault, PaneID: "%1"}}
+	if d.canOpenTerminal(s) {
+		t.Error("server without a client: canOpenTerminal = true, want false")
+	}
+}
+
+// TestViewerOnSpawnServer checks that a headless session offers a viewer
+// terminal when the spawn server can show the viewer: tmux with its mirror,
+// or Rex with the attach helper.
+func TestViewerOnSpawnServer(t *testing.T) {
+	for _, spawn := range []session.TmuxServer{session.TmuxServerArgus, session.TmuxServerRexArgus} {
 		d := newNodeWith(map[session.TmuxServer]mux.Mux{
 			session.TmuxServerArgus:    tmux.New("caps-argus"),
 			session.TmuxServerRexArgus: rexmux.New(rexmux.Options{}),
-		}, muxChoice{spawn: c.spawn})
+		}, muxChoice{spawn: spawn})
 		d.caps.SpawnSession = true
 		d.adapters["claude"] = capsAdapter{fakeImagePrompter: &fakeImagePrompter{}, headless: true}
 		s := session.Session{Agent: "claude", AgentSessionID: "h1", Cwd: t.TempDir()}
-		if got := d.canOpenTerminal(s); got != c.want {
-			t.Errorf("spawn on %s: canOpenTerminal = %v, want %v", c.spawn, got, c.want)
+		if !d.canOpenTerminal(s) {
+			t.Errorf("spawn on %s: canOpenTerminal = false, want true", spawn)
 		}
 	}
+}
+
+func TestOpenCodeViewerOnRexSpawn(t *testing.T) {
+	d := newNodeWith(map[session.TmuxServer]mux.Mux{
+		session.TmuxServerRexArgus: rexmux.New(rexmux.Options{}),
+	}, muxChoice{spawn: session.TmuxServerRexArgus})
+	d.caps.SpawnSession = true
+	d.adapters["opencode"] = capsAdapter{fakeImagePrompter: &fakeImagePrompter{}, headless: true}
+	s := session.Session{Agent: "opencode", AgentSessionID: "o1", Cwd: t.TempDir()}
+	if !d.canSpawnViewer(s) {
+		t.Fatal("canSpawnViewer = false on a Rex spawn server, want true")
+	}
+}
+
+// buildArgus builds the argus binary once per test run, for the Rex live
+// terminal, which runs `argus rex attach`. TestMain removes config.DataDir.
+var buildArgus = sync.OnceValues(func() (string, error) {
+	bin := filepath.Join(config.DataDir, "bin", "argus")
+	out, err := exec.Command("go", "build", "-o", bin, "../../cmd/argus").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("go build: %v\n%s", err, out)
+	}
+	return bin, nil
+})
+
+// rexTerm is a live terminal t1, open on a block of a private Rex server that
+// runs script.
+type rexTerm struct {
+	m    *rexmux.Mux
+	d    *Node
+	n    *recordingNotifier
+	nctx context.Context
+	bin  string
+	pane string
+	seen strings.Builder
+}
+
+func openRexTerm(t *testing.T, script string) *rexTerm {
+	t.Helper()
+	m := privateRex(t)
+	bin, err := buildArgus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rexmux.SetExecutableForTest(bin))
+	d := newNodeWith(map[session.TmuxServer]mux.Mux{session.TmuxServerRexArgus: m}, muxChoice{spawn: session.TmuxServerRexArgus})
+	t.Cleanup(d.bg.Stop)
+	ctx := context.Background()
+	pane, err := d.launchPane(ctx, "", "sh", []string{"-c", script}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.KillPane(context.Background(), pane) })
+	sessionID := seedSession(t, d, session.TmuxLocation{Server: session.TmuxServerRexArgus, PaneID: pane})
+
+	n := newRecordingNotifier()
+	nctx := api.WithNotifier(ctx, n)
+	if _, err := d.handleTerminalOpen(nctx, mustJSON(api.TerminalOpenParams{TermID: "t1", SessionID: sessionID, Cols: 80, Rows: 24})); err != nil {
+		t.Fatal(err)
+	}
+	return &rexTerm{m: m, d: d, n: n, nctx: nctx, bin: bin, pane: pane}
+}
+
+// waitOutput waits for want in the output since the last reset of seen.
+func (r *rexTerm) waitOutput(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for !strings.Contains(r.seen.String(), want) {
+		select {
+		case o := <-r.n.outputs:
+			r.seen.Write(o.Data)
+		case <-deadline:
+			t.Fatalf("no %q in the output %q", want, r.seen.String())
+		}
+	}
+}
+
+func (r *rexTerm) input(t *testing.T, data string) {
+	t.Helper()
+	if _, err := r.d.handleTerminalInput(r.nctx, mustJSON(api.TerminalInputParams{TermID: "t1", Data: []byte(data)})); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTerminalOpenOnRex(t *testing.T) {
+	r := openRexTerm(t, "printf ready; cat")
+	r.waitOutput(t, "ready")
+	r.seen.Reset()
+	r.input(t, "x\r")
+	r.waitOutput(t, "x")
+	if !helperRuns(t, r.bin, r.pane) {
+		t.Fatal("no argus rex attach runs for the open terminal")
+	}
+	if _, err := r.d.handleTerminalClose(r.nctx, mustJSON(api.TerminalCloseParams{TermID: "t1"})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return !helperRuns(t, r.bin, r.pane) })
+	panes, err := r.m.ListPanes(context.Background())
+	if err != nil || len(panes) != 1 || panes[0].PaneID != r.pane || panes[0].Dead {
+		t.Fatalf("ListPanes after close: got (%+v, %v), want the block running", panes, err)
+	}
+}
+
+// helperRuns reports whether an `argus rex attach` of bin for pane runs.
+func helperRuns(t *testing.T, bin, pane string) bool {
+	t.Helper()
+	out, err := exec.Command("ps", "-axo", "stat=,command=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		stat, cmd, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if !strings.HasPrefix(stat, "Z") && strings.Contains(cmd, bin+" rex attach") && strings.HasSuffix(cmd, "--block "+pane) {
+			return true
+		}
+	}
+	return false
+}
+
+// rexViewerDiscoverer reports the headless session h1 of agent claude, with
+// the running block of m as its viewer pane. With no running block, it reports
+// the stale pane, as a scan that has not seen the block close yet.
+type rexViewerDiscoverer struct {
+	reg *registry.Registry
+	m   *rexmux.Mux
+	cwd string
+
+	mu    sync.Mutex
+	stale string
+}
+
+func (f *rexViewerDiscoverer) setStale(pane string) {
+	f.mu.Lock()
+	f.stale = pane
+	f.mu.Unlock()
+}
+
+func (f *rexViewerDiscoverer) ScanOnce(ctx context.Context) error {
+	panes, err := f.m.ListPanes(ctx)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	pane := f.stale
+	f.mu.Unlock()
+	for _, p := range panes {
+		if !p.Dead {
+			pane = p.PaneID
+			break
+		}
+	}
+	found := registry.DiscoveredSession{AgentSessionID: "h1", Cwd: f.cwd}
+	if pane != "" {
+		found.HasPane, found.Server, found.PaneID, found.Frontend = true, session.TmuxServerRexArgus, pane, session.FrontendRex
+	}
+	f.reg.ReconcileSessions("claude", []registry.DiscoveredSession{found})
+	return nil
+}
+
+// TestTerminalOpenOnRexRespawnsViewer checks that an open whose viewer block
+// was closed out of band spawns a new viewer and shows it.
+func TestTerminalOpenOnRexRespawnsViewer(t *testing.T) {
+	m := privateRex(t)
+	bin, err := buildArgus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rexmux.SetExecutableForTest(bin))
+	d := newNodeWith(map[session.TmuxServer]mux.Mux{session.TmuxServerRexArgus: m}, muxChoice{spawn: session.TmuxServerRexArgus})
+	t.Cleanup(d.bg.Stop)
+	d.adapters["claude"] = capsAdapter{fakeImagePrompter: &fakeImagePrompter{}, headless: true}
+	cwd := t.TempDir()
+	disc := &rexViewerDiscoverer{reg: d.reg, m: m, cwd: cwd}
+	d.discs = []adapter.Discoverer{disc}
+	ctx := context.Background()
+	old, err := d.launchPane(ctx, "", "sh", nil, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disc.setStale(old)
+	d.scan(ctx)
+	s, ok := d.reg.FindByAgentSession("claude", "h1")
+	if !ok || s.Tmux.PaneID != old {
+		t.Fatalf("session h1: got (%+v, %v), want pane %s", s.Tmux, ok, old)
+	}
+	if err := m.KillPane(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+
+	n := newRecordingNotifier()
+	nctx := api.WithNotifier(ctx, n)
+	if _, err := d.handleTerminalOpen(nctx, mustJSON(api.TerminalOpenParams{TermID: "t1", SessionID: s.ID, Cols: 80, Rows: 24})); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.handleTerminalClose(nctx, mustJSON(api.TerminalCloseParams{TermID: "t1"})) })
+	s2, _ := d.reg.FindByAgentSession("claude", "h1")
+	if s2.Tmux.PaneID == "" || s2.Tmux.PaneID == old {
+		t.Fatalf("viewer pane after open: got %q, want a new block", s2.Tmux.PaneID)
+	}
+	t.Cleanup(func() { _ = m.KillPane(context.Background(), s2.Tmux.PaneID) })
+	waitFor(t, func() bool { return helperRuns(t, bin, s2.Tmux.PaneID) })
 }
 
 func TestAgentKeyShapedRejectsPanes(t *testing.T) {
@@ -204,4 +423,49 @@ func TestScanFailingLogsOnce(t *testing.T) {
 	if d.scanFailing(1, true) {
 		t.Fatal("another discoverer: again = true on its first failure")
 	}
+}
+
+// TestTerminalOpenOnRexBlockEnds checks the open path end to end: the helper
+// runs for the block, and when the block ends, the viewer gets
+// terminal.exited.
+func TestTerminalOpenOnRexBlockEnds(t *testing.T) {
+	r := openRexTerm(t, "printf ready; read x; exit 3")
+	r.waitOutput(t, "ready")
+	if !helperRuns(t, r.bin, r.pane) {
+		t.Fatal("no argus rex attach runs for the open terminal")
+	}
+	r.input(t, "q\r")
+	if !waitExited(r.n, "t1", 10*time.Second) {
+		t.Fatal("no terminal.exited after the block ended")
+	}
+	waitFor(t, func() bool { return !helperRuns(t, r.bin, r.pane) })
+}
+
+// TestModKeysToRexBlock checks that /claude/keys from an agent in a block on
+// the private Rex server types into that block.
+func TestModKeysToRexBlock(t *testing.T) {
+	m := privateRex(t)
+	d := newNodeWith(map[session.TmuxServer]mux.Mux{session.TmuxServerRexArgus: m}, muxChoice{spawn: session.TmuxServerRexArgus})
+	t.Cleanup(d.bg.Stop)
+	ctx := context.Background()
+	pane, err := d.launchPane(ctx, "", "sh", []string{"-c", "exec cat"}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.KillPane(context.Background(), pane) })
+	d.paneOf = func(context.Context, int) (session.TmuxServer, string, error) {
+		return session.TmuxServerRexArgus, pane, nil
+	}
+	fromPID := context.WithValue(ctx, hookPeerKey{}, 42)
+	for _, body := range []string{`{"text":"bash-mode"}`, `{"keys":["Enter"]}`} {
+		if code, text := postModKeys(fromPID, d, body); code != http.StatusNoContent {
+			t.Fatalf("%s: status %d (%s), want 204", body, code, text)
+		}
+	}
+	// cat echoes the line once the Enter ends it: the text, then the keys,
+	// reached the block.
+	waitFor(t, func() bool {
+		s, err := m.CapturePane(ctx, pane, mux.CaptureOpts{})
+		return err == nil && strings.Count(s, "bash-mode") == 2
+	})
 }

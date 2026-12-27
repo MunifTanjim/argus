@@ -159,14 +159,7 @@ func resolveTUIConfig(cmd *cobra.Command) (*config.Config, error) {
 func loadConfig(cmd *cobra.Command) (*config.Config, string, error) {
 	v := viper.New()
 
-	cfgPath := os.Getenv("ARGUS_CONFIG")
-	if f := cmd.Flags().Lookup("config"); f != nil && f.Changed {
-		cfgPath = f.Value.String()
-	}
-	off := noConfig(cmd)
-	if off {
-		cfgPath = "" // also ignore $ARGUS_CONFIG
-	}
+	cfgPath, off := configSource(cmd)
 	if err := config.Load(v, cfgPath, off); err != nil {
 		return nil, "", err
 	}
@@ -188,6 +181,20 @@ func loadConfig(cmd *cobra.Command) (*config.Config, string, error) {
 		c.LuaPath = config.GetConfigPath("init.lua")
 	}
 	return &c, path, nil
+}
+
+// configSource returns the config file that cmd names (--config, else
+// $ARGUS_CONFIG; empty for the default file) and whether --no-config is set.
+func configSource(cmd *cobra.Command) (path string, off bool) {
+	path = os.Getenv("ARGUS_CONFIG")
+	if f := cmd.Flags().Lookup("config"); f != nil && f.Changed {
+		path = f.Value.String()
+	}
+	off = noConfig(cmd)
+	if off {
+		path = "" // also ignore $ARGUS_CONFIG
+	}
+	return path, off
 }
 
 func noConfig(cmd *cobra.Command) bool {

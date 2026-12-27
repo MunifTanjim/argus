@@ -92,14 +92,14 @@ func (d *Node) parentRef(s session.Session) *session.ParentRef {
 // canOpenTerminal reports whether argus can show a terminal for this live session
 // on this node.
 func (d *Node) canOpenTerminal(s session.Session) bool {
-	return (s.Controllable() && d.mirrors(s.Tmux.Server)) || d.canSpawnViewer(s)
+	return (s.Controllable() && d.viewable(s.Tmux.Server)) || d.canSpawnViewer(s)
 }
 
 // canSpawnViewer reports whether argus can spawn a terminal viewer for a session
 // whose agent is headless (adapter.IsHeadless): a pane is a disposable view of a
 // session that lives on its own, not the session's own process.
 func (d *Node) canSpawnViewer(s session.Session) bool {
-	if !d.adapterFor(s.Agent).IsHeadless() || !d.caps.SpawnSession || !d.mirrors(d.spawnServer) || s.Cwd == "" || s.AgentSessionID == "" {
+	if !d.adapterFor(s.Agent).IsHeadless() || !d.caps.SpawnSession || !d.viewable(d.spawnServer) || s.Cwd == "" || s.AgentSessionID == "" {
 		return false
 	}
 	name, _, ok := d.adapterFor(s.Agent).ResumeCommand(s.AgentSessionID)
@@ -109,11 +109,11 @@ func (d *Node) canSpawnViewer(s session.Session) bool {
 	return d.binaryAvailable(name)
 }
 
-// recoverViewerPane recovers from a mirror setup failure caused by an adopted
-// viewer pane that died out-of-band, leaving a stale controllable record. It only
-// applies to sessions whose pane is a viewer (canSpawnViewer); for any other
-// session it reports ok=false so the original error stands.
-func (d *Node) recoverViewerPane(ctx context.Context, s session.Session) (session.Session, *tmux.Client, bool) {
+// recoverViewerPane recovers from a live terminal setup failure caused by an
+// adopted viewer pane that died out-of-band, leaving a stale controllable record.
+// It only applies to sessions whose pane is a viewer (canSpawnViewer); for any
+// other session it reports ok=false so the original error stands.
+func (d *Node) recoverViewerPane(ctx context.Context, s session.Session) (session.Session, mux.Mux, bool) {
 	if !d.canSpawnViewer(s) {
 		return s, nil, false
 	}
@@ -125,11 +125,7 @@ func (d *Node) recoverViewerPane(ctx context.Context, s session.Session) (sessio
 	if err != nil {
 		return s, nil, false
 	}
-	tc, err := tmuxOf(c2)
-	if err != nil {
-		return s, nil, false
-	}
-	return s2, tc, true
+	return s2, c2, true
 }
 
 // binaryAvailable memoizes a PATH lookup for an agent binary. It backs the

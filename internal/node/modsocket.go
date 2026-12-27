@@ -74,6 +74,12 @@ type modAck struct {
 	Data  json.RawMessage `json:"data,omitempty"`
 }
 
+// modKeys is input for the agent's own pane: tmux key names, or literal text.
+type modKeys struct {
+	Keys []string `json:"keys"`
+	Text string   `json:"text"`
+}
+
 type modPollResult struct {
 	Commands []modbridge.Command `json:"commands"`
 }
@@ -85,6 +91,7 @@ func (d *Node) modHandler() http.Handler {
 	mux.HandleFunc("POST /{agent}/cancel", d.modRoute(d.handleModCancel))
 	mux.HandleFunc("POST /{agent}/poll", d.modRoute(d.handleModPoll))
 	mux.HandleFunc("POST /{agent}/ack", d.modRoute(d.handleModAck))
+	mux.HandleFunc("POST /{agent}/keys", d.modRoute(d.handleModKeys))
 	mux.HandleFunc("GET /{agent}/beacon", d.modRoute(d.handleModBeacon))
 	return mux
 }
@@ -240,6 +247,45 @@ func (d *Node) handleModAck(w http.ResponseWriter, r *http.Request, a adapter.Ad
 	}
 	b.Ack(in.ID, in.Error, in.Ran, in.Data)
 	writeModJSON(w, struct{}{})
+}
+
+// handleModKeys sends keys or text to the pane the connecting agent runs in,
+// for a mod that cannot reach its mux itself (a Rex block).
+func (d *Node) handleModKeys(w http.ResponseWriter, r *http.Request, _ adapter.Adapter) {
+	in, ok := decodeMod(w, r, func(v modKeys) bool { return (len(v.Keys) > 0) != (v.Text != "") }, "exactly one of keys and text is required")
+	if !ok {
+		return
+	}
+	pid, ok := r.Context().Value(hookPeerKey{}).(int)
+	if !ok {
+		http.Error(w, "the agent process is unknown", http.StatusConflict)
+		return
+	}
+	// Not the agentPane cache: keystrokes go to the pane the peer runs in now.
+	ref, err := d.livePane(r.Context(), pid)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if ref.pane == "" {
+		http.Error(w, fmt.Sprintf("agent process %d runs in no pane", pid), http.StatusConflict)
+		return
+	}
+	c, err := d.clientOn(ref.server)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if len(in.Keys) > 0 {
+		err = c.SendKeys(r.Context(), ref.pane, in.Keys...)
+	} else {
+		err = c.SendText(r.Context(), ref.pane, in.Text)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func writeModJSON(w http.ResponseWriter, v any) {

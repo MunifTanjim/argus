@@ -307,8 +307,8 @@ func (c Config) Validate() error {
 		name string
 		val  MuxKind
 	}{{"mux.spawn", c.Mux.Spawn}, {"mux.terminal", c.Mux.Terminal}} {
-		if k.val != "" && !k.val.valid() {
-			return fmt.Errorf("%s: unknown kind %q (valid: %s)", k.name, k.val, muxKindList())
+		if _, err := ParseMuxKind(string(k.val)); err != nil {
+			return fmt.Errorf("%s: %w", k.name, err)
 		}
 	}
 	if m := c.TUI.Mouse; m != MouseOn && m != MouseOff {
@@ -405,6 +405,16 @@ func FromViper(v *viper.Viper) Config {
 }
 
 func (k MuxKind) valid() bool { return slices.Contains(allMuxKinds, k) }
+
+// ParseMuxKind returns the kind named s, or tmux when s is empty. An unknown
+// name is an error that lists the valid kinds.
+func ParseMuxKind(s string) (MuxKind, error) {
+	k := orTmux(MuxKind(s))
+	if !k.valid() {
+		return "", fmt.Errorf("unknown kind %q (valid: %s)", s, muxKindList())
+	}
+	return k, nil
+}
 
 func muxKindList() string {
 	names := make([]string, len(allMuxKinds))

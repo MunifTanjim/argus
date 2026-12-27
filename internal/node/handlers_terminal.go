@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
+	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
@@ -252,6 +254,11 @@ func (d *Node) handleTerminalOpen(ctx context.Context, params json.RawMessage) (
 	if err != nil {
 		return nil, err
 	}
+	if v, ok := mc.(mux.Viewer); ok {
+		// No same-window refusal as for tmux below: by design, the view takes
+		// ownership of the block (its size) even when the viewer shares its window.
+		return nil, d.openView(ctx, n, s, v, p)
+	}
 	c, err := tmuxOf(mc)
 	if err != nil {
 		return nil, err
@@ -286,8 +293,12 @@ func (d *Node) handleTerminalOpen(ctx context.Context, params json.RawMessage) (
 		// once so the user is not forced to refresh (recoverViewerPane no-ops for a
 		// pane that is the session's own process, leaving the original error).
 		if s2, c2, ok := d.recoverViewerPane(ctx, s); ok {
-			s, c = s2, c2
-			m, err = d.setupMirror(ctx, c, s, p.TermID)
+			if tc, terr := tmuxOf(c2); terr == nil {
+				s, c = s2, tc
+				m, err = d.setupMirror(ctx, c, s, p.TermID)
+			} else {
+				d.log.Debug("terminal: recovered viewer pane is not on tmux", "session", s.ID, "server", s2.Tmux.Server)
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -300,16 +311,66 @@ func (d *Node) handleTerminalOpen(ctx context.Context, params json.RawMessage) (
 func (d *Node) attach(ct *connTerms, n api.Notifier, key, termID string, c *tmux.Client, m *mirrorState, cols, rows int) error {
 	// Detach the attach process from the request context; it lives until close.
 	attachCtx, cancel := context.WithCancel(context.Background())
-	f, err := startPTY(c.AttachCommand(attachCtx, m.name), cols, rows)
+	f, err := startReapedPTY(c.AttachCommand(attachCtx, m.name), cols, rows)
 	if err != nil {
 		cancel()
 		d.restoreMirror(c, m)
 		return err
 	}
-	tm := &term{
+	d.addTerm(&term{
 		pty: f, mirror: m, client: c, cancel: cancel,
 		sessionID: key, termID: termID, notifier: n, ct: ct,
+	})
+	return nil
+}
+
+// openView opens the live terminal of session s on a mux.Viewer: the view
+// command runs in the PTY, with no mirror and no ClientPane check.
+func (d *Node) openView(ctx context.Context, n api.Notifier, s session.Session, v mux.Viewer, p api.TerminalOpenParams) error {
+	cols, rows := clampSize(p.Cols, p.Rows)
+	ct := d.termsFor(ctx, n)
+	d.openMu.Lock()
+	defer d.openMu.Unlock()
+	d.evictSessionTerm(s.ID)
+
+	// Detach the view process from the request context; it lives until close.
+	attachCtx, cancel := context.WithCancel(context.Background())
+	f, err := startView(ctx, attachCtx, v, s.Tmux.PaneID, cols, rows)
+	if err != nil {
+		// As for the mirror: respawn a dead viewer pane and retry once.
+		if s2, c2, ok := d.recoverViewerPane(ctx, s); ok {
+			if v2, ok := c2.(mux.Viewer); ok {
+				s = s2
+				f, err = startView(ctx, attachCtx, v2, s.Tmux.PaneID, cols, rows)
+			} else {
+				d.log.Debug("terminal: recovered viewer pane has no view command", "session", s.ID, "server", s2.Tmux.Server)
+			}
+		}
+		if err != nil {
+			cancel()
+			return err
+		}
 	}
+	d.addTerm(&term{
+		pty: f, cancel: cancel,
+		sessionID: s.ID, termID: p.TermID, notifier: n, ct: ct,
+	})
+	return nil
+}
+
+// startView starts the view command of paneID in a new PTY. ctx (the request)
+// bounds the checks before the start; the command lives until life ends.
+func startView(ctx, life context.Context, v mux.Viewer, paneID string, cols, rows int) (*os.File, error) {
+	cmd, err := v.ViewCommand(ctx, life, paneID)
+	if err != nil {
+		return nil, err
+	}
+	return startReapedPTY(cmd, cols, rows)
+}
+
+// addTerm registers tm as the single viewer of its key and starts its pump.
+func (d *Node) addTerm(tm *term) {
+	ct, termID, key := tm.ct, tm.termID, tm.sessionID
 	ct.mu.Lock()
 	prior := ct.m[termID]
 	ct.m[termID] = tm
@@ -324,7 +385,6 @@ func (d *Node) attach(ct *connTerms, n api.Notifier, key, termID string, c *tmux
 	d.sessionTermsMu.Unlock()
 
 	go d.pumpTerm(tm)
-	return nil
 }
 
 func (d *Node) openTerminalWindow(ctx context.Context, n api.Notifier, p api.TerminalOpenParams) error {

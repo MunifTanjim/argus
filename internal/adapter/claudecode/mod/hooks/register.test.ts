@@ -6,8 +6,16 @@ const OPTIONS = { options: { socket: '/run/argus/mod.sock' } }
 
 type Sent = { path: string; socketPath?: string; body: Record<string, unknown> }
 
-// Answers the mod's requests as argusd would; an Error answer fails the request.
-// An answer may be a promise, e.g. one waiting on the mocked clock.
+// An argusd answer with a status and a plain text body.
+class Reply {
+  constructor(readonly status: number, readonly text: string) {}
+}
+
+const NO_CONTENT = new Reply(204, '')
+
+// Answers the mod's requests as argusd would; an Error answer fails the request
+// and a Reply answers as given. An answer may be a promise, e.g. one waiting on
+// the mocked clock.
 function argusd(on: On, answer: (s: Sent) => unknown): Sent[] {
   const sent: Sent[] = []
   on('http.fetch', async ($, e) => {
@@ -19,6 +27,7 @@ function argusd(on: On, answer: (s: Sent) => unknown): Sent[] {
     sent.push(s)
     const out = await answer(s)
     if (out instanceof Error) throw out
+    if (out instanceof Reply) return { value: { status: out.status, ok: out.status < 300, headers: {}, text: out.text } }
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(out) } }
   })
   return sent
@@ -1413,16 +1422,16 @@ function bashBox(on: On, draft: string, opts: { bang?: boolean; submits?: boolea
   return { box, keys, fills, ran }
 }
 
-async function runShell($: EngineInterface, on: On, clock: ReturnType<typeof mock.clock>, text: string) {
+async function runShell($: EngineInterface, on: On, clock: ReturnType<typeof mock.clock>, text: string, answer: (s: Sent) => unknown = () => ({})) {
   const queue = [{ commands: [{ id: '1', kind: 'shell', text }] }]
-  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : answer(s)))
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
   for (let i = 0; i < 60; i++) {
     await clock.settle()
     await clock.advance(50)
   }
-  return sent.filter(s => s.path === '/claude/ack').map(s => s.body)
+  return { acks: sent.filter(s => s.path === '/claude/ack').map(s => s.body), sent }
 }
 
 const TMUX_ENV = { TMUX_PANE: '%3', TMUX: '/tmp/tmux-1000/argus,1,0' }
@@ -1430,7 +1439,7 @@ const TMUX_ENV = { TMUX_PANE: '%3', TMUX: '/tmp/tmux-1000/argus,1,0' }
 test('a shell command runs in bash mode and the draft comes back', OPTIONS, async ($, on) => {
   const { clock } = world(on, TMUX_ENV)
   const b = bashBox(on, 'my draft')
-  const acks = await runShell($, on, clock, '! ls -la')
+  const { acks } = await runShell($, on, clock, '! ls -la')
   expect(acks).toEqual([{ id: '1', ran: true }])
   expect(b.ran).toEqual(['bash: ls -la'])
   expect(b.box).toEqual({ text: 'my draft', bash: false })
@@ -1441,24 +1450,67 @@ test('a shell command runs in bash mode and the draft comes back', OPTIONS, asyn
 test('a multi-line shell command runs as one bash mode command', OPTIONS, async ($, on) => {
   const { clock } = world(on, TMUX_ENV)
   const b = bashBox(on, '')
-  const acks = await runShell($, on, clock, '! echo a\necho b')
+  const { acks } = await runShell($, on, clock, '! echo a\necho b')
   expect(acks).toEqual([{ id: '1', ran: true }])
   expect(b.ran).toEqual(['bash: echo a\necho b'])
 })
 
-test('a shell command needs a tmux pane', OPTIONS, async ($, on) => {
+test('a shell command needs a tmux pane or a Rex block', OPTIONS, async ($, on) => {
   const { clock } = world(on)
   const b = bashBox(on, 'my draft')
-  const acks = await runShell($, on, clock, '! ls')
-  expect(acks).toEqual([{ id: '1', error: 'bash mode needs a tmux pane' }])
+  const { acks } = await runShell($, on, clock, '! ls')
+  expect(acks).toEqual([{ id: '1', error: 'bash mode needs a tmux pane or a Rex block' }])
   expect(b.keys).toEqual([])
   expect(b.box.text).toBe('my draft')
+})
+
+test('bash mode in a Rex block types the keys through argusd', OPTIONS, async ($, on) => {
+  const { clock } = world(on, { REX_BLOCK: 'block:1', REX_SERVER: 'unix:///tmp/rex.sock' })
+  const b = bashBox(on, 'my draft')
+  // argusd types into the block as tmux would into a pane.
+  const { acks, sent } = await runShell($, on, clock, '! ls', s => {
+    if (s.path !== '/claude/keys') return {}
+    if (s.body.text === '!' && b.box.text === '') b.box.bash = true
+    if ((s.body.keys as string[] | undefined)?.[0] === 'Enter') {
+      b.ran.push(`${b.box.bash ? 'bash' : 'prompt'}:${b.box.text}`)
+      b.box.text = ''
+      b.box.bash = false
+    }
+    return NO_CONTENT
+  })
+  expect(acks).toEqual([{ id: '1', ran: true }])
+  expect(sent.filter(s => s.path === '/claude/keys').map(s => s.body)).toEqual([
+    { keys: ['i', 'BSpace'] }, { text: '!' }, { keys: ['Enter'] },
+  ])
+  expect(b.ran).toEqual(['bash: ls'])
+  expect(b.box).toEqual({ text: 'my draft', bash: false })
+  expect(b.keys).toEqual([])
+})
+
+test('bash mode with both a tmux pane and a Rex block uses tmux', OPTIONS, async ($, on) => {
+  const { clock } = world(on, { ...TMUX_ENV, REX_BLOCK: 'block:1', REX_SERVER: 'unix:///tmp/rex.sock' })
+  const b = bashBox(on, 'my draft')
+  const { acks, sent } = await runShell($, on, clock, '! ls')
+  expect(acks).toEqual([{ id: '1', ran: true }])
+  expect(b.ran).toEqual(['bash: ls'])
+  expect(b.keys.length).toBeGreaterThan(0)
+  expect(b.keys.every(k => k[0] === 'tmux' && k.includes('%3'))).toBe(true)
+  expect(sent.filter(s => s.path === '/claude/keys')).toEqual([])
+})
+
+test("a failed key post in a Rex block is acked with argusd's error", OPTIONS, async ($, on) => {
+  const { clock } = world(on, { REX_BLOCK: 'block:1', REX_SERVER: 'unix:///tmp/rex.sock' })
+  const b = bashBox(on, 'my draft')
+  const { acks } = await runShell($, on, clock, '! ls', s =>
+    s.path === '/claude/keys' ? new Reply(502, 'block gone\n') : {})
+  expect(acks).toEqual([{ id: '1', error: 'Error: argusd /claude/keys: 502 block gone' }])
+  expect(b.box).toEqual({ text: 'my draft', bash: false })
 })
 
 test('a "!" that does not turn bash mode on runs nothing', OPTIONS, async ($, on) => {
   const { clock } = world(on, TMUX_ENV)
   const b = bashBox(on, 'my draft', { bang: false })
-  const acks = await runShell($, on, clock, '! ls')
+  const { acks } = await runShell($, on, clock, '! ls')
   expect(acks).toEqual([{ id: '1', error: 'bash mode did not turn on' }])
   expect(b.ran).toEqual([])
   expect(b.box).toEqual({ text: 'my draft', bash: false })
@@ -1467,7 +1519,7 @@ test('a "!" that does not turn bash mode on runs nothing', OPTIONS, async ($, on
 test('an Enter Claude never takes keeps the draft out of the box', OPTIONS, async ($, on) => {
   const { clock } = world(on, TMUX_ENV)
   const b = bashBox(on, 'my draft', { submits: false })
-  const acks = await runShell($, on, clock, '! ls')
+  const { acks } = await runShell($, on, clock, '! ls')
   expect(acks).toEqual([{ id: '1', error: 'claude did not take the command: the draft was dropped' }])
   expect(b.box).toEqual({ text: ' ls', bash: true })
 })

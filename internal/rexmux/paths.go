@@ -28,6 +28,9 @@ func privateSocket() string { return socketIn(privateDir()) }
 // socketIn is the socket of the private server that keeps its files in dir.
 func socketIn(dir string) string { return filepath.Join(dir, "rex.sock") }
 
+// PrivateSocket is the Unix socket of the private server.
+func PrivateSocket() string { return privateSocket() }
+
 // PrivateServerURL is the REX_SERVER value that names the private server.
 func PrivateServerURL() string { return "unix://" + privateSocket() }
 

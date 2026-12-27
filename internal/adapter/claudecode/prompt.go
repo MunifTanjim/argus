@@ -68,9 +68,7 @@ func (a *ccAdapter) IsShellInput(text string) bool { return strings.HasPrefix(te
 // SendShellInput hands "!" bash mode input to the session's mod, which types the
 // "!" and the Enter in its pane and puts the user's draft back.
 func (a *ccAdapter) SendShellInput(ctx context.Context, sess session.Session, text string) (bool, error) {
-	// The mod turns bash mode on with tmux commands, so a Rex block cannot
-	// take it.
-	if !sess.Controllable() || sess.Tmux.Server.IsRex() {
+	if !sess.Controllable() {
 		return false, fmt.Errorf("%s: %w", sess.ID, api.ErrShellNeedsPane)
 	}
 	if sess.InteractionPending() {

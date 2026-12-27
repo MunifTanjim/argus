@@ -436,3 +436,121 @@ func TestConnWaitStopsWithContext(t *testing.T) {
 		t.Fatalf("ListPanes: got %v, want the context error", err)
 	}
 }
+
+func TestViewCommandNeedsServer(t *testing.T) {
+	started := false
+	m := New(Options{
+		Socket: filepath.Join(shortDir(t), "rex.sock"),
+		Start:  func(context.Context) error { started = true; return nil },
+	})
+	if _, err := m.ViewCommand(context.Background(), context.Background(), "block:1"); err == nil {
+		t.Fatal("ViewCommand: got no error with no server")
+	}
+	if started {
+		t.Fatal("ViewCommand started the server")
+	}
+}
+
+// TestViewCommandStopsWithSigterm checks that the end of the context stops the
+// view with SIGTERM, which lets the helper give the block back its size.
+func TestViewCommandStopsWithSigterm(t *testing.T) {
+	m, sock := privateMux(t, nil)
+	ctx := context.Background()
+	pane, err := m.NewSession(ctx, mux.NewSessionOpts{Name: "view", Command: "sh", Args: []string{"-c", "exec cat"}, Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ready, out := filepath.Join(dir, "ready"), filepath.Join(dir, "out")
+	script := filepath.Join(dir, "argus")
+	body := "#!/bin/sh\ntrap 'echo term > " + out + "; exit 0' TERM\necho \"$@\" > " + ready + "\nwhile :; do sleep 0.05; done\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(SetExecutableForTest(script))
+
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd, err := m.ViewCommand(ctx, cctx, pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.WaitDelay <= leaveWait {
+		t.Errorf("WaitDelay %v, want more than leaveWait %v, so SIGKILL does not cut the leave", cmd.WaitDelay, leaveWait)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the view to start", func() bool { _, err := os.Stat(ready); return err == nil })
+	args, _ := os.ReadFile(ready)
+	if got, want := strings.TrimSpace(string(args)), "rex attach --socket "+sock+" --block "+pane; got != want {
+		t.Errorf("args: got %q, want %q", got, want)
+	}
+	cancel()
+	_ = cmd.Wait()
+	if got, _ := os.ReadFile(out); strings.TrimSpace(string(got)) != "term" {
+		t.Fatalf("out: got %q, want %q", got, "term")
+	}
+}
+
+// TestViewCommandNeedsBlock checks that ViewCommand fails for a block that is
+// gone, so the node can respawn a viewer.
+func TestViewCommandNeedsBlock(t *testing.T) {
+	m, _ := privateMux(t, nil)
+	ctx := context.Background()
+	pane, err := m.NewSession(ctx, mux.NewSessionOpts{Name: "view", Command: "sh", Args: []string{"-c", "exec cat"}, Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.KillPane(ctx, pane); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ViewCommand(ctx, ctx, pane); !errors.Is(err, errNoBlock) {
+		t.Fatalf("ViewCommand of a closed block: got %v, want errNoBlock", err)
+	}
+}
+
+// TestViewCommandCheckIsBounded checks that the server check of ViewCommand
+// ends on its own, though its contexts never end.
+func TestViewCommandCheckIsBounded(t *testing.T) {
+	prev := viewCheckTimeout
+	viewCheckTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { viewCheckTimeout = prev })
+	m := New(Options{Socket: filepath.Join(shortDir(t), "rex.sock")})
+	m.dialing <- struct{}{} // another call connects
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.ViewCommand(context.Background(), context.Background(), "block:1")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ViewCommand: got %v, want the deadline error", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ViewCommand did not return while another call connects")
+	}
+}
+
+// TestViewCommandCheckEndsWithCtx checks that the end of ctx ends the server
+// check before the cap, while life stays open.
+func TestViewCommandCheckEndsWithCtx(t *testing.T) {
+	m := New(Options{Socket: filepath.Join(shortDir(t), "rex.sock")})
+	m.dialing <- struct{}{} // another call connects
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.ViewCommand(ctx, context.Background(), "block:1")
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("ViewCommand: got %v, want the cancel error", err)
+		}
+	case <-time.After(viewCheckTimeout / 2):
+		t.Fatal("ViewCommand did not return when ctx ended")
+	}
+}
