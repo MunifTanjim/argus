@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -32,6 +31,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/projectreg"
 	"github.com/MunifTanjim/argus/internal/push"
 	"github.com/MunifTanjim/argus/internal/registry"
+	"github.com/MunifTanjim/argus/internal/rexmux"
 	"github.com/MunifTanjim/argus/internal/selfupgrade"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
@@ -52,8 +52,16 @@ type Node struct {
 	procTable   func(context.Context) (procwalk.Table, error)
 	discs       []adapter.Discoverer
 	bg          background // rescans and other work that must end with the node
-	server      *api.Server
-	clients     map[session.TmuxServer]mux.Mux
+	muxScans    serial     // rescans for mux changes, one at a time
+
+	// failingMu guards failing: the discoverers whose last scan failed. A
+	// mux that does not answer fails each scan, and is logged once.
+	failingMu sync.Mutex
+	failing   map[int]bool
+	server    *api.Server
+	clients   map[session.TmuxServer]mux.Mux
+	// spawnServer is the private server that sessions.spawn and resume use.
+	spawnServer session.TmuxServer
 
 	// paneOf finds the mux pane an agent process runs in. agentPanes keeps its
 	// answers per process.
@@ -203,15 +211,37 @@ func (d *Node) closeDiscoverers() {
 			c.Close()
 		}
 	}
+	// A Rex mux keeps a control connection open. The server keeps running.
+	for _, c := range d.clients {
+		if c, ok := c.(adapter.Closer); ok {
+			c.Close()
+		}
+	}
+}
+
+// scanFailing records whether the scan of discoverer i failed, and reports whether
+// the scan before it failed too.
+func (d *Node) scanFailing(i int, failed bool) (again bool) {
+	d.failingMu.Lock()
+	defer d.failingMu.Unlock()
+	again = failed && d.failing[i]
+	if d.failing == nil {
+		d.failing = map[int]bool{}
+	}
+	d.failing[i] = failed
+	return again
 }
 
 // scan rescans discovery, logging any failure.
 func (d *Node) scan(ctx context.Context) {
-	for _, disc := range d.discs {
+	for i, disc := range d.discs {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := disc.ScanOnce(ctx); err != nil {
+		err := disc.ScanOnce(ctx)
+		if d.scanFailing(i, err != nil) {
+			d.log.Debug("discovery scan failed again", "err", err)
+		} else if err != nil {
 			d.log.Warn("discovery scan failed", "err", err)
 		}
 	}
@@ -485,7 +515,7 @@ func (d *Node) clientFor(s session.Session) (mux.Mux, error) {
 func revealPane(ctx context.Context, c mux.Mux, paneID string) error {
 	r, ok := c.(mux.Revealer)
 	if !ok {
-		return fmt.Errorf("reveal pane %s: %w", paneID, errors.ErrUnsupported)
+		return errMuxUnsupported
 	}
 	return r.Reveal(ctx, paneID)
 }
@@ -515,9 +545,20 @@ func lastActivity(ctx context.Context, c mux.Mux, paneID string) (time.Time, err
 func tmuxOf(c mux.Mux) (*tmux.Client, error) {
 	t, ok := c.(*tmux.Client)
 	if !ok {
-		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: "not supported on this terminal multiplexer"}
+		return nil, errMuxUnsupported
 	}
 	return t, nil
+}
+
+// errMuxUnsupported is the error of a feature that the session's terminal
+// multiplexer does not have.
+var errMuxUnsupported = &api.RPCError{Code: api.CodeInvalidRequest, Message: "not supported on this terminal multiplexer"}
+
+// mirrors reports whether the live terminal can show a pane on server. Only
+// tmux has the mirror.
+func (d *Node) mirrors(server session.TmuxServer) bool {
+	_, err := tmuxOf(d.clients[server])
+	return err == nil
 }
 
 // resolveLocal resolves a bare or composite "<nodeID>:<localID>" id to a local
@@ -552,9 +593,51 @@ func New() *Node {
 	})
 }
 
+// muxChoice names where the node creates sessions and terminals.
+type muxChoice struct {
+	spawn     session.TmuxServer // the private server that sessions.spawn uses
+	terminals bool               // persistent terminals on the private tmux server
+}
+
+// NewWithMux builds a Node over the muxes that cfg chooses. Each kind in
+// cfg.Discover adds the user's own server and the private server. The private
+// server of cfg.Spawn and cfg.Terminal is added even when its kind is not
+// listed, so that the sessions argus creates are found.
+func NewWithMux(cfg config.MuxConfig, rexCfg config.RexConfig) *Node {
+	uses := func(k config.MuxKind) bool {
+		return cfg.Discovers(k) || cfg.SpawnKind() == k || cfg.TerminalKind() == k
+	}
+	clients := map[session.TmuxServer]mux.Mux{}
+	if cfg.Discovers(config.MuxTmux) {
+		clients[session.TmuxServerDefault] = tmux.New("")
+	}
+	if uses(config.MuxTmux) {
+		clients[session.TmuxServerArgus] = tmux.New("argus")
+	}
+	if cfg.Discovers(config.MuxRex) {
+		clients[session.TmuxServerRex] = rexmux.NewUser()
+	}
+	choice := muxChoice{spawn: session.TmuxServerArgus, terminals: cfg.TerminalKind() == config.MuxTmux}
+	if uses(config.MuxRex) {
+		// Only spawn starts the private server, so only spawn needs the rex
+		// CLI. Without it, argus still finds the sessions of a running server.
+		bin := ""
+		if cfg.SpawnKind() == config.MuxRex {
+			bin = rexmux.FindBinary(rexCfg.Path)
+			choice.spawn = session.TmuxServerRexArgus
+		}
+		clients[session.TmuxServerRexArgus] = rexmux.NewPrivate(bin)
+	}
+	return newNodeWith(clients, choice)
+}
+
 // newNode wires a Node over the given tmux clients. Exposed for tests that
 // inject isolated tmux servers.
 func newNode(clients map[session.TmuxServer]mux.Mux) *Node {
+	return newNodeWith(clients, muxChoice{spawn: session.TmuxServerArgus, terminals: true})
+}
+
+func newNodeWith(clients map[session.TmuxServer]mux.Mux, choice muxChoice) *Node {
 	reg := registry.New()
 
 	adapterList := adapters.All()
@@ -569,14 +652,19 @@ func newNode(clients map[session.TmuxServer]mux.Mux) *Node {
 	if hostname == "" {
 		hostname = "argusd"
 	}
-	// Probe tmux once so a node without it advertises no spawn support rather than
-	// failing at use. Bounded so a wedged tmux binary can't hang startup.
-	var caps api.NodeCapabilities
-	if c, ok := clients[session.TmuxServerArgus]; ok {
+	// Probe the muxes once so a node without them advertises no spawn support
+	// rather than failing at use. Bounded so a wedged binary can't hang startup.
+	available := func(c mux.Mux) bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		caps.SpawnSession = c.Available(ctx)
-		caps.Terminal = caps.SpawnSession
-		cancel()
+		defer cancel()
+		return c.Available(ctx)
+	}
+	var caps api.NodeCapabilities
+	if c, ok := clients[choice.spawn]; ok {
+		caps.SpawnSession = available(c)
+	}
+	if c, ok := clients[session.TmuxServerArgus]; ok && choice.terminals {
+		caps.Terminal = available(c)
 	}
 
 	wakelock := host.NewWakelock("")
@@ -586,7 +674,7 @@ func newNode(clients map[session.TmuxServer]mux.Mux) *Node {
 
 	d := &Node{
 		reg: reg, uploads: newUploadStore(uploadDir(config.RuntimeDir, os.TempDir()), uploadMaxTotal, uploadTTL, time.Now),
-		clients: clients, id: hostname, label: hostname,
+		clients: clients, spawnServer: choice.spawn, id: hostname, label: hostname,
 		adapterList:  adapterList,
 		procTable:    procwalk.Snapshot,
 		agentPanes:   map[int]paneRef{},
@@ -614,6 +702,13 @@ func newNode(clients map[session.TmuxServer]mux.Mux) *Node {
 	d.scripts = wsscript.NewRunner(d.notifyProjectsChanged)
 	d.restoreMirrorFn = d.restoreMirror
 	d.spawnFn = d.spawn
+	// A mux that reports changes rescans discovery. A Rex shell reports each
+	// command, so these rescans run one at a time.
+	for _, c := range clients {
+		if n, ok := c.(mux.Notifier); ok {
+			n.OnChange(func() { d.muxScans.Go(&d.bg, d.scan) })
+		}
+	}
 
 	srv := api.NewServer()
 	d.registerHandlers(srv)

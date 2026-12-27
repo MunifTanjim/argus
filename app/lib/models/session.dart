@@ -379,9 +379,9 @@ class Session {
   String? get displayName =>
       (name?.isNotEmpty ?? false) && name != displayTitle ? name : null;
 
-  /// Whether argus can drive this session's terminal. Derived from frontend:
-  /// only tmux sessions are controllable; vscode/external are decision-only.
-  bool get controllable => frontend == FrontendKind.tmux;
+  /// Whether argus can drive this session's terminal. Mirrors the backend
+  /// session.Controllable(): true when the session has a pane.
+  bool get controllable => tmux.paneId.isNotEmpty;
 
   /// Whether argus can send a free-text prompt to this session by any channel.
   /// Mirrors the backend session.AcceptsInput(): true for tmux (pane) and for

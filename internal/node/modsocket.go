@@ -12,7 +12,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/modbridge"
-	"github.com/MunifTanjim/argus/internal/tmux"
+	"github.com/MunifTanjim/argus/internal/rexmux"
 )
 
 // ModSocketPath is the HTTP socket agent mods (Claude Code) reach argusd on,
@@ -38,11 +38,13 @@ var modHold = 25 * time.Second
 
 // modEvent is a classic hook event as the mod forwards it.
 type modEvent struct {
-	Event    string          `json:"event"`
-	Payload  json.RawMessage `json:"payload"`
-	TmuxPane string          `json:"tmuxPane"`
-	Tmux     string          `json:"tmux"` // the session's $TMUX
-	AutoMode bool            `json:"autoMode"`
+	Event     string          `json:"event"`
+	Payload   json.RawMessage `json:"payload"`
+	TmuxPane  string          `json:"tmuxPane"`
+	Tmux      string          `json:"tmux"` // the session's $TMUX
+	RexBlock  string          `json:"rexBlock"`
+	RexServer string          `json:"rexServer"`
+	AutoMode  bool            `json:"autoMode"`
 }
 
 type modEventResult struct {
@@ -164,11 +166,13 @@ func (d *Node) handleModEvent(w http.ResponseWriter, r *http.Request, a adapter.
 	if !ok {
 		return
 	}
+	env := map[string]string{"TMUX_PANE": in.TmuxPane, "TMUX": in.Tmux, "REX_BLOCK": in.RexBlock, "REX_SERVER": in.RexServer}
+	pane, socket := rexmux.HookPane(func(k string) string { return env[k] })
 	ev := adapter.HookEvent{
 		Agent:      a.Agent(),
 		Event:      in.Event,
-		TmuxPane:   in.TmuxPane,
-		TmuxSocket: tmux.SocketBaseFromEnv(in.Tmux),
+		TmuxPane:   pane,
+		TmuxSocket: socket,
 		Payload:    in.Payload,
 		AutoMode:   in.AutoMode,
 	}

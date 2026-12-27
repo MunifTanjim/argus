@@ -50,7 +50,7 @@ const KINDS = ['prompt', 'exit', 'fill', 'shell', 'commands', 'read', 'hold', 'r
 
 export type Command = { id: string; kind: (typeof KINDS)[number]; text: string }
 
-type Env = { tmuxPane: string; tmux: string; autoMode: boolean }
+type Env = { tmuxPane: string; tmux: string; rexBlock: string; rexServer: string; autoMode: boolean }
 
 type EventResult = { requestId?: string; instanceId?: string }
 
@@ -394,10 +394,14 @@ function readEnv($: EngineInterface): Promise<Env> {
   env ??= Promise.all([
     $.env.get('TMUX_PANE'),
     $.env.get('TMUX'),
+    $.env.get('REX_BLOCK'),
+    $.env.get('REX_SERVER'),
     $.env.get('CLAUDE_CODE_ENABLE_AUTO_MODE'),
-  ]).then(([tmuxPane, tmux, auto]) => ({
+  ]).then(([tmuxPane, tmux, rexBlock, rexServer, auto]) => ({
     tmuxPane: tmuxPane ?? '',
     tmux: tmux ?? '',
+    rexBlock: rexBlock ?? '',
+    rexServer: rexServer ?? '',
     autoMode: auto === '1',
   }))
   return env

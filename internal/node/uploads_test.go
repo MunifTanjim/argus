@@ -14,6 +14,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 var (
@@ -171,7 +172,10 @@ func TestHandleFileUploadJSONAndCBOR(t *testing.T) {
 	d := newTestNode(t)
 	d.uploads, _ = testUploadStore(t, 1<<20, time.Now)
 	d.adapters["claude"] = &fakeImagePrompter{canAttach: true}
+	// The images are pasted into the pane, so the pane's mux must paste them.
+	d.clients[session.TmuxServerDefault] = tmux.New("upload-test")
 	d.reg.ReconcileSessions("claude", []registry.DiscoveredSession{{
+		HasPane: true, Server: session.TmuxServerDefault, PaneID: "%1",
 		AgentSessionID: "s1", Frontend: session.FrontendTmux,
 	}})
 	var sid string

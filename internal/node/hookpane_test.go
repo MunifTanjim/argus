@@ -11,6 +11,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/mux"
+	"github.com/MunifTanjim/argus/internal/rexmux"
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
@@ -108,4 +109,38 @@ func TestModPeerPID(t *testing.T) {
 	if pid.Load() != int64(os.Getpid()) {
 		t.Fatalf("pid = %d, want %d", pid.Load(), os.Getpid())
 	}
+}
+
+// A mod event from a Rex block carries the block, not a tmux pane.
+func TestModEventFromRexBlock(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	t.Setenv("HOME", t.TempDir())
+
+	d := newNode(map[session.TmuxServer]mux.Mux{})
+	d.paneOf = func(context.Context, int) (session.TmuxServer, string, error) {
+		return "", "", errors.New("not looked up in this test")
+	}
+	socket := shortSocket(t)
+	serveNode(t, ctx, d, socket)
+
+	client := modSocketClient(socket)
+	body := `{"event":"UserPromptSubmit","rexBlock":"block:1","rexServer":"` + rexmux.PrivateServerURL() + `","payload":{"session_id":"s1"}}`
+	waitFor(t, func() bool {
+		res, err := client.Post("http://argus/claude/event", "application/json", strings.NewReader(body))
+		if err != nil {
+			return false
+		}
+		res.Body.Close()
+		return true
+	})
+	for _, s := range d.reg.Snapshot() {
+		if s.AgentSessionID == "s1" {
+			if s.Tmux.PaneID != "block:1" || s.Tmux.Server != session.TmuxServerRexArgus {
+				t.Fatalf("pane %q on %q, want block:1 on rex-argus", s.Tmux.PaneID, s.Tmux.Server)
+			}
+			return
+		}
+	}
+	t.Fatal("no session s1")
 }

@@ -2,7 +2,6 @@ package antigravity
 
 import (
 	"encoding/json"
-	"path/filepath"
 
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/api"
@@ -64,13 +63,6 @@ func statusFor(event string) (session.Status, bool) {
 	return "", false
 }
 
-func serverFromSocket(socketBasename string) session.TmuxServer {
-	if filepath.Base(socketBasename) == "argus" {
-		return session.TmuxServerArgus
-	}
-	return session.TmuxServerDefault
-}
-
 // ProcessHook applies an Antigravity hook event to the registry, correlating by
 // tmux pane or conversation id.
 func ProcessHook(reg *registry.Registry, ev HookEvent) (session.Session, bool) {
@@ -106,6 +98,7 @@ func ProcessHook(reg *registry.Registry, ev HookEvent) (session.Session, bool) {
 	}
 
 	paneID := ev.TmuxPane
+	server := session.ServerFor(ev.TmuxSocket, paneID)
 	frontend := session.FrontendExternal
 	if paneID != "" {
 		frontend = session.FrontendTmux
@@ -113,7 +106,7 @@ func ProcessHook(reg *registry.Registry, ev HookEvent) (session.Session, bool) {
 
 	return reg.ApplyHook(registry.HookUpdate{
 		Agent:              Agent,
-		Server:             serverFromSocket(ev.TmuxSocket),
+		Server:             server,
 		PaneID:             paneID,
 		AgentSessionID:     convID,
 		Cwd:                cwd,

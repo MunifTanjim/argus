@@ -55,6 +55,16 @@ test('forwards a classic event with the pane and auto mode', OPTIONS, async ($, 
   expect((sent[0].body.payload as Record<string, unknown>).session_id).toBe('s1')
 })
 
+test('forwards the Rex block of a session in Rex', OPTIONS, async ($, on) => {
+  world(on, { REX_BLOCK: 'block:1', REX_SERVER: 'unix:///tmp/rex.sock' })
+  const sent = argusd(on, () => ({}))
+  on('classic.Stop', () => ({}))
+  await $.classic.Stop({ stop_hook_active: false, session_id: 's1', transcript_path: '/t/s1.jsonl', cwd: '/w' } as never)
+  expect(sent[0].body).toEqual(expect.objectContaining({
+    tmuxPane: '', rexBlock: 'block:1', rexServer: 'unix:///tmp/rex.sock',
+  }))
+})
+
 test('a ran tool call is forwarded without its output', OPTIONS, async ($, on) => {
   world(on)
   const sent = argusd(on, () => ({}))

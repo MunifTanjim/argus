@@ -141,6 +141,8 @@ Iterable<(String, String)> _fields(Session s) {
           switch (s.tmux.server) {
             TmuxServerKind.default_ => 'default',
             TmuxServerKind.argus => 'argus',
+            TmuxServerKind.rex => 'rex',
+            TmuxServerKind.rexArgus => 'rex-argus',
             TmuxServerKind.unknown => '',
           },
         ].where((p) => p.isNotEmpty).join(' · ');

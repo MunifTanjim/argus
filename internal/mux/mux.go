@@ -85,6 +85,14 @@ type Revealer interface {
 	IsFocused(ctx context.Context, paneID string) (bool, error)
 }
 
+// Notifier is a mux that reports when its panes change, so the node rescans
+// without polling.
+type Notifier interface {
+	// OnChange sets fn, which is called after panes start, change their
+	// process, or end. fn must not block.
+	OnChange(fn func())
+}
+
 // ActivityReader is a mux that knows when a person last typed in the clients
 // that show a pane.
 type ActivityReader interface {

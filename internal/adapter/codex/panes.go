@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/shell"
@@ -66,7 +67,11 @@ func (d *discoverer) scanPanes(ctx context.Context) (map[string]paneRef, bool) {
 			return nil, false
 		}
 		for _, p := range panes {
-			byTTY[normalizeTTY(p.TTY)] = paneRef{server: sc.server, paneID: p.PaneID}
+			tty, ok := procwalk.PaneTTY(p)
+			if !ok {
+				continue
+			}
+			byTTY[tty] = paneRef{server: sc.server, paneID: p.PaneID}
 		}
 	}
 	bound := map[string]paneRef{}

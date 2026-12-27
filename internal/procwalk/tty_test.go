@@ -70,3 +70,40 @@ func TestPaneOf(t *testing.T) {
 		t.Errorf("test process: (%q, %q, %v), want no pane", server, got, err)
 	}
 }
+
+// TestPaneTTY checks that a pane with no terminal, such as a dead Rex block,
+// gives no TTY, so it never matches a process with no terminal.
+func TestPaneTTY(t *testing.T) {
+	for _, c := range []struct {
+		tty  string
+		want string
+		ok   bool
+	}{
+		{"/dev/ttys003", "ttys003", true},
+		{"pts/3", "pts/3", true},
+		{"", "", false},
+		{"??", "", false},
+	} {
+		got, ok := PaneTTY(mux.Pane{PaneID: "p", TTY: c.tty})
+		if got != c.want || ok != c.ok {
+			t.Errorf("PaneTTY(%q) = (%q, %v), want (%q, %v)", c.tty, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// TestTTYs checks that TTYs reads the terminal of a live pid and skips a pid
+// that is gone.
+func TestTTYs(t *testing.T) {
+	self := os.Getpid()
+	want, err := TTY(context.Background(), self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := TTYs(context.Background(), []int{self, 999999})
+	if got[self] != want {
+		t.Errorf("TTYs[self] = %q, want %q", got[self], want)
+	}
+	if _, ok := got[999999]; ok {
+		t.Error("TTYs has an entry for a pid that is gone")
+	}
+}

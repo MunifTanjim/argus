@@ -34,7 +34,7 @@ SessionSource sourceFromWire(String? s) {
   }
 }
 
-enum TmuxServerKind { default_, argus, unknown }
+enum TmuxServerKind { default_, argus, rex, rexArgus, unknown }
 
 TmuxServerKind tmuxServerFromWire(String? s) {
   switch (s) {
@@ -42,6 +42,10 @@ TmuxServerKind tmuxServerFromWire(String? s) {
       return TmuxServerKind.default_;
     case 'argus':
       return TmuxServerKind.argus;
+    case 'rex':
+      return TmuxServerKind.rex;
+    case 'rex-argus':
+      return TmuxServerKind.rexArgus;
     default:
       return TmuxServerKind.unknown;
   }
@@ -97,12 +101,14 @@ InputMode inputModeFromWire(String? s) {
   }
 }
 
-enum FrontendKind { tmux, vscode, external, unknown }
+enum FrontendKind { tmux, rex, vscode, external, unknown }
 
 FrontendKind frontendFromWire(String? s) {
   switch (s) {
     case 'tmux':
       return FrontendKind.tmux;
+    case 'rex':
+      return FrontendKind.rex;
     case 'vscode':
       return FrontendKind.vscode;
     case 'external':

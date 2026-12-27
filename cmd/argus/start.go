@@ -140,7 +140,7 @@ func runStart(ctx context.Context, stop context.CancelFunc, cmd *cobra.Command, 
 
 	var d *node.Node
 	if local {
-		d = node.New()
+		d = node.NewWithMux(cfg.Mux, cfg.Rex)
 		d.SetIdentity(cfg.Node.ID, cfg.Node.Label)
 		d.SetVersion(version)
 		d.SetStop(stop)

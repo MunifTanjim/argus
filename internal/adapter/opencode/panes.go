@@ -3,9 +3,12 @@ package opencode
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/MunifTanjim/argus/internal/mux"
+	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/shell"
@@ -60,12 +63,24 @@ func parseOpencodeProcs(psOut string) map[string]string {
 	return out
 }
 
-// scanPanes returns the argus-server panes running `opencode --session <id>`,
-// keyed by opencode session id. ok is false when the scan could not run (no
-// tmux client or a ps/tmux error), so callers do not treat it as "no panes" and
-// detach live sessions.
-func (d *discoverer) scanPanes(ctx context.Context) (bound map[string]string, ok bool) {
-	if d.argusTmux == nil {
+// paneRef is a pane and the private server that holds it.
+type paneRef struct {
+	server session.TmuxServer
+	paneID string
+}
+
+// serverClient is a private server and its mux.
+type serverClient struct {
+	server session.TmuxServer
+	client mux.Mux
+}
+
+// scanPanes returns the panes on argus's private servers that run
+// `opencode --session <id>`, keyed by opencode session id. ok is false when the
+// scan could not run (no private server or a ps/mux error), so callers do not
+// treat it as "no panes" and detach live sessions.
+func (d *discoverer) scanPanes(ctx context.Context) (bound map[string]paneRef, ok bool) {
+	if len(d.privates) == 0 {
 		return nil, false
 	}
 	psOut, err := runPS()
@@ -73,18 +88,22 @@ func (d *discoverer) scanPanes(ctx context.Context) (bound map[string]string, ok
 		return nil, false
 	}
 	procs := parseOpencodeProcs(psOut)
-	panes, err := d.argusTmux.ListPanes(ctx)
-	if err != nil {
-		return nil, false
+	paneByTTY := map[string]paneRef{}
+	for _, sc := range d.privates {
+		panes, err := sc.client.ListPanes(ctx)
+		if err != nil {
+			return nil, false
+		}
+		for _, p := range panes {
+			if tty, ok := procwalk.PaneTTY(p); ok {
+				paneByTTY[tty] = paneRef{server: sc.server, paneID: p.PaneID}
+			}
+		}
 	}
-	paneByTTY := map[string]string{}
-	for _, p := range panes {
-		paneByTTY[normalizeTTY(p.TTY)] = p.PaneID
-	}
-	bound = map[string]string{}
+	bound = map[string]paneRef{}
 	for id, tty := range procs {
-		if paneID, ok := paneByTTY[normalizeTTY(tty)]; ok {
-			bound[id] = paneID
+		if ref, ok := paneByTTY[normalizeTTY(tty)]; ok {
+			bound[id] = ref
 		}
 	}
 	return bound, true
@@ -95,19 +114,19 @@ func (d *discoverer) scanPanes(ctx context.Context) (bound map[string]string, ok
 // previously-adopted pane that has disappeared, reverting that session to
 // paneless. active marks sessions currently running, so a freshly-tracked
 // pane-backed session gets the right status.
-func (d *discoverer) reconcilePanes(ctx context.Context, bound map[string]string, active map[string]bool) {
+func (d *discoverer) reconcilePanes(ctx context.Context, bound map[string]paneRef, active map[string]bool) {
 	d.reconcileMu.Lock()
 	defer d.reconcileMu.Unlock()
-	for id, paneID := range bound {
+	for id, ref := range bound {
 		d.mu.Lock()
 		prev := d.panes[id]
-		d.panes[id] = paneID
+		d.panes[id] = ref
 		_, known := d.presence[id]
 		d.mu.Unlock()
 
 		if known {
-			if prev != paneID {
-				d.applyPane(id, paneID)
+			if prev != ref {
+				d.applyPane(id, ref)
 			}
 			continue
 		}
@@ -140,14 +159,26 @@ func (d *discoverer) reconcilePanes(ctx context.Context, bound map[string]string
 	}
 }
 
-// applyPane adopts paneID onto an already-tracked session without touching its
+// applyPane adopts ref onto an already-tracked session without touching its
 // status or interaction (an empty Status is a no-op in ApplyHook).
-func (d *discoverer) applyPane(id, paneID string) {
+func (d *discoverer) applyPane(id string, ref paneRef) {
 	d.reg.ApplyHook(registry.HookUpdate{
 		Agent:          Agent,
 		AgentSessionID: id,
-		Server:         session.TmuxServerArgus,
-		PaneID:         paneID,
+		Server:         ref.server,
+		PaneID:         ref.paneID,
 		Input:          session.InputAPI,
 	})
+}
+
+// privateServers returns argus's private servers in clients, in server order.
+func privateServers(clients map[session.TmuxServer]mux.Mux) []serverClient {
+	var out []serverClient
+	for s, m := range clients {
+		if s.IsPrivate() && m != nil {
+			out = append(out, serverClient{server: s, client: m})
+		}
+	}
+	slices.SortFunc(out, func(a, b serverClient) int { return strings.Compare(string(a.server), string(b.server)) })
+	return out
 }

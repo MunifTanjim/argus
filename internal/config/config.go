@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,8 @@ type Config struct {
 	Log       LogConfig
 	Tunnel    TunnelConfig
 	Tmux      TmuxConfig
+	Mux       MuxConfig
+	Rex       RexConfig
 	E2EE      E2EEConfig
 	Lock      LockConfig
 	Workspace WorkspaceConfig
@@ -145,6 +148,37 @@ type TmuxConfig struct {
 	MirrorSessionSuffix string
 }
 
+// MuxKind names a kind of terminal multiplexer.
+type MuxKind string
+
+const (
+	MuxTmux MuxKind = "tmux"
+	MuxRex  MuxKind = "rex"
+)
+
+// allMuxKinds lists every kind.
+var allMuxKinds = []MuxKind{MuxTmux, MuxRex}
+
+// MuxConfig chooses the terminal multiplexers that the node uses. Each kind has
+// the user's own server and a private server for argus.
+type MuxConfig struct {
+	// Discover lists the kinds whose servers the node scans for agent sessions.
+	// The private server of Spawn and of Terminal is scanned even when its kind
+	// is not listed.
+	Discover []MuxKind
+	// Spawn is the kind whose private server sessions.spawn creates sessions on.
+	// Empty means tmux.
+	Spawn MuxKind
+	// Terminal is the kind for the terminals that argus creates. Empty means tmux.
+	Terminal MuxKind
+}
+
+// RexConfig configures Rex.
+type RexConfig struct {
+	// Path is the rex CLI. Empty looks in the macOS app, then for rex on PATH.
+	Path string
+}
+
 // E2EE enables the blind-relay end-to-end-encrypted transport. Off by default; must be set on gateway, node, and client to opt the fleet in.
 type E2EEConfig struct {
 	Enabled bool
@@ -185,6 +219,10 @@ var defaults = map[string]any{
 	"tunnel.ngrok.domain":             "",
 	"tmux.mirror-session-prefix":      "_",
 	"tmux.mirror-session-suffix":      "_",
+	"mux.discover":                    []string{"tmux", "rex"},
+	"mux.spawn":                       "tmux",
+	"mux.terminal":                    "tmux",
+	"rex.path":                        "",
 	"e2ee.enabled":                    false,
 	"lock.genesis":                    "",
 	"workspace.worktree-dir-template": ".worktrees/{{.Branch.Slug}}",
@@ -260,6 +298,19 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%s %q must not contain ':' or '.' (tmux session name constraint)", a.name, a.val)
 		}
 	}
+	for _, k := range c.Mux.Discover {
+		if !k.valid() {
+			return fmt.Errorf("mux.discover: unknown kind %q (valid: %s)", k, muxKindList())
+		}
+	}
+	for _, k := range []struct {
+		name string
+		val  MuxKind
+	}{{"mux.spawn", c.Mux.Spawn}, {"mux.terminal", c.Mux.Terminal}} {
+		if k.val != "" && !k.val.valid() {
+			return fmt.Errorf("%s: unknown kind %q (valid: %s)", k.name, k.val, muxKindList())
+		}
+	}
 	if m := c.TUI.Mouse; m != MouseOn && m != MouseOff {
 		return fmt.Errorf("tui.mouse %q must be %q or %q", m, MouseOn, MouseOff)
 	}
@@ -321,6 +372,14 @@ func FromViper(v *viper.Viper) Config {
 			MirrorSessionPrefix: v.GetString("tmux.mirror-session-prefix"),
 			MirrorSessionSuffix: v.GetString("tmux.mirror-session-suffix"),
 		},
+		Mux: MuxConfig{
+			Discover: muxKinds(v.GetStringSlice("mux.discover")),
+			Spawn:    MuxKind(v.GetString("mux.spawn")),
+			Terminal: MuxKind(v.GetString("mux.terminal")),
+		},
+		Rex: RexConfig{
+			Path: v.GetString("rex.path"),
+		},
 		E2EE: E2EEConfig{
 			Enabled: v.GetBool("e2ee.enabled"),
 		},
@@ -343,4 +402,40 @@ func FromViper(v *viper.Viper) Config {
 			Port: v.GetInt("mcp.port"),
 		},
 	}
+}
+
+func (k MuxKind) valid() bool { return slices.Contains(allMuxKinds, k) }
+
+func muxKindList() string {
+	names := make([]string, len(allMuxKinds))
+	for i, k := range allMuxKinds {
+		names[i] = string(k)
+	}
+	return strings.Join(names, ", ")
+}
+
+func muxKinds(names []string) []MuxKind {
+	out := make([]MuxKind, 0, len(names))
+	for _, n := range names {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, MuxKind(n))
+		}
+	}
+	return out
+}
+
+// Discovers reports whether the node scans the servers of kind k.
+func (c MuxConfig) Discovers(k MuxKind) bool { return slices.Contains(c.Discover, k) }
+
+// SpawnKind is Spawn, or tmux when Spawn is empty.
+func (c MuxConfig) SpawnKind() MuxKind { return orTmux(c.Spawn) }
+
+// TerminalKind is Terminal, or tmux when Terminal is empty.
+func (c MuxConfig) TerminalKind() MuxKind { return orTmux(c.Terminal) }
+
+func orTmux(k MuxKind) MuxKind {
+	if k == "" {
+		return MuxTmux
+	}
+	return k
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode/parser"
 	"github.com/MunifTanjim/argus/internal/gittree"
 	"github.com/MunifTanjim/argus/internal/mux"
+	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/shell"
@@ -253,7 +254,11 @@ func (d *Discoverer) ScanOnce(ctx context.Context) error {
 			continue
 		}
 		for _, p := range panes {
-			paneByTTY[normalizeTTY(p.TTY)] = paneInfo{
+			tty, ok := procwalk.PaneTTY(p)
+			if !ok {
+				continue
+			}
+			paneByTTY[tty] = paneInfo{
 				server:      sc.server,
 				paneID:      p.PaneID,
 				sessionName: p.SessionName,

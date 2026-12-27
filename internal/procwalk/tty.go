@@ -20,6 +20,14 @@ func NormalizeTTY(tty string) string {
 	return tty
 }
 
+// PaneTTY returns p's terminal in the form of NormalizeTTY, and false when p has
+// none, as a dead Rex block has none. A process with no terminal has an empty
+// TTY too, so a pane with no terminal must never be matched.
+func PaneTTY(p mux.Pane) (string, bool) {
+	tty := NormalizeTTY(p.TTY)
+	return tty, tty != ""
+}
+
 // TTY returns the controlling terminal of pid ("ttys002", "pts/3"), or "" when
 // it has none.
 func TTY(ctx context.Context, pid int) (string, error) {
@@ -28,6 +36,35 @@ func TTY(ctx context.Context, pid int) (string, error) {
 		return "", err
 	}
 	return NormalizeTTY(cmd.StdOut().String()), nil
+}
+
+// TTYs returns the controlling terminal of each pid in pids that has one, in the
+// form of NormalizeTTY, with one ps call.
+func TTYs(ctx context.Context, pids []int) map[int]string {
+	out := map[int]string{}
+	if len(pids) == 0 {
+		return out
+	}
+	list := make([]string, len(pids))
+	for i, pid := range pids {
+		list[i] = strconv.Itoa(pid)
+	}
+	cmd := shell.NewCommandContext(ctx, "ps", "-o", "pid=,tty=", "-p", strings.Join(list, ","))
+	_ = cmd.Run() // ps fails when a pid is gone, and still lists the others
+	for _, line := range strings.Split(cmd.StdOut().String(), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		pid, err := strconv.Atoi(f[0])
+		if err != nil {
+			continue
+		}
+		if tty := NormalizeTTY(f[1]); tty != "" {
+			out[pid] = tty
+		}
+	}
+	return out
 }
 
 // PaneOf finds the live mux pane on pid's controlling terminal. It returns no

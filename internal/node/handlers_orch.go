@@ -59,10 +59,11 @@ func (d *Node) agentTarget(ctx context.Context, id string) (session.Session, err
 }
 
 // agentKeyShaped reports whether key has the agent:id shape of an actor key.
-// A tmux pane id starts with %, an agent session id never does.
+// A tmux pane id starts with % and a Rex block id with "block:". An agent
+// session id never does.
 func agentKeyShaped(key string) bool {
 	agent, id, ok := strings.Cut(key, ":")
-	return ok && agent != "" && id != "" && !strings.HasPrefix(id, "%")
+	return ok && agent != "" && id != "" && !strings.HasPrefix(id, "%") && !strings.HasPrefix(id, session.RexBlockPrefix)
 }
 
 // liveTarget is agentTarget without the not-ready case: a key that is not live
@@ -459,7 +460,7 @@ func (d *Node) abortSpawn(ctx context.Context, agent, childKey string, spawned a
 		_, agentSessionID, _ := strings.Cut(childKey, ":")
 		s = session.Session{
 			ID: spawned.SessionID, Agent: agent, AgentSessionID: agentSessionID,
-			Tmux: session.TmuxLocation{Server: session.TmuxServerArgus, PaneID: spawned.PaneID},
+			Tmux: session.TmuxLocation{Server: d.spawnServer, PaneID: spawned.PaneID},
 		}
 	}
 	if err := d.killSession(context.WithoutCancel(ctx), s); err != nil {
