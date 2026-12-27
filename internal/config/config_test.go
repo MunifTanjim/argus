@@ -468,3 +468,53 @@ func TestMCPPortFromEnv(t *testing.T) {
 		t.Fatalf("mcp.port from env = %d, want 0", got)
 	}
 }
+
+func TestMuxDefaults(t *testing.T) {
+	isolateConfigDir(t)
+	c := load(t, "")
+	want := config.MuxConfig{Discover: []config.MuxKind{config.MuxTmux, config.MuxRex}, Spawn: config.MuxTmux, Terminal: config.MuxTmux}
+	if !reflect.DeepEqual(c.Mux, want) {
+		t.Errorf("mux = %+v, want %+v", c.Mux, want)
+	}
+	if c.Rex.Path != "" {
+		t.Errorf("rex.path = %q, want empty", c.Rex.Path)
+	}
+	if err := c.Validate(); err != nil {
+		t.Errorf("Validate: %v", err)
+	}
+}
+
+func TestMuxFile(t *testing.T) {
+	c := load(t, writeConfig(t, `
+mux:
+  discover: [rex]
+  spawn: rex
+  terminal: rex
+rex:
+  path: /opt/rex/bin/rex
+`))
+	want := config.MuxConfig{Discover: []config.MuxKind{config.MuxRex}, Spawn: config.MuxRex, Terminal: config.MuxRex}
+	if !reflect.DeepEqual(c.Mux, want) || c.Rex.Path != "/opt/rex/bin/rex" {
+		t.Errorf("mux = %+v, rex = %+v", c.Mux, c.Rex)
+	}
+	if !c.Mux.Discovers(config.MuxRex) || c.Mux.Discovers(config.MuxTmux) {
+		t.Errorf("Discovers: got rex=%v tmux=%v", c.Mux.Discovers(config.MuxRex), c.Mux.Discovers(config.MuxTmux))
+	}
+}
+
+func TestMuxValidate(t *testing.T) {
+	for _, body := range []string{"mux:\n  spawn: herdr\n", "mux:\n  terminal: tern\n", "mux:\n  discover: [tmux, herdr]\n"} {
+		c := load(t, writeConfig(t, body))
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "unknown kind") {
+			t.Errorf("%q: Validate = %v, want an unknown kind error", body, err)
+		}
+	}
+	empty := load(t, writeConfig(t, "mux:\n  discover: []\n"))
+	if err := empty.Validate(); err != nil || len(empty.Mux.Discover) != 0 {
+		t.Errorf("empty discover: Validate = %v, discover = %v", err, empty.Mux.Discover)
+	}
+	var zero config.MuxConfig
+	if zero.SpawnKind() != config.MuxTmux || zero.TerminalKind() != config.MuxTmux {
+		t.Errorf("zero MuxConfig: spawn %q, terminal %q, want tmux", zero.SpawnKind(), zero.TerminalKind())
+	}
+}

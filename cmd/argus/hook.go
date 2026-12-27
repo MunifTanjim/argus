@@ -11,8 +11,8 @@ import (
 	"github.com/MunifTanjim/argus/internal/adapter"
 	"github.com/MunifTanjim/argus/internal/adapters"
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/rexmux"
 	"github.com/MunifTanjim/argus/internal/shell"
-	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 // newHookCmd builds the hidden `argus hook` command. Best-effort: any failure exits 0.
@@ -43,11 +43,12 @@ func newHookCmd() *cobra.Command {
 				shell.Exit(0)
 			}
 
+			pane, socket := rexmux.HookPane(os.Getenv)
 			ev := adapter.HookEvent{
 				Agent:      agent,
 				Event:      event,
-				TmuxPane:   os.Getenv("TMUX_PANE"),
-				TmuxSocket: tmux.SocketBaseFromEnv(os.Getenv("TMUX")),
+				TmuxPane:   pane,
+				TmuxSocket: socket,
 				Payload:    payload,
 				AutoMode:   os.Getenv("CLAUDE_CODE_ENABLE_AUTO_MODE") == "1",
 				Env:        captureEnv([]string{"ANTIGRAVITY_CONVERSATION_ID"}),

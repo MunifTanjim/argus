@@ -49,12 +49,12 @@ type discoverer struct {
 	seeded      atomic.Bool // idle-seed done (set only after a successful seed, so a transient error retries)
 	ctx         context.Context
 
-	argusTmux   mux.Mux    // argus tmux server, for adopting spawned terminal panes
-	reconcileMu sync.Mutex // serializes pane reconcile passes (concurrent scans must not interleave)
+	privates    []serverClient // argus's private servers, for adopting spawned terminal panes
+	reconcileMu sync.Mutex     // serializes pane reconcile passes (concurrent scans must not interleave)
 
 	mu       sync.Mutex
 	presence map[string]*presenceEntry          // opencode session id -> entry
-	panes    map[string]string                  // opencode session id -> adopted pane id (argus server)
+	panes    map[string]paneRef                 // opencode session id -> adopted pane
 	pendPerm map[string]string                  // sessionID -> permissionID (SSE → Respond)
 	pendForm map[string]*pendingForm            // sessionID -> pending question form (SSE → Respond)
 	parents  map[string]string                  // child session id -> parent session id
@@ -82,25 +82,25 @@ type pendingField struct {
 	valueByLabel  map[string]string
 }
 
-// clients supplies the argus tmux server, used only to adopt spawned terminal
+// clients supplies argus's private servers, used only to adopt spawned terminal
 // panes; the live session list itself stays presence-driven, not pane-driven.
 func newDiscoverer(reg *registry.Registry, clients map[session.TmuxServer]mux.Mux) *discoverer {
 	ctx, stop := context.WithCancel(context.Background())
 	d := &discoverer{
-		reg:       reg,
-		argusTmux: clients[session.TmuxServerArgus],
-		ctx:       ctx,
-		stop:      stop,
-		pumpDone:  make(chan struct{}),
-		presence:  map[string]*presenceEntry{},
-		panes:     map[string]string{},
-		pendPerm:  map[string]string{},
-		pendForm:  map[string]*pendingForm{},
-		parents:   map[string]string{},
-		titles:    map[string]string{},
-		running:   map[string]session.RunningSubagent{},
-		prompts:   map[string]*queuedPrompt{},
-		wake:      make(chan struct{}, 1),
+		reg:      reg,
+		privates: privateServers(clients),
+		ctx:      ctx,
+		stop:     stop,
+		pumpDone: make(chan struct{}),
+		presence: map[string]*presenceEntry{},
+		panes:    map[string]paneRef{},
+		pendPerm: map[string]string{},
+		pendForm: map[string]*pendingForm{},
+		parents:  map[string]string{},
+		titles:   map[string]string{},
+		running:  map[string]session.RunningSubagent{},
+		prompts:  map[string]*queuedPrompt{},
+		wake:     make(chan struct{}, 1),
 	}
 	d.dial = func() (*client, bool) {
 		info, ok := readServiceInfo()
@@ -271,7 +271,7 @@ func (d *discoverer) upsertRoot(id string, st session.Status, in *session.Intera
 	if hs != nil {
 		e.hydrated = true
 	}
-	paneID := d.panes[id]
+	ref := d.panes[id]
 	// A root first tracked while its children already run gets its chip after
 	// the row exists; later changes come from setChildRunning.
 	needChip := !existed && len(d.subagentsLocked(id)) > 0
@@ -285,9 +285,9 @@ func (d *discoverer) upsertRoot(id string, st session.Status, in *session.Intera
 		TranscriptPath: id,
 		Input:          session.InputAPI,
 	}
-	if paneID != "" {
-		u.Server = session.TmuxServerArgus
-		u.PaneID = paneID
+	if ref.paneID != "" {
+		u.Server = ref.server
+		u.PaneID = ref.paneID
 	}
 	if in != nil {
 		u.Interaction = in

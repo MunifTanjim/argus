@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/MunifTanjim/argus/internal/mux"
@@ -31,8 +30,8 @@ func TestMuxWithoutTmuxFeatures(t *testing.T) {
 	ctx := context.Background()
 	var m mux.Mux = plainMux{}
 
-	if err := revealPane(ctx, m, "p1"); !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("revealPane: got %v, want ErrUnsupported", err)
+	if err := revealPane(ctx, m, "p1"); err != errMuxUnsupported {
+		t.Fatalf("revealPane: got %v, want errMuxUnsupported", err)
 	}
 	if focused, err := paneFocused(ctx, m, "p1"); focused || err != nil {
 		t.Fatalf("paneFocused: got (%v, %v), want (false, nil)", focused, err)

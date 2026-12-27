@@ -2,6 +2,11 @@
 // coding tool session it discovers or manages.
 package session
 
+import (
+	"path/filepath"
+	"strings"
+)
+
 // Status is the lifecycle/activity state of a session, driven by tool hooks where
 // available and a tmux fallback heuristic otherwise.
 type Status string
@@ -56,19 +61,21 @@ const (
 )
 
 // Frontend classifies where a session's UI lives, which determines whether argus
-// can drive its terminal (only tmux panes are controllable).
+// can drive its terminal (only tmux panes and Rex blocks are controllable).
 type Frontend string
 
 const (
 	// FrontendTmux: has a tmux pane → fully controllable.
 	FrontendTmux Frontend = "tmux"
+	// FrontendRex: has a Rex terminal block → fully controllable.
+	FrontendRex Frontend = "rex"
 	// FrontendVSCode: paneless, started from the VSCode extension (entrypoint "claude-vscode").
 	FrontendVSCode Frontend = "vscode"
 	// FrontendExternal: paneless, some other non-tmux terminal.
 	FrontendExternal Frontend = "external"
 )
 
-// TmuxServer identifies which tmux server a pane lives on.
+// TmuxServer identifies which terminal multiplexer server a pane lives on.
 type TmuxServer string
 
 const (
@@ -76,7 +83,45 @@ const (
 	TmuxServerDefault TmuxServer = "default"
 	// TmuxServerArgus is the private "tmux -L argus" socket argus spawns into.
 	TmuxServerArgus TmuxServer = "argus"
+	// TmuxServerRex is the user's own Rex server. Argus never starts it.
+	TmuxServerRex TmuxServer = "rex"
+	// TmuxServerRexArgus is the private Rex server that argus starts and spawns into.
+	TmuxServerRexArgus TmuxServer = "rex-argus"
 )
+
+// IsPrivate reports whether s is a private server that argus starts.
+func (s TmuxServer) IsPrivate() bool { return s == TmuxServerArgus || s == TmuxServerRexArgus }
+
+// IsRex reports whether s is a Rex server.
+func (s TmuxServer) IsRex() bool { return s == TmuxServerRex || s == TmuxServerRexArgus }
+
+// Frontend is the frontend of a session whose pane is on s.
+func (s TmuxServer) Frontend() Frontend {
+	if s.IsRex() {
+		return FrontendRex
+	}
+	return FrontendTmux
+}
+
+// RexBlockPrefix starts every Rex block ID, which is the pane ID of a Rex pane.
+const RexBlockPrefix = "block:"
+
+// ServerFor maps a hook's reported socket and pane to a server. socket is the
+// basename of $TMUX, or for a Rex block, "rex" or "rex-argus". A pane that is not
+// a Rex block is a tmux pane, so a tmux socket named "rex" stays a tmux server.
+func ServerFor(socket, pane string) TmuxServer {
+	base := TmuxServer(filepath.Base(socket))
+	if strings.HasPrefix(pane, RexBlockPrefix) {
+		if base == TmuxServerRexArgus {
+			return TmuxServerRexArgus
+		}
+		return TmuxServerRex
+	}
+	if base == TmuxServerArgus {
+		return TmuxServerArgus
+	}
+	return TmuxServerDefault
+}
 
 // TmuxLocation pins a session to a concrete tmux pane. PaneID (e.g. "%3") is the
 // stable, never-reused identifier and is the primary correlation key.

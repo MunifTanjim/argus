@@ -194,7 +194,18 @@ void main() {
   testWidgets('a session that cannot be killed offers only rename', (
     tester,
   ) async {
-    await _pumpList(tester, _Repo(), _s('A:s1', frontend: 'vscode'));
+    // A VSCode session has no pane, so argus cannot drive it.
+    await _pumpList(
+      tester,
+      _Repo(),
+      _s(
+        'A:s1',
+        frontend: 'vscode',
+        extra: {
+          'tmux': {'pane_id': ''},
+        },
+      ),
+    );
     await tester.longPress(find.text('Old'));
     await tester.pumpAndSettle();
     expect(find.text('Rename'), findsOneWidget);

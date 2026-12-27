@@ -2,7 +2,6 @@ package claudecode
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"strings"
 
 	"github.com/MunifTanjim/argus/internal/adapter"
@@ -288,15 +287,6 @@ func frontendFor(entrypoint string, hasPane bool) session.Frontend {
 	return session.FrontendExternal
 }
 
-// serverFromSocket maps a $TMUX socket basename to its logical tmux server.
-// argus's private socket is "argus"; everything else maps to the default server.
-func serverFromSocket(socketBasename string) session.TmuxServer {
-	if filepath.Base(socketBasename) == "argus" {
-		return session.TmuxServerArgus
-	}
-	return session.TmuxServerDefault
-}
-
 // ProcessHook parses a hook event and applies it to the registry, returning the
 // resulting session and whether it still exists.
 func ProcessHook(reg *registry.Registry, ev HookEvent) (session.Session, bool) {
@@ -367,7 +357,7 @@ func processHook(reg *registry.Registry, ev HookEvent, p hookPayload) (session.S
 	entry, _ := findProcSessionByID(claudeSessionsDir(), p.SessionID)
 	terminal := entry.Entrypoint == "" || entry.Entrypoint == "cli"
 	paneID := ev.TmuxPane
-	server := serverFromSocket(ev.TmuxSocket)
+	server := session.ServerFor(ev.TmuxSocket, ev.TmuxPane)
 	if !terminal {
 		paneID, server = "", ""
 	}

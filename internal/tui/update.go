@@ -896,6 +896,10 @@ func (m model) enterSession(id string) (model, tea.Cmd) {
 // planJump is the pure decision behind jump.
 func planJump(s session.Session, hostname, tmuxEnv string) (paneID, reason string) {
 	switch {
+	// A jump to Rex fails from anywhere, so say that first: a TUI in a Rex
+	// block has no $TMUX.
+	case s.Tmux.Server.IsRex():
+		return "", "can't jump: session is in Rex"
 	case tmuxEnv == "":
 		return "", "run argus inside tmux to jump"
 	case session.TmuxServer(tmux.SocketBaseFromEnv(tmuxEnv)) != session.TmuxServerDefault:
@@ -921,7 +925,8 @@ func sameMachine(nodeID, nodeLabel, hostname string) bool {
 // the session (same tmux server, same machine), else "" — a pane id is meaningless
 // on another server, so the guard must not apply.
 func clientPaneFor(s session.Session, hostname, tmuxEnv, tmuxPane string) string {
-	coLocated := session.TmuxServer(tmux.SocketBaseFromEnv(tmuxEnv)) == s.Tmux.Server && sameMachine(s.NodeID, s.NodeLabel, hostname)
+	coLocated := !s.Tmux.Server.IsRex() &&
+		session.TmuxServer(tmux.SocketBaseFromEnv(tmuxEnv)) == s.Tmux.Server && sameMachine(s.NodeID, s.NodeLabel, hostname)
 	if !coLocated {
 		return ""
 	}

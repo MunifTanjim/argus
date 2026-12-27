@@ -60,3 +60,44 @@ func TestTakesPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestServerFor(t *testing.T) {
+	cases := []struct {
+		socket, pane string
+		want         TmuxServer
+	}{
+		{"", "%1", TmuxServerDefault},
+		{"/private/tmp/tmux-501/default", "%1", TmuxServerDefault},
+		{"argus", "%1", TmuxServerArgus},
+		{"/tmp/tmux-501/argus", "%1", TmuxServerArgus},
+		{"default", "%1", TmuxServerDefault},
+		// A tmux socket named like a Rex server is still tmux.
+		{"rex", "%1", TmuxServerDefault},
+		{"rex-argus", "%1", TmuxServerDefault},
+		{"rex", "block:1", TmuxServerRex},
+		{"rex-argus", "block:1", TmuxServerRexArgus},
+		{"", "block:1", TmuxServerRex},
+	}
+	for _, c := range cases {
+		if got := ServerFor(c.socket, c.pane); got != c.want {
+			t.Errorf("ServerFor(%q, %q) = %q, want %q", c.socket, c.pane, got, c.want)
+		}
+	}
+}
+
+func TestServerKinds(t *testing.T) {
+	for _, c := range []struct {
+		s        TmuxServer
+		frontend Frontend
+		private  bool
+	}{
+		{TmuxServerDefault, FrontendTmux, false},
+		{TmuxServerArgus, FrontendTmux, true},
+		{TmuxServerRex, FrontendRex, false},
+		{TmuxServerRexArgus, FrontendRex, true},
+	} {
+		if c.s.Frontend() != c.frontend || c.s.IsPrivate() != c.private || c.s.IsRex() != (c.frontend == FrontendRex) {
+			t.Errorf("%q: Frontend %q IsPrivate %v IsRex %v", c.s, c.s.Frontend(), c.s.IsPrivate(), c.s.IsRex())
+		}
+	}
+}

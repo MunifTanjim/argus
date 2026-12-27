@@ -59,7 +59,9 @@ func (d *Node) withCaps(s session.Session) session.Session {
 // imagePrompter returns s's agent as an ImagePrompter when s can take images.
 func (d *Node) imagePrompter(s session.Session) (adapter.ImagePrompter, bool) {
 	ip, ok := d.adapterFor(s.Agent).(adapter.ImagePrompter)
-	return ip, ok && ip.CanAttachImage(s)
+	// The images are pasted into the pane, so its mux must paste them.
+	_, pastes := d.clients[s.Tmux.Server].(adapter.ImagePane)
+	return ip, ok && pastes && ip.CanAttachImage(s)
 }
 
 func (d *Node) parentRef(s session.Session) *session.ParentRef {
@@ -90,14 +92,14 @@ func (d *Node) parentRef(s session.Session) *session.ParentRef {
 // canOpenTerminal reports whether argus can show a terminal for this live session
 // on this node.
 func (d *Node) canOpenTerminal(s session.Session) bool {
-	return s.Controllable() || d.canSpawnViewer(s)
+	return (s.Controllable() && d.mirrors(s.Tmux.Server)) || d.canSpawnViewer(s)
 }
 
 // canSpawnViewer reports whether argus can spawn a terminal viewer for a session
 // whose agent is headless (adapter.IsHeadless): a pane is a disposable view of a
 // session that lives on its own, not the session's own process.
 func (d *Node) canSpawnViewer(s session.Session) bool {
-	if !d.adapterFor(s.Agent).IsHeadless() || !d.caps.SpawnSession || s.Cwd == "" || s.AgentSessionID == "" {
+	if !d.adapterFor(s.Agent).IsHeadless() || !d.caps.SpawnSession || !d.mirrors(d.spawnServer) || s.Cwd == "" || s.AgentSessionID == "" {
 		return false
 	}
 	name, _, ok := d.adapterFor(s.Agent).ResumeCommand(s.AgentSessionID)
@@ -606,7 +608,7 @@ func (d *Node) spawnAgent(ctx context.Context, a adapter.Adapter, p api.SpawnPar
 		return res, "", nil
 	}
 	if res.PaneID != "" {
-		d.reg.PresetAgentSession(a.Agent(), session.TmuxServerArgus, res.PaneID, presetID)
+		d.reg.PresetAgentSession(a.Agent(), d.spawnServer, res.PaneID, presetID)
 	}
 	return res, registry.AgentSessionKey(a.Agent(), presetID), nil
 }
@@ -655,7 +657,7 @@ func (d *Node) spawn(ctx context.Context, p api.SpawnParams, presetID string) (a
 	if !d.caps.SpawnSession {
 		return api.SpawnResult{}, &api.RPCError{
 			Code:    api.CodeInvalidRequest,
-			Message: "spawn unavailable: tmux not found on node " + d.label,
+			Message: "spawn unavailable: " + d.spawnKind() + " not found on node " + d.label,
 		}
 	}
 	command, args := d.resolveSpawnCommand(p, presetID)
@@ -673,7 +675,7 @@ func (d *Node) spawn(ctx context.Context, p api.SpawnParams, presetID string) (a
 	// Discovery registers the session, but only once the agent process is visible in
 	// ps — which can lag the pane's creation. Retry with backoff so the session shows
 	// up without a manual refresh, stopping early once it's registered.
-	sid := string(session.TmuxServerArgus) + ":" + paneID
+	sid := string(d.spawnServer) + ":" + paneID
 	d.bg.Go(func(ctx context.Context) { d.rescanUntilRegistered(ctx, sid) })
 	return api.SpawnResult{SessionID: sid, PaneID: paneID}, nil
 }
@@ -756,11 +758,15 @@ func spawnEnv(command string) []string {
 	return nil
 }
 
-// launchPane opens a new pane on the private server, running command in cwd. A blank sessionName
-// gets a node-generated default; the terminals' session name gets a suffix.
-// Discovery registers the pane shortly; a scan is triggered for immediacy.
+// launchPane opens a new pane running command in cwd, on the private server of
+// mux.spawn. A blank sessionName gets a node-generated default; the terminals'
+// session name gets a suffix. Discovery registers the pane shortly; a scan is
+// triggered for immediacy.
 func (d *Node) launchPane(ctx context.Context, sessionName, command string, args []string, cwd string) (string, error) {
-	c := d.clients[session.TmuxServerArgus]
+	c, ok := d.clients[d.spawnServer]
+	if !ok {
+		return "", &api.RPCError{Code: api.CodeInvalidRequest, Message: fmt.Sprintf("cannot spawn: no %s server on node %s", d.spawnServer, d.label)}
+	}
 	if sessionName == "" {
 		sessionName = spawn.SessionName(ctx, c, cwd)
 	} else {
@@ -808,7 +814,7 @@ func (d *Node) handleSessionResume(ctx context.Context, params json.RawMessage) 
 	if !d.caps.SpawnSession {
 		return nil, &api.RPCError{
 			Code:    api.CodeInvalidRequest,
-			Message: "resume unavailable: tmux not found on node " + d.label,
+			Message: "resume unavailable: " + d.spawnKind() + " not found on node " + d.label,
 		}
 	}
 
@@ -852,7 +858,7 @@ func (d *Node) spawnAndAdopt(ctx context.Context, agent, agentSessionID, cwd, ex
 		return "", err
 	}
 	if !d.caps.SpawnSession {
-		return "", &api.RPCError{Code: api.CodeInvalidRequest, Message: "terminal unavailable: tmux not found on node " + d.label}
+		return "", &api.RPCError{Code: api.CodeInvalidRequest, Message: "terminal unavailable: " + d.spawnKind() + " not found on node " + d.label}
 	}
 
 	key := resumeKey(agent, agentSessionID)
@@ -891,7 +897,7 @@ func (d *Node) spawnAndAdopt(ctx context.Context, agent, agentSessionID, cwd, ex
 	// record discovery will create.
 	sid := existingID
 	if sid == "" {
-		sid = string(session.TmuxServerArgus) + ":" + paneID
+		sid = string(d.spawnServer) + ":" + paneID
 	}
 	d.resuming[key] = sid
 	time.AfterFunc(resumeGraceWindow, func() {
@@ -1007,9 +1013,9 @@ func (d *Node) killSession(ctx context.Context, s session.Session) error {
 }
 
 // killsViewerPane reports whether killing a headless session also closes its
-// pane: argus launches viewer panes only on its own server.
+// pane: argus launches viewer panes only on its own private servers.
 func killsViewerPane(s session.Session) bool {
-	return s.Controllable() && s.Tmux.Server == session.TmuxServerArgus
+	return s.Controllable() && s.Tmux.Server.IsPrivate()
 }
 
 // handleSessionRename renames a session through its agent; it needs no tmux
@@ -1092,4 +1098,12 @@ func (d *Node) clearResuming(s session.Session) {
 			delete(d.resuming, k)
 		}
 	}
+}
+
+// spawnKind names the software of the spawn server, for messages.
+func (d *Node) spawnKind() string {
+	if d.spawnServer.IsRex() {
+		return "rex"
+	}
+	return "tmux"
 }

@@ -41,6 +41,22 @@ func TestPlanJump(t *testing.T) {
 			wantReason: "default tmux server",
 		},
 		{
+			name: "session in Rex",
+			s: session.Session{
+				Tmux: session.TmuxLocation{Server: session.TmuxServerRex, PaneID: "block:1"},
+			},
+			tmuxEnv:    defaultTmuxEnv,
+			wantReason: "in Rex",
+		},
+		{
+			name: "session in Rex from outside tmux",
+			s: session.Session{
+				Tmux: session.TmuxLocation{Server: session.TmuxServerRex, PaneID: "block:1"},
+			},
+			tmuxEnv:    "",
+			wantReason: "in Rex",
+		},
+		{
 			name: "session on argus private socket",
 			s: session.Session{
 				Tmux: session.TmuxLocation{Server: session.TmuxServerArgus, PaneID: "%9"},
@@ -133,6 +149,13 @@ func TestClientPaneFor(t *testing.T) {
 			name:     "not inside tmux",
 			s:        defaultLocal,
 			tmuxEnv:  "",
+			tmuxPane: myPane,
+			want:     "",
+		},
+		{
+			name:     "Rex session with a tmux socket named rex",
+			s:        session.Session{Tmux: session.TmuxLocation{Server: session.TmuxServerRex, PaneID: "block:1"}},
+			tmuxEnv:  "/tmp/tmux-501/rex,123,0",
 			tmuxPane: myPane,
 			want:     "",
 		},

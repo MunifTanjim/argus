@@ -125,6 +125,19 @@ void main() {
     expect(s.controllable, isTrue);
   });
 
+  test('rex session is controllable', () {
+    final s = Session.fromJson({
+      'id': 'rex-argus:block:1',
+      'tmux': {'server': 'rex-argus', 'pane_id': 'block:1'},
+      'status': 'idle',
+      'source': 'discovered',
+      'frontend': 'rex',
+    });
+    expect(s.frontend, FrontendKind.rex);
+    expect(s.tmux.server, TmuxServerKind.rexArgus);
+    expect(s.controllable, isTrue);
+  });
+
   // input_mode is the single "can argus send a prompt" signal, mirroring the
   // backend session.AcceptsInput(). omitempty means a missing key is InputNone.
   Session oc({String status = 'idle', Map<String, dynamic>? interaction}) =>

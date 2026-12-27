@@ -32,10 +32,10 @@ func TestStatusFor(t *testing.T) {
 }
 
 func TestServerFromSocket(t *testing.T) {
-	if serverFromSocket("argus") != session.TmuxServerArgus {
+	if session.ServerFor("argus", "%1") != session.TmuxServerArgus {
 		t.Error("argus socket -> argus server")
 	}
-	if serverFromSocket("/private/tmp/tmux-501/default") != session.TmuxServerDefault {
+	if session.ServerFor("/private/tmp/tmux-501/default", "%1") != session.TmuxServerDefault {
 		t.Error("default socket -> default server")
 	}
 }

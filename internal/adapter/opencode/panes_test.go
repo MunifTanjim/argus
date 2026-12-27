@@ -7,8 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
 func TestParseOpencodeProcs(t *testing.T) {
@@ -46,11 +48,19 @@ func TestReconcilePanesAdoptsCreatesAndDetaches(t *testing.T) {
 	// ses_known already tracked (paneless idle); ses_new only known via its pane.
 	d.upsert("ses_known", session.StatusAwaitingInput, &session.Interaction{Kind: session.InteractionIdle})
 
-	d.reconcilePanes(context.Background(), map[string]string{"ses_known": "%1", "ses_new": "%2"}, nil)
+	d.reconcilePanes(context.Background(), map[string]paneRef{
+		"ses_known": {server: session.TmuxServerArgus, paneID: "%1"},
+		"ses_new":   {server: session.TmuxServerRexArgus, paneID: "%2"},
+	}, nil)
 
 	pane := map[string]string{}
+	server := map[string]session.TmuxServer{}
 	for _, s := range reg.Snapshot() {
 		pane[s.AgentSessionID] = s.Tmux.PaneID
+		server[s.AgentSessionID] = s.Tmux.Server
+	}
+	if server["ses_known"] != session.TmuxServerArgus || server["ses_new"] != session.TmuxServerRexArgus {
+		t.Fatalf("each session should keep the server of its pane: %v", server)
 	}
 	if pane["ses_known"] != "%1" {
 		t.Fatalf("known session should adopt its pane: %v", pane)
@@ -60,7 +70,7 @@ func TestReconcilePanesAdoptsCreatesAndDetaches(t *testing.T) {
 	}
 
 	// Both panes vanish -> both revert to paneless (but stay in the list).
-	d.reconcilePanes(context.Background(), map[string]string{}, nil)
+	d.reconcilePanes(context.Background(), map[string]paneRef{}, nil)
 	after := map[string]string{}
 	present := map[string]bool{}
 	for _, s := range reg.Snapshot() {
@@ -72,5 +82,18 @@ func TestReconcilePanesAdoptsCreatesAndDetaches(t *testing.T) {
 	}
 	if !present["ses_known"] || !present["ses_new"] {
 		t.Fatalf("detached sessions must remain in the list: %v", present)
+	}
+}
+
+func TestPrivateServers(t *testing.T) {
+	clients := map[session.TmuxServer]mux.Mux{
+		session.TmuxServerDefault:  tmux.New(""),
+		session.TmuxServerRex:      tmux.New("rex-user"),
+		session.TmuxServerArgus:    tmux.New("argus"),
+		session.TmuxServerRexArgus: tmux.New("rex-private"),
+	}
+	got := privateServers(clients)
+	if len(got) != 2 || got[0].server != session.TmuxServerArgus || got[1].server != session.TmuxServerRexArgus || got[1].client != clients[session.TmuxServerRexArgus] {
+		t.Errorf("privateServers: got %v", got)
 	}
 }

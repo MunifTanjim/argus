@@ -328,10 +328,11 @@ func (r *Registry) ReconcileSessions(agent string, found []DiscoveredSession) {
 		}
 		r.reindexAgentSession(s, agentSessionID)
 
-		// A pane is always tmux; otherwise adopt the discovered frontend only while
-		// still paneless. Never downgrade.
+		// A pane's frontend is its server's (tmux or Rex), whatever the adapter
+		// says; otherwise adopt the discovered frontend only while still
+		// paneless. Never downgrade.
 		if f.HasPane {
-			s.Frontend = session.FrontendTmux
+			s.Frontend = s.Tmux.Server.Frontend()
 		} else if s.Tmux.PaneID == "" && f.Frontend != "" {
 			s.Frontend = f.Frontend
 		}
@@ -1009,10 +1010,10 @@ func (r *Registry) ApplyHook(u HookUpdate) (session.Session, bool) {
 		s.Repo = u.Repo
 	}
 	setTranscriptPath(s, u.TranscriptPath)
-	// Never downgrade a pane-bearing session: a pane means tmux, whatever a later
-	// correlated hook claims.
+	// Never downgrade a pane-bearing session: a pane's frontend is its server's
+	// (tmux or Rex), whatever a later correlated hook claims.
 	if s.Tmux.PaneID != "" {
-		s.Frontend = session.FrontendTmux
+		s.Frontend = s.Tmux.Server.Frontend()
 	} else if u.Frontend != "" {
 		s.Frontend = u.Frontend
 	}

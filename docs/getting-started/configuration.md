@@ -66,6 +66,44 @@ starts. The Claude Code plugin does not use this setting.
 the tools off. Argus then removes its entries from the agent configs. If the
 port is in use, the node runs without the tools and logs an error.
 
+## Terminal multiplexers
+
+Argus finds and controls agents in tmux and in
+[Rex](https://www.superlogical.com/rex). Each kind has two servers: your own
+server, and a private server for Argus. Argus never starts or stops your own
+server. It starts its private server when it creates the first session there.
+
+```yaml
+mux:
+  discover: [tmux, rex] # kinds to scan for agent sessions
+  spawn: tmux           # kind for the sessions that Argus creates
+  terminal: tmux        # kind for the terminals that Argus creates
+rex:
+  path: ""              # the rex CLI; empty looks in Rex.app, then on PATH
+```
+
+| Key | Default | Use |
+|---|---|---|
+| `mux.discover` | `[tmux, rex]` | Argus scans your server and its private server for each kind in the list. An empty list turns discovery off. |
+| `mux.spawn` | `tmux` | New sessions start on the private server of this kind. |
+| `mux.terminal` | `tmux` | Terminals start on the private server of this kind. Terminals on Rex are not available yet, so `rex` turns terminals off. |
+| `rex.path` | empty | The `rex` CLI that starts the private Rex server. |
+
+- Argus always scans the private server of `mux.spawn` and `mux.terminal`, also
+  when its kind is not in `mux.discover`.
+- If a kind is not installed, or your server does not run, Argus skips it.
+- If `mux.spawn` is `rex` and no `rex` CLI is found, new sessions fail with an
+  error. Argus does not use tmux in its place.
+- The private Rex server keeps its files in the `rex` folder of the Argus data
+  directory. It starts with an empty config, and it does not restore sessions
+  after a restart.
+- The live terminal, `argus spawn`, and Claude Code bash mode (`!` input) work
+  only with tmux for now.
+- When you close a pane or a Rex block, the program that runs in it gets a
+  hangup signal. If you started an agent from the shell of that pane, the agent
+  can keep running after the pane closes. Argus shows its session until the
+  agent exits. This is the same in tmux and Rex.
+
 ## Projects & Workspaces
 
 For the project and workspace settings, see

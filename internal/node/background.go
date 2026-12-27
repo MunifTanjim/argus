@@ -43,3 +43,37 @@ func (b *background) Stop() {
 	b.mu.Unlock()
 	b.wg.Wait()
 }
+
+// serial runs work in the background one run at a time. A call while a run is
+// in progress asks for one more run after it, so a burst of calls runs the work
+// at most twice and never in parallel. The zero value is ready.
+type serial struct {
+	mu      sync.Mutex
+	running bool
+	again   bool
+}
+
+// Go runs f on b, or, when f already runs, runs it once more after that run.
+func (s *serial) Go(b *background, f func(ctx context.Context)) {
+	s.mu.Lock()
+	if s.running {
+		s.again = true
+		s.mu.Unlock()
+		return
+	}
+	s.running = true
+	s.mu.Unlock()
+	b.Go(func(ctx context.Context) {
+		for {
+			f(ctx)
+			s.mu.Lock()
+			if !s.again || ctx.Err() != nil {
+				s.running, s.again = false, false
+				s.mu.Unlock()
+				return
+			}
+			s.again = false
+			s.mu.Unlock()
+		}
+	})
+}
