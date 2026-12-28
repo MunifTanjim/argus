@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"net"
 	"testing"
 	"time"
 
@@ -102,17 +103,8 @@ func TestCallTerminalHandleRoutesByOpenNode(t *testing.T) {
 		}
 		return json.RawMessage(`null`), nil, nil
 	}
-	c, _ := NewE2EClient(clientConn)
+	c := connectWithTerm(t, clientConn)
 	defer c.Close()
-	if err := c.Connect(); err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
-
-	if err := c.Call(api.MethodTerminalOpen, map[string]any{
-		"session_id": session.CompositeID("n1", "s"), "term_id": "t1",
-	}, nil); err != nil {
-		t.Fatalf("terminal.open: %v", err)
-	}
 
 	if err := c.Call(api.MethodTerminalInput, map[string]any{"term_id": "t1", "data": "aGk="}, nil); err != nil {
 		t.Fatalf("terminal.input: %v", err)
@@ -263,5 +255,67 @@ func TestCallTimeoutForUpgradeOutlastsDaemonBudget(t *testing.T) {
 		if got := callTimeoutFor(m); got != callTimeout {
 			t.Fatalf("%s timeout = %v, want %v", m, got, callTimeout)
 		}
+	}
+}
+
+// connectWithTerm connects a client over conn to fake node n1 and opens
+// terminal t1 on it.
+func connectWithTerm(t *testing.T, conn net.Conn) *E2EClient {
+	t.Helper()
+	c, _ := NewE2EClient(conn)
+	if err := c.Connect(); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if err := c.Call(api.MethodTerminalOpen, map[string]any{
+		"session_id": session.CompositeID("n1", "s"), "term_id": "t1",
+	}, nil); err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+	return c
+}
+
+// CallAsync puts the request on the wire and returns before the reply, so a
+// keystroke does not wait for the one before it.
+func TestCallAsyncReturnsBeforeReply(t *testing.T) {
+	f, clientConn := newFakeGatewayNode(t, "n1")
+	defer f.peer.Close()
+	release := make(chan struct{})
+	f.handle = func(method string, _ json.RawMessage) (json.RawMessage, *api.RPCError, *fakeNote) {
+		if method == api.MethodTerminalInput {
+			<-release
+		}
+		return json.RawMessage(`null`), nil, nil
+	}
+	c := connectWithTerm(t, clientConn)
+	defer c.Close()
+	defer close(release)
+
+	sent := make(chan error, 1)
+	go func() {
+		sent <- c.CallAsync(api.MethodTerminalInput, api.TerminalInputParams{TermID: "t1", Data: []byte("a")})
+	}()
+	select {
+	case err := <-sent:
+		if err != nil {
+			t.Fatalf("terminal.input: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("CallAsync waited for the reply")
+	}
+}
+
+func TestCallAsyncUnknownTerminalHandleErrors(t *testing.T) {
+	f, clientConn := newFakeGatewayNode(t, "n1")
+	defer f.peer.Close()
+	f.handle = func(string, json.RawMessage) (json.RawMessage, *api.RPCError, *fakeNote) {
+		return json.RawMessage(`null`), nil, nil
+	}
+	c, _ := NewE2EClient(clientConn)
+	defer c.Close()
+	if err := c.Connect(); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if err := c.CallAsync(api.MethodTerminalInput, api.TerminalInputParams{TermID: "nope"}); err == nil {
+		t.Fatal("terminal.input for an unknown term_id must error")
 	}
 }

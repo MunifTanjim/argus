@@ -121,9 +121,11 @@ func TestPtyBytesFor(t *testing.T) {
 // keystrokes in arrival order; racing per-key commands could reorder bytes.
 func TestSendTermKeyLoopPreservesOrder(t *testing.T) {
 	c := &recordingClient{}
+	s := newSwapClient(c)
+	defer s.Close()
 	ch := make(chan termKey, 64)
 	done := make(chan struct{})
-	go func() { sendTermKeyLoop(c, ch); close(done) }()
+	go func() { sendTermKeyLoop(s, ch); close(done) }()
 
 	const seq = "abcdefghijklmnopqrstuvwxyz0123456789"
 	for _, r := range seq {

@@ -332,10 +332,11 @@ func (m model) sendTermKey(termID string, data []byte) {
 	}
 }
 
-// sendTermKeyLoop forwards queued keystrokes to the node in arrival order,
-// coalescing consecutive keys for one attach into a single terminal.input. One
-// goroutine guarantees ordering; concurrent per-key commands could reorder bytes.
-func sendTermKeyLoop(client Client, ch <-chan termKey) {
+// sendTermKeyLoop forwards queued keystrokes to the node in arrival order. Keys
+// for one attach that already wait in the queue go as a single terminal.input.
+// One goroutine guarantees ordering; concurrent per-key commands could reorder
+// bytes.
+func sendTermKeyLoop(client asyncCaller, ch <-chan termKey) {
 	for k := range ch {
 		termID := k.termID
 		data := append([]byte(nil), k.data...)
@@ -360,11 +361,19 @@ func sendTermKeyLoop(client Client, ch <-chan termKey) {
 	}
 }
 
-func flushTermInput(client Client, termID string, data []byte) {
+// asyncCaller sends a terminal handle call and returns before the reply.
+// Calls that one goroutine makes reach the node in the order made.
+type asyncCaller interface {
+	CallAsync(method string, params any) error
+}
+
+// flushTermInput sends data without a wait for the reply, so a slow link
+// does not hold back the next key.
+func flushTermInput(client asyncCaller, termID string, data []byte) {
 	if len(data) == 0 {
 		return
 	}
-	_ = client.Call(api.MethodTerminalInput, api.TerminalInputParams{TermID: termID, Data: data}, nil)
+	_ = client.CallAsync(api.MethodTerminalInput, api.TerminalInputParams{TermID: termID, Data: data})
 }
 
 func (m model) termResizeCmd(termID string, cols, rows int) tea.Cmd {

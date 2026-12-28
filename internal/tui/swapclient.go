@@ -40,6 +40,16 @@ func (s *swapClient) Call(method string, params, out any) error {
 	return s.current().Call(method, params, out)
 }
 
+// CallAsync sends on the current client without a wait for the reply when it
+// can, and else calls it and waits.
+func (s *swapClient) CallAsync(method string, params any) error {
+	cur := s.current()
+	if a, ok := cur.(asyncCaller); ok {
+		return a.CallAsync(method, params)
+	}
+	return cur.Call(method, params, nil)
+}
+
 func (s *swapClient) Events() <-chan api.Notification { return s.events }
 func (s *swapClient) States() <-chan bool             { return s.states }
 func (s *swapClient) Reconnect()                      { s.current().Reconnect() }

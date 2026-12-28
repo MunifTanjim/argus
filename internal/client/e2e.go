@@ -591,11 +591,11 @@ func (m *E2EClient) forget(id uint64) {
 // and passthrough for gateway-native methods (server.info/nodes.list/push.vapidKey/clients.*).
 func (m *E2EClient) Call(method string, params, out any) error {
 	if terminalHandleAddressed[method] {
-		id, err := handleTermID(params)
+		c, err := m.sendTermHandle(method, params)
 		if err != nil {
 			return err
 		}
-		return m.routeByHandle(m.termNode, id, method, params, out)
+		return c.wait(out)
 	}
 	if p, ok := params.(api.FileUploadParams); ok && method == api.MethodFileUpload {
 		nodeID, localID, ok := session.SplitCompositeID(p.SessionID)
@@ -645,6 +645,34 @@ func (m *E2EClient) Call(method string, params, out any) error {
 	default: // gateway-native: server.info, nodes.list, ping, push.vapidKey, clients.*
 		return m.peer.Call(method, raw, out)
 	}
+}
+
+// CallAsync sends a terminal handle call (terminal.input, terminal.resize,
+// terminal.close) and returns before the reply. Calls that one goroutine makes
+// reach the node in the order made. It returns only a send error. The reply is
+// waited for in the background and dropped.
+func (m *E2EClient) CallAsync(method string, params any) error {
+	if !terminalHandleAddressed[method] {
+		return fmt.Errorf("client: %s is not a terminal handle call", method)
+	}
+	c, err := m.sendTermHandle(method, params)
+	if err != nil {
+		return err
+	}
+	go func() { _ = c.wait(nil) }()
+	return nil
+}
+
+func (m *E2EClient) sendTermHandle(method string, params any) (pendingCall, error) {
+	id, err := handleTermID(params)
+	if err != nil {
+		return pendingCall{}, err
+	}
+	nodeID, err := m.handleNode(m.termNode, id, method)
+	if err != nil {
+		return pendingCall{}, err
+	}
+	return m.sendNode(nodeID, method, params)
 }
 
 // handleTermID returns a terminal handle call's term_id. Typed terminal.input
@@ -1101,16 +1129,25 @@ func (m *E2EClient) routeByNode(method string, raw json.RawMessage, out any) err
 // routeByHandle routes a terminal/transcript handle call to the node the handle
 // was opened/subscribed on.
 func (m *E2EClient) routeByHandle(table map[string]string, id, method string, params any, out any) error {
+	nodeID, err := m.handleNode(table, id, method)
+	if err != nil {
+		return err
+	}
+	return m.callNode(nodeID, method, params, out)
+}
+
+// handleNode returns the node that table maps handle id to.
+func (m *E2EClient) handleNode(table map[string]string, id, method string) (string, error) {
 	if id == "" {
-		return &api.RPCError{Code: api.CodeInvalidRequest, Message: method + " requires a handle id"}
+		return "", &api.RPCError{Code: api.CodeInvalidRequest, Message: method + " requires a handle id"}
 	}
 	m.mu.Lock()
 	nodeID := table[id]
 	m.mu.Unlock()
 	if nodeID == "" {
-		return &api.RPCError{Code: api.CodeInvalidRequest, Message: method + ": unknown handle " + id}
+		return "", &api.RPCError{Code: api.CodeInvalidRequest, Message: method + ": unknown handle " + id}
 	}
-	return m.callNode(nodeID, method, params, out)
+	return nodeID, nil
 }
 
 func (m *E2EClient) soleNode() string {
@@ -1157,20 +1194,40 @@ func assignRaw(out any, raw json.RawMessage) error {
 // callNode issues a sealed request to a node's channel and waits for the correlated
 // response.
 func (m *E2EClient) callNode(nodeID, method string, params, out any) error {
+	c, err := m.sendNode(nodeID, method, params)
+	if err != nil {
+		return err
+	}
+	return c.wait(out)
+}
+
+// pendingCall is a request on the wire whose reply has not been read.
+type pendingCall struct {
+	m       *E2EClient
+	nc      *nodeChan
+	id      uint64
+	replyCh chan pendingReply
+	nodeID  string
+	method  string
+}
+
+// sendNode puts a request to nodeID on the wire. Requests that one goroutine
+// sends reach the node in the order sent.
+func (m *E2EClient) sendNode(nodeID, method string, params any) (pendingCall, error) {
 	m.mu.Lock()
 	nc := m.byNode[nodeID]
 	m.mu.Unlock()
 	if nc == nil {
-		return fmt.Errorf("client: no channel to node %q", nodeID)
+		return pendingCall{}, fmt.Errorf("client: no channel to node %q", nodeID)
 	}
 	ch := nc.ch.Load()
 	if ch == nil {
-		return fmt.Errorf("client: channel to node %q not established", nodeID)
+		return pendingCall{}, fmt.Errorf("client: channel to node %q not established", nodeID)
 	}
 
 	enc, paramsRaw, err := api.EncodeParams(method, params, nc.cbor.Load())
 	if err != nil {
-		return err
+		return pendingCall{}, err
 	}
 
 	id := atomic.AddUint64(&m.nextReq, 1)
@@ -1188,11 +1245,15 @@ func (m *E2EClient) callNode(nodeID, method string, params, out any) error {
 	nc.sendMu.Unlock()
 	if err != nil {
 		m.forget(id)
-		return err
+		return pendingCall{}, err
 	}
+	return pendingCall{m: m, nc: nc, id: id, replyCh: replyCh, nodeID: nodeID, method: method}, nil
+}
 
+// wait returns the reply of c, decoded into out.
+func (c pendingCall) wait(out any) error {
 	select {
-	case reply := <-replyCh:
+	case reply := <-c.replyCh:
 		if reply.rpcErr != nil {
 			return reply.rpcErr
 		}
@@ -1200,14 +1261,14 @@ func (m *E2EClient) callNode(nodeID, method string, params, out any) error {
 			return nil
 		}
 		return reply.enc.Unmarshal(reply.result, out)
-	case <-m.peer.Done():
-		m.forget(id)
+	case <-c.m.peer.Done():
+		c.m.forget(c.id)
 		return fmt.Errorf("client: connection closed")
-	case <-nc.lost:
-		m.forget(id)
-		return fmt.Errorf("client: channel to node %q lost", nodeID)
-	case <-time.After(callTimeoutFor(method)):
-		m.forget(id)
+	case <-c.nc.lost:
+		c.m.forget(c.id)
+		return fmt.Errorf("client: channel to node %q lost", c.nodeID)
+	case <-time.After(callTimeoutFor(c.method)):
+		c.m.forget(c.id)
 		return fmt.Errorf("client: call timeout")
 	}
 }
