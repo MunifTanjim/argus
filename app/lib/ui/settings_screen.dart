@@ -252,14 +252,14 @@ Widget _nodeRow(BuildContext context, NodeRef n) => InkWell(
   ),
 );
 
-/// One node as "label · version · no tmux" (or "outdated"), omitting absent parts.
+/// One node as "label · version · can't spawn" (or "outdated"), omitting absent parts.
 String _nodeLine(NodeRef n) => [
   n.label,
   if (n.version.isNotEmpty) n.version,
   if (n.outdated)
     'outdated, needs $minNodeVersion+'
   else if (!n.spawnSupported)
-    'no tmux',
+    "can't spawn",
 ].join(' · ');
 
 /// A dim section label above a read-only value, the shared shape of the

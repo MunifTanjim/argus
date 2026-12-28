@@ -19,7 +19,7 @@ func TestInfoFields(t *testing.T) {
 	s := session.Session{ID: "n1:s1", Status: session.StatusAwaitingInput, Agent: "claude", Cwd: "/home/u/argus",
 		Tmux: session.TmuxLocation{SessionName: "argus", PaneID: "%3", Server: session.TmuxServerDefault}}
 	agent, _ := agentLabel("claude")
-	want := [][2]string{{"status", statusWord(s)}, {"agent", agent}, {"dir", "/home/u/argus"}, {"tmux", "argus · %3 · default"}, {"id", "n1:s1"}}
+	want := [][2]string{{"status", statusWord(s)}, {"agent", agent}, {"dir", "/home/u/argus"}, {"mux", "argus · %3 · default"}, {"id", "n1:s1"}}
 	got := infoFields(s)
 	if len(got) != len(want) {
 		t.Fatalf("infoFields = %q, want %q", got, want)

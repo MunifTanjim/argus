@@ -350,20 +350,20 @@ func TestSpawnSingleAgentSkipsStep(t *testing.T) {
 	}
 }
 
-// A lone node without tmux must not auto-advance: the node step shows it disabled
-// (marked "no tmux"), and pressing enter on it does nothing.
-func TestSpawnSingleNodeNoTmuxStaysDisabled(t *testing.T) {
+// A lone node that cannot spawn must not auto-advance: the node step shows it disabled
+// (marked "can't spawn"), and pressing enter on it does nothing.
+func TestSpawnSingleNodeCannotSpawnStaysDisabled(t *testing.T) {
 	c := &spawnPickClient{
 		nodes:    []api.NodeInfo{{ID: "only", Label: "only", Capabilities: api.NodeCapabilities{SpawnSession: false}}},
 		projects: []session.HistoryProject{{Label: "p1", Cwd: "/p/1", NodeID: "only"}},
 	}
 	m := openSpawn(t, c)
 	if spawnOf(m).step != spawnStepNode {
-		t.Fatalf("non-tmux node should stay on node step, got %v", spawnOf(m).step)
+		t.Fatalf("a node that cannot spawn should stay on node step, got %v", spawnOf(m).step)
 	}
 	m.width, m.height = 80, 24
-	if !strings.Contains(spawnView(m), "no tmux") {
-		t.Fatalf("node view should mark the node as having no tmux:\n%s", spawnView(m))
+	if !strings.Contains(spawnView(m), "can't spawn") {
+		t.Fatalf("node view should mark the node as unable to spawn:\n%s", spawnView(m))
 	}
 	mm, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter}) // enter on disabled node
 	m = mm.(model)
@@ -372,16 +372,16 @@ func TestSpawnSingleNodeNoTmuxStaysDisabled(t *testing.T) {
 	}
 }
 
-// A local node (self-entry with empty ID) without tmux stays gated on the node
+// A local node (self-entry with empty ID) that cannot spawn stays gated on the node
 // step rather than auto-advancing.
-func TestSpawnLocalNodeNoTmuxGated(t *testing.T) {
+func TestSpawnLocalNodeCannotSpawnGated(t *testing.T) {
 	c := &spawnPickClient{
 		nodes:    []api.NodeInfo{{Label: "box", Capabilities: api.NodeCapabilities{SpawnSession: false}}},
 		projects: []session.HistoryProject{{Label: "p1", Cwd: "/p/1"}},
 	}
 	m := openSpawn(t, c)
 	if spawnOf(m).step != spawnStepNode {
-		t.Fatalf("non-tmux local node should stay on node step, got %v", spawnOf(m).step)
+		t.Fatalf("a local node that cannot spawn should stay on node step, got %v", spawnOf(m).step)
 	}
 	mm, cmd := m.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = mm.(model)

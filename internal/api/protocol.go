@@ -634,9 +634,9 @@ type ClientRemoveParams struct {
 // NodeCapabilities describes what a node supports, so clients can gate features
 // per node. Reported by node.identify and server.info.
 type NodeCapabilities struct {
-	// SpawnSession reports whether the node can spawn sessions (tmux present).
+	// SpawnSession reports whether the node can spawn sessions (its spawn mux is available).
 	SpawnSession bool `json:"spawn_session"`
-	// Terminal reports whether the node can run persistent terminals (tmux present).
+	// Terminal reports whether the node can run persistent terminals (its terminal mux is available and supports terminals).
 	Terminal bool `json:"terminal"`
 	// HostWakelock reports whether the node can hold a wakelock (host.setWakelock).
 	HostWakelock bool `json:"host_wakelock"`

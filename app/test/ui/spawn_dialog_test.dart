@@ -609,7 +609,7 @@ void main() {
     });
   });
 
-  testWidgets('node without tmux disables spawn and shows a hint',
+  testWidgets('node without a mux disables spawn and shows a hint',
       (tester) async {
     final repo = _NodesRepo(const [NodeRef('n1', 'box', spawnSupported: false)]);
     await tester.pumpWidget(_appWithRepo(repo));
@@ -618,10 +618,10 @@ void main() {
     await tester.enterText(find.byKey(const Key('spawn-prompt')), 'do it');
     await tester.pump();
 
-    // Even with a prompt, a non-tmux node can't spawn.
+    // Even with a prompt, a node without a mux can't spawn.
     final spawnFinder = find.widgetWithText(FilledButton, 'Spawn');
     expect(tester.widget<FilledButton>(spawnFinder).onPressed, isNull);
-    expect(find.textContaining('tmux is not available'), findsOneWidget);
+    expect(find.textContaining('spawn mux of this node is not available'), findsOneWidget);
   });
 
   testWidgets('error path shows a SnackBar and keeps the dialog open',

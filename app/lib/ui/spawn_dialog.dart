@@ -210,9 +210,9 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
     final busy = _vm.spawn.running;
 
     // The node the spawn will target: the explicit selection, or the sole node
-    // when there's no picker. A node that lacks tmux can't spawn, so the button
+    // when there's no picker. A node whose mux is missing cannot spawn, so the button
     // is disabled with a hint. Unknown target (no nodes) stays enabled — the node
-    // rejects it server-side if tmux is missing.
+    // rejects it server-side if its mux is missing.
     NodeRef? selectedNode;
     if (chosenNodeId != null) {
       for (final n in nodes) {
@@ -340,7 +340,7 @@ class _SpawnDialogBodyState extends ConsumerState<SpawnDialogBody>
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'tmux is not available on this node — spawning is disabled.',
+                'The spawn mux of this node is not available — spawning is disabled.',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.error,
                     ),

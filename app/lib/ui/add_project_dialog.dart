@@ -38,7 +38,7 @@ class _AddProjectDialogState extends ConsumerState<AddProjectDialog>
   }
 
   @override
-  bool get requiresSpawn => false; // adding needs no tmux
+  bool get requiresSpawn => false; // adding needs no mux
 
   @override
   void nodeChanged() => _pathCtl.clear(); // another node's path

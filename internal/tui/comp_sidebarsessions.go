@@ -500,7 +500,7 @@ func (s sidebarSessionsComp) hoverItem(c *ctx) (hoverItem, bool) {
 	it.add("Branch", ss.Branch)
 	it.add("Node", ss.NodeLabel)
 	if ss.Tmux.PaneID != "" {
-		it.add("Tmux", strings.Join(slices.DeleteFunc([]string{ss.Tmux.SessionName, ss.Tmux.PaneID, string(ss.Tmux.Server)},
+		it.add("Mux", strings.Join(slices.DeleteFunc([]string{ss.Tmux.SessionName, ss.Tmux.PaneID, string(ss.Tmux.Server)},
 			func(p string) bool { return p == "" }), " · "))
 	}
 	it.add("ID", ss.ID)

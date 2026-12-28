@@ -133,7 +133,7 @@ Future<void> showSessionSheet(BuildContext context, Session session) {
 Iterable<(String, String)> _fields(Session s) {
   final status = s.statusLabel.isNotEmpty ? s.statusLabel : s.status.name;
   final ago = relativeTime(s.summary?.lastActivity);
-  final tmux = s.tmux.paneId.isEmpty
+  final mux = s.tmux.paneId.isEmpty
       ? ''
       : [
           s.tmux.sessionName,
@@ -156,7 +156,7 @@ Iterable<(String, String)> _fields(Session s) {
     ),
     ('agent', agentLabel(s.agent)),
     ('dir', s.cwd ?? ''),
-    ('tmux', tmux),
+    ('mux', mux),
     ('id', s.outwardId),
   ].where((f) => f.$2.isNotEmpty);
 }
