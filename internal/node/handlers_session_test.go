@@ -18,6 +18,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/registry"
+	"github.com/MunifTanjim/argus/internal/rexmux"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
 	"github.com/MunifTanjim/argus/internal/trustlog"
@@ -1179,10 +1180,17 @@ func (f *fakeImagePrompter) SendImagePrompt(_ context.Context, _ adapter.ImagePa
 
 func imageNode(t *testing.T, fi *fakeImagePrompter) (*Node, session.Session) {
 	t.Helper()
-	d := newNode(map[session.TmuxServer]mux.Mux{session.TmuxServerArgus: tmux.New("argus-image-test")})
+	return imageNodeOn(t, fi, session.TmuxServerArgus, tmux.New("argus-image-test"), "%1")
+}
+
+// imageNodeOn returns a node whose only mux is c on server, with a Claude
+// session in pane and fi as the Claude adapter.
+func imageNodeOn(t *testing.T, fi *fakeImagePrompter, server session.TmuxServer, c mux.Mux, pane string) (*Node, session.Session) {
+	t.Helper()
+	d := newNode(map[session.TmuxServer]mux.Mux{server: c})
 	d.adapters["claude"] = fi
 	d.uploads = newUploadStore(filepath.Join(t.TempDir(), "uploads"), 1<<20, time.Hour, time.Now)
-	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "claude", Server: session.TmuxServerArgus, PaneID: "%1",
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{Agent: "claude", Server: server, PaneID: pane,
 		AgentSessionID: "ses_1", Status: session.StatusIdle, Input: session.InputAPI})
 	return d, s
 }
@@ -1203,8 +1211,23 @@ func TestWithCapsStampsCanAttachImage(t *testing.T) {
 }
 
 func TestSessionInputWithAttachmentsDelivers(t *testing.T) {
+	for _, tc := range []struct {
+		server session.TmuxServer
+		c      mux.Mux
+		pane   string
+	}{
+		{session.TmuxServerArgus, tmux.New("argus-image-test"), "%1"},
+		{session.TmuxServerRexArgus, rexmux.New(rexmux.Options{}), "block:1"},
+	} {
+		t.Run(string(tc.server), func(t *testing.T) {
+			testAttachmentsDeliver(t, tc.server, tc.c, tc.pane)
+		})
+	}
+}
+
+func testAttachmentsDeliver(t *testing.T, server session.TmuxServer, c mux.Mux, pane string) {
 	fi := &fakeImagePrompter{canAttach: true, warning: "heads up"}
-	d, s := imageNode(t, fi)
+	d, s := imageNodeOn(t, fi, server, c, pane)
 	id1, err := d.uploads.Put(s.ID, pngData)
 	if err != nil {
 		t.Fatal(err)

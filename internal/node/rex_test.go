@@ -173,9 +173,8 @@ func TestRexSessionCaps(t *testing.T) {
 	})
 	for _, s := range d.reg.Snapshot() {
 		s = d.withCaps(s)
-		wantImage := s.Tmux.Server == session.TmuxServerDefault
-		if !s.CanOpenTerminal || s.CanAttachImage != wantImage {
-			t.Errorf("%s on %s: CanOpenTerminal=%v CanAttachImage=%v, want true and %v", s.AgentSessionID, s.Tmux.Server, s.CanOpenTerminal, s.CanAttachImage, wantImage)
+		if !s.CanOpenTerminal || !s.CanAttachImage {
+			t.Errorf("%s on %s: CanOpenTerminal=%v CanAttachImage=%v, want both true", s.AgentSessionID, s.Tmux.Server, s.CanOpenTerminal, s.CanAttachImage)
 		}
 	}
 }

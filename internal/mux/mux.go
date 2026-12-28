@@ -21,8 +21,8 @@ type Mux interface {
 
 	// SendText types literal text. It does not submit.
 	SendText(ctx context.Context, paneID, text string) error
-	// PasteText sends text as a bracketed paste, so newlines survive. It does
-	// not submit.
+	// PasteText sends text as a paste: bracketed always (tmux) or when the
+	// program asked for it (Rex). It does not submit.
 	PasteText(ctx context.Context, paneID, text string) error
 	// SendKeys sends named keys. The names use the tmux key syntax, such as
 	// "Enter", "BSpace", or "C-c", and every mux must accept that syntax.

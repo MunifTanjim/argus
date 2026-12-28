@@ -696,6 +696,12 @@ func (m *Mux) PasteText(ctx context.Context, block, text string) error {
 	return m.input(ctx, block, []inputPart{{Paste: &text}})
 }
 
+// PasteBuffer implements adapter.ImagePane. It is PasteText: Rex already
+// brackets a paste only when the program asked for it.
+func (m *Mux) PasteBuffer(ctx context.Context, block, text string) error {
+	return m.PasteText(ctx, block, text)
+}
+
 // SendKeys presses tmux key names, encoded for the program's keyboard mode.
 func (m *Mux) SendKeys(ctx context.Context, block string, keys ...string) error {
 	parts := make([]inputPart, 0, len(keys))

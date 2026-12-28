@@ -1527,7 +1527,8 @@ list. Codex attaches a skill input item for each `$skill` word, and opencode a
 skill part for each `@skill` word, that names a listed skill.
 
 **Image attachments.** A session with `can_attach_image` takes images with a
-prompt. This is Claude Code with a tmux pane and a connected Argus plugin. The
+prompt. This is Claude Code in a tmux pane or a Rex block, with a connected
+Argus plugin. The
 client uploads each image with `file.upload`, which returns an `id`, then calls
 `sessions.input` with the ids in `attachments`. `file.upload` is routed by its
 composite `session_id`, like `sessions.input`. It accepts PNG, JPEG, GIF, and

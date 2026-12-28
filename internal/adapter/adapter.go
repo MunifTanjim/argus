@@ -245,9 +245,9 @@ type PaneFiller interface {
 	FillPrompt(ctx context.Context, sess session.Session, text string) (filled bool, err error)
 }
 
-// ImagePane is a pane controller that can also paste text with its LFs kept.
-// Unlike PasteText, which turns LFs into CRs and always brackets the text,
-// PasteBuffer brackets the text only when the app enabled bracketed paste.
+// ImagePane is a pane controller that can also paste text the way a terminal
+// does: PasteBuffer brackets the text only when the app enabled bracketed
+// paste. How an unbracketed paste sends LFs depends on the mux.
 type ImagePane interface {
 	PaneController
 	PasteBuffer(ctx context.Context, paneID, text string) error

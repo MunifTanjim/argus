@@ -554,3 +554,40 @@ func TestViewCommandCheckEndsWithCtx(t *testing.T) {
 		t.Fatal("ViewCommand did not return when ctx ended")
 	}
 }
+
+func TestRexPasteBuffer(t *testing.T) {
+	m, _ := privateMux(t, nil)
+	// With echo off, the screen shows only what cat -v read. With icrnl off, a
+	// CR reaches cat as ^M. C-j ends the line in both cases.
+	for _, tc := range []struct {
+		name, setup, text, want string
+		bracketed               bool
+	}{
+		{"bracketed", `printf '\033[?2004h'; `, "/tmp/a.png /tmp/b.png", "^[[200~/tmp/a.png /tmp/b.png^[[201~", true},
+		{"unbracketed", "", "/tmp/a.png /tmp/b.png", "/tmp/a.png /tmp/b.png", false},
+		{"unbracketed LF becomes CR", "", "a\nb", "a^Mb", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			block := newBlock(t, m, tc.setup+"stty -echo -icrnl; echo ready; exec cat -v", 0, 0)
+			screen := func() string {
+				s, err := m.CapturePane(ctx, block, mux.CaptureOpts{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+			waitFor(t, "the program to start", func() bool { return strings.Contains(screen(), "ready") })
+			if err := m.PasteBuffer(ctx, block, tc.text); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.SendKeys(ctx, block, "C-j"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "the paste printed by cat -v", func() bool { return strings.Contains(screen(), tc.want) })
+			if got := strings.Contains(screen(), "[200~"); got != tc.bracketed {
+				t.Fatalf("bracketed: got %v, want %v; screen %q", got, tc.bracketed, screen())
+			}
+		})
+	}
+}
