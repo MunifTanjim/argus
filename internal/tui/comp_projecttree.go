@@ -393,7 +393,7 @@ func (t projectTreeComp) titleSuffix() string {
 
 func (t projectTreeComp) view(c *ctx, w, h int) string {
 	m := c.m
-	focused := m.focused == leftSidebar && len(m.popups) == 0
+	focused := m.leftFocused()
 	margin := strings.Repeat(" ", screenMargin)
 	act := m.workspaceActivity()
 	l := itemLines{key: "project-tree"}

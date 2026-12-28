@@ -385,7 +385,7 @@ func (s sidebarSessionsComp) view(c *ctx, w, h int) string {
 	case len(l.ids) == 0:
 		return margin + StyleDim.Render("no live sessions")
 	}
-	focused := m.focused == leftSidebar && len(m.popups) == 0
+	focused := m.leftFocused()
 	cur, showAgent := s.index(l), m.listedMultiAgent(l.ids)
 	lines := itemLines{key: "sidebar-sessions"}
 	for i, r := range l.rows {

@@ -104,7 +104,7 @@ func (t fileTreeComp) update(_ *ctx, msg tea.Msg) (component, tea.Cmd) {
 }
 
 func (t fileTreeComp) view(c *ctx, w, h int) string {
-	return t.fileTree.view(c, w, h, c.m.focused == rightSidebar)
+	return t.fileTree.view(c, w, h, c.m.lit(rightSidebar))
 }
 
 func (t fileTreeComp) footerText(c *ctx) string { return c.m.right.footerText(c) }

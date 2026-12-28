@@ -990,7 +990,7 @@ func (m tview) layoutRows() (lines []string, first, ends []int, rows []displayRo
 		}
 		first[i] = len(lines)
 		selected := i == m.transcript.cursor
-		key := rowKey{width: bodyW, theme: themeGen, selected: selected, focused: focused}
+		key := rowKey{width: bodyW, theme: themeGen, selected: selected, focused: focused && selected}
 		if dr.isControl() {
 			key.group, key.style = dr.group.group, m.c.m.groupSummary
 		} else {

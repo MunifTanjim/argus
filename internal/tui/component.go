@@ -11,6 +11,10 @@ const (
 	sessionDock
 )
 
+// lit reports whether container k draws as focused: it has the keys and the
+// terminal window has focus. Key handling reads m.focused alone.
+func (m model) lit(k container) bool { return m.focused == k && !m.blurred }
+
 // component is one thing a container shows. Components are values: a method
 // that changes one returns the new value, and the container stores it.
 type component interface {

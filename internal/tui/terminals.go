@@ -217,7 +217,7 @@ func (m model) node(id string) (api.NodeInfo, bool) {
 func (m model) nodeTabs(active nodeTab) string { return m.tabLine(nodeTabLabels, int(active)) }
 
 func (m model) tabLine(labels []string, active int) string {
-	return tabLine(labels, active, m.focused == mainPane)
+	return tabLine(labels, active, m.lit(mainPane))
 }
 
 // tabGap is the number of blank cells between two tabs.

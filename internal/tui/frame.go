@@ -285,7 +285,7 @@ func (m model) frameTitle() string {
 	if m.single != "" {
 		return m.singleTitle()
 	}
-	left := strings.Repeat(" ", screenMargin) + m.brandIcon() + " " + headerStyle.Render("Argus")
+	left := strings.Repeat(" ", screenMargin) + m.brandIcon() + " " + m.brandName()
 	var parts []string
 	nBlocked, nWaiting := m.attentionCounts()
 	if nBlocked > 0 {

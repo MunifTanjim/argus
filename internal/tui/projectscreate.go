@@ -386,7 +386,7 @@ func (p createPicker) body(c *ctx, w, h int) string {
 		top = truncateLine(dimStyle.Render("setup: "+commandLine(pr.Scripts.Setup)), w) + "\n\n"
 	}
 	c.hitTabs(0, strings.Count(top, "\n"), tabGap, createTabNames...)
-	top += tabLine(createTabNames, int(p.tab), true) + "\n\n"
+	top += tabLine(createTabNames, int(p.tab), !m.blurred) + "\n\n"
 	bc := c.below(strings.Count(top, "\n"))
 	bodyH := max(1, h-strings.Count(top, "\n"))
 	switch {
@@ -436,7 +436,7 @@ func (p createPicker) listView(c *ctx, w, h int, loaded bool, err error, truncat
 	}
 	l := itemLines{key: "project-create"}
 	for i := range n {
-		l.add(i, truncateLine(cursorLine(line(i), i == p.cursor, true), w))
+		l.add(i, truncateLine(cursorLine(line(i), i == p.cursor, !c.m.blurred), w))
 	}
 	return head + "\n\n" + strings.Join(l.window(c.below(2), p.cursor, max(1, h-2)), "\n")
 }

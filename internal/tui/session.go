@@ -12,9 +12,16 @@ import (
 // A live transcript is a history region over the session region: the input, or
 // the pending prompt in its place.
 
-// mainFocused reports whether the main pane has focus and no popup covers it.
+// mainFocused reports whether the main pane draws as focused: it has the keys,
+// the terminal window has focus, and no popup covers it.
 func (m model) mainFocused() bool {
-	return m.focused == mainPane && len(m.popups) == 0
+	return m.lit(mainPane) && len(m.popups) == 0
+}
+
+// leftFocused reports whether the left sidebar draws as focused: it has the
+// keys, the terminal window has focus, and no popup covers it.
+func (m model) leftFocused() bool {
+	return m.lit(leftSidebar) && len(m.popups) == 0
 }
 
 // historyBody renders the top region (transcript or detail sub-view).

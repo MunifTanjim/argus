@@ -291,7 +291,7 @@ func (ch changesComp) diffModeKey(c *ctx) binding {
 }
 
 func (ch changesComp) view(c *ctx, w, h int) string {
-	focused := c.m.focused == rightSidebar
+	focused := c.m.lit(rightSidebar)
 	if ch.commit != nil {
 		return ch.commitFilesView(c, w, h, focused)
 	}

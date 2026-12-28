@@ -115,7 +115,7 @@ func (r rightSidebarState) show(c *ctx, ws string) (rightSidebarState, tea.Cmd) 
 
 func (r rightSidebarState) view(c *ctx, w, h int) string {
 	gutter := strings.Repeat(" ", markerCells)
-	strip := tabLine(sideTabNames, int(r.tab), c.m.focused == rightSidebar)
+	strip := tabLine(sideTabNames, int(r.tab), c.m.lit(rightSidebar))
 	head := gutter + truncateLine(strip, max(1, w-markerCells)) + "\n\n"
 	c.hitTabs(markerCells, 0, tabGap, sideTabNames...)
 	if r.ws == "" {

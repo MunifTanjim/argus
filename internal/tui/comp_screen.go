@@ -188,11 +188,14 @@ func (s screenComp) view(_ *ctx, w, h int) string {
 
 // paneHeader sits over the screen's text (see screenHeaderCol).
 func (s screenComp) paneHeader(c *ctx, _ int) (string, int) {
+	// The live screen takes the keys, so its title follows only the window
+	// focus, not the pane focus.
+	hs := headStyle(!c.m.blurred)
 	if s.terminalID != "" {
-		return headerStyle.Render(s.title) + dimStyle.Render("  "+s.node), screenHeaderCol
+		return hs.Render(s.title) + dimStyle.Render("  "+s.node), screenHeaderCol
 	}
 	ss := c.m.sessions[s.sessionID]
-	return headerStyle.Render(ss.Tmux.SessionName) +
+	return hs.Render(ss.Tmux.SessionName) +
 		dimStyle.Render(fmt.Sprintf("  [%s] %s", paneTag(ss), statusWord(ss))), screenHeaderCol
 }
 
