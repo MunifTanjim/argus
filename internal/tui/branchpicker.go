@@ -99,7 +99,7 @@ func (b branchPicker) view(c *ctx, w, h int, dimInUse bool) string {
 		if br.Name == b.current {
 			text += dimStyle.Render("  (current)")
 		}
-		l.add(i, truncateLine(cursorLine(text, i == b.cursor, true), w))
+		l.add(i, truncateLine(cursorLine(text, i == b.cursor, !c.m.blurred), w))
 	}
 	return head + "\n\n" + strings.Join(l.window(c.below(2), b.cursor, max(1, h-2)), "\n")
 }

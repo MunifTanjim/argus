@@ -817,10 +817,18 @@ func fileViewRows(lines []string, scroll, avail, w int, wrap bool) string {
 	return strings.Join(out[:min(len(out), avail)], "\n")
 }
 
-func (m model) brandMark() string { return m.brandIcon() + " " + headerStyle.Render("Argus") + "    " }
+func (m model) brandMark() string { return m.brandIcon() + " " + m.brandName() + "    " }
 
+// brandIcon and brandName lose their color while the terminal window does not
+// have focus.
 func (m model) brandIcon() string {
-	return StyledIcon{Glyph: brandGlyphs[m.brand], Color: ColorInfo}.Render()
+	c := ColorInfo
+	if m.blurred {
+		c = ColorTextPrimary
+	}
+	return StyledIcon{Glyph: brandGlyphs[m.brand], Color: c}.Render()
 }
+
+func (m model) brandName() string { return headStyle(!m.blurred).Render("Argus") }
 
 func (m *model) cycleBrand() { m.brand = (m.brand + 1) % len(brandGlyphs) }

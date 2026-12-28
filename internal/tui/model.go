@@ -113,6 +113,7 @@ type model struct {
 
 	main    backStack // the main pane's components; the last one shows
 	focused container
+	blurred bool // the terminal window lost focus: every pane draws as unfocused
 	left    leftSidebarState
 	right   rightSidebarState
 

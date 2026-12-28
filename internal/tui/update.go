@@ -109,6 +109,13 @@ func (m model) updateBatch(msgs eventBatchMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.FocusMsg:
+		m.blurred = false
+	case tea.BlurMsg:
+		m.blurred = true
+		return m, nil
+	}
 	if next, cmd, ok := m.themeReply(msg); ok {
 		return next, cmd
 	}

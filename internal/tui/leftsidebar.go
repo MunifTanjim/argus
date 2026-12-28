@@ -100,7 +100,7 @@ func (l leftSidebarState) resize(c *ctx, d int) leftSidebarState {
 }
 
 func (l leftSidebarState) view(c *ctx, w, h int) string {
-	focused := c.m.focused == leftSidebar && len(c.m.popups) == 0
+	focused := c.m.leftFocused()
 	strip := tabLine(leftTabNames, int(l.tab), focused)
 	if l.tab == leftProjects {
 		strip += l.tree.titleSuffix()

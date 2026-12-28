@@ -165,7 +165,7 @@ const viewerTitleRows = 2
 // viewerTitle is the offline viewer's title line, in place of the frame's
 // top bar: the brand, then the session's title once its header scrolls out.
 func (m tview) viewerTitle() string {
-	title := headerStyle.Render("Argus")
+	title := m.c.m.brandName()
 	if m.headerScrolledOut() {
 		title += dimStyle.Render("  " + historySessionTitle(m.history.openSession))
 	}
