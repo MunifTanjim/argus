@@ -176,7 +176,7 @@ func (t terminalsComp) create(c *ctx) tea.Cmd {
 	nodes := m.terminalNodes()
 	switch len(nodes) {
 	case 0:
-		c.setFlash("no node has tmux")
+		c.setFlash("no node has terminals")
 		return nil
 	case 1:
 		return m.createTerminalCmd(nodes[0].ID)

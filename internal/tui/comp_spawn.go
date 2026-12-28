@@ -35,7 +35,7 @@ func (s spawnComp) backFocus() container      { return s.back }
 
 func (s spawnComp) withBack(b container) flow { s.back = b; return s }
 
-// newSpawn starts the full flow. A lone node without tmux stays on the node
+// newSpawn starts the full flow. A lone node that cannot spawn stays on the node
 // step so its disabled state is visible rather than auto-selected.
 func newSpawn(c *ctx, nodes []api.NodeInfo, projects []session.HistoryProject) (spawnComp, tea.Cmd) {
 	s := spawnComp{spawnState: spawnState{nodes: nodes, allProjects: projects}}
@@ -243,7 +243,7 @@ func (s spawnComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, b
 			if s.cursor < len(s.nodes) {
 				n := s.nodes[s.cursor]
 				if !n.Capabilities.SpawnSession {
-					break // disabled: no tmux on this node
+					break // disabled: this node cannot spawn
 				}
 				s.nodeID = n.ID
 				cmd = s.startAgentStep(c)
@@ -358,7 +358,7 @@ func (s spawnComp) view(c *ctx, w, h int) string {
 	case spawnStepNode:
 		cards := nodeChoiceCards(s.nodes, s.cursor, cardW, func(n api.NodeInfo) string {
 			if !n.Capabilities.SpawnSession {
-				return "no tmux" // disabled: can't spawn here
+				return "can't spawn"
 			}
 			return ""
 		})

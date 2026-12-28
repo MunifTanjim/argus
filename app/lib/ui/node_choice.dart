@@ -20,7 +20,7 @@ mixin NodeChoice<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Whether the caller fixed the node, so a node list load keeps it.
   bool get nodeFixed => false;
 
-  /// Whether only spawn-capable (tmux) nodes can be picked. A picker also
+  /// Whether only spawn-capable nodes can be picked. A picker also
   /// starts on one.
   bool get requiresSpawn => true;
 
@@ -54,7 +54,7 @@ mixin NodeChoice<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     }
   }
 
-  /// The node a picker starts on: the first spawn-capable (tmux) node when
+  /// The node a picker starts on: the first spawn-capable node when
   /// [requiresSpawn], else the first node.
   String? _defaultNode(List<NodeRef> nodes) =>
       (requiresSpawn
@@ -87,7 +87,7 @@ mixin NodeChoice<T extends ConsumerStatefulWidget> on ConsumerState<T> {
           Choice(
             value: n.id,
             title: n.label,
-            subtitle: requiresSpawn && !n.spawnSupported ? 'no tmux' : null,
+            subtitle: requiresSpawn && !n.spawnSupported ? "can't spawn" : null,
             enabled: !requiresSpawn || n.spawnSupported,
           ),
       ],

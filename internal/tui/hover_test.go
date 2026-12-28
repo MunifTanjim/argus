@@ -169,5 +169,5 @@ func TestHoverShowsSidebarSession(t *testing.T) {
 	m = typeKeys(m, "j")
 	m = typeKeys(m, "K")
 	assertHover(t, m, "fix-login", "Status: needs input, offline", "Agent: Claude", "Task: fix the login bug",
-		"Dir: /repo", "Branch: main", "Node: home", "Tmux: work · %3 · default", "ID: n1:a")
+		"Dir: /repo", "Branch: main", "Node: home", "Mux: work · %3 · default", "ID: n1:a")
 }

@@ -198,7 +198,7 @@ const (
 
 var nodeTabLabels = []string{"Projects", "Terminals"}
 
-// nodeHasTerminals is false only for a node that reports no tmux; a node not
+// nodeHasTerminals is false only for a node that reports no terminals; a node not
 // in the last server.info gets the tab, and its create reports any error.
 func (m model) nodeHasTerminals(nodeID string) bool {
 	n, ok := m.node(nodeID)
@@ -241,7 +241,7 @@ func (m model) hitNodeTabs(c *ctx, x int) { c.hitTabs(x, 0, tabGap, nodeTabLabel
 
 type wsTab int
 
-// Home's order; Terminals is last so a node without tmux just drops it.
+// Home's order; Terminals is last so a node without terminals drops it.
 const (
 	wsTabSessions wsTab = iota
 	wsTabHistory
@@ -257,7 +257,7 @@ func (m model) wsTabCount(ws string) int {
 	return len(wsTabLabels) - 1
 }
 
-// wsTabsHeader drops the Terminals tab for a node without tmux; x is the tabs'
+// wsTabsHeader drops the Terminals tab for a node without terminals; x is the tabs'
 // column, for their click zones.
 func (m model) wsTabsHeader(c *ctx, ws string, active wsTab, x int) string {
 	labels := wsTabLabels[:m.wsTabCount(ws)]

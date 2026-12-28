@@ -231,7 +231,7 @@ func infoFields(s session.Session) [][2]string {
 		}
 	}
 	agent, _ := agentLabel(s.Agent)
-	var tmux string
+	var mux string
 	if t := s.Tmux; t.PaneID != "" {
 		var parts []string
 		for _, v := range []string{t.SessionName, t.PaneID, string(t.Server)} {
@@ -239,9 +239,9 @@ func infoFields(s session.Session) [][2]string {
 				parts = append(parts, v)
 			}
 		}
-		tmux = strings.Join(parts, " · ")
+		mux = strings.Join(parts, " · ")
 	}
-	return nonEmptyFields([][2]string{{"status", status}, {"agent", agent}, {"dir", s.Cwd}, {"tmux", tmux}, {"id", registry.SessionOutwardKey(s)}})
+	return nonEmptyFields([][2]string{{"status", status}, {"agent", agent}, {"dir", s.Cwd}, {"mux", mux}, {"id", registry.SessionOutwardKey(s)}})
 }
 
 // syncInfo closes every info popup whose session is gone.

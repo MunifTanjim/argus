@@ -256,7 +256,7 @@ func (h homeComp) welcome(c *ctx, title string, chrome, w, ht int) string {
 	m := c.m
 	textW := max(16, min(w-2, 52))
 	center := lipgloss.NewStyle().Width(textW).Align(lipgloss.Center)
-	hint := dimStyle.Render("No sessions yet. Start an AI agent in a tmux pane, or press ") +
+	hint := dimStyle.Render("No sessions yet. Start an AI agent in tmux or Rex, or press ") +
 		StyleAccentBold.Render(m.keyTextOn(h.section(), listKeys.New)) + dimStyle.Render(" to spawn one right here.")
 	welcome := lipgloss.JoinVertical(lipgloss.Center,
 		argusLogo(w, ht),

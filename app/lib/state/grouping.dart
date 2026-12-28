@@ -8,12 +8,12 @@ class NodeRef {
   final String id;
   final String label;
 
-  /// Whether this node can spawn sessions (tmux present). Defaults to true for
+  /// Whether this node can spawn sessions (its spawn mux is present). Defaults to true for
   /// session-derived nodes (they already host sessions); nodes parsed from
   /// server.info set it explicitly from the reported capability.
   final bool spawnSupported;
 
-  /// Whether this node can run persistent terminals (tmux present). Same
+  /// Whether this node can run persistent terminals (its terminal mux is present). Same
   /// defaults as [spawnSupported].
   final bool terminalSupported;
 

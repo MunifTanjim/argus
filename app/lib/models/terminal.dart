@@ -1,4 +1,4 @@
-/// A persistent shell on a node (one window of its terminal tmux session).
+/// A persistent shell on a node (a tmux window or Rex block of its terminal session).
 /// `id` is composite (`<node>:<window>`).
 class NodeTerminal {
   const NodeTerminal({
