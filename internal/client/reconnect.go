@@ -219,6 +219,16 @@ func (c *ReconnectingE2EClient) Call(method string, params, out any) error {
 	return cur.Call(method, params, out)
 }
 
+// CallAsync sends a terminal handle call on the live E2E client and returns
+// before the reply (see E2EClient.CallAsync).
+func (c *ReconnectingE2EClient) CallAsync(method string, params any) error {
+	cur := c.current()
+	if cur == nil {
+		return errors.New("client: disconnected")
+	}
+	return cur.CallAsync(method, params)
+}
+
 // Events is the stable notification stream across reconnects.
 func (c *ReconnectingE2EClient) Events() <-chan api.Notification { return c.events }
 

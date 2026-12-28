@@ -202,3 +202,42 @@ func TestSwapClientLatestInnerStateWinsOverThePendingConnected(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// swapAsyncFakeClient records which of Call and CallAsync ran.
+type swapAsyncFakeClient struct {
+	*swapFakeClient
+	async []string
+}
+
+func (c *swapAsyncFakeClient) CallAsync(method string, _ any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.async = append(c.async, method)
+	return nil
+}
+
+func TestSwapClientCallAsyncUsesCurrentClient(t *testing.T) {
+	c := &swapAsyncFakeClient{swapFakeClient: newSwapFakeClient(false)}
+	s := newSwapClient(c)
+	defer s.Close()
+	s.CallAsync(api.MethodTerminalInput, api.TerminalInputParams{TermID: "t1"})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.async) != 1 || len(c.calls) != 0 {
+		t.Fatalf("async = %v, calls = %v, want one CallAsync and no Call", c.async, c.calls)
+	}
+}
+
+func TestSwapClientCallAsyncFallsBackToCall(t *testing.T) {
+	c := newSwapFakeClient(false)
+	s := newSwapClient(c)
+	defer s.Close()
+	if err := s.CallAsync(api.MethodTerminalInput, api.TerminalInputParams{TermID: "t1"}); err != nil {
+		t.Fatalf("CallAsync: %v", err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.calls) != 1 || c.calls[0] != api.MethodTerminalInput {
+		t.Fatalf("calls = %v, want [%s]", c.calls, api.MethodTerminalInput)
+	}
+}
