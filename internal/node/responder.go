@@ -29,6 +29,37 @@ type chanState struct {
 	// that node's roster key.
 	opener  string
 	demoted atomic.Bool // a key mismatch for opener was logged
+
+	// The terminal.input and terminal.close requests that wait, handled one
+	// at a time in the order they came. A client sends input without waiting
+	// for each reply, and a close must not end the PTY before that input.
+	inputMu sync.Mutex
+	inputQ  []func() // the head runs while it stays in the queue
+}
+
+// inOrder runs fn after the functions that inOrder got before it.
+func (cs *chanState) inOrder(fn func()) {
+	cs.inputMu.Lock()
+	cs.inputQ = append(cs.inputQ, fn)
+	idle := len(cs.inputQ) == 1
+	cs.inputMu.Unlock()
+	if !idle {
+		return
+	}
+	go func() {
+		next := fn
+		for next != nil {
+			next()
+			cs.inputMu.Lock()
+			cs.inputQ[0] = nil
+			cs.inputQ = cs.inputQ[1:]
+			next = nil
+			if len(cs.inputQ) > 0 {
+				next = cs.inputQ[0]
+			}
+			cs.inputMu.Unlock()
+		}
+	}()
 }
 
 // decryptWedgeWarnAfter is the run of consecutive decrypt failures that signals a
@@ -197,6 +228,11 @@ func (r *relayResponder) onFrame(_ *api.Peer, f api.RelayFrame) {
 			return
 		}
 		cs.decFails = 0
+		if f.Method == api.MethodTerminalInput || f.Method == api.MethodTerminalClose {
+			enc, id, method := f.Enc, f.ID, f.Method
+			cs.inOrder(func() { r.serve(cs, enc, id, method, params) })
+			return
+		}
 		go r.serve(cs, f.Enc, f.ID, f.Method, params)
 	}
 }

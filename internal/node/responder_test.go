@@ -976,3 +976,63 @@ func TestPeerChannelPromotedWhenRosterCatchesUp(t *testing.T) {
 		t.Fatalf("orch.session.current after b joins the roster: %v", rpcErr)
 	}
 }
+
+// A client sends terminal.input without waiting for each reply, so the node
+// must handle the requests of a channel in the order they came.
+func TestResponderTerminalInputInOrder(t *testing.T) {
+	d := newE2ETestNode(t)
+	got := make(chan string, 2)
+	d.server.Handle(api.MethodTerminalInput, func(_ context.Context, params json.RawMessage) (any, error) {
+		p, err := api.Decode[api.TerminalInputParams](params)
+		if err != nil {
+			return nil, err
+		}
+		if string(p.Data) == "a" {
+			time.Sleep(100 * time.Millisecond)
+		}
+		got <- string(p.Data)
+		return nil, nil
+	})
+	cch, client, fromNode, cleanup := e2eNodePair(t, d)
+	defer cleanup()
+
+	for i, data := range []string{"a", "b"} {
+		params, _ := json.Marshal(api.TerminalInputParams{TermID: "t1", Data: []byte(data)})
+		sendRelayRequest(t, cch, client, api.EncodingJSON, strconv.Itoa(i+1), api.MethodTerminalInput, params)
+	}
+	for range 2 {
+		awaitRelayFrame(t, cch, fromNode, "")
+	}
+	if first, second := <-got, <-got; first != "a" || second != "b" {
+		t.Fatalf("handled %q then %q, want \"a\" then \"b\"", first, second)
+	}
+}
+
+// A terminal.close runs after the terminal.input that came before it, so the
+// end of a paste reaches the PTY before the node closes it.
+func TestResponderTerminalCloseAfterInput(t *testing.T) {
+	d := newE2ETestNode(t)
+	got := make(chan string, 2)
+	d.server.Handle(api.MethodTerminalInput, func(_ context.Context, _ json.RawMessage) (any, error) {
+		time.Sleep(100 * time.Millisecond)
+		got <- api.MethodTerminalInput
+		return nil, nil
+	})
+	d.server.Handle(api.MethodTerminalClose, func(_ context.Context, _ json.RawMessage) (any, error) {
+		got <- api.MethodTerminalClose
+		return nil, nil
+	})
+	cch, client, fromNode, cleanup := e2eNodePair(t, d)
+	defer cleanup()
+
+	input, _ := json.Marshal(api.TerminalInputParams{TermID: "t1", Data: []byte("a")})
+	sendRelayRequest(t, cch, client, api.EncodingJSON, "1", api.MethodTerminalInput, input)
+	closing, _ := json.Marshal(api.TerminalCloseParams{TermID: "t1"})
+	sendRelayRequest(t, cch, client, api.EncodingJSON, "2", api.MethodTerminalClose, closing)
+	for range 2 {
+		awaitRelayFrame(t, cch, fromNode, "")
+	}
+	if first, second := <-got, <-got; first != api.MethodTerminalInput || second != api.MethodTerminalClose {
+		t.Fatalf("handled %s then %s, want input then close", first, second)
+	}
+}
