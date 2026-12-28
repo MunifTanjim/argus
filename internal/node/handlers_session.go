@@ -17,6 +17,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
+	"github.com/MunifTanjim/argus/internal/rexmux"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/spawn"
 	"github.com/MunifTanjim/argus/internal/tmux"
@@ -297,9 +298,12 @@ func (d *Node) deliverPrompt(ctx context.Context, s session.Session, text string
 	return err
 }
 
-// tmux pastes images. sendImageInput checks for ImagePane at run time, so this
-// check makes a change to the interface fail at compile time.
-var _ adapter.ImagePane = (*tmux.Client)(nil)
+// tmux and Rex paste images. sendImageInput checks for ImagePane at run time,
+// so these checks make a change to the interface fail at compile time.
+var (
+	_ adapter.ImagePane = (*tmux.Client)(nil)
+	_ adapter.ImagePane = (*rexmux.Mux)(nil)
+)
 
 // sendImageInput delivers a prompt with uploaded images. Once the adapter was
 // called the uploads are removed whatever it returned: on success the agent has

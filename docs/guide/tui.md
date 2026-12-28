@@ -60,8 +60,9 @@ cannot take images. An image over 8 MiB is sent as a JPEG, scaled down until it
 fits. To remove an image,
 press backspace after its pill, or click the pill's close button. Send waits
 for uploads in progress. If Claude Code's own draft already holds images, the send fails and
-your draft stays. Image attachments need a Claude Code session with a tmux
-pane and the Argus plugin connected; other sessions do not offer them. They
+your draft stays. Image attachments need a Claude Code session in a tmux
+pane or a Rex block, with the Argus plugin connected; other sessions do not
+offer them. They
 also need a clipboard tool on the TUI's machine: `wl-clipboard` or `xclip` on
 Linux, `osascript` on macOS. On WSL, `wl-clipboard` reads the Windows
 clipboard through WSLg.

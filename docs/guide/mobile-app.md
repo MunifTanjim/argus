@@ -98,8 +98,8 @@ send still finishes, and the app shows its result when you come back.
 
 The app scales images larger than 2048 px down before upload. The node takes
 PNG, JPEG, GIF, and WebP images of at most 8 MiB. Image attachments need a
-Claude Code session with a tmux pane and the Argus plugin connected. Other
-sessions do not show the + button.
+Claude Code session in a tmux pane or a Rex block, with the Argus plugin
+connected. Other sessions do not show the + button.
 
 Tap the model chip in the composer to see the model, effort, context usage,
 and cost. When the composer is narrow, the chip drops the context percentage
