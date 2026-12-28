@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flterm/flterm.dart' as gt;
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:xterm/xterm.dart';
 
 import '../state/pty_keys.dart';
@@ -267,17 +268,16 @@ class _GhosttyEmulator implements LiveEmulator {
     }
   }
 
-  // flterm shows the keyboard only on focus gain, and believes it is still up
-  // after the user hides it.
+  // flterm shows the keyboard only on focus gain, so a tap on the focused view
+  // does not bring back a keyboard that the user hid. Show it again on the text
+  // input connection that flterm holds while focused.
   void _onTapUp(BuildContext context, PointerUpEvent e) {
     final tap = _tap;
     _tap = null;
     if (tap == null || !tap.focused) return;
     if ((e.position - tap.at).distance > kTouchSlop) return;
     if (View.of(context).viewInsets.bottom > 0) return;
-    _controller
-      ..hideKeyboard()
-      ..showKeyboard();
+    SystemChannels.textInput.invokeMethod<void>('TextInput.show');
   }
 
   @override
