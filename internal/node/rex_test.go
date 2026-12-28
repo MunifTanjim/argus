@@ -65,10 +65,18 @@ func TestNewWithMuxServers(t *testing.T) {
 	}
 }
 
-func TestNewWithMuxTerminalOnRexHasNoTerminals(t *testing.T) {
+func TestNewWithMuxTerminalOnRex(t *testing.T) {
 	d := NewWithMux(config.MuxConfig{Terminal: config.MuxRex}, config.RexConfig{})
-	if d.caps.Terminal {
-		t.Fatal("caps.Terminal: got true with mux.terminal rex, which has no terminals yet")
+	if d.terminalServer != session.TmuxServerRexArgus {
+		t.Fatalf("terminal server %q, want %q", d.terminalServer, session.TmuxServerRexArgus)
+	}
+	if _, ok := d.clients[session.TmuxServerRexArgus]; !ok {
+		t.Fatalf("servers %v, want rex-argus", serversOf(d))
+	}
+	// With the rex CLI, the private server can start, so terminals are on
+	// even with no server that runs.
+	if rexmux.FindBinary("") != "" && !d.caps.Terminal {
+		t.Fatal("caps.Terminal: got false with mux.terminal rex and a rex CLI")
 	}
 }
 
@@ -82,17 +90,14 @@ func privateRex(t *testing.T) *rexmux.Mux {
 	if bin == "" {
 		t.Skip("no rex binary")
 	}
-	// macOS limits a socket path to 104 bytes, and t.TempDir is too long there.
-	dir, err := os.MkdirTemp("/tmp", "argus-node-rex-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := shortTempDir(t, "argus-node-rex-")
 	sock := filepath.Join(dir, "rex.sock")
 	m := rexmux.New(rexmux.Options{
-		Socket:  sock,
-		Start:   func(ctx context.Context) error { return rexmux.StartPrivate(ctx, bin, dir) },
-		Env:     map[string]string{"REX_SERVER": "unix://" + sock},
-		Private: true,
+		Socket:        sock,
+		Start:         func(ctx context.Context) error { return rexmux.StartPrivate(ctx, bin, dir) },
+		Env:           map[string]string{"REX_SERVER": "unix://" + sock},
+		Private:       true,
+		TerminalState: filepath.Join(t.TempDir(), "rex-terminals.json"),
 	})
 	t.Cleanup(func() {
 		m.Close()
@@ -102,9 +107,21 @@ func privateRex(t *testing.T) *rexmux.Mux {
 			_ = c.Call(ctx, "server.stop", nil, nil)
 			_ = c.Close()
 		}
-		_ = os.RemoveAll(dir)
 	})
 	return m
+}
+
+// shortTempDir returns a new directory under /tmp that the test removes at
+// the end. macOS limits a socket path to 104 bytes, and t.TempDir is too long
+// there.
+func shortTempDir(t *testing.T, prefix string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 func TestLaunchPaneOnRex(t *testing.T) {
@@ -468,4 +485,109 @@ func TestModKeysToRexBlock(t *testing.T) {
 		s, err := m.CapturePane(ctx, pane, mux.CaptureOpts{})
 		return err == nil && strings.Count(s, "bash-mode") == 2
 	})
+}
+
+// openRexTerminal opens the terminal id of d as the live terminal t1, with
+// clientPane.
+func openRexTerminal(t *testing.T, d *Node, id, clientPane string) (*rexTerm, error) {
+	t.Helper()
+	n := newRecordingNotifier()
+	nctx := api.WithNotifier(context.Background(), n)
+	_, err := d.handleTerminalOpen(nctx, mustJSON(api.TerminalOpenParams{TermID: "t1", TerminalID: id, ClientPane: clientPane, Cols: 80, Rows: 24}))
+	if err == nil {
+		t.Cleanup(func() { _, _ = d.handleTerminalClose(nctx, mustJSON(api.TerminalCloseParams{TermID: "t1"})) })
+	}
+	return &rexTerm{d: d, n: n, nctx: nctx}, err
+}
+
+// openReadyRexTerminal opens the terminal id of d as the live terminal t1, and
+// waits until its shell answers.
+func openReadyRexTerminal(t *testing.T, d *Node, id string) *rexTerm {
+	t.Helper()
+	r, err := openRexTerminal(t, d, id, "")
+	if err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+	r.input(t, "echo ready\r")
+	r.waitOutput(t, "ready")
+	return r
+}
+
+func TestRexTerminalOpen(t *testing.T) {
+	d := rexTerminalNode(t)
+	a := createTerminal(t, d)
+	r, err := openRexTerminal(t, d, a.ID, "")
+	if err != nil {
+		t.Fatalf("terminal.open: %v", err)
+	}
+	r.input(t, "echo hi-rex\r")
+	r.waitOutput(t, "hi-rex")
+	if got := listTerminals(t, d); len(got) != 1 || !got[0].Attached {
+		t.Fatalf("list while open = %+v, want %s attached", got, a.ID)
+	}
+	if _, err := d.handleTerminalClose(r.nctx, mustJSON(api.TerminalCloseParams{TermID: "t1"})); err != nil {
+		t.Fatal(err)
+	}
+	if got := listTerminals(t, d); len(got) != 1 || got[0].Attached {
+		t.Fatalf("list after close = %+v, want %s not attached", got, a.ID)
+	}
+}
+
+func TestRexTerminalOpenEndsWhenTheShellExits(t *testing.T) {
+	d := rexTerminalNode(t)
+	a := createTerminal(t, d)
+	b := createTerminal(t, d)
+	r := openReadyRexTerminal(t, d, a.ID)
+	r.input(t, "exit\r")
+	if !waitExited(r.n, "t1", 10*time.Second) {
+		t.Fatal("the view did not end when the shell exited")
+	}
+	if got := listTerminals(t, d); len(got) != 1 || got[0].ID != b.ID {
+		t.Fatalf("list after exit = %+v, want only %s", got, b.ID)
+	}
+}
+
+func TestRexTerminalKillWhileOpen(t *testing.T) {
+	d := rexTerminalNode(t)
+	a := createTerminal(t, d)
+	r := openReadyRexTerminal(t, d, a.ID)
+	if _, err := d.handleTerminalKill(context.Background(), mustJSON(api.TerminalRef{TerminalID: a.ID})); err != nil {
+		t.Fatalf("terminal.kill: %v", err)
+	}
+	if !waitExited(r.n, "t1", 10*time.Second) {
+		t.Fatal("the view did not end when the terminal was killed")
+	}
+	if got := listTerminals(t, d); len(got) != 0 {
+		t.Fatalf("list after kill = %+v, want none", got)
+	}
+}
+
+func TestRexTerminalOpenRefusesOwnBlock(t *testing.T) {
+	d := rexTerminalNode(t)
+	a := createTerminal(t, d)
+	_, err := openRexTerminal(t, d, a.ID, a.ID)
+	wantErr(t, "open of the terminal that holds the client", err, "this terminal holds your client; use it directly")
+	if _, err := openRexTerminal(t, d, a.ID, "block:other"); err != nil {
+		t.Fatalf("open from another block: %v", err)
+	}
+}
+
+func TestRexTerminalRefusesAgentBlocks(t *testing.T) {
+	d := rexTerminalNode(t)
+	d.spawnServer = session.TmuxServerRexArgus
+	ctx := context.Background()
+	pane, err := d.launchPane(ctx, "", "sh", []string{"-c", "exec cat"}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := d.clients[session.TmuxServerRexArgus]
+	t.Cleanup(func() { _ = m.KillPane(context.Background(), pane) })
+	_, err = d.handleTerminalKill(ctx, mustJSON(api.TerminalRef{TerminalID: pane}))
+	wantErr(t, "kill of an agent block", err, "unknown terminal: "+pane)
+	_, err = d.handleTerminalRename(ctx, mustJSON(api.TerminalRenameParams{TerminalID: pane, Name: "x"}))
+	wantErr(t, "rename of an agent block", err, "unknown terminal: "+pane)
+	panes, err := m.ListPanes(ctx)
+	if err != nil || len(panes) != 1 || panes[0].PaneID != pane || panes[0].Dead {
+		t.Fatalf("ListPanes: got (%+v, %v), want the agent block running", panes, err)
+	}
 }

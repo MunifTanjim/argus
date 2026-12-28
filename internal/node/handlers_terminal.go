@@ -327,33 +327,43 @@ func (d *Node) attach(ct *connTerms, n api.Notifier, key, termID string, c *tmux
 // openView opens the live terminal of session s on a mux.Viewer: the view
 // command runs in the PTY, with no mirror and no ClientPane check.
 func (d *Node) openView(ctx context.Context, n api.Notifier, s session.Session, v mux.Viewer, p api.TerminalOpenParams) error {
-	cols, rows := clampSize(p.Cols, p.Rows)
-	ct := d.termsFor(ctx, n)
-	d.openMu.Lock()
-	defer d.openMu.Unlock()
-	d.evictSessionTerm(s.ID)
-
-	// Detach the view process from the request context; it lives until close.
-	attachCtx, cancel := context.WithCancel(context.Background())
-	f, err := startView(ctx, attachCtx, v, s.Tmux.PaneID, cols, rows)
-	if err != nil {
+	return d.startViewTerm(ctx, n, s.ID, p, func(life context.Context, cols, rows int) (*os.File, error) {
+		f, err := startView(ctx, life, v, s.Tmux.PaneID, cols, rows)
+		if err == nil {
+			return f, nil
+		}
 		// As for the mirror: respawn a dead viewer pane and retry once.
 		if s2, c2, ok := d.recoverViewerPane(ctx, s); ok {
 			if v2, ok := c2.(mux.Viewer); ok {
-				s = s2
-				f, err = startView(ctx, attachCtx, v2, s.Tmux.PaneID, cols, rows)
+				f, err = startView(ctx, life, v2, s2.Tmux.PaneID, cols, rows)
 			} else {
 				d.log.Debug("terminal: recovered viewer pane has no view command", "session", s.ID, "server", s2.Tmux.Server)
 			}
 		}
-		if err != nil {
-			cancel()
-			return err
-		}
+		return f, err
+	})
+}
+
+// startViewTerm makes a view the single viewer of key: it evicts the prior
+// viewer, runs start, and registers the PTY that start returns. start gets the
+// context that the view command lives in, and the PTY size.
+func (d *Node) startViewTerm(ctx context.Context, n api.Notifier, key string, p api.TerminalOpenParams, start func(life context.Context, cols, rows int) (*os.File, error)) error {
+	cols, rows := clampSize(p.Cols, p.Rows)
+	ct := d.termsFor(ctx, n)
+	d.openMu.Lock()
+	defer d.openMu.Unlock()
+	d.evictSessionTerm(key)
+
+	// Detach the view process from the request context; it lives until close.
+	life, cancel := context.WithCancel(context.Background())
+	f, err := start(life, cols, rows)
+	if err != nil {
+		cancel()
+		return err
 	}
 	d.addTerm(&term{
 		pty: f, cancel: cancel,
-		sessionID: s.ID, termID: p.TermID, notifier: n, ct: ct,
+		sessionID: key, termID: p.TermID, notifier: n, ct: ct,
 	})
 	return nil
 }
@@ -388,28 +398,42 @@ func (d *Node) addTerm(tm *term) {
 }
 
 func (d *Node) openTerminalWindow(ctx context.Context, n api.Notifier, p api.TerminalOpenParams) error {
-	c, err := d.terminalClient()
+	tc, err := d.terminalClient()
 	if err != nil {
 		return err
 	}
-	if _, err := d.terminalWindow(ctx, c, p.TerminalID); err != nil {
+	if _, err := d.terminalByID(ctx, tc, p.TerminalID); err != nil {
 		return err
 	}
-	// A pane on another server fails to resolve; only a match refuses.
+	// A pane that the mux does not know gives false; only a match refuses.
 	if p.ClientPane != "" {
-		if w, err := c.PaneWindowID(ctx, p.ClientPane); err == nil && w == p.TerminalID {
+		if holds, err := tc.TerminalHolds(ctx, p.TerminalID, p.ClientPane); err == nil && holds {
 			return &api.RPCError{Code: api.CodeInvalidRequest, Message: "this terminal holds your client; use it directly"}
 		}
+	}
+	key := termKeyPrefix + p.TerminalID
+	if v, ok := tc.(mux.Viewer); ok {
+		err := d.startViewTerm(ctx, n, key, p, func(life context.Context, cols, rows int) (*os.File, error) {
+			return startView(ctx, life, v, p.TerminalID, cols, rows)
+		})
+		if err != nil {
+			return d.terminalGoneOr(ctx, tc, p.TerminalID, err)
+		}
+		d.notifyTerminalsChanged()
+		return nil
+	}
+	c, ok := tc.(*tmux.Client)
+	if !ok {
+		return errMuxUnsupported
 	}
 	cols, rows := clampSize(p.Cols, p.Rows)
 	ct := d.termsFor(ctx, n)
 	d.openMu.Lock()
 	defer d.openMu.Unlock()
-	key := termKeyPrefix + p.TerminalID
 	d.evictSessionTerm(key)
 	m, err := d.setupTerminalMirror(ctx, c, p.TerminalID, p.TermID)
 	if err != nil {
-		return d.terminalGoneOr(ctx, c, p.TerminalID, err)
+		return d.terminalGoneOr(ctx, tc, p.TerminalID, err)
 	}
 	if err := d.attach(ct, n, key, p.TermID, c, m, cols, rows); err != nil {
 		return err
@@ -420,9 +444,9 @@ func (d *Node) openTerminalWindow(ctx context.Context, n api.Notifier, p api.Ter
 
 // terminalGoneOr reports an unknown terminal when its shell exited after the
 // open checked it, else err.
-func (d *Node) terminalGoneOr(ctx context.Context, c *tmux.Client, id string, err error) error {
+func (d *Node) terminalGoneOr(ctx context.Context, tc mux.Terminals, id string, err error) error {
 	var re *api.RPCError
-	if _, gone := d.terminalWindow(ctx, c, id); errors.As(gone, &re) {
+	if _, gone := d.terminalByID(ctx, tc, id); errors.As(gone, &re) {
 		return gone
 	}
 	return err

@@ -69,11 +69,7 @@ func TestReconcileHooksReloadsCodexMCPServers(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	// The control socket path must fit the unix socket length limit.
-	codexHome, err := os.MkdirTemp("/tmp", "cx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(codexHome) })
+	codexHome := shortTempDir(t, "cx")
 	t.Setenv("CODEX_HOME", codexHome)
 	methods := fakeCodexDaemon(t, codexHome)
 

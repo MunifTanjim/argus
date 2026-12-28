@@ -86,7 +86,7 @@ rex:
 |---|---|---|
 | `mux.discover` | `[tmux, rex]` | Argus scans your server and its private server for each kind in the list. An empty list turns discovery off. |
 | `mux.spawn` | `tmux` | New sessions start on the private server of this kind. |
-| `mux.terminal` | `tmux` | Terminals start on the private server of this kind. Terminals on Rex are not available yet, so `rex` turns terminals off. |
+| `mux.terminal` | `tmux` | Terminals start on the private server of this kind. With `rex`, the terminal shells are blocks in the session `terminal` on the private Rex server, and they need the `rex` CLI. |
 | `rex.path` | empty | The `rex` CLI that starts the private Rex server. |
 
 - Argus always scans the private server of `mux.spawn` and `mux.terminal`, also
@@ -94,6 +94,9 @@ rex:
 - If a kind is not installed, or your server does not run, Argus skips it.
 - If `mux.spawn` is `rex` and no `rex` CLI is found, new sessions fail with an
   error. Argus does not use tmux in its place.
+- If `mux.terminal` is `rex` and no `rex` CLI is found, the node has terminals
+  only if the private Rex server runs when the node starts. Argus does not use
+  tmux in its place.
 - The private Rex server keeps its files in the `rex` folder of the Argus data
   directory. It starts with an empty config, and it does not restore sessions
   after a restart.

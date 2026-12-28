@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/rex"
@@ -51,6 +52,9 @@ type Options struct {
 	// Private is true for the server that argus owns. ListPanes closes its
 	// dead blocks and its empty sessions.
 	Private bool
+	// TerminalState is the file that records the node terminals. Empty when
+	// the mux holds no terminals: then each mux.Terminals method fails.
+	TerminalState string
 }
 
 // Mux is one Rex server as a mux.Mux.
@@ -58,6 +62,9 @@ type Mux struct {
 	opts Options
 
 	dialing chan struct{} // holds one token while conn connects
+	// termMu serializes the mux.Terminals calls, which read and write the
+	// terminal state file.
+	termMu  sync.Mutex
 	mu      sync.Mutex
 	ctl     *rex.Control
 	blocks  map[string]string // block ID → session ID
@@ -70,6 +77,10 @@ type Mux struct {
 	// hostID is the server's host_id, empty when the server does not tell.
 	hostID   string
 	onChange func()
+	// termSession is the terminal session in the state file, as the terminal
+	// methods last read or wrote it. ListPanes never destroys it: only the
+	// terminal methods do, under termMu, so a destroy cannot race a create.
+	termSession string
 }
 
 var (
@@ -90,7 +101,15 @@ func SetExecutableForTest(path string) (restore func()) {
 
 // New returns a Mux for the server in opts. It does not connect until used.
 func New(opts Options) *Mux {
-	return &Mux{opts: opts, blocks: map[string]string{}, dialing: make(chan struct{}, 1)}
+	m := &Mux{opts: opts, blocks: map[string]string{}, dialing: make(chan struct{}, 1)}
+	if opts.TerminalState != "" {
+		// Before the first terminal call, ListPanes must also leave the stored
+		// terminal session alone.
+		if s, err := loadTerminalState(opts.TerminalState); err == nil {
+			m.termSession = s.SessionID
+		}
+	}
+	return m
 }
 
 // NewUser returns the mux of the user's own Rex server, which argus never
@@ -104,7 +123,12 @@ func NewUser() *Mux {
 // server that runs.
 func NewPrivate(bin string) *Mux {
 	dir := privateDir()
-	opts := Options{Socket: socketIn(dir), Env: map[string]string{"REX_SERVER": PrivateServerURL()}, Private: true}
+	opts := Options{
+		Socket:        socketIn(dir),
+		Env:           map[string]string{"REX_SERVER": PrivateServerURL()},
+		Private:       true,
+		TerminalState: config.GetStatePath("rex-terminals.json"),
+	}
 	if bin != "" {
 		opts.Start = func(ctx context.Context) error { return StartPrivate(ctx, bin, dir) }
 	}
@@ -338,14 +362,14 @@ func eachSession(ctx context.Context, ctl *rex.Control, fn func(s sessionInfo, b
 		return err
 	}
 	for _, s := range sl.Sessions {
-		var bl blockList
-		if err := ctl.Call(ctx, "session.list_blocks", map[string]string{"session_id": s.SessionID}, &bl); err != nil {
-			if rex.IsCode(err, "not_found") || rex.IsCode(err, "session_not_found") {
+		blocks, err := listBlocks(ctx, ctl, s.SessionID)
+		if err != nil {
+			if gone(err) {
 				continue // destroyed since session.list
 			}
 			return err
 		}
-		if stop, err := fn(s, bl.Blocks); stop || err != nil {
+		if stop, err := fn(s, blocks); stop || err != nil {
 			return err
 		}
 	}
@@ -366,6 +390,21 @@ type processResult struct {
 	LastExit   *exitInfo `json:"last_exit"`
 	Child      *procInfo `json:"child"`
 	Foreground *procInfo `json:"foreground"`
+}
+
+// pathAndCommand returns the working directory and the command of the block:
+// those of the foreground process, else those of the child.
+func (pr processResult) pathAndCommand() (path, command string) {
+	if pr.Child != nil {
+		path, command = pr.Child.Cwd, pr.Child.Name
+	}
+	if pr.Foreground != nil {
+		command = pr.Foreground.Name
+		if pr.Foreground.Cwd != "" {
+			path = pr.Foreground.Cwd
+		}
+	}
+	return path, command
 }
 
 // ListPanes returns every terminal block on the server. It never starts the
@@ -390,7 +429,7 @@ func (m *Mux) ListPanes(ctx context.Context) ([]mux.Pane, error) {
 	}
 	// Read after conn: a new connection counts as a change.
 	m.mu.Lock()
-	gen, hostID := m.gen, m.hostID
+	gen, hostID, termSession := m.gen, m.hostID, m.termSession
 	m.mu.Unlock()
 	private := m.opts.Private
 	blocks := map[string]string{}
@@ -421,17 +460,10 @@ func (m *Mux) ListPanes(ctx context.Context) ([]mux.Pane, error) {
 				return false, err
 			}
 			p := mux.Pane{PaneID: b.BlockID, SessionName: s.Label}
+			p.CurrentPath, p.CurrentCommand = pr.pathAndCommand()
 			if pr.Child != nil {
 				p.PanePID = pr.Child.PID
-				p.CurrentPath = pr.Child.Cwd
-				p.CurrentCommand = pr.Child.Name
 				pids = append(pids, pr.Child.PID)
-			}
-			if pr.Foreground != nil {
-				p.CurrentCommand = pr.Foreground.Name
-				if pr.Foreground.Cwd != "" {
-					p.CurrentPath = pr.Foreground.Cwd
-				}
 			}
 			p.Dead = pr.Child == nil && pr.LastExit != nil
 			if p.Dead && private {
@@ -446,7 +478,7 @@ func (m *Mux) ListPanes(ctx context.Context) ([]mux.Pane, error) {
 			kept++
 			panes = append(panes, p)
 		}
-		if kept == 0 && private {
+		if kept == 0 && private && s.SessionID != termSession {
 			// Rex keeps a session after its last block closes. Argus owns the
 			// private server, so it removes the session, as tmux does.
 			destroySession(ctx, ctl, s.SessionID)
@@ -494,6 +526,15 @@ func (m *Mux) sessionOf(ctx context.Context, block string) (*rex.Control, string
 	return ctl, sid, nil
 }
 
+// rememberBlock records that block is in session sid, and drops the cached
+// pane list.
+func (m *Mux) rememberBlock(block, sid string) {
+	m.mu.Lock()
+	m.blocks[block] = sid
+	m.invalidateLocked()
+	m.mu.Unlock()
+}
+
 func (m *Mux) blockSession(block string) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -505,8 +546,20 @@ func closeBlock(ctx context.Context, ctl *rex.Control, sid, block string) error 
 	return ctl.Call(ctx, "block.close", map[string]string{"session_id": sid, "block_id": block}, nil)
 }
 
+func listBlocks(ctx context.Context, ctl *rex.Control, sid string) ([]blockInfo, error) {
+	var bl blockList
+	err := ctl.Call(ctx, "session.list_blocks", map[string]string{"session_id": sid}, &bl)
+	return bl.Blocks, err
+}
+
 func destroySession(ctx context.Context, ctl *rex.Control, sid string) {
 	_ = ctl.Call(ctx, "session.destroy", map[string]string{"session_id": sid}, nil)
+}
+
+// gone reports whether a call failed because its session is gone, or for a
+// block call, its block. Rex gives not_found for a closed block.
+func gone(err error) bool {
+	return rex.IsCode(err, "session_not_found") || rex.IsCode(err, "not_found")
 }
 
 func blockCall(ctx context.Context, ctl *rex.Control, sid, block, method string, args, result any) error {
@@ -525,15 +578,12 @@ func (m *Mux) call(ctx context.Context, block, method string, args, result any) 
 	return blockCall(ctx, ctl, sid, block, method, args, result)
 }
 
-// NewSession creates a session with one terminal block, and starts the private
-// server first if it does not run.
-func (m *Mux) NewSession(ctx context.Context, opts mux.NewSessionOpts) (string, error) {
-	ctl, err := m.conn(ctx, true)
-	if err != nil {
-		return "", err
-	}
+// blockOptions returns the options of a new terminal block. The env entries
+// are "KEY=VALUE" pairs, and Options.Env is added to them. A size that is not
+// positive gives the default size.
+func (m *Mux) blockOptions(envList []string, cols, rows int, cwd string) map[string]any {
 	env := map[string]any{}
-	for _, kv := range opts.Env {
+	for _, kv := range envList {
 		if k, v, ok := strings.Cut(kv, "="); ok {
 			env[k] = v
 		}
@@ -541,7 +591,6 @@ func (m *Mux) NewSession(ctx context.Context, opts mux.NewSessionOpts) (string, 
 	for k, v := range m.opts.Env {
 		env[k] = v
 	}
-	cols, rows := opts.Width, opts.Height
 	if cols <= 0 || rows <= 0 {
 		cols, rows = defaultCols, defaultRows
 	}
@@ -556,20 +605,44 @@ func (m *Mux) NewSession(ctx context.Context, opts mux.NewSessionOpts) (string, 
 		// at once, which Rex keeps, and removes the empty session.
 		"exit": map[string]bool{"on_completion": true},
 	}
-	if opts.Cwd != "" {
-		options["cwd"] = opts.Cwd
+	if cwd != "" {
+		options["cwd"] = cwd
 	}
+	return options
+}
+
+// NewSession creates a session with one terminal block, and starts the private
+// server first if it does not run.
+func (m *Mux) NewSession(ctx context.Context, opts mux.NewSessionOpts) (string, error) {
+	ctl, err := m.conn(ctx, true)
+	if err != nil {
+		return "", err
+	}
+	options := m.blockOptions(opts.Env, opts.Width, opts.Height, opts.Cwd)
 	if opts.Command != "" {
 		options["shell"] = "none"
 		options["command"] = append([]string{opts.Command}, opts.Args...)
 	}
-	req := map[string]any{
-		"initial_windows": []any{map[string]any{
-			"layout": map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": options}},
-		}},
+	sid, block, err := createSession(ctx, ctl, opts.Name, options)
+	if err != nil {
+		return "", err
 	}
-	if opts.Name != "" {
-		req["label"] = opts.Name
+	m.rememberBlock(block, sid)
+	return block, nil
+}
+
+// shellLayout is the layout of a window that holds one shell block.
+func shellLayout(options map[string]any) map[string]any {
+	return map[string]any{"block": map[string]any{"flavor": shellFlavor, "options": options}}
+}
+
+// createSession creates a session with one window that holds one shell block,
+// and returns the session and block IDs. An empty label keeps the default
+// label.
+func createSession(ctx context.Context, ctl *rex.Control, label string, options map[string]any) (sid, block string, err error) {
+	req := map[string]any{"initial_windows": []any{map[string]any{"layout": shellLayout(options)}}}
+	if label != "" {
+		req["label"] = label
 	}
 	var res struct {
 		SessionID      string `json:"session_id"`
@@ -578,17 +651,28 @@ func (m *Mux) NewSession(ctx context.Context, opts mux.NewSessionOpts) (string, 
 		} `json:"initial_windows"`
 	}
 	if err := ctl.Call(ctx, "session.create", req, &res); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if len(res.InitialWindows) == 0 || len(res.InitialWindows[0].BlockIDs) == 0 {
-		return "", fmt.Errorf("rex: session.create returned no block")
+		return "", "", fmt.Errorf("rex: session.create returned no block")
 	}
-	block := res.InitialWindows[0].BlockIDs[0]
-	m.mu.Lock()
-	m.blocks[block] = res.SessionID
-	m.invalidateLocked()
-	m.mu.Unlock()
-	return block, nil
+	return res.SessionID, res.InitialWindows[0].BlockIDs[0], nil
+}
+
+// newTab adds a window that holds one shell block at the end of session sid,
+// with no focus, and returns the block ID.
+func newTab(ctx context.Context, ctl *rex.Control, sid string, options map[string]any) (string, error) {
+	var res struct {
+		BlockIDs []string `json:"block_ids"`
+	}
+	req := map[string]any{"session_id": sid, "focus": false, "layout": shellLayout(options)}
+	if err := ctl.Call(ctx, "session.new_window", req, &res); err != nil {
+		return "", err
+	}
+	if len(res.BlockIDs) == 0 {
+		return "", fmt.Errorf("rex: session.new_window returned no block")
+	}
+	return res.BlockIDs[0], nil
 }
 
 type inputPart struct {
@@ -659,8 +743,7 @@ func (m *Mux) KillPane(ctx context.Context, block string) error {
 	m.mu.Lock()
 	delete(m.blocks, block)
 	m.mu.Unlock()
-	var bl blockList
-	if err := ctl.Call(ctx, "session.list_blocks", map[string]string{"session_id": sid}, &bl); err == nil && len(bl.Blocks) == 0 {
+	if blocks, err := listBlocks(ctx, ctl, sid); err == nil && len(blocks) == 0 {
 		destroySession(ctx, ctl, sid)
 	}
 	return nil

@@ -1201,9 +1201,11 @@ type TerminalOpenParams struct {
 	SessionID string `json:"session_id"`
 	Cols      int    `json:"cols"`
 	Rows      int    `json:"rows"`
-	// ClientPane is the caller's own tmux pane ($TMUX_PANE) when co-located on the
-	// session's server; empty otherwise (e.g. the mobile app). The node uses it to
-	// refuse an open that would share the agent pane's window.
+	// ClientPane is the caller's own tmux pane ($TMUX_PANE) or Rex block
+	// ($REX_BLOCK) when co-located on the node; empty otherwise (e.g. the mobile
+	// app). On tmux, the node uses it to refuse an open that would share the
+	// agent pane's window. On tmux and Rex, the node uses it to refuse to show
+	// the terminal that holds the caller.
 	ClientPane string `json:"client_pane,omitempty"`
 	// TerminalID names a persistent terminal to attach instead of a session.
 	TerminalID string `json:"terminal_id,omitempty"`
