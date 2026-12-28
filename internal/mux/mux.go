@@ -107,3 +107,33 @@ type Viewer interface {
 	// before it returns; the end of life stops the command.
 	ViewCommand(ctx, life context.Context, paneID string) (*exec.Cmd, error)
 }
+
+// TerminalSession is the session that holds the node terminal shells.
+const TerminalSession = "terminal"
+
+// Terminal is one node terminal shell.
+type Terminal struct {
+	ID             string // the terminal ID; opaque to clients
+	Name           string // empty when the user did not name it
+	CurrentPath    string
+	CurrentCommand string
+	WorkspaceID    string
+}
+
+// Terminals is a mux that holds the node terminal shells. On a mux that is also
+// a Viewer, the terminal ID is the pane ID that ViewCommand takes.
+type Terminals interface {
+	// ListTerminals returns the terminals in creation order or in the order
+	// that the mux shows them. It never starts the server. With no server, it
+	// returns no terminals and no error.
+	ListTerminals(ctx context.Context) ([]Terminal, error)
+	// NewTerminal starts a login shell in cwd and returns its ID. It starts the
+	// server when needed. If it cannot store a non-empty workspaceID, it
+	// kills the terminal and returns the error.
+	NewTerminal(ctx context.Context, cwd, workspaceID string) (string, error)
+	KillTerminal(ctx context.Context, id string) error
+	RenameTerminal(ctx context.Context, id, name string) error
+	// TerminalHolds reports whether clientPane is inside terminal id. A
+	// clientPane that the mux does not know gives false and no error.
+	TerminalHolds(ctx context.Context, id, clientPane string) (bool, error)
+}

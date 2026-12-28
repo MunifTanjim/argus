@@ -105,11 +105,21 @@ func (m model) terminalNodes() []api.NodeInfo {
 	return out
 }
 
-// terminalClientPane is this TUI's own pane when it runs inside argus's tmux
-// server on the terminal's node, so the node can refuse to mirror the window
-// that holds this TUI.
-func terminalClientPane(t api.Terminal, hostname, tmuxEnv, tmuxPane string) string {
-	if !sameMachine(t.NodeID, t.NodeLabel, hostname) || session.TmuxServer(tmux.SocketBaseFromEnv(tmuxEnv)) != session.TmuxServerArgus {
+// terminalClientPane is this TUI's own pane on the terminal's node, so the node
+// can refuse to open the terminal that holds this TUI. For a Rex terminal it is
+// the Rex block of this TUI. For a tmux terminal it is the tmux pane, when the
+// TUI runs inside argus's tmux server.
+func terminalClientPane(t api.Terminal, hostname, tmuxEnv, tmuxPane, rexBlock string) string {
+	if !sameMachine(t.NodeID, t.NodeLabel, hostname) {
+		return ""
+	}
+	// Through the gateway, the ID starts with the node ID. A tmux server that
+	// started inside a Rex block gives its panes that $REX_BLOCK, so a TUI there
+	// cannot open that block. $TMUX_PANE has a similar limit.
+	if strings.HasPrefix(strings.TrimPrefix(t.ID, session.CompositeID(t.NodeID, "")), session.RexBlockPrefix) {
+		return rexBlock
+	}
+	if session.TmuxServer(tmux.SocketBaseFromEnv(tmuxEnv)) != session.TmuxServerArgus {
 		return ""
 	}
 	return tmuxPane
@@ -123,7 +133,7 @@ func attachTerminal(c *ctx, t api.Terminal, row string) tea.Cmd {
 	host, _ := os.Hostname()
 	s := screenComp{
 		terminalID: t.ID, title: terminalTitle(t), node: nodeName(t.NodeLabel, t.NodeID), row: row,
-		clientPane: terminalClientPane(t, host, os.Getenv("TMUX"), os.Getenv("TMUX_PANE")),
+		clientPane: terminalClientPane(t, host, os.Getenv("TMUX"), os.Getenv("TMUX_PANE"), os.Getenv("REX_BLOCK")),
 	}
 	s = s.attached(cols, rows, m.palette)
 	c.open(s)

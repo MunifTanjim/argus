@@ -11,29 +11,26 @@ import (
 	"github.com/MunifTanjim/argus/internal/mux"
 )
 
-// TerminalSession is the tmux session that holds a node's persistent terminals.
-const TerminalSession = "terminal"
-
 // SessionName returns a unique tmux session name for cwd on client's server. The
 // base is cwd's folder name; collisions with existing sessions or
-// TerminalSession get a -2, -3, … suffix. A failure to list panes is tolerated:
+// mux.TerminalSession get a -2, -3, … suffix. A failure to list panes is tolerated:
 // any real collision surfaces later as a tmux new-session error.
 func SessionName(ctx context.Context, client mux.Mux, cwd string) string {
 	return freeName(ctx, client, defaultSessionName(cwd))
 }
 
 // AvoidReserved returns name in its stored form, or a suffixed free name when
-// name is TerminalSession.
+// name is mux.TerminalSession.
 func AvoidReserved(ctx context.Context, client mux.Mux, name string) string {
 	name = storedName(name)
-	if name != TerminalSession {
+	if name != mux.TerminalSession {
 		return name
 	}
 	return freeName(ctx, client, name)
 }
 
 func freeName(ctx context.Context, client mux.Mux, base string) string {
-	taken := map[string]bool{TerminalSession: true}
+	taken := map[string]bool{mux.TerminalSession: true}
 	if panes, err := client.ListPanes(ctx); err == nil {
 		for _, p := range panes {
 			taken[p.SessionName] = true

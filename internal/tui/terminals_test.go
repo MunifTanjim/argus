@@ -211,19 +211,28 @@ func TestTerminalChangedReloads(t *testing.T) {
 func TestTerminalClientPane(t *testing.T) {
 	onArgus := "/tmp/tmux-501/argus,1,0"
 	local := api.Terminal{NodeID: "box", NodeLabel: "box"}
+	rexLocal := api.Terminal{ID: "block:1", NodeID: "box", NodeLabel: "box"}
 	for _, tc := range []struct {
-		name string
-		t    api.Terminal
-		env  string
-		want string
+		name     string
+		t        api.Terminal
+		tmuxEnv  string
+		rexBlock string
+		want     string
 	}{
-		{"same machine, argus server", local, onArgus, "%7"},
-		{"plain node", api.Terminal{}, onArgus, "%7"},
-		{"default server", local, "/tmp/tmux-501/default,1,0", ""},
-		{"other machine", api.Terminal{NodeID: "far", NodeLabel: "far"}, onArgus, ""},
-		{"not in tmux", local, "", ""},
+		{"same machine, argus server", local, onArgus, "", "%7"},
+		{"plain node", api.Terminal{}, onArgus, "", "%7"},
+		{"default server", local, "/tmp/tmux-501/default,1,0", "", ""},
+		{"other machine", api.Terminal{NodeID: "far", NodeLabel: "far"}, onArgus, "", ""},
+		{"not in tmux", local, "", "", ""},
+		{"rex terminal in rex", rexLocal, "", "block:me", "block:me"},
+		{"rex terminal through the gateway", api.Terminal{ID: "box:block:1", NodeID: "box", NodeLabel: "box"}, "", "block:me", "block:me"},
+		{"rex terminal in tmux inside rex", rexLocal, onArgus, "block:me", "block:me"},
+		{"rex terminal, not in rex", rexLocal, onArgus, "", ""},
+		{"rex terminal on another machine", api.Terminal{ID: "block:1", NodeID: "far", NodeLabel: "far"}, "", "block:me", ""},
+		{"tmux terminal, in rex only", api.Terminal{ID: "@3", NodeID: "box", NodeLabel: "box"}, "", "block:me", ""},
+		{"tmux terminal on argus tmux", api.Terminal{ID: "@3", NodeID: "box", NodeLabel: "box"}, onArgus, "block:me", "%7"},
 	} {
-		if got := terminalClientPane(tc.t, "box", tc.env, "%7"); got != tc.want {
+		if got := terminalClientPane(tc.t, "box", tc.tmuxEnv, "%7", tc.rexBlock); got != tc.want {
 			t.Errorf("%s: pane = %q, want %q", tc.name, got, tc.want)
 		}
 	}

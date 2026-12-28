@@ -62,6 +62,9 @@ type Node struct {
 	clients   map[session.TmuxServer]mux.Mux
 	// spawnServer is the private server that sessions.spawn and resume use.
 	spawnServer session.TmuxServer
+	// terminalServer holds the persistent terminals. It is empty when the node
+	// has no terminals.
+	terminalServer session.TmuxServer
 
 	// paneOf finds the mux pane an agent process runs in. agentPanes keeps its
 	// answers per process.
@@ -545,8 +548,8 @@ func lastActivity(ctx context.Context, c mux.Mux, paneID string) (time.Time, err
 	return r.LastClientActivity(ctx, paneID)
 }
 
-// tmuxOf returns c as a tmux client, for the features that only tmux has: the
-// live-terminal mirror and the persistent terminals.
+// tmuxOf returns c as a tmux client, for the feature that only tmux has: the
+// live-terminal mirror.
 func tmuxOf(c mux.Mux) (*tmux.Client, error) {
 	t, ok := c.(*tmux.Client)
 	if !ok {
@@ -605,7 +608,7 @@ func New() *Node {
 // muxChoice names where the node creates sessions and terminals.
 type muxChoice struct {
 	spawn     session.TmuxServer // the private server that sessions.spawn uses
-	terminals bool               // persistent terminals on the private tmux server
+	terminals session.TmuxServer // the server of the persistent terminals; empty means no terminals
 }
 
 // NewWithMux builds a Node over the muxes that cfg chooses. Each kind in
@@ -626,14 +629,25 @@ func NewWithMux(cfg config.MuxConfig, rexCfg config.RexConfig) *Node {
 	if cfg.Discovers(config.MuxRex) {
 		clients[session.TmuxServerRex] = rexmux.NewUser()
 	}
-	choice := muxChoice{spawn: session.TmuxServerArgus, terminals: cfg.TerminalKind() == config.MuxTmux}
+	spawnRex := cfg.SpawnKind() == config.MuxRex
+	termRex := cfg.TerminalKind() == config.MuxRex
+	choice := muxChoice{spawn: session.TmuxServerArgus}
+	if cfg.TerminalKind() == config.MuxTmux {
+		choice.terminals = session.TmuxServerArgus
+	}
 	if uses(config.MuxRex) {
-		// Only spawn starts the private server, so only spawn needs the rex
-		// CLI. Without it, argus still finds the sessions of a running server.
+		// Only spawn and terminals start the private server, so only they need
+		// the rex CLI. Without it, argus still finds the sessions of a running
+		// server.
 		bin := ""
-		if cfg.SpawnKind() == config.MuxRex {
+		if spawnRex || termRex {
 			bin = rexmux.FindBinary(rexCfg.Path)
+		}
+		if spawnRex {
 			choice.spawn = session.TmuxServerRexArgus
+		}
+		if termRex {
+			choice.terminals = session.TmuxServerRexArgus
 		}
 		clients[session.TmuxServerRexArgus] = rexmux.NewPrivate(bin)
 	}
@@ -643,7 +657,7 @@ func NewWithMux(cfg config.MuxConfig, rexCfg config.RexConfig) *Node {
 // newNode wires a Node over the given tmux clients. Exposed for tests that
 // inject isolated tmux servers.
 func newNode(clients map[session.TmuxServer]mux.Mux) *Node {
-	return newNodeWith(clients, muxChoice{spawn: session.TmuxServerArgus, terminals: true})
+	return newNodeWith(clients, muxChoice{spawn: session.TmuxServerArgus, terminals: session.TmuxServerArgus})
 }
 
 func newNodeWith(clients map[session.TmuxServer]mux.Mux, choice muxChoice) *Node {
@@ -672,8 +686,10 @@ func newNodeWith(clients map[session.TmuxServer]mux.Mux, choice muxChoice) *Node
 	if c, ok := clients[choice.spawn]; ok {
 		caps.SpawnSession = available(c)
 	}
-	if c, ok := clients[session.TmuxServerArgus]; ok && choice.terminals {
-		caps.Terminal = available(c)
+	if c, ok := clients[choice.terminals]; ok {
+		if _, ok := c.(mux.Terminals); ok {
+			caps.Terminal = available(c)
+		}
 	}
 
 	wakelock := host.NewWakelock("")
@@ -683,7 +699,7 @@ func newNodeWith(clients map[session.TmuxServer]mux.Mux, choice muxChoice) *Node
 
 	d := &Node{
 		reg: reg, uploads: newUploadStore(uploadDir(config.RuntimeDir, os.TempDir()), uploadMaxTotal, uploadTTL, time.Now),
-		clients: clients, spawnServer: choice.spawn, id: hostname, label: hostname,
+		clients: clients, spawnServer: choice.spawn, terminalServer: choice.terminals, id: hostname, label: hostname,
 		adapterList:  adapterList,
 		procTable:    procwalk.Snapshot,
 		agentPanes:   map[int]paneRef{},

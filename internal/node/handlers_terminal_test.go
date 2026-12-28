@@ -17,7 +17,6 @@ import (
 	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
-	"github.com/MunifTanjim/argus/internal/spawn"
 	"github.com/MunifTanjim/argus/internal/tmux"
 )
 
@@ -571,7 +570,7 @@ func TestTerminalOpenByTerminalIDEndsWhenTheShellExits(t *testing.T) {
 	if !waitExited(n, "t1", 10*time.Second) {
 		t.Fatal("the attach did not end when the shell exited")
 	}
-	if ws, _ := c.ListWindows(ctx, spawn.TerminalSession); len(ws) != 1 || ws[0].ID != b.ID {
+	if ws, _ := c.ListWindows(ctx, mux.TerminalSession); len(ws) != 1 || ws[0].ID != b.ID {
 		t.Fatalf("terminal windows = %+v, want only %s", ws, b.ID)
 	}
 }
@@ -593,8 +592,8 @@ func TestTerminalCloseKeepsTheTerminal(t *testing.T) {
 		t.Fatalf("list after close = %+v, want %s kept and not attached", got, a.ID)
 	}
 	names, _ := c.ListSessions(ctx)
-	if len(names) != 1 || names[0] != spawn.TerminalSession {
-		t.Errorf("sessions = %v, want only %s (mirror killed)", names, spawn.TerminalSession)
+	if len(names) != 1 || names[0] != mux.TerminalSession {
+		t.Errorf("sessions = %v, want only %s (mirror killed)", names, mux.TerminalSession)
 	}
 	if notesOf(n, api.MethodTerminalChanged) < 2 {
 		t.Error("want terminal.changed for create and for the attach end")
@@ -649,7 +648,7 @@ func TestTerminalOpenRefusesTheCallersOwnWindow(t *testing.T) {
 	d, c := terminalNode(t)
 	ctx := api.WithNotifier(context.Background(), newRecordingNotifier())
 	a := createTerminal(t, d)
-	ws, _ := c.ListWindows(ctx, spawn.TerminalSession)
+	ws, _ := c.ListWindows(ctx, mux.TerminalSession)
 	if len(ws) != 1 {
 		t.Fatal("want one terminal window")
 	}

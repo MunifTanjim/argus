@@ -15,6 +15,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/db"
 	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/projectreg"
+	"github.com/MunifTanjim/argus/internal/rexmux"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/tmux"
 )
@@ -47,6 +48,42 @@ func terminalNode(t *testing.T) (*Node, *tmux.Client) {
 		t.Skip("tmux unavailable")
 	}
 	return d, c
+}
+
+// rexTerminalNode returns a node whose only server is a throwaway private Rex
+// server that holds the terminals, with HOME on a temp dir.
+func rexTerminalNode(t *testing.T) *Node {
+	t.Helper()
+	m := privateRex(t)
+	// The codex adapter makes a socket under HOME, so HOME must be short.
+	home, err := filepath.EvalSymlinks(shortTempDir(t, "argus-home-"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	bin, err := buildArgus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rexmux.SetExecutableForTest(bin))
+	d := newNodeWith(map[session.TmuxServer]mux.Mux{session.TmuxServerRexArgus: m}, muxChoice{terminals: session.TmuxServerRexArgus})
+	t.Cleanup(d.bg.Stop)
+	if !d.caps.Terminal {
+		t.Fatal("caps.Terminal: got false for a private Rex server")
+	}
+	return d
+}
+
+// eachTerminalKind runs f in a subtest on a tmux terminal node and on a Rex
+// terminal node.
+func eachTerminalKind(t *testing.T, f func(t *testing.T, d *Node)) {
+	t.Run("tmux", func(t *testing.T) {
+		d, _ := terminalNode(t)
+		f(t, d)
+	})
+	t.Run("rex", func(t *testing.T) {
+		f(t, rexTerminalNode(t))
+	})
 }
 
 func listTerminals(t *testing.T, d *Node) []api.Terminal {
@@ -85,7 +122,10 @@ func notesOf(n *recordingNotifier, method string) int {
 }
 
 func TestTerminalCreateListRenameKill(t *testing.T) {
-	d, _ := terminalNode(t)
+	eachTerminalKind(t, testTerminalCreateListRenameKill)
+}
+
+func testTerminalCreateListRenameKill(t *testing.T, d *Node) {
 	ctx := context.Background()
 	if got := listTerminals(t, d); len(got) != 0 {
 		t.Fatalf("list before create = %+v, want empty", got)
@@ -122,7 +162,10 @@ func TestTerminalCreateInWorkspace(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
-	d, _ := terminalNode(t)
+	eachTerminalKind(t, testTerminalCreateInWorkspace)
+}
+
+func testTerminalCreateInWorkspace(t *testing.T, d *Node) {
 	ctx := context.Background()
 	sqlDB, err := db.Open(filepath.Join(t.TempDir(), "argus.db"))
 	if err != nil {
@@ -198,7 +241,10 @@ func TestTerminalManagementRefusesAgentWindows(t *testing.T) {
 }
 
 func TestTerminalChangesNotifyConnections(t *testing.T) {
-	d, _ := terminalNode(t)
+	eachTerminalKind(t, testTerminalChangesNotifyConnections)
+}
+
+func testTerminalChangesNotifyConnections(t *testing.T, d *Node) {
 	n := newRecordingNotifier()
 	d.registerConn(n)
 	a := createTerminal(t, d)
@@ -222,7 +268,10 @@ func TestTerminalListJSON(t *testing.T) {
 }
 
 func TestTerminalListKeepsCreationOrderAfterAKill(t *testing.T) {
-	d, _ := terminalNode(t)
+	eachTerminalKind(t, testTerminalListKeepsCreationOrderAfterAKill)
+}
+
+func testTerminalListKeepsCreationOrderAfterAKill(t *testing.T, d *Node) {
 	a := createTerminal(t, d)
 	b := createTerminal(t, d)
 	c := createTerminal(t, d)
