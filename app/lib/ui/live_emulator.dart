@@ -219,7 +219,12 @@ class _GhosttyEmulator implements LiveEmulator {
 
   final bool direct;
   final LiveSink sink;
-  final gt.TerminalController _controller = gt.TerminalController();
+  // tmux and Rex keep their own screen and redraw it after a resize. Rows that
+  // flterm pulls back from its scrollback are stale, such as a window border
+  // that tmux drew while the window was smaller than this view.
+  final gt.TerminalController _controller = gt.TerminalController(
+    config: const gt.TerminalConfig(resizePullScrollback: false),
+  );
   final _focusNode = FocusNode();
   final _dragFilter = TouchDragFilter();
   ({Offset at, bool focused})? _tap;
