@@ -61,10 +61,13 @@ func placeRows(t projectTreeComp) []projectsRow {
 
 type placesSource struct{}
 
-// items follow the tree: its order and its hidden and gone settings. The tree's
-// filter and folds do not apply.
+// items are Home, then the tree: its order and its hidden and gone settings.
+// The tree's filter and folds do not apply.
 func (placesSource) items(m model) []paletteItem {
-	var out []paletteItem
+	out := []paletteItem{{
+		id: "home", kind: paletteNode, marker: Icon.Home.Render(), label: "Home",
+		actions: []paletteAction{{name: "open", run: func(c *ctx) { c.homeList() }}},
+	}}
 	var node, nodeLabel, project, projectName string
 	for _, r := range placeRows(m.left.tree) {
 		id := placeID(r.kind, r.id)

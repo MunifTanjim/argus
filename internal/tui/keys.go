@@ -157,7 +157,7 @@ var projectsKeys = struct {
 	Target, DiffMode, Spawn, ToggleFiles                                            binding
 	SideTabPrev, SideTabNext, Refresh, Back                                         binding
 	Forget, AddProject                                                              binding
-	RunSetup, SetupLog, Palette, ToggleMouse, ToggleVerbose, Hover                  binding
+	RunSetup, SetupLog, Palette, ToggleMouse, ToggleVerbose, Hover, Home            binding
 }{
 	Up:            nb("prev", "<Up> k", "move"),
 	Down:          nb("next", "<Down> j", ""),
@@ -196,6 +196,7 @@ var projectsKeys = struct {
 	RunSetup:      nm("workspace rerun-setup", "S", "setup again"),
 	SetupLog:      nm("open setup-log", "L", "setup log"),
 	Palette:       nm("open palette", "<C-k>", "palette"),
+	Home:          nm("open home", "", "home"),
 	ToggleMouse:   nb("toggle mouse", "", "mouse"),
 	ToggleVerbose: nb("toggle verbose-transcript", "", "verbose transcript"),
 	Hover:         nm("hover", "K", "hover"),

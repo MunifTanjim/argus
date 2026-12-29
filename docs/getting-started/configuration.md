@@ -261,6 +261,9 @@ returns the value that its `run` returns, and gets `args`. The focus
 actions return `{ ok = true }` if the focused pane changed and
 `{ ok = false }` if not. The tab actions return `{ ok = true }` if the tab
 changed and `{ ok = false }` if not, for example if the pane has only one tab.
+`client.home.open` closes an open file and shows Home's session list. It
+returns `{ ok = true }` if the list was not already the only view, with the
+main pane focused and the tree cursor on the Home row.
 
 In these cases, the result is `nil` and the error tells why:
 

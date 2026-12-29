@@ -20,11 +20,11 @@
 │ goto bottom                G ^end    │                                           │
 │ goto top                   gg ^home  │                                           │
 │ help                       g?        │                                           │
+│ open home                            │                                           │
 │ open palette               ^k        │                                           │
 │ scroll down                ↓ j       │                                           │
 │ scroll half-page-down      ^d        │                                           │
 │ scroll half-page-up        ^u        │                                           │
 │ scroll page-down           ^f pgdown │                                           │
-│ scroll page-up             ^b pgup   │                                           │
 ╰──────────────────────────────────────╯───────────────────────────────────────────┴────────────────────────────────────
  : 

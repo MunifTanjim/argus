@@ -177,6 +177,7 @@ const (
 	actFlash
 	actRefreshSessions
 	actHome
+	actHomeList
 	actOpenRow
 	actFocusTree
 	actOpenSession
@@ -255,6 +256,10 @@ func (c *ctx) closeOverlays() { c.actions = append(c.actions, action{kind: actCl
 // home moves the tree cursor to the Home row and shows the view that Home
 // remembers.
 func (c *ctx) home() { c.actions = append(c.actions, action{kind: actHome}) }
+
+// homeList shows Home's session list from anywhere, whatever view Home showed
+// last.
+func (c *ctx) homeList() { c.actions = append(c.actions, action{kind: actHomeList}) }
 
 // openRow shows the view that tree row id remembers and focuses the main pane.
 func (c *ctx) openRow(id string) { c.actions = append(c.actions, action{kind: actOpenRow, id: id}) }
@@ -422,12 +427,29 @@ func (m model) leavesSingle(a action) bool {
 		return false
 	}
 	switch a.kind {
-	case actHome, actOpenRow, actGoToRow, actLeaveSession, actFocusTree:
+	case actHome, actHomeList, actOpenRow, actGoToRow, actLeaveSession, actFocusTree:
 		return true
 	case actOpenSession:
 		return a.id != m.single
 	}
 	return false
+}
+
+// showHomeList shows Home's session list as the only main view, with
+// the tree cursor on the Home row and the main pane focused.
+func (m *model) showHomeList() tea.Cmd {
+	home := m.homePane()
+	m.left.tree.cursor = 0
+	cmd := m.resetMain(func() component { return home })
+	m.focused = mainPane
+	return cmd
+}
+
+// atHomeList reports whether Home's session list is the only main view, with
+// the main pane focused and the tree cursor on the Home row.
+func atHomeList(m model) bool {
+	_, home := m.baseComp().(homeComp)
+	return home && len(m.main) == 1 && m.focused == mainPane && m.left.tree.cursor == 0
 }
 
 func (m *model) apply(c *ctx) tea.Cmd {
@@ -459,11 +481,7 @@ func (m *model) apply(c *ctx) tea.Cmd {
 				m.main = m.main.removeAt(i)
 			}
 		case actCloseOverlays:
-			b := m.baseTop()
-			for _, comp := range m.main[b:] {
-				cmds = append(cmds, comp.close(c))
-			}
-			m.main = m.main[:b:b]
+			cmds = append(cmds, m.closeOverlays(c))
 		case actCloseScreen:
 			if i := m.screenAt(a.id); i >= 0 {
 				cmds = append(cmds, m.main[i].close(c))
@@ -487,6 +505,8 @@ func (m *model) apply(c *ctx) tea.Cmd {
 		case actHome:
 			m.left.tree.cursor = 0
 			cmds = append(cmds, m.openRow(homeRowID))
+		case actHomeList:
+			cmds = append(cmds, m.closeOverlays(c), m.showHomeList())
 		case actOpenRow:
 			cmds = append(cmds, m.openRow(a.id))
 		case actGoToRow:
@@ -518,12 +538,10 @@ func (m *model) apply(c *ctx) tea.Cmd {
 			// restores the view Home remembers, which can be this session.
 			if listed {
 				cmds = append(cmds, m.showWorkspace(c, a.id))
+				m.focused = mainPane
 			} else {
-				home := m.homePane()
-				m.left.tree.cursor = 0
-				cmds = append(cmds, m.resetMain(func() component { return home }))
+				cmds = append(cmds, m.showHomeList())
 			}
-			m.focused = mainPane
 		case actOpenWorkspace:
 			cmds = append(cmds, m.showWorkspace(c, a.id))
 			m.focused = mainPane
@@ -594,6 +612,17 @@ func (m *model) baseComp() component {
 		return m.main[i-1]
 	}
 	return nil
+}
+
+// closeOverlays closes the layers over the base view, such as an open file.
+func (m *model) closeOverlays(c *ctx) tea.Cmd {
+	b := m.baseTop()
+	var cmds []tea.Cmd
+	for _, comp := range m.main[b:] {
+		cmds = append(cmds, comp.close(c))
+	}
+	m.main = m.main[:b:b]
+	return tea.Batch(cmds...)
 }
 
 // underOverlays keeps an open file across a switch of the component under it,

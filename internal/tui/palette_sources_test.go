@@ -99,7 +99,7 @@ func itemByID(items []paletteItem, id string) (paletteItem, bool) {
 
 func TestPlacesSourceWithOneNode(t *testing.T) {
 	items := placesSource{}.items(projectsTestModel())
-	want := []string{"node:n1", "project:n1:p1", "ws:n1:w1", "ws:n1:w2"}
+	want := []string{"home", "node:n1", "project:n1:p1", "ws:n1:w1", "ws:n1:w2"}
 	if got := itemIDs(items); !slices.Equal(got, want) {
 		t.Fatalf("ids = %v, want %v", got, want)
 	}
