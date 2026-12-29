@@ -126,6 +126,10 @@ func (m model) focusKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		}
 		m.flash = "checking " + gatewayTarget.label + " for an upgrade"
 		return m, m.upgradeCheckCmd(gatewayTarget), true
+	case !m.bare() && m.matches(msg, projectsKeys.Home):
+		c := &ctx{m: &m}
+		c.homeList()
+		return m, m.apply(c), true
 	case !m.bare() && m.matches(msg, settingsKeys.Open):
 		if m.settings == nil {
 			m.flash = "settings unavailable"
@@ -340,7 +344,7 @@ func (m *model) focusCommands() []binding {
 		out = append(out, pk.Next, pk.Prev)
 	}
 	if !m.bare() {
-		out = append(out, k.ToggleSidebar, k.ToggleFiles)
+		out = append(out, k.ToggleSidebar, k.ToggleFiles, k.Home)
 	}
 	out = append(out, k.Palette, k.ToggleMouse, k.ToggleVerbose)
 	if !m.bare() {

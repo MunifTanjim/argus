@@ -137,6 +137,7 @@ var helpEntries = []helpEntry{
 	{"sidebar narrower", helpPane, "narrow sidebar"},
 
 	{"open palette", helpGeneral, "open palette"},
+	{"open home", helpGeneral, "go to Home"},
 	{"settings", helpGeneral, "settings"},
 	{"toggle mouse", helpGeneral, "toggle mouse"},
 	{"toggle verbose-transcript", helpGeneral, "toggle verbose transcript"},

@@ -333,6 +333,7 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `next prompt` |  | transcript | `}` |  |
 | `node wakelock` |  | node, project-tree |  | `w` |
 | `open` |  | add-project, changes, file-tree, history, home, project-tree, sidebar-sessions, spawn, terminals, transcript, workspace | `<CR>` |  |
+| `open home` | `client.home.open` | changes, file, file-tree, history, home, logs, node, project, project-tree, settings, sidebar-sessions, terminals, transcript, visual, workspace |  |  |
 | `open live-screen` |  | session-dock, transcript |  | `<C-t>` |
 | `open palette` |  | changes, file, file-tree, history, home, logs, node, project, project-tree, settings, sidebar-sessions, terminals, transcript, visual, workspace |  | `<C-k>` |
 | `open setup-log` |  | project-tree, workspace |  | `L` |

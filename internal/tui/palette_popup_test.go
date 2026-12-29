@@ -229,13 +229,15 @@ func TestPalettePasteFilters(t *testing.T) {
 	}
 }
 
-// With nothing to list, enter does nothing.
+// With nothing to list, enter does nothing. Home is always listed, so a query
+// leaves the list empty.
 func TestPaletteEmptyShowsNoMatches(t *testing.T) {
 	m := homeTestModel()
 	m.sessions = map[string]session.Session{}
 	m.order = nil
 	m.left.tree.data = nil
 	m = openPaletteIn(m)
+	m, _ = upd(m, tea.PasteMsg{Content: "zzz"})
 	if !strings.Contains(ansi.Strip(m.View().Content), "no matches") {
 		t.Error("an empty palette must show \"no matches\"")
 	}
