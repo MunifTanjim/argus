@@ -19,6 +19,7 @@ const Set<String> pushFanoutMethods = {
 /// Methods carrying a composite session_id the client splits and routes to a node.
 const Set<String> sessionAddressed = {
   'sessions.transcriptView', 'sessions.toolDetail', 'sessions.capture', 'sessions.input',
+  'file.upload',
   'sessions.key', 'sessions.respond', 'sessions.kill', 'sessions.changedFiles',
   'sessions.fileDiff', 'sessions.commits', 'sessions.commitFiles', 'sessions.focus',
   'session.rename', 'session.prompt.complete', 'session.descendant.count', 'sessions.tasks',

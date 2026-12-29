@@ -10,7 +10,7 @@ import '../state/tool_detail.dart';
 import 'history_details.dart';
 import 'history_format.dart';
 import 'resume_action.dart';
-import 'session_composer.dart' show dockPadding;
+import 'session_composer.dart' show Dock;
 import 'theme.dart';
 import 'top_bar.dart';
 import 'transcript_feed.dart';
@@ -92,9 +92,11 @@ class _HistoryTranscriptScreenState
         ),
       ),
       // top:false — AppBar insets the top; bottom safe-area keeps the feed
-      // clear of the system navigation bar (e.g. Android 3-button nav).
+      // clear of the system navigation bar (e.g. Android 3-button nav). The
+      // resume bar clears it itself (see Dock).
       body: SafeArea(
         top: false,
+        bottom: !canResume,
         child: Column(
           children: [
             Expanded(child: _buildBody()),
@@ -159,8 +161,7 @@ class _ResumeBar extends StatelessWidget {
     ].join(' · ');
     return Material(
       color: t.canvas,
-      child: Padding(
-        padding: dockPadding,
+      child: Dock(
         child: Semantics(
           button: true,
           label: 'Resume',

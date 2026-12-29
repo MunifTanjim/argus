@@ -7,17 +7,26 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:argus/core/result.dart';
+import 'package:argus/data/image_source.dart';
 import 'package:argus/data/session_repository.dart';
 import 'package:argus/models/enums.dart';
 import 'package:argus/models/session.dart';
 import 'package:argus/state/appearance.dart';
+import 'package:argus/state/draft_images.dart';
 import 'package:argus/state/grouping.dart';
+import 'package:argus/state/image_attach.dart';
+import 'package:argus/state/prompt_drafts.dart';
 import 'package:argus/state/voice.dart';
+import 'package:argus/ui/image_pill.dart';
 import 'package:argus/ui/interaction_panel.dart';
+import 'package:argus/ui/model_popover.dart';
 import 'package:argus/ui/prompt_completion.dart';
 import 'package:argus/ui/session_composer.dart';
 import 'package:argus/ui/theme.dart';
+import 'package:argus/ui/usage_format.dart';
+import 'package:argus/ui/voice_input_field.dart';
 import '../support/fake_session_repository.dart';
+import '../support/tiny_png.dart';
 import '../support/voice_fakes.dart';
 
 class _Recording extends FakeSessionRepository {
@@ -92,8 +101,10 @@ Session _s({
   List<Map<String, dynamic>>? subagents,
   List<Map<String, dynamic>>? shells,
   bool? canPrompt,
+  bool canAttachImage = false,
 }) =>
     Session.fromJson({
+      'can_attach_image': canAttachImage,
       'id': 'n:%1',
       'agent': agent,
       'status': status,
@@ -114,23 +125,83 @@ Session _s({
     });
 
 Future<void> _pump(WidgetTester t, Session s, SessionRepository repo,
-        {ProviderContainer? container,
-        String? notice,
-        VoidCallback? onSent}) =>
-    t.pumpWidget(UncontrolledProviderScope(
-      container: container ??
-          ProviderContainer(
-              overrides: [sessionRepositoryProvider.overrideWithValue(repo)]),
-      child: MaterialApp(
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.bottomCenter,
-            child: SessionComposer(
-                session: s, inputNotice: notice, onSent: onSent),
-          ),
-        ),
-      ),
-    ));
+    {ProviderContainer? container,
+    String? notice,
+    VoidCallback? onSent,
+    MediaQueryData Function(MediaQueryData)? media}) {
+  Widget body = Align(
+    alignment: Alignment.bottomCenter,
+    child: SessionComposer(session: s, inputNotice: notice, onSent: onSent),
+  );
+  if (media != null) {
+    final child = body;
+    body = Builder(
+      builder: (context) =>
+          MediaQuery(data: media(MediaQuery.of(context)), child: child),
+    );
+  }
+  return t.pumpWidget(UncontrolledProviderScope(
+    container: container ??
+        ProviderContainer(
+            overrides: [sessionRepositoryProvider.overrideWithValue(repo)]),
+    child: MaterialApp(home: Scaffold(body: body)),
+  ));
+}
+
+/// The summary that shows every part of the model chip.
+const _fullSummary = <String, dynamic>{
+  'model_name': 'Opus 5.5',
+  'effort': 'high',
+  'has_context': true,
+  'context_pct': 42,
+  'tokens': 84000,
+  'has_cost': true,
+  'cost_usd': 1.234,
+};
+
+/// The model chip's texts for [_fullSummary], longest first.
+const _chipSteps = [
+  'Opus 5.5 · high · 84.0k (42%) · \$1.23',
+  'Opus 5.5 · high · 84.0k · \$1.23',
+  'Opus 5.5 · high · 84.0k',
+  'Opus 5.5 · high',
+  'Opus 5.5',
+];
+
+/// The model chip's texts for [s], longest first.
+List<String> _chipTexts(Summary? s) => [
+      for (final l in modelLines(s, ArgusTokens.fallback))
+        metaSpan(l, ArgusTokens.fallback).toPlainText(),
+    ];
+
+/// A toolbar button's drawn circle, not the larger tap target around it.
+Rect _drawnButton(WidgetTester t, IconData icon) => Rect.fromCenter(
+      center: t.getCenter(find.byIcon(icon)),
+      width: toolbarButtonSize,
+      height: toolbarButtonSize,
+    );
+
+class _ImageRepo extends _Recording with RecordingImageRepo {}
+
+ProviderContainer _imgContainer(SessionRepository repo, {int picks = 1}) {
+  final c = ProviderContainer(overrides: [
+    sessionRepositoryProvider.overrideWithValue(repo),
+    pickImagesProvider.overrideWithValue(
+        () async => List.filled(picks, tinyPng)),
+  ]);
+  addTearDown(c.dispose);
+  return c;
+}
+
+AttachTextController _ctl(WidgetTester t) =>
+    t.widget<TextField>(find.byType(TextField)).controller!
+        as AttachTextController;
+
+Future<void> _pick(WidgetTester t) async {
+  await t.tap(find.byTooltip('Attach image'));
+  await t.pump();
+  await t.pump();
+}
 
 void main() {
   test('labels', () {
@@ -161,10 +232,7 @@ void main() {
             _s(status: 'awaiting_input', interaction: {'kind': 'question'}),
             now),
         'Question');
-    String line(Summary? s) {
-      final parts = modelParts(s, ArgusTokens.fallback);
-      return modelLine(parts, parts.length, ArgusTokens.fallback).toPlainText();
-    }
+    String line(Summary? s) => _chipTexts(s).first;
 
     expect(line(const Summary(modelName: 'Opus 5.5', effort: 'high')),
         'Opus 5.5 · high');
@@ -212,9 +280,11 @@ void main() {
     expect(gap(), empty);
   });
 
-  testWidgets('the model chip has even space to its left, top, and bottom', (
-    t,
-  ) async {
+  // The space between the composer box's edge and its contents.
+  const inset = 12.0;
+
+  testWidgets('the text, the model chip, and Send are even from the box edges',
+      (t) async {
     await _pump(
       t,
       _s(summary: {'model_name': 'Opus 4.8', 'effort': 'high'}),
@@ -223,10 +293,48 @@ void main() {
     await t.enterText(find.byType(TextField), 'next task');
     await t.pumpAndSettle();
     final box = t.getRect(find.byKey(const Key('composer-box')));
-    final chip = t.getRect(find.byKey(const Key('model-chip')));
     final text = t.getRect(find.byType(EditableText));
-    final left = chip.left - box.left;
-    expect([chip.top - text.bottom, box.bottom - chip.bottom], [left, left]);
+    final chip = t.getRect(find.byKey(const Key('model-chip')));
+    final send = _drawnButton(t, Icons.send);
+    expect([text.left - box.left, text.top - box.top], [inset, inset]);
+    expect(chip.left - box.left, inset);
+    expect([box.right - send.right, box.bottom - send.bottom], [inset, inset]);
+  });
+
+  for (final (system, bottom) in [(0.0, 8.0), (4.0, 8.0), (34.0, 34.0)]) {
+    testWidgets(
+        'the dock is 8 px around the box; a $system px system inset '
+        'makes the bottom $bottom px', (t) async {
+      await _pump(t, _s(), _Recording(),
+          media: (m) => m.copyWith(padding: EdgeInsets.only(bottom: system)));
+      final dock = t.getRect(find.byType(SessionComposer));
+      final box = t.getRect(find.byKey(const Key('composer-box')));
+      expect(
+        [
+          box.left - dock.left,
+          box.top - dock.top,
+          dock.right - box.right,
+          dock.bottom - box.bottom,
+        ],
+        [8, 8, 8, bottom],
+      );
+    });
+  }
+
+  testWidgets('the cursor follows the text size, scaled with it', (t) async {
+    await _pump(t, _s(), _Recording(),
+        media: (m) => m.copyWith(textScaler: const TextScaler.linear(1.5)));
+    // 1.5 × 18 dp: a little taller than the 16 px text.
+    expect(t.widget<TextField>(find.byType(TextField)).cursorHeight, 27);
+  });
+
+  testWidgets('the + button is as far from the box edges as Send', (t) async {
+    await _pump(t, _s(canAttachImage: true), _Recording());
+    await t.enterText(find.byType(TextField), 'next task');
+    await t.pumpAndSettle();
+    final box = t.getRect(find.byKey(const Key('composer-box')));
+    final add = _drawnButton(t, Icons.add);
+    expect([add.left - box.left, box.bottom - add.bottom], [inset, inset]);
   });
 
   testWidgets('a sent prompt reports onSent', (t) async {
@@ -611,26 +719,12 @@ void main() {
     expect(find.text('second'), findsOneWidget);
   });
 
-  testWidgets('the model chip drops parts in the TUI order, never truncating',
+  testWidgets('the model chip drops parts in order, never truncating',
       (t) async {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    final s = _s(summary: {
-      'model_name': 'Opus 5.5',
-      'effort': 'high',
-      'has_context': true,
-      'context_pct': 42,
-      'tokens': 84000,
-      'has_cost': true,
-      'cost_usd': 1.234,
-    });
-    const steps = [
-      'Opus 5.5 · high · 84.0k (42%) · \$1.23',
-      'Opus 5.5 · high · 84.0k (42%)',
-      'Opus 5.5 · high',
-      'Opus 5.5',
-      null,
-    ];
+    final s = _s(summary: _fullSummary);
+    const steps = [..._chipSteps, null];
     final seen = <int>[];
     for (var w = 800.0; w >= 200; w -= 4) {
       t.view.physicalSize = Size(w, 800);
@@ -929,27 +1023,39 @@ void main() {
     });
   });
 
+  test('the model chip drops the percentage before the cost', () {
+    List<String> lines(Map<String, dynamic> summary) =>
+        _chipTexts(_s(summary: summary).summary);
+    expect(
+      lines(_fullSummary),
+      [..._chipSteps, ''],
+    );
+    // A percentage alone is the whole usage; the cost goes first.
+    expect(
+      lines({
+        'model_name': 'Opus 5.5',
+        'has_context': true,
+        'context_pct': 42,
+        'has_cost': true,
+        'cost_usd': 1.234,
+      }),
+      ['Opus 5.5 · 42% · \$1.23', 'Opus 5.5 · 42%', 'Opus 5.5', ''],
+    );
+  });
+
   testWidgets('the model chip drops a part only when it does not fit',
       (t) async {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    final s = _s(summary: {
-      'model_name': 'Opus 5.5',
-      'effort': 'high',
-      'has_context': true,
-      'context_pct': 42,
-      'tokens': 84000,
-      'has_cost': true,
-      'cost_usd': 1.234,
-    });
-    final parts = modelParts(s.summary, ArgusTokens.fallback);
+    final s = _s(summary: _fullSummary);
+    final lines = modelLines(s.summary, ArgusTokens.fallback);
     // The style the chip draws with: the theme default merged with its own.
     TextStyle? drawn;
-    double width(int n) {
+    double width(List<ModelPart> line) {
       final p = TextPainter(
         text: TextSpan(
             style: drawn,
-            children: [modelLine(parts, n, ArgusTokens.fallback)]),
+            children: [metaSpan(line, ArgusTokens.fallback)]),
         textDirection: TextDirection.ltr,
       )..layout();
       final w = p.width;
@@ -964,11 +1070,12 @@ void main() {
       await t.pump();
       await t.pump(const Duration(milliseconds: 200));
       final room = t.getSize(find.byKey(const Key('model-chip-slot'))).width;
-      var shown = 0;
-      for (var n = parts.length; n > 0; n--) {
-        final text = modelLine(parts, n, ArgusTokens.fallback).toPlainText();
+      var shown = lines.length - 1;
+      for (final (i, l) in lines.indexed) {
+        if (l.isEmpty) break;
+        final text = metaSpan(l, ArgusTokens.fallback).toPlainText();
         if (find.text(text).evaluate().isNotEmpty) {
-          shown = n;
+          shown = i;
           break;
         }
       }
@@ -979,8 +1086,8 @@ void main() {
             .style
             .merge(t.widget<Text>(chipText).style);
       }
-      if (shown < parts.length && drawn != null) {
-        expect(width(shown + 1) + 2 * 8 + 2, greaterThan(room),
+      if (shown > 0 && drawn != null) {
+        expect(width(lines[shown - 1]) + 2 * 8 + 2, greaterThan(room),
             reason: 'width $w dropped a part that fits');
       }
     }
@@ -994,15 +1101,7 @@ void main() {
   });
 
   group('with voice on', () {
-    final s = _s(summary: {
-      'model_name': 'Opus 5.5',
-      'effort': 'high',
-      'has_context': true,
-      'context_pct': 42,
-      'tokens': 84000,
-      'has_cost': true,
-      'cost_usd': 1.234,
-    });
+    final s = _s(summary: _fullSummary);
 
     Future<ProviderContainer> voiceOn(WidgetTester t, _Recording repo,
         {Session? session}) async {
@@ -1096,5 +1195,344 @@ void main() {
     await t.pump();
     expect(find.byKey(const Key('voice-input')), findsNothing);
     expect(find.byIcon(Icons.send), findsNothing);
+  });
+
+  group('image attachments', () {
+    testWidgets('the attach button shows only for sessions that take images',
+        (t) async {
+      await _pump(t, _s(), _ImageRepo());
+      expect(find.byTooltip('Attach image'), findsNothing);
+      await _pump(t, _s(canAttachImage: true), _ImageRepo(),
+          container: _imgContainer(_ImageRepo()));
+      expect(find.byTooltip('Attach image'), findsOneWidget);
+    });
+
+    testWidgets('picking inserts a pill at the cursor', (t) async {
+      final repo = _ImageRepo();
+      await _pump(t, _s(canAttachImage: true), repo,
+          container: _imgContainer(repo));
+      _ctl(t).value = const TextEditingValue(
+          text: 'ab', selection: TextSelection.collapsed(offset: 1));
+      await t.pump();
+      await _pick(t);
+      expect(_field(t), 'a${imageChar(1)}b');
+      expect(find.byType(ImagePill), findsOneWidget);
+      expect(repo.uploads.length, 1);
+    });
+
+    testWidgets('Send with a pill sends wire text and attachments',
+        (t) async {
+      final repo = _ImageRepo();
+      await _pump(t, _s(canAttachImage: true), repo,
+          container: _imgContainer(repo));
+      await t.enterText(find.byType(TextField), 'look ');
+      await _pick(t);
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.byTooltip('Send'));
+      await t.pumpAndSettle();
+      final (id, text, ids) = repo.imageSends.single;
+      expect(id, 'n:%1');
+      expect(text, 'look [Image #1]');
+      expect(ids, ['u1']);
+      expect(repo.inputs, isEmpty);
+      expect(_field(t), isEmpty);
+    });
+
+    testWidgets('Send waits for the upload and shows the waiting state',
+        (t) async {
+      final repo = _ImageRepo()..hold = Completer<void>();
+      await _pump(t, _s(canAttachImage: true), repo,
+          container: _imgContainer(repo));
+      await t.enterText(find.byType(TextField), 'look ');
+      await _pick(t);
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.byTooltip('Send'));
+      await t.pump();
+      expect(find.text('waiting for image…'), findsOneWidget);
+      expect(t.widget<TextField>(find.byType(TextField)).readOnly, isTrue);
+      expect(repo.imageSends, isEmpty);
+      repo.hold!.complete();
+      await t.pumpAndSettle();
+      expect(repo.imageSends.length, 1);
+      expect(t.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
+    });
+
+    testWidgets('a failed send shows the error and keeps the draft and pills',
+        (t) async {
+      final repo = _ImageRepo()..sendResult = Result.error(Exception('busy'));
+      await _pump(t, _s(canAttachImage: true), repo,
+          container: _imgContainer(repo));
+      await t.enterText(find.byType(TextField), 'look ');
+      await _pick(t);
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.byTooltip('Send'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('busy'), findsOneWidget);
+      expect(_field(t), 'look ${imageChar(1)}');
+      expect(find.byType(ImagePill), findsOneWidget);
+    });
+
+    testWidgets('a draft with an unknown image char loads without it',
+        (t) async {
+      final repo = _ImageRepo();
+      final c = _imgContainer(repo);
+      c.read(promptDraftsProvider.notifier).set('n:%1', 'x${imageChar(5)}');
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      expect(_field(t), 'x');
+    });
+
+    testWidgets('a send error from while the composer was away shows on return',
+        (t) async {
+      final repo = _ImageRepo()..sendResult = Result.error(Exception('busy'));
+      final c = _imgContainer(repo);
+      final nt = c.read(draftImagesProvider.notifier);
+      nt.add('n:%1', tinyPng);
+      await nt.send('n:%1', 'x ${imageChar(1)}');
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await t.pump();
+      expect(find.textContaining('busy'), findsOneWidget);
+      expect(nt.takeNotices('n:%1').error, isNull);
+    });
+
+    testWidgets('tapping a failed pill offers retry and remove', (t) async {
+      final repo = _ImageRepo();
+      final c = _imgContainer(repo);
+      final nt = c.read(draftImagesProvider.notifier);
+      nt.add('n:%1', Uint8List.fromList([1, 2, 3]));
+      c.read(promptDraftsProvider.notifier).set('n:%1', 'a${imageChar(1)}');
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await t.tap(find.byType(ImagePill));
+      await t.pumpAndSettle();
+      expect(find.text('not a PNG, JPEG, GIF, or WebP image'), findsOneWidget);
+      await t.tap(find.text('Remove'));
+      await t.pumpAndSettle();
+      expect(_field(t), 'a');
+      expect(nt.of('n:%1').images, isEmpty);
+    });
+  });
+
+  group('image review fixes', () {
+    testWidgets('coming back during a send shows the result and clears the field',
+        (t) async {
+      final repo = _ImageRepo()..hold = Completer<void>();
+      final c = _imgContainer(repo);
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await t.enterText(find.byType(TextField), 'look ');
+      await _pick(t);
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.byTooltip('Send'));
+      await t.pump();
+      // Leave the screen, then come back while the upload still runs.
+      await t.pumpWidget(const SizedBox());
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await t.pump();
+      expect(_field(t), 'look ${imageChar(1)}');
+      repo.hold!.complete();
+      await t.pumpAndSettle();
+      expect(repo.imageSends.length, 1);
+      expect(_field(t), isEmpty);
+      await t.enterText(find.byType(TextField), '');
+      await t.pump();
+      expect(repo.inputs, isEmpty);
+    });
+
+    testWidgets('coming back during a send shows a failure', (t) async {
+      final repo = _ImageRepo()
+        ..hold = Completer<void>()
+        ..sendResult = Result.error(Exception('busy'));
+      final c = _imgContainer(repo);
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await t.enterText(find.byType(TextField), 'look ');
+      await _pick(t);
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.byTooltip('Send'));
+      await t.pump();
+      await t.pumpWidget(const SizedBox());
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await t.pump();
+      repo.hold!.complete();
+      await t.pumpAndSettle();
+      expect(find.textContaining('busy'), findsOneWidget);
+      expect(_field(t), 'look ${imageChar(1)}');
+      expect(find.byType(ImagePill), findsOneWidget);
+    });
+
+    testWidgets('a text-only send drops orphan image markers', (t) async {
+      final repo = _ImageRepo();
+      await _pump(t, _s(canAttachImage: true), repo,
+          container: _imgContainer(repo));
+      await t.enterText(find.byType(TextField), 'hi${imageChar(9)}');
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.byTooltip('Send'));
+      await t.pumpAndSettle();
+      expect(repo.inputs.single, ['n:%1', 'hi']);
+    });
+
+    testWidgets('a field of only orphan markers does not send', (t) async {
+      final repo = _ImageRepo();
+      await _pump(t, _s(canAttachImage: true), repo,
+          container: _imgContainer(repo));
+      await t.enterText(find.byType(TextField), imageChar(9));
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.byTooltip('Send'));
+      await t.pumpAndSettle();
+      expect(repo.inputs, isEmpty);
+    });
+
+    testWidgets('remove keeps the cursor', (t) async {
+      final repo = _ImageRepo();
+      final c = _imgContainer(repo);
+      c.read(draftImagesProvider.notifier).add('n:%1', Uint8List(0));
+      c.read(promptDraftsProvider.notifier).set('n:%1', 'a${imageChar(1)}b');
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      _ctl(t).selection = const TextSelection.collapsed(offset: 3);
+      await t.tap(find.byType(ImagePill));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Remove'));
+      await t.pumpAndSettle();
+      expect(_field(t), 'ab');
+      expect(_ctl(t).selection, const TextSelection.collapsed(offset: 2));
+    });
+
+    testWidgets('a second tap on attach while picking opens one picker',
+        (t) async {
+      final repo = _ImageRepo();
+      final gate = Completer<List<Uint8List>>();
+      var calls = 0;
+      final c = ProviderContainer(overrides: [
+        sessionRepositoryProvider.overrideWithValue(repo),
+        pickImagesProvider.overrideWithValue(() {
+          calls++;
+          return gate.future;
+        }),
+      ]);
+      addTearDown(c.dispose);
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await t.tap(find.byTooltip('Attach image'));
+      await t.tap(find.byTooltip('Attach image'));
+      gate.complete([tinyPng]);
+      await t.pump();
+      await t.pump();
+      expect(calls, 1);
+      expect(find.byType(ImagePill), findsOneWidget);
+    });
+
+    testWidgets('a picker error shows a message', (t) async {
+      final repo = _ImageRepo();
+      final c = ProviderContainer(overrides: [
+        sessionRepositoryProvider.overrideWithValue(repo),
+        pickImagesProvider
+            .overrideWithValue(() async => throw Exception('no access')),
+      ]);
+      addTearDown(c.dispose);
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await t.tap(find.byTooltip('Attach image'));
+      await t.pump();
+      await t.pump();
+      expect(find.textContaining('no access'), findsOneWidget);
+    });
+
+    testWidgets('a long model name does not overflow the popover', (t) async {
+      await _pump(
+          t,
+          _s(summary: {
+            'model_name': 'A very long model name that goes on and on',
+            'effort': 'high',
+          }),
+          _Recording());
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      expect(t.takeException(), isNull);
+    });
+  });
+
+  group('second review fixes', () {
+    testWidgets('a text-only send drops the draft images', (t) async {
+      final repo = _ImageRepo();
+      final c = _imgContainer(repo);
+      c.read(draftImagesProvider.notifier).add('n:%1', tinyPng);
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await t.enterText(find.byType(TextField), 'hi');
+      await t.pump(const Duration(milliseconds: 200));
+      await t.tap(find.byTooltip('Send'));
+      await t.pumpAndSettle();
+      expect(repo.inputs.single, ['n:%1', 'hi']);
+      expect(c.read(draftImagesProvider.notifier).of('n:%1').images, isEmpty);
+    });
+
+    testWidgets('a pick past the image limit keeps what fit and says so',
+        (t) async {
+      final repo = _ImageRepo();
+      final c = _imgContainer(repo, picks: 2);
+      final nt = c.read(draftImagesProvider.notifier);
+      for (var i = 0; i < maxImageNumber - 1; i++) {
+        nt.add('n:%9', tinyPng);
+      }
+      await _pump(t, _s(canAttachImage: true), repo, container: c);
+      await _pick(t);
+      expect(find.byType(ImagePill), findsOneWidget);
+      expect(find.textContaining('at most'), findsOneWidget);
+    });
+  });
+
+  group('model popover', () {
+    testWidgets('tapping the model chip opens the popover with every part',
+        (t) async {
+      await _pump(t, _s(summary: _fullSummary), _Recording());
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      final pop = find.byKey(const Key('model-popover'));
+      expect(pop, findsOneWidget);
+      expect(find.byType(ModelPopover), findsOneWidget);
+      for (final text in ['Opus 5.5', 'high', '84.0k · 42%', r'$1.23']) {
+        expect(find.descendant(of: pop, matching: find.text(text)),
+            findsOneWidget,
+            reason: text);
+      }
+    });
+
+    testWidgets('a tap outside closes the popover', (t) async {
+      await _pump(t, _s(summary: _fullSummary), _Recording());
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      await t.tapAt(const Offset(5, 5));
+      await t.pump();
+      expect(find.byKey(const Key('model-popover')), findsNothing);
+    });
+
+    testWidgets('a second tap on the chip closes the popover', (t) async {
+      await _pump(t, _s(summary: _fullSummary), _Recording());
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      expect(find.byKey(const Key('model-popover')), findsNothing);
+    });
+
+    testWidgets(
+        'the chip still drops parts in the TUI order with the attach button',
+        (t) async {
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final s = _s(summary: _fullSummary, canAttachImage: true);
+      final seen = <String>[];
+      for (var w = 800.0; w >= 200; w -= 8) {
+        t.view.physicalSize = Size(w, 800);
+        await _pump(t, s, _ImageRepo(), container: _imgContainer(_ImageRepo()));
+        await t.pump();
+        expect(t.takeException(), isNull, reason: 'width $w');
+        final chip = find.byKey(const Key('model-chip'));
+        final text = chip.evaluate().isEmpty
+            ? ''
+            : t
+                .widget<RichText>(
+                    find.descendant(of: chip, matching: find.byType(RichText)))
+                .text
+                .toPlainText();
+        if (seen.isEmpty || seen.last != text) seen.add(text);
+      }
+      expect(seen.first, _chipSteps.first);
+      expect(seen, contains('Opus 5.5 · high'));
+    });
   });
 }

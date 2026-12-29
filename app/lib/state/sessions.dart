@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/registry_event.dart';
 import '../models/session.dart';
+import 'draft_images.dart';
 import 'prompt_drafts.dart';
 
 List<Session> parseSessions(Object? raw) => (raw as List? ?? const [])
@@ -24,8 +25,10 @@ class SessionsNotifier extends Notifier<Map<String, Session>> {
 
   Session? session(String id) => state[id];
 
-  void _pruneDrafts() =>
-      ref.read(promptDraftsProvider.notifier).retain(state.keys);
+  void _pruneDrafts() {
+    ref.read(promptDraftsProvider.notifier).retain(state.keys);
+    ref.read(draftImagesProvider.notifier).retain(state.keys);
+  }
 
   void replaceAll(Iterable<Session> sessions) {
     state = {for (final s in sessions) s.id: s};

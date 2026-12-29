@@ -69,6 +69,9 @@ dependencies:
   # Compares server/node versions against the app's minimums (state/compat.dart).
   pub_semver: ^2.2.0
   cbor: ^6.5.1
+  # The system photo picker for image attachments (data/image_source.dart);
+  # no camera.
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:

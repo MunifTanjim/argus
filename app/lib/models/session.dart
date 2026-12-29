@@ -287,6 +287,9 @@ class Session {
   /// signal for allowing a send.
   final bool canPrompt;
 
+  /// Node-computed: the session takes image attachments with a prompt.
+  final bool canAttachImage;
+
   /// The ID that names the session outside argus: `<agent>:<agent session
   /// id>`, which stays the same when the session is resumed in another pane,
   /// else [id] until the agent reports its session id.
@@ -322,6 +325,7 @@ class Session {
     this.offline = false,
     this.canOpenTerminal = false,
     this.canPrompt = false,
+    this.canAttachImage = false,
   });
 
   factory Session.fromJson(Map<String, dynamic> j) => Session(
@@ -364,6 +368,7 @@ class Session {
         offline: j['offline'] as bool? ?? false,
         canOpenTerminal: j['can_open_terminal'] as bool? ?? false,
         canPrompt: j['can_prompt'] as bool? ?? false,
+        canAttachImage: j['can_attach_image'] as bool? ?? false,
       );
 
   /// The label shown wherever a session needs a title: repo, else name, else id.

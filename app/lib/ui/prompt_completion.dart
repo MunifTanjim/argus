@@ -207,14 +207,7 @@ class _PromptMenuState extends State<PromptMenu> {
   }
 
   @override
-  Widget build(BuildContext context) => Material(
-        color: context.tokens.surface,
-        elevation: 4,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(context.tokens.radius),
-          side: BorderSide(color: context.tokens.line),
-        ),
-        clipBehavior: Clip.antiAlias,
+  Widget build(BuildContext context) => MenuCard(
         child: SizedBox(
           height: math.min(math.min(widget.items.length, _maxRows) * _rowHeight,
               widget.maxHeight),
@@ -281,4 +274,26 @@ TextSpan _highlight(String name, List<int> hits) {
 String _firstLine(String s) {
   final nl = s.indexOf('\n');
   return nl < 0 ? s : s.substring(0, nl);
+}
+
+/// The raised card under the completion menu and the model popover.
+class MenuCard extends StatelessWidget {
+  const MenuCard({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return Material(
+      color: t.surface,
+      elevation: 4,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(t.radius),
+        side: BorderSide(color: t.line),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
 }

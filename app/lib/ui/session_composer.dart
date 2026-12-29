@@ -8,13 +8,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/result.dart';
+import '../data/image_source.dart';
 import '../data/session_repository.dart';
 import '../models/enums.dart';
 import '../models/session.dart';
+import '../state/draft_images.dart';
 import '../state/grouping.dart';
+import '../state/image_attach.dart';
 import '../state/prompt_drafts.dart';
 import '../state/respond_view_model.dart';
+import 'image_pill.dart';
 import 'interaction_panel.dart';
+import 'model_popover.dart';
 import 'prompt_completion.dart';
 import 'text_measure.dart';
 import 'theme.dart';
@@ -75,39 +80,80 @@ String? composerStatus(Session s, DateTime now) {
   }
 }
 
-/// The model chip's parts: model, effort, usage, cost, each left out when
-/// unknown.
-List<(String, Color)> modelParts(Summary? s, ArgusTokens t) {
-  if (s == null) return const [];
-  final parts = <(String, Color)>[
-    if ((s.modelName ?? '').isNotEmpty)
-      (s.modelName!, modelColor(s.modelColor, t)),
-    if ((s.effort ?? '').isNotEmpty) (s.effort!, t.textDim),
-  ];
+typedef ModelPart = (String, Color);
+
+/// The model chip's lines, longest first: every part; then the usage without
+/// its percentage; then without the cost, the usage, the effort, and the
+/// model, in that order. The chip shows the first line that fits.
+List<List<ModelPart>> modelLines(Summary? s, ArgusTokens t) {
+  if (s == null) return const [[]];
+  final model = (s.modelName ?? '').isNotEmpty
+      ? (s.modelName!, modelColor(s.modelColor, t))
+      : null;
+  final effort =
+      (s.effort ?? '').isNotEmpty ? (s.effort!, t.textDim) : null;
+  // The usage, and the usage without its percentage.
+  ModelPart? usage;
+  ModelPart? short;
   if (s.hasContext) {
     final pct = fmtPct(s.contextPct);
-    parts.add((
-      s.tokens > 0 ? '${fmtTokens(s.tokens)} ($pct)' : pct,
-      contextColor(s.contextPct, t),
-    ));
+    final color = contextColor(s.contextPct, t);
+    if (s.tokens > 0) {
+      final tokens = fmtTokens(s.tokens);
+      usage = ('$tokens ($pct)', color);
+      short = (tokens, color);
+    } else {
+      usage = short = (pct, color);
+    }
   } else if (s.tokens > 0) {
-    parts.add((fmtTokens(s.tokens), t.textDim));
+    usage = short = (fmtTokens(s.tokens), t.textDim);
   }
-  if (s.hasCost) {
-    parts.add(('\$${s.costUsd.toStringAsFixed(2)}', t.textDim));
-  }
-  return parts;
+  final cost = s.hasCost ? (fmtCost(s.costUsd), t.textDim) : null;
+  final lines = [
+    [?model, ?effort, ?usage, ?cost],
+    [?model, ?effort, ?short, ?cost],
+    [?model, ?effort, ?short],
+    [?model, ?effort],
+    [?model],
+    <ModelPart>[],
+  ];
+  // Unknown parts make some steps the same; keep each line once.
+  return [
+    for (final (i, l) in lines.indexed)
+      if (i == 0 || !listEquals(l, lines[i - 1])) l,
+  ];
 }
 
-/// The first [n] of [parts].
-TextSpan modelLine(List<(String, Color)> parts, int n, ArgusTokens t) =>
-    metaSpan(parts.take(n), t);
-
 /// The space around the composer's box, and around the resume bar that takes
-/// its place in a history transcript.
-const dockPadding = EdgeInsets.fromLTRB(10, 6, 10, 10);
+/// its place in a history transcript: 8 px on every side. At the bottom, the
+/// system inset (home indicator, gesture bar) replaces it when larger, so the
+/// screen's SafeArea leaves the bottom to the dock.
+class Dock extends StatelessWidget {
+  const Dock({super.key, required this.child});
 
-const _toolbarEdge = 6.0;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    minimum: const EdgeInsets.all(8),
+    child: child,
+  );
+}
+
+/// The space between the composer box's edge and its text and buttons, on
+/// every side.
+const _boxInset = 12.0;
+
+/// The toolbar row's padding that puts a button in a toolbarSlot at
+/// _boxInset from the box's edge.
+const _toolbarEdge = _boxInset - (toolbarSlot - toolbarButtonSize) / 2;
+
+/// The text's font size before text scaling.
+const _fontSize = 16.0;
+
+/// The cursor's height before text scaling: a little taller than the letters.
+const _cursorHeight = _fontSize * 1.125;
 const _chipPad = 8.0;
 const _chipPadV = 2.0;
 
@@ -148,9 +194,17 @@ class SessionComposer extends ConsumerStatefulWidget {
 
 class _SessionComposerState extends ConsumerState<SessionComposer> {
   late final RespondViewModel _vm;
-  final _text = TextEditingController();
+  late final _text = AttachTextController(
+    images: () => ref.read(draftImagesProvider.notifier).of(_sid).images,
+    onPillTap: _onPillTap,
+  );
   late final _focus = FocusNode(onKeyEvent: _menuKey);
   final _portal = OverlayPortalController()..show();
+
+  /// The model details popover, opened by a tap on the chip.
+  final _meta = OverlayPortalController();
+  final _metaLink = LayerLink();
+  final _metaGroup = Object();
   Timer? _tick;
 
   /// Completion items by session id, then trigger.
@@ -161,16 +215,6 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
 
   /// The panel's height cap set by dragging the status line; null until then.
   double? _panelHeight;
-
-  /// The model chip's height; measured once per change of text scale or
-  /// default text style, not on every keystroke.
-  double? _chipHeight;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _chipHeight = null;
-  }
 
   final _panelKey = GlobalKey();
 
@@ -189,9 +233,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     super.initState();
     _vm = RespondViewModel(ref.read(sessionRepositoryProvider));
     _vm.sendInput.addListener(_refresh);
-    final draft = ref.read(promptDraftsProvider.notifier).get(_sid);
-    _text.text = draft;
-    _text.selection = TextSelection.collapsed(offset: draft.length);
+    _loadDraft();
     _text.addListener(_syncMenu);
     _focus.addListener(_refresh);
     _syncTick();
@@ -208,13 +250,145 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     if (old.session.id != _sid) {
       _completeSeq++;
       _menu = null;
-      _text.text = ref.read(promptDraftsProvider.notifier).get(_sid);
+      if (_meta.isShowing) _meta.hide();
+      _loadDraft();
     }
     _syncTick();
   }
 
   void _refresh() {
     if (mounted) setState(() {});
+  }
+
+  /// Loads the session's draft without image markers the store no longer
+  /// holds, then shows any notice left by a send that finished while away.
+  void _loadDraft() {
+    _reloadField();
+    final sid = _sid;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && sid == _sid) _showNotices();
+    });
+  }
+
+  /// Sets the field to the stored draft without image markers the store no
+  /// longer holds. The stored draft keeps them until the next edit, as a
+  /// provider can't change during initState.
+  void _reloadField() {
+    final known = ref
+        .read(draftImagesProvider.notifier)
+        .of(_sid)
+        .images
+        .keys
+        .toSet();
+    final clean = stripOrphans(
+      ref.read(promptDraftsProvider.notifier).get(_sid),
+      known,
+    );
+    if (_text.text == clean) return;
+    _text.value = TextEditingValue(
+      text: clean,
+      selection: TextSelection.collapsed(offset: clean.length),
+    );
+  }
+
+  void _snack(String msg) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+
+  void _showNotices() {
+    final n = ref.read(draftImagesProvider.notifier).takeNotices(_sid);
+    final msg = n.error != null ? 'Failed: ${n.error}' : n.warning;
+    if (msg != null) _snack(msg);
+  }
+
+  ImageSendPhase? get _phase =>
+      ref.read(draftImagesProvider.notifier).of(_sid).phase;
+
+  bool _picking = false;
+
+  Future<void> _pickImages() async {
+    if (_picking) return;
+    final sid = _sid;
+    final List<Uint8List> picked;
+    _picking = true;
+    try {
+      picked = await ref.read(pickImagesProvider)();
+    } catch (e) {
+      if (mounted) _snack("Couldn't open the photo picker: $e");
+      return;
+    } finally {
+      _picking = false;
+    }
+    if (!mounted || sid != _sid || picked.isEmpty) return;
+    final store = ref.read(draftImagesProvider.notifier);
+    final buf = StringBuffer();
+    try {
+      for (final b in picked) {
+        buf.write(imageChar(store.add(sid, b)));
+      }
+    } on StateError catch (e) {
+      // The store is full; keep the images that fit.
+      _snack(e.message);
+    }
+    final chars = buf.toString();
+    if (chars.isEmpty) return;
+    final v = _text.value;
+    final sel = v.selection.isValid
+        ? v.selection
+        : TextSelection.collapsed(offset: v.text.length);
+    final text = v.text.replaceRange(sel.start, sel.end, chars);
+    _text.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: sel.start + chars.length),
+    );
+    _onChanged(_text.text);
+  }
+
+  Future<void> _onPillTap(int n) async {
+    final store = ref.read(draftImagesProvider.notifier);
+    final im = store.of(_sid).images[n];
+    if (im == null || _phase != null) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (im.error != null)
+              ListTile(
+                leading: Icon(Icons.error_outline, color: context.tokens.error),
+                title: Text(im.error!),
+              ),
+            if (im.canRetry)
+              ListTile(
+                leading: const Icon(Icons.refresh),
+                title: const Text('Retry'),
+                onTap: () => Navigator.pop(context, 'retry'),
+              ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Remove'),
+              onTap: () => Navigator.pop(context, 'remove'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'retry') {
+      store.retry(_sid, n);
+    } else if (action == 'remove') {
+      store.remove(_sid, n);
+      final v = _text.value;
+      final ch = imageChar(n);
+      final at = v.selection.isValid ? v.selection.baseOffset : v.text.length;
+      final before = ch.allMatches(v.text.substring(0, at)).length;
+      final text = v.text.replaceAll(ch, '');
+      _text.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: at - before),
+      );
+      _onChanged(text);
+    }
   }
 
   void _syncTick() {
@@ -238,7 +412,10 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   }
 
   bool get _canSend =>
-      widget.session.canPrompt && !_vm.running && _text.text.trim().isNotEmpty;
+      widget.session.canPrompt &&
+      !_vm.running &&
+      _phase == null &&
+      _text.text.trim().isNotEmpty;
 
   Future<void> _send() async {
     if (!_canSend) return;
@@ -246,7 +423,14 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     _completions.remove(_sid);
     _completeSeq++;
     _menu = null;
-    await _vm.sendInput.execute((sessionId: _sid, text: t));
+    final store = ref.read(draftImagesProvider.notifier);
+    if (usedImages(t, store.of(_sid).images.keys.toSet()).isNotEmpty) {
+      return _sendWithImages(t);
+    }
+    // Markers of images the draft no longer holds (undo, paste) never go out.
+    final clean = buildWireText(t, const []).trim();
+    if (clean.isEmpty) return;
+    await _vm.sendInput.execute((sessionId: _sid, text: clean));
     if (!mounted) return;
     switch (_vm.sendInput.result) {
       case Ok():
@@ -254,14 +438,40 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
         if (_text.text.trim() == t) {
           _text.clear();
           ref.read(promptDraftsProvider.notifier).clear(_sid);
+          // Images whose pills were deleted go with the sent draft.
+          ref.read(draftImagesProvider.notifier).dropImages(_sid);
         }
       case Error(:final error):
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Failed: $error')));
+        _snack('Failed: $error');
       case null:
         break;
     }
+  }
+
+  /// Sends through the draft image store, which finishes the send even if
+  /// this composer goes away. The end of a send, seen by whichever composer
+  /// shows the session then, reloads the field and shows the result (see
+  /// [_afterImageSend]); only a send refused before it started is shown here.
+  Future<void> _sendWithImages(String t) async {
+    final sid = _sid;
+    final r = await ref.read(draftImagesProvider.notifier).send(sid, t);
+    if (!mounted || sid != _sid) return;
+    switch (r) {
+      case Ok():
+        widget.onSent?.call();
+      case Error(error: final ImageSendRefused e):
+        _snack('Failed: $e');
+      case Error():
+        break;
+    }
+  }
+
+  /// A send with images ended: the store cleared the draft or kept it, so the
+  /// field reloads from it, and its result shows.
+  void _afterImageSend() {
+    if (!mounted) return;
+    _reloadField();
+    _showNotices();
   }
 
   void _onChanged(String v) {
@@ -400,12 +610,20 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   });
 
   @override
-  Widget build(BuildContext context) =>
-      LayoutBuilder(builder: (context, box) => _build(box.maxHeight));
+  Widget build(BuildContext context) {
+    ref.listen(draftImagesProvider.select((m) => m[_sid]?.phase), (prev, next) {
+      // Outside the provider's notification, so the store may change.
+      if (prev != null && next == null) scheduleMicrotask(_afterImageSend);
+    });
+    return LayoutBuilder(builder: (context, box) => _build(box.maxHeight));
+  }
 
   Widget _build(double maxHeight) {
     final t = context.tokens;
     final s = widget.session;
+    final phase = ref.watch(draftImagesProvider.select((m) => m[_sid]?.phase));
+    // Redraw pills as their uploads change.
+    ref.watch(draftImagesProvider.select((m) => m[_sid]?.images));
     final notice = widget.inputNotice;
     final pending = s.interactionPending;
     final showPanel = pending && notice == null;
@@ -413,7 +631,9 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     // the status strip stands out more.
     final alert = showPanel && _collapsed;
     final blocked = showPanel && !_collapsed;
-    final label = composerStatus(s, DateTime.now());
+    final label =
+        (showPanel ? null : _phaseLabel(phase)) ??
+        composerStatus(s, DateTime.now());
     Widget? strip;
     if (label != null) {
       strip = _strip(
@@ -472,7 +692,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
         onChanged: _onChanged,
         send: VoiceSend(
           onSend: _canSend ? _send : null,
-          blockedTooltip: _blockedReason(s),
+          blockedTooltip: _blockedReason(s, phase),
         ),
         builder: (status, slot) => AnimatedSize(
           duration: const Duration(milliseconds: 150),
@@ -492,8 +712,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     final radius = BorderRadius.circular(t.radiusLarge);
     return Material(
       color: t.canvas,
-      child: Padding(
-        padding: dockPadding,
+      child: Dock(
         child: OverlayPortal.overlayChildLayoutBuilder(
           controller: _portal,
           overlayChildBuilder: _menuOverlay,
@@ -559,6 +778,12 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   Widget _input() => TextField(
     controller: _text,
     focusNode: _focus,
+    // At the full line height, the cursor's top comes close to the box's
+    // edge. At the text's size, it is centered on the line, about as far from
+    // the edge as the buttons are from the bottom.
+    style: const TextStyle(fontSize: _fontSize),
+    cursorHeight: MediaQuery.textScalerOf(context).scale(_cursorHeight),
+    readOnly: _phase != null,
     minLines: 1,
     maxLines: 6,
     textCapitalization: TextCapitalization.sentences,
@@ -569,32 +794,41 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
       enabledBorder: InputBorder.none,
       focusedBorder: InputBorder.none,
       isDense: true,
-      contentPadding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+      contentPadding: EdgeInsets.fromLTRB(_boxInset, _boxInset, _boxInset, 0),
     ),
   );
 
   static final _chipStyle = mono.copyWith(fontSize: 11);
 
   /// The model chip, or the recorder's [status], at the left; the [slot] with
-  /// Send, or the mic, at the right. The chip is centered in the row, and as far
-  /// from the box's left edge as from the row's top and bottom.
+  /// Send, or the mic, at the right. The buttons, and the chip when it comes
+  /// first, are _boxInset from the box's edges, as the text is.
   Widget _toolbar(Session s, Widget? status, Widget? slot) {
-    final chipHeight = _chipHeight ??=
-        measureText(context, const TextSpan(text: ' '), _chipStyle).height +
-        2 * _chipPadV +
-        2;
     return Padding(
-      padding: const EdgeInsets.only(right: _toolbarEdge),
+      padding: const EdgeInsets.only(right: _toolbarEdge, bottom: _toolbarEdge),
       child: SizedBox(
         height: toolbarSlot,
         child: Row(
           children: [
+            if (status == null && s.canAttachImage)
+              // Mirrors the Send slot at the right edge.
+              Padding(
+                padding: const EdgeInsets.only(left: _toolbarEdge),
+                child: toolbarSlotted(
+                  toolbarButton(
+                    Icons.add,
+                    tooltip: 'Attach image',
+                    tonal: true,
+                    onPressed: _phase == null ? _pickImages : null,
+                  ),
+                ),
+              ),
             Expanded(
               child:
                   status ??
                   Padding(
                     padding: EdgeInsets.only(
-                      left: (toolbarSlot - chipHeight) / 2,
+                      left: s.canAttachImage ? 0 : _boxInset,
                     ),
                     child: Align(
                       key: const Key('model-chip-slot'),
@@ -612,46 +846,48 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
 
   // The model chip's last fit: typing and the elapsed tick rebuild the
   // composer, and the chip need not be measured again.
-  ({List<(String, Color)> parts, double width, TextScaler scaler, int n})?
+  ({List<ModelPart> parts, double width, TextScaler scaler, List<ModelPart> line})?
       _chipFit;
 
-  /// How many of [parts] fit in [maxWidth].
-  int _chipFitCount(
-      BuildContext context, List<(String, Color)> parts, double maxWidth) {
+  /// The first of [lines] that fits in [maxWidth]; the last line is empty.
+  List<ModelPart> _chipLine(
+      BuildContext context, List<List<ModelPart>> lines, double maxWidth) {
     final scaler = MediaQuery.textScalerOf(context);
     final fit = _chipFit;
     if (fit != null &&
         fit.width == maxWidth &&
         fit.scaler == scaler &&
-        listEquals(fit.parts, parts)) {
-      return fit.n;
+        listEquals(fit.parts, lines.first)) {
+      return fit.line;
     }
     final t = context.tokens;
-    var n = parts.length;
-    while (n > 0 &&
-        measureText(context, modelLine(parts, n, t), _chipStyle).width +
-                2 * _chipPad +
-                2 >
-            maxWidth) {
-      n--;
-    }
-    _chipFit = (parts: parts, width: maxWidth, scaler: scaler, n: n);
-    return n;
+    final line = lines.firstWhere(
+      (l) =>
+          l.isEmpty ||
+          measureText(context, metaSpan(l, t), _chipStyle).width +
+                  2 * _chipPad +
+                  2 <=
+              maxWidth,
+    );
+    _chipFit =
+        (parts: lines.first, width: maxWidth, scaler: scaler, line: line);
+    return line;
   }
 
-  /// Model, effort, usage, and cost; as the TUI's bottom rule does, it drops
-  /// cost, usage, effort, then the model, to fit without truncating.
+  /// Model, effort, usage, and cost. To fit without truncating, it drops the
+  /// usage's percentage, then the cost, the usage, the effort, and the model
+  /// (see modelLines).
   Widget _modelChip(Session s) {
     final t = context.tokens;
-    final parts = modelParts(s.summary, t);
+    final lines = modelLines(s.summary, t);
     // Measured and drawn with the same style, so a part drops only when it
     // does not fit.
     final style = _chipStyle;
     return LayoutBuilder(
       builder: (context, c) {
-        final n = _chipFitCount(context, parts, c.maxWidth);
-        if (n == 0) return const SizedBox.shrink();
-        return Container(
+        final line = _chipLine(context, lines, c.maxWidth);
+        if (line.isEmpty) return const SizedBox.shrink();
+        final chip = Container(
           key: const Key('model-chip'),
           padding: const EdgeInsets.symmetric(
             horizontal: _chipPad,
@@ -662,10 +898,44 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
             borderRadius: BorderRadius.circular(t.radius),
           ),
           child: Text.rich(
-            modelLine(parts, n, t),
+            metaSpan(line, t),
             maxLines: 1,
             softWrap: false,
             style: style,
+          ),
+        );
+        final summary = s.summary;
+        if (summary == null) return chip;
+        // The chip and the popover are one tap region, so a tap on the chip
+        // toggles and a tap anywhere else closes.
+        return TapRegion(
+          groupId: _metaGroup,
+          onTapOutside: (_) {
+            if (_meta.isShowing) _meta.hide();
+          },
+          child: OverlayPortal(
+            controller: _meta,
+            overlayChildBuilder: (_) => CompositedTransformFollower(
+              link: _metaLink,
+              targetAnchor: Alignment.topLeft,
+              followerAnchor: Alignment.bottomLeft,
+              offset: const Offset(0, -6),
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: TapRegion(
+                  groupId: _metaGroup,
+                  child: ModelPopover(summary: summary),
+                ),
+              ),
+            ),
+            child: CompositedTransformTarget(
+              link: _metaLink,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _meta.toggle,
+                child: chip,
+              ),
+            ),
           ),
         );
       },
@@ -673,8 +943,14 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
   }
 
   /// Why Send is blocked, or null while it is not.
-  String? _blockedReason(Session s) =>
-      s.canPrompt ? null : 'Wait for idle to send';
+  String? _blockedReason(Session s, ImageSendPhase? phase) =>
+      _phaseLabel(phase) ?? (s.canPrompt ? null : 'Wait for idle to send');
+
+  static String? _phaseLabel(ImageSendPhase? phase) => switch (phase) {
+    ImageSendPhase.waiting => 'waiting for image…',
+    ImageSendPhase.sending => 'sending…',
+    null => null,
+  };
 
   // Over the transcript, above the composer box, so nothing resizes.
   Widget _menuOverlay(BuildContext context, OverlayChildLayoutInfo info) {
