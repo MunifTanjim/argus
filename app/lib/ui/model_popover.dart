@@ -56,7 +56,7 @@ class ModelPopover extends StatelessWidget {
             if (s.hasContext) ...[
               row(
                 'context',
-                s.tokens > 0
+                s.showsTokens
                     ? '${fmtTokens(s.tokens)} · ${fmtPct(s.contextPct)}'
                     : fmtPct(s.contextPct),
                 color: ctxColor,

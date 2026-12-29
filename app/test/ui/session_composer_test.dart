@@ -251,6 +251,10 @@ void main() {
     expect(line(const Summary(tokens: 1200000, hasCost: true, costUsd: 0.5)),
         '1.2M · \$0.50');
     expect(line(const Summary(hasContext: true, contextPct: 42)), '42%');
+    // An empty context, as after a compaction until the next answer, reads as
+    // Claude's status line does.
+    expect(line(const Summary(modelName: 'Opus 5.5', hasContext: true)),
+        'Opus 5.5 · 0 (0%)');
     expect(formatElapsed(const Duration(seconds: 12)), '12s');
     expect(formatElapsed(const Duration(hours: 1, minutes: 2, seconds: 9)),
         '1h 02m');
@@ -1503,6 +1507,19 @@ void main() {
             findsOneWidget,
             reason: text);
       }
+    });
+
+    testWidgets('an empty context shows its 0 tokens in the popover',
+        (t) async {
+      await _pump(
+          t,
+          _s(summary: const {'model_name': 'Opus 5.5', 'has_context': true}),
+          _Recording());
+      await t.tap(find.byKey(const Key('model-chip')));
+      await t.pump();
+      final pop = find.byKey(const Key('model-popover'));
+      expect(find.descendant(of: pop, matching: find.text('0 · 0%')),
+          findsOneWidget);
     });
 
     testWidgets('a tap outside closes the popover', (t) async {

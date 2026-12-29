@@ -44,8 +44,12 @@ func ClassifyAll(e Entry) []ClassifiedMsg {
 	}
 
 	// System side-events: only away_summary (the session recap) surfaces as a system
-	// card; every other subtype is infrastructure. Mirrors the attachment handling.
+	// card, and compact_boundary as a marker that draws nothing; every other
+	// subtype is infrastructure. Mirrors the attachment handling.
 	if e.Type == "system" {
+		if e.Subtype == "compact_boundary" {
+			return one(CompactBoundaryMsg{Timestamp: ts})
+		}
 		if e.Subtype == "away_summary" {
 			if text := strings.TrimSpace(ExtractText(e.Content)); text != "" {
 				return one(SystemMsg{Timestamp: ts, Output: text, Label: "Recap"})

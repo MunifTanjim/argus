@@ -553,6 +553,28 @@ func TestProcessHookUsageSetsCost(t *testing.T) {
 	}
 }
 
+func TestProcessHookUsageSetsContext(t *testing.T) {
+	reg := registry.New()
+	usage := func(fields string) session.Session {
+		got, _ := ProcessHook(reg, HookEvent{Event: "Usage", Payload: []byte(`{"session_id":"sess-1","hook_event_name":"Usage"` + fields + `}`)})
+		return got
+	}
+	got := usage(`,"cost_usd":0.5,"context":{"tokens":26224,"window":200000}`)
+	if sum := got.Summary; sum == nil || !sum.HasContext || sum.Tokens != 26224 || sum.ContextPct != 13.112 || sum.CostUSD != 0.5 {
+		t.Fatalf("context not applied: %+v", got.Summary)
+	}
+	// After a compaction Claude reports the window with no fill.
+	got = usage(`,"context":{"window":1000000}`)
+	if sum := got.Summary; !sum.HasContext || sum.Tokens != 0 || sum.ContextPct != 0 || sum.CostUSD != 0.5 {
+		t.Fatalf("an unknown fill should show 0 (0%%) and keep the cost: %+v", sum)
+	}
+	// A report without context keeps the last one.
+	got = usage(`,"cost_usd":0.6`)
+	if sum := got.Summary; !sum.HasContext || sum.Tokens != 0 || sum.CostUSD != 0.6 {
+		t.Fatalf("a cost-only report should keep the context: %+v", sum)
+	}
+}
+
 func TestProcessHookSubagentsSetsRunning(t *testing.T) {
 	reg := registry.New()
 	mk := func(list []map[string]any) HookEvent {

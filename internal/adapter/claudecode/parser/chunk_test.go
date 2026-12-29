@@ -1449,3 +1449,17 @@ func TestBuildChunks_OutputTokensSumTheTurnOncePerMessage(t *testing.T) {
 		t.Errorf("Usage.InputTokens = %d, want the last call's 300", got)
 	}
 }
+
+// A compaction between a pair still pairs it: the marker draws nothing.
+func TestBuildChunks_CompactBoundaryKeepsPairs(t *testing.T) {
+	t0 := time.Date(2025, 1, 15, 10, 0, 0, 0, time.UTC)
+	msgs := []parser.ClassifiedMsg{
+		parser.ShellMsg{Timestamp: t0, Command: "ls -la"},
+		parser.CompactBoundaryMsg{Timestamp: t0.Add(time.Second)},
+		parser.ShellOutputMsg{Timestamp: t0.Add(2 * time.Second), Output: "file.go"},
+	}
+	chunks := parser.BuildChunks(msgs)
+	if len(chunks) != 1 || chunks[0].Type != parser.ShellChunk || chunks[0].Output != "file.go" {
+		t.Fatalf("chunks = %+v, want one shell chunk with its output", chunks)
+	}
+}

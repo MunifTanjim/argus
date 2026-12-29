@@ -1,4 +1,4 @@
-import type { AgentInfo, EngineInterface, Next, Register } from 'claude-code'
+import type { AgentInfo, EngineInterface, Next, Register, SessionContextUsage } from 'claude-code'
 
 // How long a forwarded event may hold Claude up before going on without argusd.
 const EVENT_TIMEOUT_MS = 2000
@@ -105,6 +105,9 @@ let lastModel = ''
 let lastEffort: string | undefined
 // The cost last reported to argusd, so a measurement reports only a change.
 let lastCost: number | undefined
+// The live context last reported to argusd, as JSON, so a report sends only a
+// change.
+let lastContext: string | undefined
 // The text a fill put in Claude's input box and the draft it replaced, until
 // argus's Enter submits the text.
 let filled: { text: string; draft: string; at: number } | undefined
@@ -128,6 +131,7 @@ export const register: Register = (on, options) => {
   lastModel = ''
   lastEffort = undefined
   lastCost = undefined
+  lastContext = undefined
   filled = undefined
   held = undefined
   lastSubmit = undefined
@@ -192,8 +196,10 @@ export const register: Register = (on, options) => {
     .catch(($, e, next) => next(e))
   // A model's or a tool's row can quote a notification without being one.
   on('session.append', async ($, e, next) => {
-    if (shells.size > 0 && !e.agentId && e.origin.kind !== 'model' && e.origin.kind !== 'tool' &&
-      dropShells(notifiedTasks(e.message.content))) await reportShells($)
+    const fromPerson = !e.agentId && e.origin.kind !== 'model' && e.origin.kind !== 'tool'
+    if (fromPerson && shells.size > 0 && dropShells(notifiedTasks(e.message.content))) await reportShells($)
+    const effort = fromPerson ? effortSet(e.message.content) : undefined
+    if (effort !== undefined) void reportEffort($, effort)
     return next(e)
   })
     .catch(($, e, next) => next(e))
@@ -205,34 +211,46 @@ export const register: Register = (on, options) => {
     return next(e)
   })
     .catch(($, e, next) => next(e))
+  // The new model starts on its saved effort. A model with none keeps the
+  // session's effort, so none is reported: argusd keeps its own, and the next
+  // step reports what the model runs on. Its window is reported once /model or
+  // the next main-loop step has run.
   on('classic.PostModelSwitch', async ($, e, next) => {
-    await Promise.all([reportModel($, String((e as Record<string, unknown>).to_model ?? '')), endDialogs($)])
+    const model = String((e as Record<string, unknown>).to_model ?? '')
+    await Promise.all([savedEffort($, model).then(effort => reportModel($, model, effort)), endDialogs($)])
     return next(e)
   })
     .catch(($, e, next) => next(e))
 
-  // Fires after each main-thread turn with the session's cost so far.
+  // Fires after each main-thread turn with the session's cost so far and its
+  // live context. Within a turn, each main-loop step reports the context.
   on('session.measure', async ($, e, next) => {
-    await reportCost($, e.cost?.usd)
+    await reportUsage($, e.cost?.usd, liveContext(e.context))
     return next(e)
   })
     .catch(($, e, next) => next(e))
 
-  // No effort, or a numeric one (a budget, not a level), reports ''.
-  on('turn.step', async function* ($, e, next) {
-    if (!e.agentId) await reportModel($, e.model, typeof e.effort === 'string' ? e.effort : '')
-    return yield* next(e)
-  })
-
-  // A rename typed in Claude reaches argus once it has run. One argus sends runs
-  // through this mod's own $.command.run, which this hook does not see: execute
-  // reports that one.
-  on('command.run', { command: 'rename' }, async ($, e, next) => {
+  // Claude knows no fill after a compaction until its next answer: its status
+  // line shows 0 (0%) and its usage holds the old fill for a moment, so the
+  // fill is reported unknown here. A precompute replaces nothing yet, and a
+  // subagent's compaction leaves the main fill as it was.
+  on('session.compact', async ($, e, next) => {
     const result = await next(e)
-    void reportRename($, e.args)
+    if (!e.agentId && e.trigger !== 'precompute' && result.skip === undefined) void reportLiveUsage($, { compacted: true })
     return result
   })
     .catch(($, e, next) => next(e))
+
+  // No effort, or a numeric one (a budget, not a level), reports ''. Each
+  // main-loop answer moves the fill, and a model switch the window: report the
+  // context once the step ran, as Claude's status line follows it.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId) return yield* next(e)
+    await reportModel($, e.model, typeof e.effort === 'string' ? e.effort : '')
+    const result = yield* next(e)
+    void reportLiveUsage($)
+    return result
+  })
 
   // classic.PreToolUse carries the tool call, not the classic stdin shape: rebuild it.
   on('classic.PreToolUse', async ($, e, next) => {
@@ -302,15 +320,20 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   // A command typed in the terminal ends once the dialog it raised is answered
-  // (Yes, No or Esc): its card comes down.
+  // (Yes, No or Esc): its card comes down. What it changed reaches argus once it
+  // has run (afterCommand). One argus sends runs through this mod's own
+  // $.command.run, which this hook does not see: execute does the same there.
   on('command.run', async ($, e, next) => {
     commandsRunning++
+    let result
     try {
-      return await next(e)
+      result = await next(e)
     } finally {
       commandsRunning--
       await endDialogs($)
     }
+    afterCommand($, e.command, e.args)
+    return result
   })
     .catch(($, e, next) => next(e))
 
@@ -643,6 +666,13 @@ async function forward($: EngineInterface, event: string, payload: object): Prom
   ])
 }
 
+// Tell argus what a slash command changed once it ran: a /rename's name, and
+// /model's window. Never throws.
+function afterCommand($: EngineInterface, command: string, args: string): void {
+  if (command === 'rename') void reportRename($, args)
+  if (command === 'model') void reportLiveUsage($)
+}
+
 // Tell argus a /rename ran, so its card follows. A bare /rename names nothing
 // to tell.
 async function reportRename($: EngineInterface, args: string): Promise<void> {
@@ -668,15 +698,83 @@ async function reportModel($: EngineInterface, model: string, effort?: string): 
   }
 }
 
-// Report the session's cost so far to argusd when it changed. Never throws.
-async function reportCost($: EngineInterface, usd: number | undefined): Promise<void> {
-  if (usd === undefined || usd === lastCost) return
-  lastCost = usd
+// Claude's live context window as argusd takes it: the window, and the fill
+// once an answer reported one. undefined when Claude names no window.
+type LiveContext = { tokens?: number; window: number }
+
+function liveContext(c: SessionContextUsage | undefined): LiveContext | undefined {
+  return c === undefined || !(c.window > 0) ? undefined : { tokens: c.tokens, window: c.window }
+}
+
+// Report the session's cost so far and its live context to argusd, each only
+// when it changed. Never throws.
+async function reportUsage($: EngineInterface, usd: number | undefined, context: LiveContext | undefined): Promise<void> {
+  const costChanged = usd !== undefined && usd !== lastCost
+  const key = context === undefined ? undefined : JSON.stringify(context)
+  const contextChanged = key !== undefined && key !== lastContext
+  if (!costChanged && !contextChanged) return
+  if (costChanged) lastCost = usd
+  if (contextChanged) lastContext = key
   try {
-    await forward($, 'Usage', { hook_event_name: 'Usage', ...(await sessionFields($)), cost_usd: usd })
+    await forward($, 'Usage', {
+      hook_event_name: 'Usage',
+      ...(await sessionFields($)),
+      ...(costChanged ? { cost_usd: usd } : {}),
+      ...(contextChanged ? { context } : {}),
+    })
   } catch {
     // argusd hears of it on the next change or reconnect
   }
+}
+
+// Report the usage Claude holds now. After a compaction the fill is reported
+// unknown: Claude holds the old one a moment longer. Never throws.
+async function reportLiveUsage($: EngineInterface, { compacted = false } = {}): Promise<void> {
+  const usage = await $.session.usage().catch(() => undefined)
+  const context = liveContext(usage?.context)
+  if (usage === undefined || (compacted && context === undefined)) return
+  await reportUsage($, usage.cost?.usd, compacted ? { window: context!.window } : context)
+}
+
+// Report the effort /effort left, on the model the session runs. Never throws.
+async function reportEffort($: EngineInterface, effort: string): Promise<void> {
+  await reportModel($, lastModel || await $.session.model().catch(() => ''), effort)
+}
+
+const EFFORT_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
+
+// The effort Claude keeps for model in its settings (modelSettings, keyed by
+// model id), which a session starts on. undefined when it keeps none. Never
+// throws.
+async function savedEffort($: EngineInterface, model: string): Promise<string | undefined> {
+  if (model === '') return undefined
+  try {
+    return savedEffortIn(await $.settings.read(), model)
+  } catch {
+    return undefined
+  }
+}
+
+// The effort settings keep for model, by its id as given, without its variant
+// ("[1m]"), or without its date ("@20251001"); undefined when none is a level.
+export function savedEffortIn(settings: unknown, model: string): string | undefined {
+  const all = (settings as { modelSettings?: unknown } | undefined)?.modelSettings
+  if (typeof all !== 'object' || all === null) return undefined
+  const byModel = all as Record<string, { effortLevel?: unknown } | undefined>
+  for (const id of [model, model.replace(/\[.*$/, ''), model.replace(/[@[].*$/, '')]) {
+    const level = byModel[id]?.effortLevel
+    if (typeof level === 'string' && EFFORT_LEVELS.has(level)) return level
+  }
+  return undefined
+}
+
+// The effort a row of /effort's output says the session is left with: a set
+// level, or the one kept when the person declined a change. undefined for any
+// other row.
+function effortSet(content: unknown): string | undefined {
+  const text = textParts(content).join('')
+  const m = /^<local-command-stdout>(?:Set effort level to|Kept effort level as) ([a-z]+)\b/.exec(text.trim())
+  return m !== null && EFFORT_LEVELS.has(m[1]) ? m[1] : undefined
 }
 
 // The agent statuses argus shows as running: a subagent's, and a teammate's.
@@ -743,15 +841,19 @@ function dropShells(ids: Iterable<string>): boolean {
   return changed
 }
 
-// The task ids of the <task-notification>s in a row.
-function notifiedTasks(content: unknown): string[] {
-  const parts = typeof content === 'string' ? [content]
+// The texts of a row's content: the string, or its text blocks.
+function textParts(content: unknown): string[] {
+  return typeof content === 'string' ? [content]
     : Array.isArray(content) ? content.flatMap(b => {
       const { type, text } = b as { type?: string; text?: unknown }
       return type === 'text' ? [String(text ?? '')] : []
     })
     : []
-  return parts.flatMap(t => t.includes('<task-notification>')
+}
+
+// The task ids of the <task-notification>s in a row.
+function notifiedTasks(content: unknown): string[] {
+  return textParts(content).flatMap(t => t.includes('<task-notification>')
     ? [...t.matchAll(/<task-notification>[\s\S]*?<task-id>([^<]+)<\/task-id>/g)].map(m => m[1])
     : [])
 }
@@ -765,15 +867,20 @@ async function reportShells($: EngineInterface): Promise<void> {
   }
 }
 
-// Send argusd the live model, cost and subagents it keeps in memory again,
-// unchanged or not. Never throws.
+// Send argusd the live model, cost, context and subagents it keeps in memory again,
+// unchanged or not. The effort is the one last reported for the model: a
+// session-only /effort outlives /clear, a compaction and a reconnect. Only a
+// model with none reported yet takes its saved one. Never throws.
 async function resendState($: EngineInterface): Promise<void> {
+  const reported = { model: lastModel, effort: lastEffort }
   lastModel = ''
   lastEffort = undefined
   lastCost = undefined
+  lastContext = undefined
   await Promise.all([
-    $.session.model().catch(() => '').then(model => reportModel($, model)),
-    $.session.usage().then(u => reportCost($, u.cost?.usd), () => undefined),
+    $.session.model().catch(() => '').then(async model =>
+      reportModel($, model, model === reported.model && reported.effort !== undefined ? reported.effort : await savedEffort($, model))),
+    reportLiveUsage($),
     reportSubagents($),
     reportShells($),
   ])
@@ -903,7 +1010,7 @@ async function execute($: EngineInterface, c: Command): Promise<string> {
         commandsRunning--
         await endDialogs($)
       }
-      if (slash[1] === 'rename') void reportRename($, slash[2])
+      afterCommand($, slash[1], slash[2])
     } else {
       const r = await $.prompt.submit({ text: c.text, asUser: true })
       if (r.drop === DROP_STOPPED) failure = FAIL_HELD

@@ -8,18 +8,23 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/adapter/claudecode/parser"
+	"github.com/MunifTanjim/argus/internal/session"
 )
 
-func TestSummarizeChunks(t *testing.T) {
-	chunks := []parser.Chunk{
+// answeredChunks are a prompt and its answer, which used 128k of the window.
+func answeredChunks() []parser.Chunk {
+	u := parser.Usage{InputTokens: 100000, CacheReadTokens: 28000}
+	return []parser.Chunk{
 		{Type: parser.UserChunk, UserText: "Revamp the list\nmore detail", Timestamp: time.Date(2026, 6, 14, 10, 0, 0, 0, time.UTC)},
 		{Type: parser.AIChunk, Model: "claude-opus-4-8", Timestamp: time.Date(2026, 6, 14, 10, 0, 5, 0, time.UTC),
-			Usage: parser.Usage{InputTokens: 100000, CacheReadTokens: 28000},
-			Cycles: []parser.InferenceCycle{{Model: "claude-opus-4-8",
-				Usage: parser.Usage{InputTokens: 100000, CacheReadTokens: 28000}}}},
+			Usage: u, Cycles: []parser.InferenceCycle{{Model: "claude-opus-4-8", Usage: u}}},
 	}
+}
+
+func TestSummarizeChunks(t *testing.T) {
+	chunks := answeredChunks()
 	wantPct := parser.ComputeContextDelta(chunks[1].Cycles).LastUsagePct
-	s := summarizeChunks(chunks)
+	s := summarizeChunks(chunks, false)
 	if s == nil {
 		t.Fatal("expected a summary")
 	}
@@ -41,10 +46,10 @@ func TestSummarizeChunks(t *testing.T) {
 }
 
 func TestSummarizeChunksEmpty(t *testing.T) {
-	if s := summarizeChunks(nil); s != nil {
+	if s := summarizeChunks(nil, false); s != nil {
 		t.Errorf("nil chunks should yield nil summary, got %+v", s)
 	}
-	if s := summarizeChunks([]parser.Chunk{{Type: parser.AIChunk}}); s != nil {
+	if s := summarizeChunks([]parser.Chunk{{Type: parser.AIChunk}}, false); s != nil {
 		t.Errorf("a contentless chunk should yield nil summary, got %+v", s)
 	}
 }
@@ -137,5 +142,55 @@ func TestRefreshesSummary(t *testing.T) {
 		if refreshesSummary(e) {
 			t.Errorf("%s should NOT refresh the summary", e)
 		}
+	}
+}
+
+// After a compaction, Claude knows no fill until its next answer, and its
+// status line shows 0 (0%).
+func TestSummarizeChunksAfterACompactionShowsAnEmptyContext(t *testing.T) {
+	s := summarizeChunks(answeredChunks(), true)
+	if s == nil {
+		t.Fatal("expected a summary")
+	}
+	if !s.HasContext || s.ContextPct != 0 || s.Tokens != 0 {
+		t.Errorf("context = %v %v%% %d tokens, want 0 (0%%)", s.HasContext, s.ContextPct, s.Tokens)
+	}
+	if s.ModelName != "Opus 4.8" {
+		t.Errorf("model = %q, want it kept", s.ModelName)
+	}
+}
+
+// goPrompt is a transcript's first line: the prompt "go".
+const goPrompt = `{"uuid":"u1","type":"user","timestamp":"2026-06-14T10:00:00Z","message":{"role":"user","content":"go"}}`
+
+// summarizeLines summarizes a transcript of lines.
+func summarizeLines(t *testing.T, lines ...string) *session.Summary {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return summarize(path)
+}
+
+// An auto-compaction inside the last answer came before its last usage, which
+// counts.
+func TestSummarizeKeepsTheUsageAfterAnAutoCompaction(t *testing.T) {
+	s := summarizeLines(t, goPrompt,
+		`{"uuid":"a1","type":"assistant","timestamp":"2026-06-14T10:00:05Z","message":{"role":"assistant","model":"claude-opus-4-8","content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}],"usage":{"input_tokens":2,"cache_creation_input_tokens":150000,"output_tokens":10}}}`,
+		`{"uuid":"c1","type":"system","subtype":"compact_boundary","timestamp":"2026-06-14T10:00:06Z","compactMetadata":{"trigger":"auto"}}`,
+		`{"uuid":"a2","type":"assistant","timestamp":"2026-06-14T10:00:09Z","message":{"role":"assistant","model":"claude-opus-4-8","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":2,"cache_creation_input_tokens":20000,"output_tokens":10}}}`)
+	if s == nil || !s.HasContext || s.Tokens != 20002 {
+		t.Fatalf("summary = %+v, want the 20002 tokens after the compaction", s)
+	}
+}
+
+func TestSummarizeReadsTheCompactBoundary(t *testing.T) {
+	s := summarizeLines(t, goPrompt,
+		`{"uuid":"a1","type":"assistant","timestamp":"2026-06-14T10:00:05Z","message":{"role":"assistant","model":"claude-opus-4-8","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":2,"cache_creation_input_tokens":20000,"output_tokens":10}}}`,
+		`{"uuid":"c1","type":"system","subtype":"compact_boundary","timestamp":"2026-06-14T10:01:00Z","compactMetadata":{"trigger":"manual","preTokens":20012,"postTokens":3000}}`,
+		`{"uuid":"u2","type":"user","timestamp":"2026-06-14T10:01:00Z","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued"}}`)
+	if s == nil || !s.HasContext || s.Tokens != 0 || s.ContextPct != 0 {
+		t.Fatalf("summary = %+v, want 0 (0%%) after the compaction", s)
 	}
 }

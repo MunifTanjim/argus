@@ -770,23 +770,37 @@ type ModelUpdate struct {
 	Effort *string
 }
 
-// liveState is a session's live model and cost; each is laid over the
+// ContextUpdate is a session's live context window fill as the agent reports it.
+type ContextUpdate struct {
+	// Tokens is the fill, or nil when the agent knows none: then no context
+	// shows. An agent that shows an unknown fill as empty reports 0.
+	Tokens *int
+	// Window is the context window's size in tokens; 0 when unknown.
+	Window int
+}
+
+// liveState is a session's live model, cost and context; each is laid over the
 // summary only once reported.
 type liveState struct {
 	hasModel            bool
 	name, color, effort string
 	cost                *float64
+	context             *ContextUpdate
 }
 
-// setLive merges a hook's live model and cost into session id's live state.
-// Caller holds r.mu.
+// setLive merges a hook's live model, cost and context into session id's live
+// state. Caller holds r.mu.
 func (r *Registry) setLive(id string, u HookUpdate) {
 	ls, ok := r.live[id]
-	if u.Model == nil && u.CostUSD == nil && !(ok && u.Cleared) {
+	if u.Model == nil && u.CostUSD == nil && u.Context == nil && !(ok && u.Cleared) {
 		return
 	}
 	if u.Cleared {
+		// A new conversation's fill is unknown until the agent reports it.
 		ls.cost = nil
+		if ls.context != nil {
+			ls.context = &ContextUpdate{}
+		}
 	}
 	if m := u.Model; m != nil {
 		ls.hasModel = true
@@ -800,11 +814,15 @@ func (r *Registry) setLive(id string, u HookUpdate) {
 	if u.CostUSD != nil {
 		ls.cost = u.CostUSD
 	}
+	if u.Context != nil {
+		ls.context = u.Context
+	}
 	r.live[id] = ls
 }
 
-// overlayLive lays the session's live model and cost over its summary. It
-// copies the summary: a published event shares the pointer. Caller holds r.mu.
+// overlayLive lays the session's live model, cost and context over its
+// summary. It copies the summary: a published event shares the pointer. Caller
+// holds r.mu.
 func (r *Registry) overlayLive(s *session.Session) {
 	ls, ok := r.live[s.ID]
 	if !ok {
@@ -823,6 +841,15 @@ func (r *Registry) overlayLive(s *session.Session) {
 	sum.HasCost, sum.CostUSD = false, 0
 	if ls.cost != nil {
 		sum.HasCost, sum.CostUSD = true, *ls.cost
+	}
+	if c := ls.context; c != nil {
+		sum.HasContext, sum.ContextPct, sum.Tokens = false, 0, 0
+		if c.Tokens != nil {
+			sum.Tokens = *c.Tokens
+			if c.Window > 0 {
+				sum.HasContext, sum.ContextPct = true, float64(*c.Tokens)*100/float64(c.Window)
+			}
+		}
 	}
 	s.Summary = &sum
 }
@@ -907,6 +934,9 @@ type HookUpdate struct {
 	Model              *ModelUpdate
 	// CostUSD is the session's cost so far, or nil to keep the last one.
 	CostUSD *float64
+	// Context is the session's live context window fill, or nil to keep the
+	// last one.
+	Context *ContextUpdate
 	// Subagents and Shells are nil to leave the running set unchanged; non-nil
 	// replaces it (empty clears).
 	Subagents *[]session.RunningSubagent

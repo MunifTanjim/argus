@@ -64,6 +64,11 @@ class Summary {
         lastActivity: j['last_activity'] as String?,
         effort: j['effort'] as String?,
       );
+
+  /// Whether the token count shows: when there is one, or when the context is
+  /// known to be empty, as after a compaction until the next answer, which
+  /// Claude's status line shows as 0 (0%).
+  bool get showsTokens => tokens > 0 || hasContext && contextPct == 0;
 }
 
 class QuestionSpec {

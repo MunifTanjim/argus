@@ -98,7 +98,7 @@ List<List<ModelPart>> modelLines(Summary? s, ArgusTokens t) {
   if (s.hasContext) {
     final pct = fmtPct(s.contextPct);
     final color = contextColor(s.contextPct, t);
-    if (s.tokens > 0) {
+    if (s.showsTokens) {
       final tokens = fmtTokens(s.tokens);
       usage = ('$tokens ($pct)', color);
       short = (tokens, color);

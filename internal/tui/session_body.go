@@ -214,7 +214,7 @@ func (m model) sessionBody(s session.Session, w int, showAgent, showNode bool) [
 			if sum.HasContext {
 				meta = append(meta, contextPart(sum.ContextPct, fg))
 			}
-			if sum.Tokens > 0 {
+			if showsTokens(sum) {
 				meta = append(meta, dim.Render(formatTokens(sum.Tokens)+" tok"))
 			}
 		}
