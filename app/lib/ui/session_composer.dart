@@ -199,7 +199,7 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
     onPillTap: _onPillTap,
   );
   late final _focus = FocusNode(onKeyEvent: _menuKey);
-  final _portal = OverlayPortalController()..show();
+  final _portal = OverlayPortalController();
 
   /// The model details popover, opened by a tap on the chip.
   final _meta = OverlayPortalController();
@@ -615,6 +615,18 @@ class _SessionComposerState extends ConsumerState<SessionComposer> {
       // Outside the provider's notification, so the store may change.
       if (prev != null && next == null) scheduleMicrotask(_afterImageSend);
     });
+    // Only an open menu keeps the overlay child. Under another route, such as
+    // the live screen, the composer does not lay out again when the overlay
+    // resizes for the keyboard, and the stale overlay child fails an assert.
+    // The controller cannot change during build, so it changes after the frame.
+    final menuOpen =
+        _matches.isNotEmpty && (ModalRoute.of(context)?.isCurrent ?? true);
+    if (menuOpen != _portal.isShowing) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || menuOpen == _portal.isShowing) return;
+        menuOpen ? _portal.show() : _portal.hide();
+      });
+    }
     return LayoutBuilder(builder: (context, box) => _build(box.maxHeight));
   }
 

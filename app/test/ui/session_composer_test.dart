@@ -762,6 +762,20 @@ void main() {
   });
 
   group('prompt menu', () {
+    // The live screen covers the session screen, and the keyboard resizes
+    // the overlay that the composer's menu uses.
+    testWidgets('an overlay resize under another route throws nothing',
+        (t) async {
+      addTearDown(t.view.reset);
+      await _pump(t, _s(), _Recording());
+      unawaited(t.state<NavigatorState>(find.byType(Navigator)).push(
+          MaterialPageRoute<void>(builder: (_) => const SizedBox())));
+      await t.pumpAndSettle();
+      t.view.physicalSize = t.view.physicalSize * 0.8;
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    });
+
     testWidgets('a tapped row completes the prompt without sending',
         (t) async {
       final repo = _Completing([_compact]);
