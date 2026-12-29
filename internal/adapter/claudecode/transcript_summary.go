@@ -13,11 +13,15 @@ import (
 // parses directly rather than via ReadTranscriptView so the per-line key walk
 // stays off the client transcript paths (subagent linking is irrelevant here).
 func summarize(path string) *session.Summary {
-	pchunks, err := parser.ReadSession(path)
-	if err != nil || len(pchunks) == 0 {
+	msgs, _, _, err := parser.ReadSessionIncremental(path, 0, false)
+	if err != nil {
 		return nil
 	}
-	s := summarizeChunks(pchunks)
+	pchunks := parser.BuildChunks(msgs)
+	if len(pchunks) == 0 {
+		return nil
+	}
+	s := summarizeChunks(pchunks, compactedLast(msgs))
 	if keys := strings.Join(parser.ResolveSessionDirKeys(pchunks).TasksCandidates(), " "); keys != "" {
 		if s == nil {
 			s = &session.Summary{}
@@ -27,9 +31,27 @@ func summarize(path string) *session.Summary {
 	return s
 }
 
+// compactedLast reports whether the transcript was compacted after its last
+// answer that reported usage.
+func compactedLast(msgs []parser.ClassifiedMsg) bool {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		switch m := msgs[i].(type) {
+		case parser.CompactBoundaryMsg:
+			return true
+		case parser.AIMsg:
+			if !m.IsMeta && m.Usage.TotalTokens() > 0 {
+				return false
+			}
+		}
+	}
+	return false
+}
+
 // summarizeChunks counts a turn still in progress, and takes the task from the
-// last user chunk's first line. Returns nil when no field could be filled.
-func summarizeChunks(pchunks []parser.Chunk) *session.Summary {
+// last user chunk's first line. Returns nil when no field could be filled. A
+// compaction after the last answer leaves the context empty, as Claude's status
+// line shows it until the next answer: 0 (0%).
+func summarizeChunks(pchunks []parser.Chunk, compacted bool) *session.Summary {
 	s := &session.Summary{}
 	for i := len(pchunks) - 1; i >= 0; i-- {
 		pc := pchunks[i]
@@ -43,6 +65,9 @@ func summarizeChunks(pchunks []parser.Chunk) *session.Summary {
 				s.HasContext, s.ContextPct = true, d.LastUsagePct
 			}
 			s.Tokens = transformUsage(pc.Usage).Context()
+			if compacted {
+				s.HasContext, s.ContextPct, s.Tokens = true, 0, 0
+			}
 		}
 		if s.Task == "" && pc.Type == parser.UserChunk && strings.TrimSpace(pc.UserText) != "" {
 			if line, ok := transcript.ArgusTaskLine(pc.UserText); ok {

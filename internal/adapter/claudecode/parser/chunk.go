@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 )
@@ -117,8 +118,10 @@ type Chunk struct {
 
 // BuildChunks folds classified messages into display chunks. Consecutive AI
 // messages buffer into one chunk, flushed when a User/System message appears
-// or at EOF. Teammate/memory entries fold into the AI buffer.
+// or at EOF. Teammate/memory entries fold into the AI buffer. Compact
+// boundaries draw nothing and are dropped first, so they never split a pair.
 func BuildChunks(msgs []ClassifiedMsg) []Chunk {
+	msgs = WithoutCompactBoundaries(msgs)
 	var chunks []Chunk
 	var aiBuf []AIMsg
 
@@ -246,4 +249,18 @@ func BuildChunks(msgs []ClassifiedMsg) []Chunk {
 	flush()
 
 	return chunks
+}
+
+// WithoutCompactBoundaries returns msgs without CompactBoundaryMsg, copying
+// only when there is one to drop.
+func WithoutCompactBoundaries(msgs []ClassifiedMsg) []ClassifiedMsg {
+	if !slices.ContainsFunc(msgs, isCompactBoundary) {
+		return msgs
+	}
+	return slices.DeleteFunc(slices.Clone(msgs), isCompactBoundary)
+}
+
+func isCompactBoundary(m ClassifiedMsg) bool {
+	_, ok := m.(CompactBoundaryMsg)
+	return ok
 }

@@ -13,9 +13,15 @@ var modelFamilyColor = map[string]string{
 	"haiku":  "#b8bb26",
 }
 
-var digitsRe = regexp.MustCompile(`^\d+$`)
+var (
+	digitsRe = regexp.MustCompile(`^\d+$`)
+	// bedrockVersionRe is a Bedrock id's version suffix, e.g. "-v1:0".
+	bedrockVersionRe = regexp.MustCompile(`-v\d+(:\d+)?$`)
+)
 
 // modelDisplayName pretty-prints a Claude model id (e.g. "claude-opus-4-8" -> "Opus 4.8").
+// It reads the Vertex AI form ("claude-haiku-4-5@20251001") and the Bedrock one
+// ("us.anthropic.claude-haiku-4-5-20251001-v1:0") too.
 func modelDisplayName(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -28,6 +34,12 @@ func modelDisplayName(raw string) string {
 		s = s[:i]
 	}
 
+	if i := strings.IndexByte(s, '@'); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.Index(s, "anthropic.claude-"); i >= 0 {
+		s = bedrockVersionRe.ReplaceAllString(s[i+len("anthropic."):], "")
+	}
 	if !strings.HasPrefix(s, "claude-") {
 		return raw
 	}

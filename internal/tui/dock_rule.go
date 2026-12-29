@@ -130,6 +130,13 @@ func sessionInfo(sum *session.Summary) []string {
 	return parts
 }
 
+// showsTokens reports whether sum's token count is worth showing: it is known,
+// or the context is known to be empty, as after a compaction until the next
+// answer (Claude's status line then shows 0 tokens, 0%).
+func showsTokens(sum *session.Summary) bool {
+	return sum.Tokens > 0 || sum.HasContext && sum.ContextPct == 0
+}
+
 // usageLabel is the context window's fill as "84.0k (42%)", in the context's
 // color.
 func usageLabel(sum *session.Summary) string {
@@ -140,7 +147,7 @@ func usageLabel(sum *session.Summary) string {
 		return dimStyle.Render(formatTokens(sum.Tokens))
 	}
 	label := formatPct(sum.ContextPct)
-	if sum.Tokens > 0 {
+	if showsTokens(sum) {
 		label = formatTokens(sum.Tokens) + " (" + label + ")"
 	}
 	return lipgloss.NewStyle().Foreground(contextUsageColor(sum.ContextPct)).Render(label)

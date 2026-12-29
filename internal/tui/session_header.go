@@ -138,7 +138,7 @@ func headerMeta(s session.Session) string {
 		if sum.HasContext {
 			parts = append(parts, contextPart(sum.ContextPct, fgStyle))
 		}
-		if sum.Tokens > 0 {
+		if showsTokens(sum) {
 			parts = append(parts, dimStyle.Render(formatTokens(sum.Tokens)+" tok"))
 		}
 	}

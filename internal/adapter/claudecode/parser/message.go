@@ -136,6 +136,15 @@ type CompactMsg struct {
 
 func (CompactMsg) classifiedMsg() {}
 
+// CompactBoundaryMsg marks where Claude Code compacted the conversation (a
+// "compact_boundary" system entry). It draws nothing: it only tells that the
+// context changed after the turns before it.
+type CompactBoundaryMsg struct {
+	Timestamp time.Time
+}
+
+func (CompactBoundaryMsg) classifiedMsg() {}
+
 // MemoryLoadMsg represents a nested memory file (e.g. a CLAUDE.md) loaded into
 // context. Rendered as a "Loaded <path>" pill folded into the AI turn, like TeammateMsg.
 type MemoryLoadMsg struct {

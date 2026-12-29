@@ -187,6 +187,9 @@ func TestUsageLabel(t *testing.T) {
 		{session.Summary{HasContext: true, ContextPct: 42}, "42%"},
 		{session.Summary{Tokens: 84_000}, "84.0k"},
 		{session.Summary{}, ""},
+		// An empty context, as after a compaction until the next answer,
+		// reads as Claude's status line does.
+		{session.Summary{HasContext: true}, "0 (0%)"},
 	} {
 		if got := ansi.Strip(usageLabel(&tc.sum)); got != tc.want {
 			t.Errorf("%+v: got %q, want %q", tc.sum, got, tc.want)
@@ -351,5 +354,17 @@ func TestSubagentInitialDeltaKeepsMainError(t *testing.T) {
 		delta: api.TranscriptDelta{SubID: "sub1"}, initial: true})
 	if trOf(m).transcript.err == nil {
 		t.Fatal("a subagent's initial delta must not clear the session stream error")
+	}
+}
+
+// The session header and its card say an empty context outright, as the dock does.
+func TestEmptyContextShowsZeroTokens(t *testing.T) {
+	s := session.Session{ID: "n1:s1", Agent: "claude", Summary: &session.Summary{ModelName: "Sonnet 5.5", HasContext: true}}
+	if got := ansi.Strip(headerMeta(s)); !strings.Contains(got, "0% ctx") || !strings.Contains(got, "0 tok") {
+		t.Errorf("header meta = %q, want 0%% ctx and 0 tok", got)
+	}
+	s.Summary = &session.Summary{ModelName: "Sonnet 5.5", HasContext: true, ContextPct: 42}
+	if got := ansi.Strip(headerMeta(s)); strings.Contains(got, "tok") {
+		t.Errorf("header meta = %q: a percent with no token count names no tokens", got)
 	}
 }

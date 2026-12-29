@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
-import { parseSwitchDecision } from './register'
+import { parseSwitchDecision, savedEffortIn } from './register'
 
 const OPTIONS = { options: { socket: '/run/argus/mod.sock' } }
 
@@ -982,6 +982,9 @@ test('exit ends the running turn, acks, then exits', OPTIONS, async ($, on) => {
   expect(order).toEqual(['abort t1', 'ack', 'run exit'])
 })
 
+// The classic SessionStart input of session s1, from source.
+const sessionStart = (source: string) => ({ session_id: 's1', source, transcript_path: '/t/s1.jsonl', cwd: '/w' }) as never
+
 const STEP = { turnId: 't1', index: 0, model: 'claude-opus-5-5', effort: 'high' as const, messageCount: 1 }
 
 // The engine answering model requests beneath the hooks; registered once per test.
@@ -1004,7 +1007,7 @@ test('a session start reports the model', OPTIONS, async ($, on) => {
   on('session.model', () => ({ value: 'claude-opus-5-5[1m]' }) as never)
   const sent = argusd(on, () => ({}))
   on('classic.SessionStart', () => ({}))
-  await $.classic.SessionStart({ session_id: 's1', source: 'startup', transcript_path: '/t/s1.jsonl', cwd: '/w' } as never)
+  await $.classic.SessionStart(sessionStart('startup'))
   const infos = modelInfos(sent)
   expect(infos.length).toBe(1)
   expect(infos[0]).toEqual(expect.objectContaining({ hook_event_name: 'ModelInfo', session_id: 's1', model: 'claude-opus-5-5[1m]' }))
@@ -1040,20 +1043,26 @@ test("a subagent's step is not reported", OPTIONS, async ($, on) => {
   expect(modelInfos(sent).length).toBe(0)
 })
 
+// A session-only /effort is not in the settings: a new session start keeps
+// the effort last reported for the model, not the saved one.
 test('a new session start reports the effort again', OPTIONS, async ($, on) => {
   world(on)
   engineSteps(on)
-  on('session.model', () => ({ value: 'claude-opus-5-5' }) as never)
+  let model = 'claude-opus-5-5'
+  on('session.model', () => ({ value: model }) as never)
   const sent = argusd(on, () => ({}))
   on('classic.SessionStart', () => ({}))
-  const start = { session_id: 's1', source: 'startup', transcript_path: '/t/s1.jsonl', cwd: '/w' } as never
-  await step($, STEP)
-  await $.classic.SessionStart(start)
-  await step($, STEP)
+  await step($, { ...STEP, effort: 'low' })
+  await $.classic.SessionStart(sessionStart('compact'))
+  await $.classic.SessionStart(sessionStart('clear'))
+  await step($, { ...STEP, effort: 'low' })
+  model = 'claude-sonnet-5-5'
+  await $.classic.SessionStart(sessionStart('resume'))
   expect(modelInfos(sent).map(p => [p.model, p.effort])).toEqual([
-    ['claude-opus-5-5', 'high'],
-    ['claude-opus-5-5', undefined],
-    ['claude-opus-5-5', 'high'],
+    ['claude-opus-5-5', 'low'],
+    ['claude-opus-5-5', 'low'],
+    ['claude-opus-5-5', 'low'],
+    ['claude-sonnet-5-5', undefined],
   ])
 })
 
@@ -1077,12 +1086,6 @@ test('a recovered poll reports the model and effort again', OPTIONS, async ($, o
   await clock.advance(1000)
   expect(modelInfos(sent).map(p => [p.model, p.effort])).toEqual([
     ['claude-opus-5-5', 'high'],
-    ['claude-opus-5-5', undefined],
-  ])
-  await step($, STEP)
-  expect(modelInfos(sent).map(p => [p.model, p.effort])).toEqual([
-    ['claude-opus-5-5', 'high'],
-    ['claude-opus-5-5', undefined],
     ['claude-opus-5-5', 'high'],
   ])
 })
@@ -1093,7 +1096,7 @@ test('classic session start re-sends the subagents', OPTIONS, async ($, on) => {
   on('agent.list', () => ({ value: [{ id: 'a1', type: 'Explore', description: 'map code', status: 'running' }] as Listed[] }) as never)
   const sent = argusd(on, () => ({}))
   on('classic.SessionStart', () => ({}))
-  await $.classic.SessionStart({ session_id: 's1', source: 'clear', transcript_path: '/t/s1.jsonl', cwd: '/w' } as never)
+  await $.classic.SessionStart(sessionStart('clear'))
   expect(subagentEvents(sent).map(e => e.subagents)).toEqual([[{ id: 'a1', type: 'Explore', desc: 'map code' }]])
 })
 
@@ -1632,7 +1635,7 @@ for (const source of ['clear', 'resume']) {
     const sent = argusd(on, () => ({}))
     classicBottom(on)
     await startShells($, 'b1')
-    await $.classic.SessionStart({ session_id: 's1', source: 'compact', transcript_path: '/t/s1.jsonl', cwd: '/w' } as never)
+    await $.classic.SessionStart(sessionStart('compact'))
     expect(lastShellIds(sent)).toEqual(['b1'])
     await $.classic.SessionStart({ session_id: 's2', source, transcript_path: '/t/s2.jsonl', cwd: '/w' } as never)
     expect(lastShellIds(sent)).toEqual([])
@@ -1646,7 +1649,7 @@ test('classic session start re-sends the shells', OPTIONS, async ($, on) => {
   const sent = argusd(on, () => ({}))
   classicBottom(on)
   await startShells($, 'b1')
-  await $.classic.SessionStart({ session_id: 's1', source: 'startup', transcript_path: '/t/s1.jsonl', cwd: '/w' } as never)
+  await $.classic.SessionStart(sessionStart('startup'))
   expect(shellEvents(sent).map(e => e.map(s => s.id))).toEqual([['b1'], ['b1']])
 })
 
@@ -1745,8 +1748,198 @@ test('a session start reports the cost again', OPTIONS, async ($, on) => {
   on('classic.SessionStart', () => ({}))
   await $.session.measure({ ...MEASURE, cost: { usd: 0.5 } } as never)
   usd = 0
-  await $.classic.SessionStart({ session_id: 's1', source: 'clear', transcript_path: '/t/s1.jsonl', cwd: '/w' } as never)
+  await $.classic.SessionStart(sessionStart('clear'))
   expect(costs(sent).map(p => p.cost_usd)).toEqual([0.5, 0])
+})
+
+function contexts(sent: Sent[]) {
+  return costs(sent).filter(p => 'context' in p).map(p => p.context)
+}
+
+// Live contexts the engine reports: a 1M window, and a 200k one.
+const FILLED = { tokens: 29085, window: 1000000, percent: 3 }
+const FILLED_200K = { tokens: 26224, window: 200000, percent: 13 }
+// A compaction's input transcript, and the summary it leaves.
+const HI = [{ role: 'user', text: 'hi', toolUses: [] }]
+const SUMMARY = [{ role: 'user', text: 'The summary', toolUses: [] }]
+
+// The engine's live usage beneath the hooks: what $.session.usage() answers.
+function liveUsage(on: On, usage: { context: Record<string, unknown>; cost?: { usd: number } }) {
+  on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [], ...usage } }) as never)
+}
+
+test('a measurement reports the context on change only', OPTIONS, async ($, on) => {
+  world(on)
+  const sent = argusd(on, () => ({}))
+  on('session.measure', (_, e) => ({ changed: e.changed }) as never)
+  const filled = { tokens: 21276, window: 1000000, percent: 2 }
+  await $.session.measure({ ...MEASURE, context: filled, changed: ['context'] } as never)
+  await $.session.measure({ ...MEASURE, context: filled, cost: { usd: 0.5 } } as never)
+  await $.session.measure({ ...MEASURE, context: FILLED, changed: ['context'] } as never)
+  expect(contexts(sent)).toEqual([{ tokens: 21276, window: 1000000 }, { tokens: 29085, window: 1000000 }])
+  // The cost alone moved: the report names no context.
+  expect(costs(sent)[1]).toEqual(expect.objectContaining({ cost_usd: 0.5 }))
+  expect('context' in costs(sent)[1]).toBe(false)
+})
+
+// Claude knows no fill after a compaction until its next answer: its status
+// line shows 0 (0%), and so must argus.
+test('a compaction reports the context as unknown', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const sent = argusd(on, () => ({}))
+  liveUsage(on, { context: FILLED, cost: { usd: 0.6 } })
+  on('session.measure', (_, e) => ({ changed: e.changed }) as never)
+  on('session.compact', (_, e) => (e.trigger === 'auto' ? { skip: 'off' } : { messages: SUMMARY, tokensBefore: 33425, tokensAfter: 6977 }) as never)
+  await $.session.measure({ ...MEASURE, context: FILLED, changed: ['context'] } as never)
+  await $.session.compact({ trigger: 'precompute', messages: HI } as never)
+  await $.session.compact({ trigger: 'auto', messages: HI } as never)
+  await $.session.compact({ trigger: 'manual', messages: HI } as never)
+  await clock.settle()
+  expect(contexts(sent)).toEqual([{ tokens: 29085, window: 1000000 }, { window: 1000000 }])
+})
+
+// Claude raises SessionStart(compact) before the compaction returns, and its
+// usage holds the old fill through both: the last report is the unknown fill.
+test('a compaction reports the context as unknown after its session start', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? new Error('hold') : {}))
+  liveUsage(on, { context: FILLED })
+  on('session.measure', (_, e) => ({ changed: e.changed }) as never)
+  on('classic.SessionStart', () => ({}))
+  on('session.compact', async () => {
+    await $.classic.SessionStart(sessionStart('compact'))
+    return { messages: SUMMARY, tokensBefore: 33425, tokensAfter: 6977 } as never
+  })
+  await $.session.measure({ ...MEASURE, context: FILLED, changed: ['context'] } as never)
+  await $.session.compact({ trigger: 'manual', messages: HI } as never)
+  await clock.settle()
+  expect(contexts(sent)).toEqual([
+    { tokens: 29085, window: 1000000 },
+    { tokens: 29085, window: 1000000 },
+    { window: 1000000 },
+  ])
+})
+
+// A subagent compacts its own transcript: the main conversation's fill stays.
+test("a subagent's compaction leaves the context", OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const sent = argusd(on, () => ({}))
+  liveUsage(on, { context: FILLED })
+  on('session.compact', () => ({ messages: SUMMARY, tokensBefore: 33425, tokensAfter: 6977 }) as never)
+  await $.session.compact({ trigger: 'auto', agentId: 'a1', messages: HI } as never)
+  await clock.settle()
+  expect(contexts(sent)).toEqual([])
+})
+
+// Claude's status line follows each answer, not only each turn.
+test('each main-loop step reports the context', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  engineSteps(on)
+  const sent = argusd(on, () => ({}))
+  let tokens = 26224
+  on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [], context: { tokens, window: 200000, percent: 13 } } }) as never)
+  await step($, STEP)
+  await clock.settle()
+  tokens = 41000
+  await step($, { ...STEP, index: 1 })
+  await clock.settle()
+  tokens = 52000
+  await step($, { ...STEP, index: 2, agentId: 'a1' })
+  await clock.settle()
+  expect(contexts(sent)).toEqual([{ tokens: 26224, window: 200000 }, { tokens: 41000, window: 200000 }])
+})
+
+// Claude switches the window once /model has run, which reports it, as does
+// the next main-loop step. A model with no saved effort keeps the session's.
+test('a model switch keeps the effort and leaves the window to /model', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  engineSteps(on)
+  const sent = argusd(on, () => ({}))
+  liveUsage(on, { context: FILLED_200K })
+  on('classic.PostModelSwitch', () => ({}))
+  await step($, STEP)
+  await $.classic.PostModelSwitch({ session_id: 's1', from_model: 'claude-opus-5-5', to_model: 'claude-haiku-4-5@20251001' } as never)
+  expect(modelInfos(sent).map(p => [p.model, p.effort])).toEqual([
+    ['claude-opus-5-5', 'high'],
+    ['claude-haiku-4-5@20251001', undefined],
+  ])
+  await clock.settle()
+  // The step before the switch reported its context; the switch reports none.
+  expect(contexts(sent)).toEqual([{ tokens: 26224, window: 200000 }])
+})
+
+// Claude keeps each model's effort in modelSettings, keyed by model id: the
+// level a session starts on and a switch lands on. The test kit has no
+// settings, so the lookup is tested on its own.
+test("the saved effort is the model's own, or none", OPTIONS, async () => {
+  const settings = { modelSettings: { 'claude-sonnet-5-5': { effortLevel: 'medium' }, 'claude-opus-5-5': { effortLevel: 'xhigh' } } }
+  expect(savedEffortIn(settings, 'claude-sonnet-5-5')).toBe('medium')
+  expect(savedEffortIn(settings, 'claude-opus-5-5[1m]')).toBe('xhigh')
+  expect(savedEffortIn(settings, 'claude-haiku-4-5@20251001')).toBeUndefined()
+  expect(savedEffortIn({ modelSettings: { 'claude-opus-5-5': { effortLevel: 'turbo' } } }, 'claude-opus-5-5')).toBeUndefined()
+  expect(savedEffortIn({}, 'claude-opus-5-5')).toBeUndefined()
+  expect(savedEffortIn(undefined, 'claude-opus-5-5')).toBeUndefined()
+})
+
+test('/model reports the window once it ran', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const sent = argusd(on, () => ({}))
+  liveUsage(on, { context: FILLED_200K })
+  on('command.run', () => ({}) as never)
+  await $.command.run({ command: 'model', args: 'haiku' })
+  await $.command.run({ command: 'rename', args: '' })
+  await clock.settle()
+  expect(contexts(sent)).toEqual([{ tokens: 26224, window: 200000 }])
+})
+
+// A /model argus sends runs through the mod's own $.command.run, which its own
+// command.run hook does not see: the run itself reports the window.
+test('a /model argus sends reports the window once it ran', OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  const queue = [{ commands: [{ id: '1', kind: 'prompt', text: '/model haiku' }] }]
+  const sent = argusd(on, s => (s.path === '/claude/poll' ? queue.shift() ?? new Error('hold') : {}))
+  liveUsage(on, { context: FILLED_200K })
+  on('command.run', () => ({ text: '' }) as never)
+  on('session.start', ($, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/w', surface: 'terminal', isInteractive: true })
+  await clock.settle()
+  expect(contexts(sent)).toEqual([{ tokens: 26224, window: 200000 }])
+})
+
+// /effort says what it came to: a change, a kept level after a declined
+// change, or the level picked in its picker.
+test("/effort's output reports the effort it left", OPTIONS, async ($, on) => {
+  const { clock } = world(on)
+  engineSteps(on)
+  on('session.model', () => ({ value: 'claude-sonnet-5-5' }) as never)
+  const sent = argusd(on, () => ({}))
+  const out = (text: string, agentId?: string) => ({
+    ...appendRow(`<local-command-stdout>${text}</local-command-stdout>`, agentId),
+    origin: { kind: 'unclassified' },
+  })
+  await step($, { ...STEP, model: 'claude-sonnet-5-5', effort: 'max' })
+  await $.session.append(out('Set effort level to low (this session only): Quickest responses') as never)
+  await $.session.append(out('Kept effort level as low') as never)
+  await $.session.append(out('Set effort level to high (saved as your default for new sessions): More') as never)
+  await $.session.append(out('Set effort level to medium', 'a1') as never)
+  await $.session.append(out('Set model to Haiku 4.5') as never)
+  await clock.settle()
+  expect(modelInfos(sent).map(p => [p.model, p.effort])).toEqual([
+    ['claude-sonnet-5-5', 'max'],
+    ['claude-sonnet-5-5', 'low'],
+    ['claude-sonnet-5-5', 'high'],
+  ])
+})
+
+test('a session start reports the context again', OPTIONS, async ($, on) => {
+  world(on)
+  const sent = argusd(on, () => ({}))
+  liveUsage(on, { context: { window: 1000000 }, cost: { usd: 0 } })
+  on('session.measure', (_, e) => ({ changed: e.changed }) as never)
+  on('classic.SessionStart', () => ({}))
+  await $.session.measure({ ...MEASURE, context: FILLED, changed: ['context'] } as never)
+  await $.classic.SessionStart(sessionStart('clear'))
+  expect(contexts(sent)).toEqual([{ tokens: 29085, window: 1000000 }, { window: 1000000 }])
 })
 
 // The PreModelSwitch input: a switch with the prompt cache warm, which Claude

@@ -37,6 +37,9 @@ type hookPayload struct {
 	Effort *string `json:"effort"`
 	// CostUSD is the Usage event's session cost so far.
 	CostUSD *float64 `json:"cost_usd"`
+	// Context is the Usage event's live context window, as Claude's status
+	// line shows it.
+	Context *usageContext `json:"context"`
 	// The PreModelSwitch event's switch.
 	ToModel                string  `json:"to_model"`
 	ContextTokens          int     `json:"context_tokens"`
@@ -48,6 +51,14 @@ type hookPayload struct {
 	Subagents []session.RunningSubagent `json:"subagents"`
 	// Shells is the Shells event's snapshot of running background shells.
 	Shells []session.RunningShell `json:"shells"`
+}
+
+// usageContext is Claude's live context window: its size, and its fill once an
+// answer reported one (none after a compaction or /clear, until the next
+// answer). Claude's status line shows that unknown fill as 0 tokens (0%).
+type usageContext struct {
+	Tokens *int `json:"tokens"`
+	Window int  `json:"window"`
 }
 
 // statusFor maps a hook event to a session status. ok is false when the event
@@ -372,8 +383,16 @@ func processHook(reg *registry.Registry, ev HookEvent, p hookPayload) (session.S
 	}
 
 	var cost *float64
+	var liveContext *registry.ContextUpdate
 	if event == "Usage" {
 		cost = p.CostUSD
+		if c := p.Context; c != nil {
+			tokens := c.Tokens
+			if tokens == nil {
+				tokens = new(int) // shown as Claude shows it: 0 (0%)
+			}
+			liveContext = &registry.ContextUpdate{Tokens: tokens, Window: c.Window}
+		}
 	}
 
 	var subagents *[]session.RunningSubagent
@@ -401,6 +420,7 @@ func processHook(reg *registry.Registry, ev HookEvent, p hookPayload) (session.S
 		ReplaceInteraction: replace,
 		Model:              model,
 		CostUSD:            cost,
+		Context:            liveContext,
 		Subagents:          subagents,
 		Shells:             shells,
 		Started:            event == "SessionStart" && (p.Source == "startup" || p.Source == "resume"),

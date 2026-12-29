@@ -1317,3 +1317,23 @@ func TestClassify_PeerMessageCarriesSenderAgentID(t *testing.T) {
 		t.Errorf("got %#v, want a TeammateMsg with the sender's agent ID", msg)
 	}
 }
+
+func TestClassify_CompactBoundaryMarksTheCompaction(t *testing.T) {
+	e := parser.Entry{
+		Type:      "system",
+		Subtype:   "compact_boundary",
+		UUID:      "cb1",
+		Timestamp: "2025-01-15T10:00:00Z",
+	}
+	msg, ok := parser.Classify(e)
+	if !ok {
+		t.Fatal("compact_boundary should classify")
+	}
+	cb, isCB := msg.(parser.CompactBoundaryMsg)
+	if !isCB {
+		t.Fatalf("expected CompactBoundaryMsg, got %T", msg)
+	}
+	if want := time.Date(2025, 1, 15, 10, 0, 0, 0, time.UTC); !cb.Timestamp.Equal(want) {
+		t.Errorf("Timestamp = %v, want %v", cb.Timestamp, want)
+	}
+}

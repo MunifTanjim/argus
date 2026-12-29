@@ -54,7 +54,7 @@ func TestFoldEntriesSplitsArgusMessagesInQueuedPrompt(t *testing.T) {
 
 func TestSummarizeChunksTaskLineFromArgusTask(t *testing.T) {
 	for text, want := range map[string]string{argusTaskPrompt: "Review the API", "fix the bug\nmore": "fix the bug"} {
-		s := summarizeChunks([]parser.Chunk{{Type: parser.UserChunk, UserText: text, Timestamp: t0}})
+		s := summarizeChunks([]parser.Chunk{{Type: parser.UserChunk, UserText: text, Timestamp: t0}}, false)
 		if s == nil || s.Task != want {
 			t.Errorf("Task for %q = %+v; want %q", text, s, want)
 		}

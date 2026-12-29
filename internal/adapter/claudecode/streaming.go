@@ -59,7 +59,9 @@ func (s *StreamingTranscript) Refresh() ([]Entry, error) {
 			s.queue.apply(op)
 		}
 	}
-	s.msgs = append(s.msgs, newMsgs...)
+	// Compact boundaries draw nothing: dropped as they arrive, so BuildChunks
+	// does not copy the whole session on every rebuild.
+	s.msgs = append(s.msgs, parser.WithoutCompactBoundaries(newMsgs)...)
 	for agentID, toolUseID := range newLinks {
 		s.links[agentID] = toolUseID
 	}
