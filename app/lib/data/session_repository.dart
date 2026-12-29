@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/result.dart';
@@ -11,6 +13,9 @@ import '../state/grouping.dart';
 abstract class SessionRepository {
   Future<Result<void>> respond(Map<String, dynamic> params);
   Future<Result<void>> sendInput(String sessionId, String text);
+  Future<Result<String>> uploadImage(String sessionId, Uint8List data);
+  Future<Result<String?>> sendInputWithImages(
+      String sessionId, String text, List<String> attachments);
   Future<Result<String>> capture(String sessionId);
   Future<Result<void>> sendKeys(String sessionId, List<String> keys);
   Future<Result<void>> sendRaw(String sessionId, String text);
@@ -60,6 +65,15 @@ class SessionRepositoryRemote implements SessionRepository {
   @override
   Future<Result<void>> sendInput(String sessionId, String text) =>
       _service.sendInput(sessionId, text);
+
+  @override
+  Future<Result<String>> uploadImage(String sessionId, Uint8List data) =>
+      _service.uploadFile(sessionId, data);
+
+  @override
+  Future<Result<String?>> sendInputWithImages(
+          String sessionId, String text, List<String> attachments) =>
+      _service.sendInputWithImages(sessionId, text, attachments);
 
   @override
   Future<Result<String>> capture(String sessionId) =>

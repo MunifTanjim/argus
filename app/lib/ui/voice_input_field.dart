@@ -56,6 +56,13 @@ typedef VoiceToolbarBuilder = Widget Function(Widget? status, Widget? slot);
 /// toolbar row's height.
 const toolbarSlot = 48.0;
 
+/// The size of a [toolbarButton].
+const toolbarButtonSize = 32.0;
+
+/// [child] centered in a toolbarSlot square, as Send is.
+Widget toolbarSlotted(Widget child) =>
+    SizedBox.square(dimension: toolbarSlot, child: Center(child: child));
+
 /// The layout for a host with no toolbar of its own: [field], then a row
 /// with the status at the left and the slot at the right. The row is left out
 /// while voice input is off.
@@ -78,20 +85,26 @@ VoiceToolbarBuilder voiceFieldWithToolbar(Widget field) =>
       ],
     );
 
-/// The toolbar's round filled button: the host's Send, and the idle mic that
-/// shares its slot.
-IconButton _filledButton(
+/// The toolbar's round filled button: the host's Send, the idle mic that
+/// shares its slot, and a tonal one for a host's secondary action.
+IconButton toolbarButton(
   IconData icon, {
   required VoidCallback? onPressed,
   WidgetStatesController? statesController,
+  String? tooltip,
+  bool tonal = false,
 }) =>
-    IconButton.filled(
+    (tonal ? IconButton.filledTonal : IconButton.filled)(
       iconSize: 18,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+      constraints: const BoxConstraints.tightFor(
+        width: toolbarButtonSize,
+        height: toolbarButtonSize,
+      ),
       icon: Icon(icon),
       onPressed: onPressed,
       statesController: statesController,
+      tooltip: tooltip,
     );
 
 /// A host's Send in the voice slot. A tap calls [onSend], or shows
@@ -117,16 +130,13 @@ class _PlainSend extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final blocked = send.blockedTooltip;
-    return SizedBox(
-      width: toolbarSlot,
-      child: Center(
-        child: Tooltip(
-          message: blocked ?? 'Send',
-          triggerMode: blocked == null
-              ? TooltipTriggerMode.longPress
-              : TooltipTriggerMode.tap,
-          child: _filledButton(Icons.send, onPressed: send.onSend),
-        ),
+    return toolbarSlotted(
+      Tooltip(
+        message: blocked ?? 'Send',
+        triggerMode: blocked == null
+            ? TooltipTriggerMode.longPress
+            : TooltipTriggerMode.tap,
+        child: toolbarButton(Icons.send, onPressed: send.onSend),
       ),
     );
   }
@@ -625,7 +635,7 @@ class _DictationState extends ConsumerState<_Dictation> {
       child: ExcludeFocus(
         child: switch (_phase) {
           _Phase.idle || _Phase.message || _Phase.starting =>
-            _filledButton(
+            toolbarButton(
               _sendMode ? Icons.send : Icons.mic_none,
               onPressed: blocked ? null : () {},
               statesController: _states,
@@ -769,16 +779,8 @@ class _DictationState extends ConsumerState<_Dictation> {
                 (_) {},
               ),
             },
-            child: SizedBox(
-              width: toolbarSlot,
-              height: toolbarSlot,
-              child: Center(
-                child: _slotButton(
-                  holding: holding,
-                  blocked: blocked,
-                  error: error,
-                ),
-              ),
+            child: toolbarSlotted(
+              _slotButton(holding: holding, blocked: blocked, error: error),
             ),
           ),
         ),
@@ -797,10 +799,7 @@ class _DictationState extends ConsumerState<_Dictation> {
                 if (!holding)
                   _trash()
                 else
-                  SizedBox(
-                    width: toolbarSlot,
-                    child: Center(child: _PulseDot(color: error)),
-                  ),
+                  toolbarSlotted(_PulseDot(color: error)),
                 Expanded(
                   child: Align(alignment: Alignment.centerLeft, child: status),
                 ),

@@ -85,3 +85,22 @@ To dictate prompts, pick a provider in **Settings → Voice Input**:
   key and pick a model. Audio goes straight from the device to OpenRouter,
   never through the gateway, and is billed to your account.
 
+## Images
+
+To attach images to a prompt for a Claude Code session, tap the + button
+in the composer and pick one or more photos. The app uses the system photo
+picker and asks for no permission. Each image goes where the cursor is, as a
+pill, and uploads while you keep typing. The pill shows a spinner while the
+image uploads, and ✗ if it failed. Tap a pill to retry a failed upload or to
+remove the image. Backspace after a pill also removes it. Send waits for
+uploads in progress. If you leave the session while a send is in progress, the
+send still finishes, and the app shows its result when you come back.
+
+The app scales images larger than 2048 px down before upload. The node takes
+PNG, JPEG, GIF, and WebP images of at most 8 MiB. Image attachments need a
+Claude Code session with a tmux pane and the Argus plugin connected. Other
+sessions do not show the + button.
+
+Tap the model chip in the composer to see the model, effort, context usage,
+and cost. When the composer is narrow, the chip drops the context percentage
+first, then the cost, then the context.

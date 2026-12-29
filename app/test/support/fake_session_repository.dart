@@ -1,4 +1,7 @@
 // app/test/support/fake_session_repository.dart
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:argus/core/result.dart';
 import 'package:argus/data/session_repository.dart';
 import 'package:argus/state/grouping.dart';
@@ -19,6 +22,15 @@ class FakeSessionRepository implements SessionRepository {
 
   @override
   Future<Result<void>> sendInput(String sessionId, String text) async =>
+      const Result.ok(null);
+
+  @override
+  Future<Result<String>> uploadImage(String sessionId, Uint8List data) async =>
+      const Result.ok('u1');
+
+  @override
+  Future<Result<String?>> sendInputWithImages(
+          String sessionId, String text, List<String> attachments) async =>
       const Result.ok(null);
 
   @override
@@ -89,5 +101,35 @@ class FakeSessionRepository implements SessionRepository {
       'cwd': cwd,
     };
     return resumeResult;
+  }
+}
+
+/// Records image uploads and sends. Upload k returns `u<k>`.
+mixin RecordingImageRepo on FakeSessionRepository {
+  final uploads = <Uint8List>[];
+  final imageSends = <(String, String, List<String>)>[];
+
+  /// When set, uploads from number [holdFrom] on wait for it.
+  Completer<void>? hold;
+  int holdFrom = 1;
+  Result<String>? uploadResult;
+
+  /// Results for the next sends, in order; [sendResult] once they run out.
+  final sendResults = <Result<String?>>[];
+  Result<String?> sendResult = const Result.ok(null);
+
+  @override
+  Future<Result<String>> uploadImage(String sessionId, Uint8List data) async {
+    uploads.add(data);
+    final n = uploads.length;
+    if (hold != null && n >= holdFrom) await hold!.future;
+    return uploadResult ?? Result.ok('u$n');
+  }
+
+  @override
+  Future<Result<String?>> sendInputWithImages(
+      String sessionId, String text, List<String> attachments) async {
+    imageSends.add((sessionId, text, attachments));
+    return sendResults.isEmpty ? sendResult : sendResults.removeAt(0);
   }
 }

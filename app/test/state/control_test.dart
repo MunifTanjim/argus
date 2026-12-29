@@ -1,6 +1,7 @@
 // app/test/state/control_test.dart
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:argus/core/result.dart';
@@ -9,6 +10,8 @@ import 'package:argus/state/grouping.dart';
 import 'package:argus/transport/jsonrpc.dart';
 import 'package:argus/transport/rpc_client.dart';
 import 'package:argus/state/control.dart';
+
+import '../support/fake_gateway_client.dart';
 
 class _StubService extends SessionService {
   _StubService(this.onInfo) : super(() => null);
@@ -444,5 +447,53 @@ void main() {
     expect(framesB.length, 1, reason: 'clientB must receive the frame');
     expect(framesB.single, contains('"method":"sessions.respond"'));
     expect(framesB.single, contains('"behavior":"deny"'));
+  });
+
+  group('image attachments', () {
+    final bytes = Uint8List.fromList([0x89, 0x50]);
+
+    test('uploadFile sends file.upload and returns the id', () async {
+      final c = FakeGatewayClient((m, p) async => {'id': 'u1'});
+      final r = await SessionService(() => c).uploadFile('n:%1', bytes);
+      expect((r as Ok<String>).value, 'u1');
+      final (method, params) = c.calls.single;
+      expect(method, 'file.upload');
+      expect(params, {'session_id': 'n:%1', 'data': bytes});
+    });
+
+    test('sendInputWithImages sends attachments and returns the warning',
+        () async {
+      final c = FakeGatewayClient(
+          (m, p) async => {'warning': 'only 0 of 1 images'});
+      final r = await SessionService(() => c)
+          .sendInputWithImages('n:%1', 'a [Image #1]', ['u1']);
+      expect((r as Ok<String?>).value, 'only 0 of 1 images');
+      final (method, params) = c.calls.single;
+      expect(method, 'sessions.input');
+      expect(params, {
+        'session_id': 'n:%1',
+        'text': 'a [Image #1]',
+        'submit': true,
+        'prepare': false,
+        'attachments': ['u1'],
+      });
+    });
+
+    test('sendInputWithImages returns no warning for a null result',
+        () async {
+      final c = FakeGatewayClient((m, p) async => null);
+      final r = await SessionService(() => c)
+          .sendInputWithImages('n:%1', 'a [Image #1]', ['u1']);
+      expect((r as Ok<String?>).value, isNull);
+    });
+
+    test('an rpc error comes back as Error with the RpcError', () async {
+      final c = FakeGatewayClient(
+          (m, p) async => throw const RpcError(4040, 'unknown upload'));
+      final r = await SessionService(() => c)
+          .sendInputWithImages('n:%1', 'a [Image #1]', ['u1']);
+      final e = (r as Error).error as RpcError;
+      expect(e.code, 4040);
+    });
   });
 }

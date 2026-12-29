@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
@@ -41,6 +43,33 @@ class SessionService {
             'submit': true,
             'prepare': true,
           }));
+
+  /// Uploads an image for [sessionId] and returns its upload id.
+  Future<Result<String>> uploadFile(String sessionId, Uint8List data) =>
+      _guard((c) async {
+        final r = await c.call('file.upload', {
+          'session_id': sessionId,
+          'data': data,
+        });
+        return (r as Map)['id'] as String;
+      });
+
+  /// Sends a prompt with image attachments; returns the node's warning, if any.
+  Future<Result<String?>> sendInputWithImages(
+    String sessionId,
+    String text,
+    List<String> attachments,
+  ) =>
+      _guard((c) async {
+        final r = await c.call('sessions.input', {
+          'session_id': sessionId,
+          'text': text,
+          'submit': true,
+          'prepare': false,
+          'attachments': attachments,
+        });
+        return (r as Map?)?['warning'] as String?;
+      });
 
   Future<Result<String>> capture(String sessionId) => _guard((c) async {
         final r = await c.call('sessions.capture', {'session_id': sessionId});

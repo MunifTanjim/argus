@@ -263,6 +263,7 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
     final s = widget.session;
     // Rebuild for this session's updates only, not every session's.
     final live = ref.watch(sessionsProvider.select((m) => m[_sid])) ?? s;
+    final docked = !_gone && live.status != SessionStatus.dead;
     // A node older than the app's minimum may not understand our requests.
     final outdated = ref.watch(
         outdatedNodeIdsProvider.select((ids) => ids.contains(live.nodeId)));
@@ -418,6 +419,8 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
       // navigation bar (e.g. Android 3-button nav).
       body: SafeArea(
         top: false,
+        // The composer clears the bottom itself (see Dock).
+        bottom: !docked,
         child: Column(
           children: [
             ConnectionBanner(
@@ -485,10 +488,7 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
                             child: SessionChips(
                               session: live,
                               workspaceId: hasWorkspace ? wsId : null,
-                              bottom: !_gone &&
-                                      live.status != SessionStatus.dead
-                                  ? 0
-                                  : 6,
+                              bottom: docked ? 0 : 6,
                               onHeight: (h) {
                                 if (mounted) setState(() => _chipsHeight = h);
                               },
@@ -497,7 +497,7 @@ class _SessionDetailScreenState extends ConsumerState<SessionDetailScreen>
                         ],
                       ),
                     ),
-                    if (!_gone && live.status != SessionStatus.dead)
+                    if (docked)
                       ConstrainedBox(
                         constraints: BoxConstraints(maxHeight: box.maxHeight),
                         child: SessionComposer(

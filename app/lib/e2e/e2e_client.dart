@@ -89,7 +89,7 @@ typedef NodeEvent = ({
 });
 
 /// Methods whose params travel as CBOR on a channel that negotiated it.
-const cborMethods = {'terminal.output', 'terminal.input'};
+const cborMethods = {'terminal.output', 'terminal.input', 'file.upload'};
 
 /// Talks to nodes over end-to-end encrypted channels relayed by a blind gateway.
 /// Gateway-level RPCs (relay.open/ping) go through a reused [RpcClient]; relay
@@ -1410,8 +1410,12 @@ class E2EClient implements GatewayClient, NodeFanout {
     return nc;
   }
 
-  Duration callTimeoutFor(String method) =>
-      method == 'server.upgrade' ? upgradeCallTimeout : callTimeout;
+  Duration callTimeoutFor(String method) => switch (method) {
+    'server.upgrade' => upgradeCallTimeout,
+    // An image of up to 8 MiB on a slow uplink.
+    'file.upload' => const Duration(minutes: 2),
+    _ => callTimeout,
+  };
 
   Future<Uint8List> callNode(NodeChannel nc, String method, List<int> params) =>
       _call(nc, method, (id) {

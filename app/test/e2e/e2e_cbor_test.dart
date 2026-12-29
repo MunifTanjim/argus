@@ -40,8 +40,13 @@ Future<_Rig> _connect({
   Map<String, Object?>? serverInfo = _cborInfo,
   Map<String, Object?>? nodeCaps = const {'cbor': true},
   bool withSendBytes = true,
+  Object? Function(String method)? result,
 }) async {
-  final node = LoopbackNode('A', await generateKeyPair(), (m, p) => _json(null))
+  final node = LoopbackNode(
+    'A',
+    await generateKeyPair(),
+    (m, p) => _json(result?.call(m)),
+  )
     ..capabilities = nodeCaps;
   final lnk = MultiNodeLoopbackLink({'A': node}, serverInfo: serverInfo);
   final client = E2EClient(
@@ -106,6 +111,40 @@ void main() {
       await r.client.close();
     },
   );
+
+  test('file.upload goes out as cbor with a byte string', () async {
+    final r = await _connect(
+      result: (m) => m == 'file.upload' ? {'id': 'u1'} : null,
+    );
+    final res = await r.client.call('file.upload', {
+      'session_id': 'A:%1',
+      'data': Uint8List.fromList([0x89, 0x50]),
+    });
+    expect(res, {'id': 'u1'});
+    final req = r.node.requests.last;
+    expect(req.method, 'file.upload');
+    expect(req.cbor, isTrue);
+    expect(cbor.decode(req.params), {
+      'session_id': '%1',
+      'data': [0x89, 0x50],
+    });
+    await r.client.close();
+  });
+
+  test('file.upload stays json with base64 data without cbor', () async {
+    final r = await _connect(serverInfo: const {});
+    await r.client.call('file.upload', {
+      'session_id': 'A:%1',
+      'data': Uint8List.fromList([0x89, 0x50]),
+    });
+    final req = r.node.requests.last;
+    expect(req.cbor, isFalse);
+    expect(jsonDecode(utf8.decode(req.params)), {
+      'session_id': '%1',
+      'data': base64.encode([0x89, 0x50]),
+    });
+    await r.client.close();
+  });
 
   test('stays json when the gateway server.info has no capabilities', () async {
     final r = await _connect(serverInfo: const {});

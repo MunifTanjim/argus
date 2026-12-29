@@ -235,4 +235,20 @@ void main() {
   test('can_open_terminal defaults to false when omitted', () {
     expect(oc().canOpenTerminal, isFalse);
   });
+
+  test('can_attach_image: true is read', () {
+    final s = Session.fromJson({
+      'id': 'n:%1',
+      'agent': 'claude',
+      'status': 'idle',
+      'source': 'hooked',
+      'tmux': {'pane_id': '%1'},
+      'can_attach_image': true,
+    });
+    expect(s.canAttachImage, isTrue);
+  });
+
+  test('can_attach_image defaults to false when omitted', () {
+    expect(oc().canAttachImage, isFalse);
+  });
 }

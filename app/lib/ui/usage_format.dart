@@ -9,6 +9,8 @@ String fmtTokens(int n) {
 
 String fmtPct(double pct) => '${pct.round()}%';
 
+String fmtCost(double usd) => '\$${usd.toStringAsFixed(2)}';
+
 /// A context-window usage percentage as `42% ctx`.
 String fmtContextPct(double pct) => '${fmtPct(pct)} ctx';
 
