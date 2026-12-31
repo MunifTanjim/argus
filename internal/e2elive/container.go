@@ -80,7 +80,10 @@ func buildTestImage() error {
 			buildErr = err
 			return
 		}
-		cmd := exec.Command("docker", "build",
+		// --load: on a builder other than the default docker one, as in CI,
+		// the image otherwise stays in the build cache and `docker run`
+		// cannot find it.
+		cmd := exec.Command("docker", "build", "--load",
 			"--target", "argus-test",
 			"-t", testImage,
 			"-f", filepath.Join(root, "docker", "Dockerfile"),

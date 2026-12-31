@@ -19,7 +19,24 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Built here, not only in TestMain, so the layers come from and go to the
+      # Actions cache, and the build time does not count against the go test
+      # timeout. TestMain builds again on the same builder and hits the cache.
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: argus-test
+          tags: argus-e2elive:test
+          load: true
+          cache-from: type=gha,scope=e2elive
+          cache-to: type=gha,scope=e2elive,mode=max
+
       - name: Test
         env:
           DOCKER_BUILDKIT: "1"
-        run: go test ./internal/e2elive/ -count=1 -v
+        run: go test ./internal/e2elive/ -count=1 -v -timeout 20m
