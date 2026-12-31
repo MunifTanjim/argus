@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
@@ -503,6 +504,6 @@ func (s sidebarSessionsComp) hoverItem(c *ctx) (hoverItem, bool) {
 		it.add("Mux", strings.Join(slices.DeleteFunc([]string{ss.Tmux.SessionName, ss.Tmux.PaneID, string(ss.Tmux.Server)},
 			func(p string) bool { return p == "" }), " · "))
 	}
-	it.add("ID", ss.ID)
+	it.add("ID", registry.SessionOutwardKey(ss))
 	return it, true
 }
