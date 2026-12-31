@@ -26,11 +26,17 @@ ARG VERSION=docker-dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
+# libghostty-vt is built in its own layer, before the sources are copied, so
+# that the layer changes only with the pins in scripts/libghostty.env. A layer
+# cache (local, or the CI cache) then skips the build. .dockerignore leaves
+# .cache/ out of the context, so the COPY below keeps this build.
+COPY scripts/libghostty.sh scripts/libghostty.env scripts/
+RUN --mount=type=cache,target=/root/.cache/zig scripts/libghostty.sh build >/dev/null
 COPY . .
 # argus links libghostty-vt with cgo. scripts/libghostty.sh targets musl and
 # links statically, so the binary runs on both Alpine (musl) and Debian.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    --mount=type=cache,target=/src/.cache --mount=type=cache,target=/root/.cache/zig \
+    --mount=type=cache,target=/root/.cache/zig \
     eval "$(scripts/libghostty.sh env)" && \
     go build -ldflags "-X main.version=${VERSION}" -o /out/argus ./cmd/argus
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
