@@ -146,7 +146,7 @@ func TestHoverShowsSidebarSession(t *testing.T) {
 	m.left.tab = leftSessions
 	m.sessions = map[string]session.Session{
 		"n1:a": {
-			ID: "n1:a", Agent: "claude", Name: "fix-login", Status: session.StatusAwaitingInput,
+			ID: "n1:a", Agent: "claude", AgentSessionID: "abc-123", Name: "fix-login", Status: session.StatusAwaitingInput,
 			StatusLabel: "needs input", Cwd: "/repo", Branch: "main", NodeLabel: "home", Offline: true,
 			Tmux:    session.TmuxLocation{SessionName: "work", PaneID: "%3", Server: session.TmuxServerDefault},
 			Summary: &session.Summary{Task: "fix the login bug"},
@@ -169,5 +169,5 @@ func TestHoverShowsSidebarSession(t *testing.T) {
 	m = typeKeys(m, "j")
 	m = typeKeys(m, "K")
 	assertHover(t, m, "fix-login", "Status: needs input, offline", "Agent: Claude", "Task: fix the login bug",
-		"Dir: /repo", "Branch: main", "Node: home", "Mux: work · %3 · default", "ID: n1:a")
+		"Dir: /repo", "Branch: main", "Node: home", "Mux: work · %3 · default", "ID: claude:abc-123")
 }
