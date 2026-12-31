@@ -134,16 +134,17 @@ func (d dockComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 // rules' full width.
 func (d dockComp) view(c *ctx, w, h int) string {
 	focused, pending := c.m.focused == sessionDock, !c.m.composing()
+	lit := c.m.lit(sessionDock) // the rules dim on blur; the body keeps its focused layout
 	ruleColor := ColorBorder
 	switch {
-	case focused && pending:
+	case lit && pending:
 		ruleColor = ColorBlocked
-	case focused:
+	case lit:
 		ruleColor = ColorAccent
 	}
 	cw := containerWidthOf(w)
 	top, bottom := c.m.dockRules(cw, ruleColor)
-	if pending && !focused {
+	if pending && !lit {
 		top = c.m.dockTopRule(cw, ColorBlocked)
 	}
 	chipH := d.dockChips(c)

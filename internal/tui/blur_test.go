@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -95,6 +96,45 @@ func TestBlurDimsScreenHeader(t *testing.T) {
 	m, _ = upd(m, tea.BlurMsg{})
 	after, _, _ := m.paneTitle()
 	assertOnlyColorsChanged(t, before, after)
+}
+
+func TestBlurDimsComposerBorder(t *testing.T) {
+	defer setTestTheme()
+	m := sessionModel(nil)
+	m = pressKeys(m, keyMsg("tab"), keyMsg("h"), keyMsg("i"))
+	if !m.lit(sessionDock) || !m.composing() {
+		t.Fatal("the composer is not focused before the blur")
+	}
+	view := func(m model) string { return m.dock.view(&ctx{m: &m}, m.width, m.dockRows()) }
+	ruleW := containerWidthOf(m.width)
+	accentTop, _ := m.dockRules(ruleW, ColorAccent)
+	borderTop, borderBottom := m.dockRules(ruleW, ColorBorder)
+	before := view(m)
+	if !strings.Contains(before, accentTop) {
+		t.Fatal("the focused composer lacks the accent rule")
+	}
+	m, _ = upd(m, tea.BlurMsg{})
+	after := view(m)
+	assertOnlyColorsChanged(t, before, after)
+	if !strings.Contains(after, borderTop) || !strings.Contains(after, borderBottom) {
+		t.Errorf("the blurred composer does not draw its rules in the border color:\n%q", after)
+	}
+}
+
+func TestBlurDimsPendingDockBottomRule(t *testing.T) {
+	defer setTestTheme()
+	m := withFocus(waitingSession(), sessionDock)
+	view := func(m model) string { return m.dock.view(&ctx{m: &m}, m.width, m.dockRows()) }
+	ruleW := containerWidthOf(m.width)
+	blockedTop := m.dockTopRule(ruleW, ColorBlocked)
+	_, borderBottom := m.dockRules(ruleW, ColorBorder)
+	before := view(m)
+	m, _ = upd(m, tea.BlurMsg{})
+	after := view(m)
+	assertOnlyColorsChanged(t, before, after)
+	if !strings.Contains(after, blockedTop) || !strings.Contains(after, borderBottom) {
+		t.Errorf("the blurred pending dock must keep the blocked top rule and dim the bottom rule:\n%q", after)
+	}
 }
 
 // assertOnlyColorsChanged fails unless after has the text of before in
