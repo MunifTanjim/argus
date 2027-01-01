@@ -44,7 +44,7 @@ func killableHome() model {
 	return m
 }
 
-// countedKills answers the count request of an open kill prompt: no child sessions.
+// countedKills answers the count request of an open kill popup: no child sessions.
 func countedKills(m model) model {
 	for id := range m.sessions {
 		m, _ = upd(m, killCountMsg{id: id})

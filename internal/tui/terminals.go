@@ -111,6 +111,20 @@ func (m model) killTerminalCmd(id string) tea.Cmd {
 	}
 }
 
+// askKillTerminal opens a popup that asks before it kills terminal x.
+func askKillTerminal(c *ctx, x api.Terminal) {
+	id := x.ID
+	c.openPopup(confirmPopup{popupID: "kill-terminal", title: "Kill terminal", action: "Kill", detail: "its shell stops", cursor: 1,
+		live: func(c *ctx) confirmLive {
+			x, ok := c.m.terminalByID(id)
+			if !ok {
+				return confirmLive{body: []string{"This terminal closed."}, gone: true}
+			}
+			return confirmLive{body: []string{"Kill " + terminalTitle(x) + "?"}}
+		},
+		accept: func(c *ctx) tea.Cmd { return c.m.killTerminalCmd(id) }})
+}
+
 func terminalTitle(t api.Terminal) string {
 	switch {
 	case t.Name != "":

@@ -12,16 +12,14 @@ import (
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
-// killID is the session awaiting a kill confirmation.
 type homeComp struct {
 	cursor int
-	killID string
 	rename renamePrompt
 	filter filterPrompt
 }
 
 func (h homeComp) section() string                           { return "home" }
-func (h homeComp) raw(*ctx) bool                             { return h.killID != "" || h.rename.on() || h.filter.on }
+func (h homeComp) raw(*ctx) bool                             { return h.rename.on() || h.filter.on }
 func (h homeComp) update(*ctx, tea.Msg) (component, tea.Cmd) { return h, nil }
 func (h homeComp) close(*ctx) tea.Cmd                        { return nil }
 func (h homeComp) offers(*ctx) []binding                     { return sectionOffers[h.section()].keys }
@@ -39,16 +37,6 @@ func (h homeComp) fullScreen(c *ctx) fullLevel {
 
 func (h homeComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bool) {
 	m, k, n := c.m, listKeys, len(c.m.order)
-	if id := h.killID; id != "" {
-		if msg.String() == "y" && !m.killReady(id) {
-			return h, nil, true
-		}
-		h.killID = ""
-		if msg.String() == "y" {
-			return h, m.killCmd(id), true
-		}
-		return h, nil, true
-	}
 	if h.rename.on() {
 		var cmd tea.Cmd
 		var id, name string
@@ -100,12 +88,7 @@ func (h homeComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bo
 		cmd = m.newSessionCmd()
 	case m.matches(msg, k.Kill):
 		if h.cursor < n {
-			if refusal := killRefusal(m.sessions[m.order[h.cursor]]); refusal != "" {
-				c.setFlash(refusal)
-			} else {
-				h.killID = m.order[h.cursor]
-				cmd = m.armKill(h.killID)
-			}
+			cmd = askKill(c, m.sessions[m.order[h.cursor]])
 		}
 	case m.matches(msg, k.Rename):
 		if h.cursor < n {
@@ -287,11 +270,7 @@ func (h homeComp) footer(c *ctx) []binding {
 	return append(out, k.Filter, clear, k.Refresh, projectsKeys.Help)
 }
 
-func (h homeComp) footerPrompt(c *ctx) string {
-	m := c.m
-	if h.killID != "" {
-		return asstStyle.Render(killPrompt(m.killCounts, m.sessions[h.killID]))
-	}
+func (h homeComp) footerPrompt(*ctx) string {
 	if h.rename.on() {
 		return h.rename.view()
 	}

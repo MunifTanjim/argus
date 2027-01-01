@@ -9,6 +9,7 @@ import (
 	lipgloss "charm.land/lipgloss/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 
+	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
@@ -18,30 +19,29 @@ import (
 // projectID scopes it to that workspace's or project's folders; neither is
 // Home's History. all holds every folder, projects the scope's.
 type historyComp struct {
-	ws            string
-	projectID     string
-	all           []session.HistoryProject
-	projects      []session.HistoryProject
-	projCursor    int
-	projQuery     string
-	projFolded    map[string]bool // node groups folded in the projects view
-	err           error
-	inProject     bool                   // the sessions view of project, else the projects view
-	project       session.HistoryProject // the project being drilled into
-	sessions      []session.HistorySession
-	sessCursor    int
-	sessQuery     string
-	sessFolded    map[string]bool // day groups folded in the sessions view
-	sessKeep      string          // a refresh's cursor session, for the first page that reloads
-	filter        filterPrompt
-	hasMore       bool
-	loading       bool
-	pendingExport bool
-	reopen        bool // a refresh left project's sessions: open them again once the folders list
+	ws         string
+	projectID  string
+	all        []session.HistoryProject
+	projects   []session.HistoryProject
+	projCursor int
+	projQuery  string
+	projFolded map[string]bool // node groups folded in the projects view
+	err        error
+	inProject  bool                   // the sessions view of project, else the projects view
+	project    session.HistoryProject // the project being drilled into
+	sessions   []session.HistorySession
+	sessCursor int
+	sessQuery  string
+	sessFolded map[string]bool // day groups folded in the sessions view
+	sessKeep   string          // a refresh's cursor session, for the first page that reloads
+	filter     filterPrompt
+	hasMore    bool
+	loading    bool
+	reopen     bool // a refresh left project's sessions: open them again once the folders list
 }
 
 func (h historyComp) section() string           { return "history" }
-func (h historyComp) raw(*ctx) bool             { return h.pendingExport || h.filter.on }
+func (h historyComp) raw(*ctx) bool             { return h.filter.on }
 func (h historyComp) spins(*ctx) bool           { return false }
 func (h historyComp) fullScreen(*ctx) fullLevel { return notFull }
 func (h historyComp) close(*ctx) tea.Cmd        { return nil }
@@ -202,13 +202,6 @@ func (h historyComp) openProject(c *ctx) (historyComp, tea.Cmd) {
 
 func (h historyComp) sessionsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bool) {
 	c.setFlash("")
-	if h.pendingExport {
-		h.pendingExport = false
-		if msg.String() == "y" {
-			return h, h.export(c), true
-		}
-		return h, nil, true
-	}
 	m, k := c.m, historySessionsKeys
 	n := len(h.sessRows())
 	cur, onItem := h.sessAt()
@@ -248,7 +241,7 @@ func (h historyComp) sessionsKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 		}
 	case m.matches(msg, transcriptKeys.Export):
 		if onItem {
-			h.pendingExport = true
+			askExport(c, h.exportTarget())
 		}
 	case m.matches(msg, k.More):
 		if h.hasMore && !h.loading {
@@ -294,14 +287,14 @@ func (h historyComp) openSession(c *ctx) tea.Cmd {
 	return c.m.fetchHistTranscript(t.history.addr(), false)
 }
 
-func (h historyComp) export(c *ctx) tea.Cmd {
+// exportTarget is the transcript of the session under the cursor.
+func (h historyComp) exportTarget() exportTarget {
 	s, ok := h.sessAt()
 	if !ok || s.TranscriptPath == "" {
-		c.setFlash("export: no session open")
-		return nil
+		return exportTarget{}
 	}
-	c.setFlash("exporting…")
-	return c.m.exportCmd(s.Agent, s.TranscriptPath, h.project.NodeID, historyExportMetadata(s, h.project))
+	return exportTarget{ok: true, params: api.ExportBundleParams{NodeID: h.project.NodeID, Agent: s.Agent,
+		TranscriptPath: s.TranscriptPath, Metadata: historyExportMetadata(s, h.project)}}
 }
 
 func (h historyComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
@@ -414,7 +407,7 @@ func (h historyComp) footerPrompt(*ctx) string {
 	if h.filter.on {
 		return h.filter.view()
 	}
-	return exportPrompt(h.pendingExport)
+	return ""
 }
 
 func (h historyComp) query() string {

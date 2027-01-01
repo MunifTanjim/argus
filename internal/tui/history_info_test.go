@@ -240,12 +240,12 @@ func TestHistoryPopupKeys(t *testing.T) {
 	// E closes the popup and starts the export confirm of the list or the
 	// transcript.
 	m = typeKeys(typeKeys(historySessionsModel(), "i"), "E")
-	if m.popups.front() != nil || !historyOf(m).pendingExport {
-		t.Fatalf("E over the list: front = %T, pending = %v", m.popups.front(), historyOf(m).pendingExport)
+	if len(m.popups) != 1 || confirmShown(m) != "export" {
+		t.Fatalf("E over the list: popups = %d, front = %T; want the export popup alone", len(m.popups), m.popups.front())
 	}
 	m = typeKeys(typeKeys(pastOver(homeTestModel(), historyComp{}, headerProj, resumableSession(), 3), "i"), "E")
-	if m.popups.front() != nil || !trOf(m).pendingExport {
-		t.Fatalf("E over the transcript: front = %T, pending = %v", m.popups.front(), trOf(m).pendingExport)
+	if len(m.popups) != 1 || confirmShown(m) != "export" {
+		t.Fatalf("E over the transcript: popups = %d, front = %T; want the export popup alone", len(m.popups), m.popups.front())
 	}
 }
 
@@ -264,8 +264,8 @@ func TestHistoryPopupViewer(t *testing.T) {
 	m.client = rc
 	m, cmd := typeKeysCmd(m, "RE")
 	runAll(m, cmd)
-	if len(rc.calls) != 0 || trOf(m).pendingExport {
-		t.Fatalf("viewer: R and E acted: calls = %v, pending = %v", rc.calls, trOf(m).pendingExport)
+	if len(rc.calls) != 0 || confirmShown(m) != "" {
+		t.Fatalf("viewer: R and E acted: calls = %v, popup = %q", rc.calls, confirmShown(m))
 	}
 }
 
@@ -304,11 +304,11 @@ func TestHistoryPopupKeysFollowRemaps(t *testing.T) {
 		t.Fatalf("x (mapped to session resume): calls = %v, front = %T", rc.calls, m.popups.front())
 	}
 	m = typeKeys(m, "i")
-	if m = typeKeys(m, "g"); m.popups.front() == nil || historyOf(m).pendingExport {
+	if m = typeKeys(m, "g"); m.popups.front() == nil || confirmShown(m) != "" {
 		t.Fatal("g alone should wait for the rest of the sequence")
 	}
-	if m = typeKeys(m, "x"); m.popups.front() != nil || !historyOf(m).pendingExport {
-		t.Fatalf("gx (mapped to transcript export): front = %T, pending = %v", m.popups.front(), historyOf(m).pendingExport)
+	if m = typeKeys(m, "x"); len(m.popups) != 1 || confirmShown(m) != "export" {
+		t.Fatalf("gx (mapped to transcript export): popups = %d, front = %T", len(m.popups), m.popups.front())
 	}
 }
 

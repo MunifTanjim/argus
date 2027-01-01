@@ -110,18 +110,15 @@ func isHomeRoot(m model) bool {
 	return ok
 }
 
-func TestHomeKillDisarmsUnderAResumedSession(t *testing.T) {
+func TestHomeKillStaysInFrontOfAResumedSession(t *testing.T) {
 	m := typeKeys(killableHome(), "jdd")
 	m, _ = upd(m, resumeResultMsg{sessionID: "n1:s1"})
-	if viewOf(m) != viewSession || homeOf(m).killID != "" {
-		t.Fatalf("a resumed session over Home: view=%v kill=%q, want the prompt dropped", viewOf(m), homeOf(m).killID)
+	if viewOf(m) != viewSession || confirmShown(m) != "kill-session" {
+		t.Fatalf("a resumed session over Home: view=%v popup=%q, want the kill popup in front", viewOf(m), confirmShown(m))
 	}
 	m = pressKeys(m, keyMsg("esc"))
-	if viewOf(m) != viewHome || m.keysRaw() {
-		t.Fatalf("back on Home: view=%v raw=%v, want Home with keys through the keymap", viewOf(m), m.keysRaw())
-	}
-	if _, cmd := m.runKey(keyMsg("y")); cmd != nil {
-		t.Error("y on Home after the resumed session must not kill")
+	if confirmShown(m) != "" || m.keysRaw() {
+		t.Fatalf("esc: popup=%q raw=%v, want the popup closed and keys through the keymap", confirmShown(m), m.keysRaw())
 	}
 }
 
@@ -171,19 +168,13 @@ func TestHomeKillConfirmation(t *testing.T) {
 	m := killableHome()
 	m.client = rc
 	m = countedKills(typeKeys(m, "jdd"))
-	if homeOf(m).killID == "" || paneOf(m).killID != "" {
-		t.Fatalf("dd should ask to kill on Home only: home=%q pane=%q", homeOf(m).killID, paneOf(m).killID)
+	if confirmShown(m) != "kill-session" {
+		t.Fatalf("dd should open the kill popup: %q", confirmShown(m))
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "kill session repo · %1? y/n") {
-		t.Error("the footer should ask to kill")
+	if !strings.Contains(ansi.Strip(m.View().Content), "Kill repo · %1?") {
+		t.Error("the popup should ask to kill")
 	}
-	if n := typeKeys(m, "n"); homeOf(n).killID != "" {
-		t.Error("any key but y should cancel")
-	}
-	m, cmd := typeKeysCmd(m, "y")
-	if homeOf(m).killID != "" || cmd == nil {
-		t.Fatal("y should clear the prompt and kill")
-	}
+	m, cmd := answerConfirm(t, m, "kill-session")
 	cmd()
 	if p := rc.params[len(rc.params)-1].(api.SessionRef); p.SessionID != "n1:s2" {
 		t.Errorf("kill sent for %q, want n1:s2", p.SessionID)
@@ -235,21 +226,26 @@ func TestHomeKeysReachOnlyTheHomePane(t *testing.T) {
 	}
 }
 
-func TestKillPromptShowsTheNodeCount(t *testing.T) {
-	s := session.Session{ID: "n1:s1", Name: "lead"}
+func TestKillQuestionShowsTheNodeCount(t *testing.T) {
+	sessions := map[string]session.Session{"n1:s1": {ID: "n1:s1", Name: "lead"}}
 	for _, tc := range []struct {
 		counts map[string]killCountMsg
 		want   string
+		wait   bool
 	}{
-		{nil, "kill session lead? counting child sessions..."},
-		{map[string]killCountMsg{"n1:s1": {err: errors.New("x")}}, "kill session lead? child sessions: unknown · y/n"},
-		{map[string]killCountMsg{"n1:s1": {}}, "kill session lead? y/n"},
-		{map[string]killCountMsg{"n1:s1": {n: 1}}, "kill session lead and its 1 child session? y/n"},
-		{map[string]killCountMsg{"n1:s1": {n: 3}}, "kill session lead and its 3 child sessions? y/n"},
+		{nil, "Kill lead? Counting child sessions...", true},
+		{map[string]killCountMsg{"n1:s1": {err: errors.New("x")}}, "Kill lead? The number of child sessions is unknown.", false},
+		{map[string]killCountMsg{"n1:s1": {}}, "Kill lead?", false},
+		{map[string]killCountMsg{"n1:s1": {n: 1}}, "Kill lead and its 1 child session?", false},
+		{map[string]killCountMsg{"n1:s1": {n: 3}}, "Kill lead and its 3 child sessions?", false},
 	} {
-		if got := killPrompt(tc.counts, s); got != tc.want {
-			t.Errorf("killPrompt(%v) = %q, want %q", tc.counts, got, tc.want)
+		got := killQuestion(tc.counts, sessions, "n1:s1")
+		if strings.Join(got.body, " ") != tc.want || got.wait != tc.wait || got.gone {
+			t.Errorf("killQuestion(%v) = %+v, want %q wait=%v", tc.counts, got, tc.want, tc.wait)
 		}
+	}
+	if got := killQuestion(nil, sessions, "n1:s9"); !got.gone {
+		t.Errorf("a session that left: %+v, want gone", got)
 	}
 }
 
@@ -266,14 +262,14 @@ func TestHomeKillWaitsForTheNodeCount(t *testing.T) {
 		t.Fatalf("count call = %v, msg = %+v", rc.calls, msg)
 	}
 	m, cmd := typeKeysCmd(m, "y")
-	if homeOf(m).killID != "n1:s2" || cmd != nil {
-		t.Fatal("y before the count should not kill or drop the prompt")
+	if confirmShown(m) != "kill-session" || cmd != nil {
+		t.Fatal("y before the count should not kill or close the popup")
 	}
 	m, _ = upd(m, killCountMsg{id: "n1:s2", err: errors.New("method not found")})
-	if !strings.Contains(ansi.Strip(m.View().Content), "kill session repo · %1? child sessions: unknown · y/n") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "The number of child sessions is unknown.") {
 		t.Error("a failed count should say the child sessions are unknown")
 	}
-	if m, cmd = typeKeysCmd(m, "y"); homeOf(m).killID != "" || cmd == nil {
+	if m, cmd = typeKeysCmd(m, "y"); confirmShown(m) != "" || cmd == nil {
 		t.Fatal("y after a failed count should still kill")
 	}
 }

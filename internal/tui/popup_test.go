@@ -111,6 +111,16 @@ func TestPopupStack(t *testing.T) {
 	if s = s.closeFront(); len(s) != 0 {
 		t.Fatalf("closeFront = %v", s)
 	}
+	s = s.open(fakePopup{name: "a"}).open(fakePopup{name: "b"})
+	if got := s.close("a"); len(got) != 1 || got.front().id() != "b" {
+		t.Fatalf("close a under b = %v, want only b", got)
+	}
+	if got := s.close("x"); len(got) != 2 {
+		t.Fatalf("close of an id not open = %v, want the stack unchanged", got)
+	}
+	if len(s) != 2 || s[0].id() != "a" {
+		t.Fatalf("close changed the old stack: %v", s)
+	}
 }
 
 func TestPopupTakesEveryKey(t *testing.T) {

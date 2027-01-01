@@ -317,6 +317,13 @@ type issuesMsg struct {
 	err       error
 }
 
+// removeConfirmedMsg is the answer of the remove-workspace popup: remove
+// workspace wsID, with force for uncommitted changes.
+type removeConfirmedMsg struct {
+	wsID  string
+	force bool
+}
+
 type createDoneMsg struct {
 	res    api.WorkspaceCreateResult
 	source string

@@ -40,6 +40,16 @@ func (s popupStack) closeFront() popupStack {
 	return s[: len(s)-1 : len(s)-1]
 }
 
+// close removes the popup nearest the front whose id is id.
+func (s popupStack) close(id string) popupStack {
+	for i := len(s) - 1; i >= 0; i-- {
+		if s[i].id() == id {
+			return slices.Delete(slices.Clone(s), i, i+1)
+		}
+	}
+	return s
+}
+
 func (s popupStack) replaceFront(p popup) popupStack {
 	out := slices.Clone(s)
 	out[len(out)-1] = p

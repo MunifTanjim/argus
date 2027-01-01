@@ -84,13 +84,16 @@ func TestViewerBackQuits(t *testing.T) {
 	}
 }
 
-// TestViewerExportInert asserts that pressing the export key in the viewer is a
-// no-op: actExportSession returns a nil command so no RPC is made and no file is
+// TestViewerExportInert asserts that the export key in the viewer does
+// nothing: askExportSession opens no popup, so no RPC is made and no file is
 // written.
 func TestViewerExportInert(t *testing.T) {
 	m, _ := newTestViewerModel(t)
-	cmd := tvOf(&m).actExportSession(tea.KeyPressMsg{})
-	if cmd != nil {
-		t.Fatalf("actExportSession in viewer: want nil cmd, got non-nil")
+	c := &ctx{m: &m}
+	tr := m.baseComp().(transcriptComp)
+	tr.bind(c).askExportSession()
+	m.apply(c)
+	if len(m.popups) != 0 {
+		t.Fatalf("askExportSession in viewer: want no popup, got %T", m.popups.front())
 	}
 }

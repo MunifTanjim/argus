@@ -30,10 +30,9 @@ type transcriptComp struct {
 	sessionSub  subRef // the session's stream while drilled into a subagent
 	toolBodies  map[string]toolBodyEntry
 
-	history       historyState // history only
-	pendingExport bool
-	redact        redactState
-	lastClick     rowClick // the last click on a row, to tell a double click
+	history   historyState // history only
+	redact    redactState
+	lastClick rowClick // the last click on a row, to tell a double click
 }
 
 // rowClick is a click on a row of the stream (depth 0) or of a detail frame.
@@ -100,7 +99,7 @@ func (t transcriptComp) layer() layer          { return baseLayer }
 func (t transcriptComp) joinsDivider()         {}
 
 func (t transcriptComp) raw(*ctx) bool {
-	return t.pendingExport || t.redact.pendingSave || t.redact.inputActive
+	return t.redact.pendingSave || t.redact.inputActive
 }
 
 func (t transcriptComp) fullScreen(c *ctx) fullLevel {
@@ -282,10 +281,7 @@ func (t transcriptComp) footerPrompt(c *ctx) string {
 	if t.live || t.visualActive() {
 		return ""
 	}
-	if s := t.bind(c).redactPrompt(); s != "" {
-		return s
-	}
-	return exportPrompt(t.pendingExport)
+	return t.bind(c).redactPrompt()
 }
 
 // helpText names back on a bare transcript, where it quits argus.
@@ -397,9 +393,6 @@ func (m tview) detailBack() tea.Cmd {
 
 func (m tview) historyKey(msg tea.KeyPressMsg) tea.Cmd {
 	m.c.setFlash("") // any key dismisses a transient flash; the action may re-set it
-	if cmd, ok := m.takePendingExport(msg); ok {
-		return cmd
-	}
 	if cmd, ok := m.takePendingRedactSave(msg); ok {
 		return cmd
 	}
@@ -431,9 +424,7 @@ func (m tview) historyKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.c.m.fetchHistTranscript(m.history.addr(), true)
 	}
 	if m.c.m.matches(msg, transcriptKeys.Export) && m.historyView == histTranscript {
-		if !m.c.m.viewer {
-			m.pendingExport = true
-		}
+		m.askExportSession()
 		return nil
 	}
 	return m.handleTranscriptKey(msg)

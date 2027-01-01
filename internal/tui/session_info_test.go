@@ -180,7 +180,7 @@ func TestInfoKill(t *testing.T) {
 		t.Fatalf("dd: descendant count params = %v, want one for s1", ps)
 	}
 	m = countedKills(m)
-	if view := viewText(m); !strings.Contains(view, "kill session") {
+	if view := viewText(m); !strings.Contains(view, "Kill session") {
 		t.Fatalf("dd shows no kill confirmation:\n%s", view)
 	}
 	m, cmd = typeKeysCmd(m, "y")
@@ -209,8 +209,8 @@ func TestInfoKillRefused(t *testing.T) {
 	if m.flash != killRefusal(m.sessions["s1"]) || m.flash == "" {
 		t.Errorf("flash = %q, want the refusal", m.flash)
 	}
-	if n := rc.count(api.MethodSessionDescendantCount); n != 0 || m.popups.front().(infoPopup).killing {
-		t.Errorf("a refused kill armed: %d count calls, killing=%v", n, m.popups.front().(infoPopup).killing)
+	if n := rc.count(api.MethodSessionDescendantCount); n != 0 || confirmShown(m) != "" {
+		t.Errorf("a refused kill asked: %d count calls, popup=%q", n, confirmShown(m))
 	}
 }
 
@@ -279,7 +279,7 @@ func TestInfoKeysFollowRemaps(t *testing.T) {
 	m.client = rc
 	m, cmd := typeKeysCmd(m, "x")
 	runCmd(cmd)
-	if n := rc.count(api.MethodSessionDescendantCount); n != 1 || !m.popups.front().(infoPopup).killing {
+	if n := rc.count(api.MethodSessionDescendantCount); n != 1 || confirmShown(m) != "kill-session" {
 		t.Fatalf("x (mapped to session kill): %d count calls, want 1", n)
 	}
 	m = typeKeys(m, "n")
@@ -304,7 +304,7 @@ func TestInfoKeysHeldModifier(t *testing.T) {
 	m.client = &recordingClient{}
 	m, _ = upd(m, tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
 	m, _ = upd(m, tea.KeyPressMsg{Code: 'y', Mod: tea.ModCtrl})
-	if !m.popups.front().(infoPopup).killing {
+	if confirmShown(m) != "kill-session" {
 		t.Fatal("<C-x><C-y> should run the <C-x>y kill mapping")
 	}
 }

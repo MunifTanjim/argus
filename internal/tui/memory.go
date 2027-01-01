@@ -59,7 +59,6 @@ func (m *model) remember() {
 	case workspaceComp:
 		delete(m.memory.ws, b.ws)
 	case homeComp:
-		b.killID = ""
 		m.memory.home.view, m.memory.home.session, m.memory.home.home = homeSessions, "", b
 	case historyComp:
 		switch {

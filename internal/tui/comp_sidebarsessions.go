@@ -15,7 +15,7 @@ import (
 // sidebarSessionsComp is the left sidebar's Sessions tab. It reads the
 // sessions each time, so it holds only the cursor (sel, and its index at for
 // when sel leaves the list), the folded sections by title, and its own text
-// filter, apart from the home list's. killID awaits a kill confirmation.
+// filter, apart from the home list's.
 type sidebarSessionsComp struct {
 	sel    sideRowKey
 	at     int
@@ -23,12 +23,11 @@ type sidebarSessionsComp struct {
 	query  string
 	filter filterPrompt
 	wsOnly bool
-	killID string
 	rename renamePrompt
 }
 
 func (s sidebarSessionsComp) section() string           { return "sidebar-sessions" }
-func (s sidebarSessionsComp) raw(*ctx) bool             { return s.filter.on || s.killID != "" || s.rename.on() }
+func (s sidebarSessionsComp) raw(*ctx) bool             { return s.filter.on || s.rename.on() }
 func (s sidebarSessionsComp) fullScreen(*ctx) fullLevel { return notFull }
 func (s sidebarSessionsComp) close(*ctx) tea.Cmd        { return nil }
 func (s sidebarSessionsComp) offers(*ctx) []binding     { return sectionOffers[s.section()].keys }
@@ -52,10 +51,8 @@ func (s sidebarSessionsComp) footer(*ctx) []binding {
 		clearFilterKey(projectsKeys.Back, s.query != ""), projectsKeys.Refresh}
 }
 
-func (s sidebarSessionsComp) footerPrompt(c *ctx) string {
+func (s sidebarSessionsComp) footerPrompt(*ctx) string {
 	switch {
-	case s.killID != "":
-		return asstStyle.Render(killPrompt(c.m.killCounts, c.m.sessions[s.killID]))
 	case s.rename.on():
 		return s.rename.view()
 	case s.filter.on:
@@ -256,16 +253,6 @@ func (s sidebarSessionsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, 
 	k, m := projectsKeys, c.m
 	l, i, id, onSession := s.cursor(c)
 	n := len(l.rows)
-	if id := s.killID; id != "" {
-		if msg.String() == "y" && !m.killReady(id) {
-			return s, nil, true
-		}
-		s.killID = ""
-		if msg.String() == "y" {
-			return s, m.killCmd(id), true
-		}
-		return s, nil, true
-	}
 	if s.rename.on() {
 		var cmd tea.Cmd
 		var id, name string
@@ -328,12 +315,7 @@ func (s sidebarSessionsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, 
 		}
 	case m.matches(msg, listKeys.Kill):
 		if onSession {
-			if refusal := killRefusal(m.sessions[id]); refusal != "" {
-				c.setFlash(refusal)
-			} else {
-				s.killID = id
-				return s, m.armKill(s.killID), true
-			}
+			return s, askKill(c, m.sessions[id]), true
 		}
 	case m.matches(msg, listKeys.Rename):
 		if onSession {

@@ -416,7 +416,7 @@ func TestFileOverAWorkspaceLeavesTheTreeKeys(t *testing.T) {
 		tree := m.left.tree
 		if !m.hasOpenFile() || fileOf(m).log || spawnOpen(m) || m.focused != mainPane || tree.inputMode != pmNone ||
 			tree.showHidden || tree.showGone || m.projectsLeftW() != ref(base()).projectsLeftW() ||
-			viewOf(m) != viewTree || paneOf(m).killID != "" || m.flash != "" {
+			viewOf(m) != viewTree || confirmShown(m) != "" || m.flash != "" {
 			t.Errorf("%q over the file acted: file open=%v focus=%v flash=%q", keyTexts(ks), m.hasOpenFile(), m.focused, m.flash)
 		}
 	}
@@ -427,8 +427,8 @@ func TestOpenFileSwallowsKeysForHiddenContent(t *testing.T) {
 	m = withFocus(m, mainPane)
 	for _, keys := range [][]tea.KeyPressMsg{{keyMsg("enter")}, {keyMsg("d"), keyMsg("d")}, {keyMsg("l")}} {
 		mm := pressKeys(m, keys...)
-		if viewOf(mm) != viewTree || paneOf(mm).killID != "" || !mm.hasOpenFile() {
-			t.Errorf("%q acted on the content behind the open file: view=%v kill=%q", keyTexts(keys), viewOf(mm), paneOf(mm).killID)
+		if viewOf(mm) != viewTree || confirmShown(mm) != "" || !mm.hasOpenFile() {
+			t.Errorf("%q acted on the content behind the open file: view=%v popup=%q", keyTexts(keys), viewOf(mm), confirmShown(mm))
 		}
 	}
 }

@@ -401,9 +401,9 @@ func TestFilteredTreeFooterShowsClearFilter(t *testing.T) {
 	}
 }
 
-func TestListViewSurvivesPendingKillWithNoCursor(t *testing.T) {
+func TestListViewSurvivesNoCursor(t *testing.T) {
 	m := homeTestModel()
-	m = withHome(m, homeComp{cursor: -1, killID: "n1:s1"})
+	m = withHome(m, homeComp{cursor: -1})
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("listView panicked: %v", r)

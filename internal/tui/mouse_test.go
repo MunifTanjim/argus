@@ -130,7 +130,7 @@ func TestClickClosesHelp(t *testing.T) {
 
 func TestFooterPromptDropsClick(t *testing.T) {
 	m := withMouse(homeTestModel())
-	m = withHome(m, homeComp{killID: "n1:s1"})
+	m = withHome(m, homeComp{filter: filterPrompt{on: true}})
 	m, _ = click(m, 1, 20)
 	if m.focused != mainPane {
 		t.Errorf("focused = %v; a click during a prompt must do nothing", m.focused)
@@ -173,7 +173,7 @@ func TestFooterPromptDropsWheel(t *testing.T) {
 	if next, _ := wheelAt(m, x, 10, 1); homeOf(next).cursor != 1 {
 		t.Fatalf("cursor = %d; without a prompt the wheel must move it", homeOf(next).cursor)
 	}
-	m = withHome(m, homeComp{killID: "n1:s1"})
+	m = withHome(m, homeComp{filter: filterPrompt{on: true}})
 	next, _ := wheelAt(m, x, 10, 1)
 	if homeOf(next).cursor != 0 {
 		t.Errorf("cursor = %d; a wheel during a prompt must do nothing", homeOf(next).cursor)
@@ -185,7 +185,7 @@ func TestFooterPromptDropsTreeWheel(t *testing.T) {
 	if next, _ := wheelAt(m, 1, 5, 1); next.left.tree.cursor != 1 {
 		t.Fatalf("tree cursor = %d; without a prompt the wheel must move it", next.left.tree.cursor)
 	}
-	m = withHome(m, homeComp{killID: "n1:s1"})
+	m = withHome(m, homeComp{filter: filterPrompt{on: true}})
 	next, _ := wheelAt(m, 1, 5, 1)
 	if next.left.tree.cursor != 0 {
 		t.Errorf("tree cursor = %d; a wheel over the tree during a prompt must do nothing", next.left.tree.cursor)

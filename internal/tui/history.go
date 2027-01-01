@@ -89,26 +89,6 @@ func reads(addr histAddr) func(transcriptComp) bool {
 
 // --- key handling -------------------------------------------------------------
 
-// takePendingExport consumes an armed export confirmation: "y" runs the export,
-// any other key cancels. ok reports that the key was handled here.
-func (m tview) takePendingExport(msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	if !m.pendingExport {
-		return nil, false
-	}
-	m.pendingExport = false
-	if msg.String() == "y" {
-		return m.actExportSession(msg), true
-	}
-	return nil, true
-}
-
-func exportPrompt(pending bool) string {
-	if !pending {
-		return ""
-	}
-	return asstStyle.Render("export this session? y/n")
-}
-
 func historyResume(c *ctx, s session.HistorySession, p session.HistoryProject) tea.Cmd {
 	if why := historyResumeBlock(s, p); why != "" {
 		c.setFlash(why)

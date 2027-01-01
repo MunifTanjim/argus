@@ -182,17 +182,15 @@ func TestIssueCreateOffersSpawn(t *testing.T) {
 		source: api.SourceIssue,
 	})
 	m = res.(model)
-	if m.left.tree.offerSpawn == nil || !strings.Contains(m.currentFooter(), "start an agent") {
-		t.Fatalf("no spawn offer: offer=%v footer=%q", m.left.tree.offerSpawn, m.currentFooter())
+	if len(m.popups) != 1 || confirmShown(m) != "issue-spawn" {
+		t.Fatalf("no spawn offer: popups=%d front=%T", len(m.popups), m.popups.front())
 	}
 
-	res, _ = m.runKey(tea.KeyPressMsg{Code: 'n'}) // decline
-	if mm := res.(model); mm.left.tree.offerSpawn != nil || spawnOpen(mm) || createOpen(mm) {
+	if mm, _ := upd(m, keyMsg("n")); confirmShown(mm) != "" || spawnOpen(mm) || createOpen(mm) {
 		t.Error("n should decline without spawning or opening the picker")
 	}
 
-	res, cmd := m.runKey(tea.KeyPressMsg{Code: 'y'})
-	m = res.(model)
+	m, cmd := upd(m, keyMsg("y"))
 	if !spawnOpen(m) || spawnOf(m).nodeID != "n1" || !spawnOf(m).fixedCwd || cmd == nil {
 		t.Fatalf("y should start the spawn flow on n1 with a fixed cwd: %+v", spawnOf(m))
 	}
@@ -217,8 +215,8 @@ func TestHiddenPickerCreateOnlyReports(t *testing.T) {
 		source: api.SourceIssue,
 	})
 	m = res.(model)
-	if m.left.tree.offerSpawn != nil || m.left.tree.want == "n1:w9" || !strings.Contains(m.flash, "created workspace") {
-		t.Errorf("a hidden picker's result should only be flashed: offer=%v want=%q flash=%q", m.left.tree.offerSpawn, m.left.tree.want, m.flash)
+	if confirmShown(m) != "" || m.left.tree.want == "n1:w9" || !strings.Contains(m.flash, "created workspace") {
+		t.Errorf("a hidden picker's result should only be flashed: popup=%q want=%q flash=%q", confirmShown(m), m.left.tree.want, m.flash)
 	}
 }
 
@@ -307,7 +305,7 @@ func TestCreateFlashNamesTheWorkspace(t *testing.T) {
 func TestNonIssueCreateDoesNotOfferSpawn(t *testing.T) {
 	m := createTestModel(t)
 	res, _ := m.Update(createDoneMsg{seq: createOf(m).seq, res: api.WorkspaceCreateResult{WorkspaceID: "n1:w9"}, source: api.SourceNew})
-	if res.(model).left.tree.offerSpawn != nil {
+	if confirmShown(res.(model)) != "" {
 		t.Error("only issue workspaces offer a spawn")
 	}
 }

@@ -365,7 +365,7 @@ func TestHistorySessionHeaderKeys(t *testing.T) {
 		t.Error("R on a header should not resume")
 	}
 	m, _ = upd(m, keyMsg("E"))
-	if historyOf(m).pendingExport {
+	if confirmShown(m) != "" {
 		t.Error("E on a header should not ask to export")
 	}
 	m, _ = upd(m, keyMsg("enter"))
@@ -378,7 +378,7 @@ func TestHistorySessionHeaderKeys(t *testing.T) {
 		t.Error("R on a resumable session should resume")
 	}
 	m, _ = upd(m, keyMsg("E"))
-	if !historyOf(m).pendingExport {
+	if confirmShown(m) != "export" {
 		t.Error("E on a session should ask to export")
 	}
 }

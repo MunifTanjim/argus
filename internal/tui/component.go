@@ -186,6 +186,7 @@ const (
 	actResizeTree
 	actOpenPopup
 	actClosePopup
+	actClosePopupID
 	actRunCommand
 	actToggleStatus
 	actClearStatus
@@ -215,6 +216,12 @@ func (c *ctx) focusOn(k container) { c.actions = append(c.actions, action{kind: 
 func (c *ctx) setFlash(s string)   { c.actions = append(c.actions, action{kind: actFlash, flash: s}) }
 func (c *ctx) openPopup(p popup)   { c.actions = append(c.actions, action{kind: actOpenPopup, pop: p}) }
 func (c *ctx) closePopup()         { c.actions = append(c.actions, action{kind: actClosePopup}) }
+
+// closePopupID closes the popup id, in front or not, for a close
+// that does not come from the popup's own keys.
+func (c *ctx) closePopupID(id string) {
+	c.actions = append(c.actions, action{kind: actClosePopupID, id: id})
+}
 func (c *ctx) runCommand(typed string) {
 	c.actions = append(c.actions, action{kind: actRunCommand, id: typed})
 }
@@ -566,6 +573,8 @@ func (m *model) apply(c *ctx) tea.Cmd {
 			m.popups = m.popups.open(a.pop)
 		case actClosePopup:
 			m.popups = m.popups.closeFront()
+		case actClosePopupID:
+			m.popups = m.popups.close(a.id)
 		case actRunCommand:
 			res, cmd := m.runCmdLine(a.id)
 			*m = res.(model)

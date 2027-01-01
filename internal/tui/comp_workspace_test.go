@@ -55,53 +55,32 @@ func TestWorkspaceKillConfirmation(t *testing.T) {
 	m := killableHome()
 	m.client = rc
 	m = countedKills(typeKeys(workspacePane(m), "jdd"))
-	if paneOf(m).killID != "n1:s3" || homeOf(m).killID != "" {
-		t.Fatalf("dd should ask to kill n1:s3 in the pane only: pane=%q home=%q", paneOf(m).killID, homeOf(m).killID)
+	if confirmShown(m) != "kill-session" {
+		t.Fatalf("dd should open the kill popup: %q", confirmShown(m))
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "kill session repo · %1? y/n") {
-		t.Error("the footer should ask to kill")
+	if !strings.Contains(ansi.Strip(m.View().Content), "Kill repo · %1?") {
+		t.Error("the popup should ask to kill")
 	}
-	if n := typeKeys(m, "n"); paneOf(n).killID != "" {
-		t.Error("any key but y should cancel")
-	}
-	m, cmd := typeKeysCmd(m, "y")
-	if paneOf(m).killID != "" || cmd == nil {
-		t.Fatal("y should clear the prompt and kill")
-	}
+	m, cmd := answerConfirm(t, m, "kill-session")
 	cmd()
 	if p := rc.params[len(rc.params)-1].(api.SessionRef); p.SessionID != "n1:s3" {
 		t.Errorf("kill sent for %q, want n1:s3", p.SessionID)
 	}
 }
 
-func TestWorkspaceKillDisarmsWhenTheTreeMovesToHome(t *testing.T) {
-	m := typeKeys(workspacePane(killableHome()), "jdd")
-	if paneOf(m).killID != "n1:s3" {
-		t.Fatalf("dd should arm the pane prompt: %q", paneOf(m).killID)
-	}
-	m = treeEmptied(m)
-	if _, ok := m.main[0].(homeComp); !ok || paneOf(m).killID != "" || m.keysRaw() {
-		t.Fatalf("n1:w1 left the list: root=%T kill=%q raw=%v, want Home and the prompt dropped", m.main[0], paneOf(m).killID, m.keysRaw())
-	}
-	if _, cmd := m.runKey(keyMsg("y")); cmd != nil {
-		t.Error("y after the pane left must not kill")
-	}
-}
-
-func TestKillPromptDropsWhenItsSessionLeaves(t *testing.T) {
+func TestKillPopupClosesWhenItsSessionLeaves(t *testing.T) {
 	removed := func(id string) tea.Msg {
 		params, _ := json.Marshal(registry.Event{Type: registry.EventRemoved, Session: session.Session{ID: id}})
 		return notificationMsg(api.Notification{Method: api.MethodSessionEvent, Params: params})
 	}
-	m := typeKeys(workspacePane(killableHome()), "jdd")
+	m := countedKills(typeKeys(workspacePane(killableHome()), "jdd"))
 	m, _ = upd(m, removed("n1:s3"))
-	if paneOf(m).killID != "" || m.keysRaw() || strings.Contains(viewText(m), "session ?") {
-		t.Errorf("n1:s3 left: pane kill=%q raw=%v, want the prompt dropped", paneOf(m).killID, m.keysRaw())
+	if !strings.Contains(viewText(m), "This session ended.") {
+		t.Errorf("n1:s3 left: the popup should say so:\n%s", viewText(m))
 	}
-	m = typeKeys(killableHome(), "jdd")
-	m, _ = upd(m, removed("n1:s2"))
-	if homeOf(m).killID != "" || m.keysRaw() {
-		t.Errorf("n1:s2 left: Home kill=%q raw=%v, want the prompt dropped", homeOf(m).killID, m.keysRaw())
+	m, cmd := typeKeysCmd(m, "y")
+	if confirmShown(m) != "" || cmd != nil {
+		t.Errorf("y after n1:s3 left: popup=%q kill=%v, want the popup closed and no kill", confirmShown(m), cmd != nil)
 	}
 }
 
@@ -124,22 +103,6 @@ func TestFailedProjectLoadKeepsTheLastTree(t *testing.T) {
 	m, _ = upd(m, projectsTreeMsg{tree: data})
 	if id := m.left.tree.cursorRowID(); id != "n1:w1" || m.left.tree.err != nil {
 		t.Errorf("after recovery: cursor %q err %v, want n1:w1 and no error", id, m.left.tree.err)
-	}
-}
-
-func TestWorkspaceKillDisarmsWhenItsWorkspaceLeaves(t *testing.T) {
-	m := typeKeys(workspacePane(killableHome()), "jdd")
-	if paneOf(m).killID != "n1:s3" {
-		t.Fatalf("dd should arm the pane prompt: %q", paneOf(m).killID)
-	}
-	p := m.left.tree.data[0]
-	p.Workspaces = p.Workspaces[1:]
-	m, _ = upd(m, projectsTreeMsg{tree: []api.ProjectNode{p}})
-	if viewOf(m) != viewHome || m.keysRaw() {
-		t.Fatalf("n1:w1 gone: view=%v raw=%v, want Home and the prompt dropped", viewOf(m), m.keysRaw())
-	}
-	if _, cmd := m.runKey(keyMsg("y")); cmd != nil {
-		t.Error("y after the pane left must not kill")
 	}
 }
 
@@ -213,7 +176,7 @@ func TestWorkspaceTerminalsTabOpensKillsAndRenames(t *testing.T) {
 	wsTerminalsTab(t, m)
 
 	m = typeKeys(m, "dd")
-	m, cmd = upd(m, keyMsg("y"))
+	m, cmd = answerConfirm(t, m, "kill-terminal")
 	runCmd(cmd)
 	if ps := c.paramsOf(api.MethodTerminalKill); len(ps) != 1 || ps[0].(api.TerminalRef).TerminalID != "n1:@3" {
 		t.Fatalf("terminal.kill params = %+v", ps)

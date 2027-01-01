@@ -9,20 +9,18 @@ import (
 )
 
 // terminalsComp lists every node's terminals on Home, one node's in a node
-// pane, or one workspace's in a workspace pane. killID is the
-// terminal that awaits a kill confirmation.
+// pane, or one workspace's in a workspace pane.
 type terminalsComp struct {
 	nodeID string
 	ws     string
 	cursor int
-	killID string
 	rename renamePrompt
 }
 
 func (t terminalsComp) onHome() bool { return t.nodeID == "" && t.ws == "" }
 
 func (t terminalsComp) section() string           { return "terminals" }
-func (t terminalsComp) raw(*ctx) bool             { return t.killID != "" || t.rename.on() }
+func (t terminalsComp) raw(*ctx) bool             { return t.rename.on() }
 func (t terminalsComp) spins(*ctx) bool           { return false }
 func (t terminalsComp) fullScreen(*ctx) fullLevel { return notFull }
 func (t terminalsComp) close(*ctx) tea.Cmd        { return nil }
@@ -78,13 +76,6 @@ func (t terminalsComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 
 func (t terminalsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bool) {
 	m, k := c.m, listKeys
-	if id := t.killID; id != "" {
-		t.killID = ""
-		if msg.String() == "y" {
-			return t, m.killTerminalCmd(id), true
-		}
-		return t, nil, true
-	}
 	if t.rename.on() {
 		var cmd tea.Cmd
 		var id, name string
@@ -132,7 +123,7 @@ func (t terminalsComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 		}
 	case m.matches(msg, terminalKeys.Kill):
 		if t.cursor < n {
-			t.killID = list[t.cursor].ID
+			askKillTerminal(c, list[t.cursor])
 		}
 	case m.matches(msg, k.Refresh):
 		cmd = m.loadTerminalsCmd()
@@ -317,12 +308,8 @@ func (t terminalsComp) footer(c *ctx) []binding {
 	return []binding{terminalKeys.Spawn, terminalKeys.Rename, terminalKeys.Kill, k.Refresh, projectsKeys.Help}
 }
 
-func (t terminalsComp) footerPrompt(c *ctx) string {
-	switch {
-	case t.killID != "":
-		x, _ := c.m.terminalByID(t.killID)
-		return asstStyle.Render("kill terminal " + terminalTitle(x) + "? its shell stops · y/n")
-	case t.rename.on():
+func (t terminalsComp) footerPrompt(*ctx) string {
+	if t.rename.on() {
 		return t.rename.view()
 	}
 	return ""

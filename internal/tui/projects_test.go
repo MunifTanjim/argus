@@ -329,24 +329,34 @@ func TestRemoveWorkspaceConfirm(t *testing.T) {
 	delete(m.sessions, "n1:s2") // a live session would refuse the remove
 	m = selectRow(m, "n1:w2")
 	mm, _ := treeKey(m, seqKey("dd"))
-	if mm.left.tree.pendingRemove != "n1:w2" {
-		t.Fatalf("pendingRemove = %q, want n1:w2", mm.left.tree.pendingRemove)
+	if confirmShown(mm) != "remove-workspace" || !strings.Contains(confirmBody(mm), "Remove repo-feat") {
+		t.Fatalf("dd: popup = %q %q, want the remove popup for repo-feat", confirmShown(mm), confirmBody(mm))
 	}
-	res2, cmd := treeKey(mm, tea.KeyPressMsg{Code: 'y'})
-	if res2.left.tree.pendingRemove != "" {
-		t.Error("pendingRemove not cleared after confirm")
+	res2, cmd := confirmRemove(mm)
+	if confirmShown(res2) != "" || !res2.left.tree.removing["n1:w2"] {
+		t.Error("y should close the popup and mark n1:w2 as in removal")
 	}
 	if cmd == nil {
 		t.Error("expected a remove command on y")
 	}
 }
 
+// confirmRemove answers y on the remove popup and delivers the answer to the
+// tree. cmd is the remove call.
+func confirmRemove(m model) (model, tea.Cmd) {
+	m, cmd := upd(m, keyMsg("y"))
+	if cmd == nil {
+		return m, nil
+	}
+	return upd(m, cmd())
+}
+
 func TestRemoveMainWorktreeRefused(t *testing.T) {
 	m := projectsTestModel()
 	m = selectRow(m, "n1:w1")
 	res, _ := treeKey(m, seqKey("dd"))
-	if res.left.tree.pendingRemove != "" {
-		t.Error("removing the main worktree should not arm a confirmation")
+	if confirmShown(res) != "" {
+		t.Error("removing the main worktree should not ask")
 	}
 }
 
@@ -937,17 +947,10 @@ func TestKillFromWorkspaceSessionsTab(t *testing.T) {
 
 	res, _ := m.runKey(seqKey("dd"))
 	m = countedKills(res.(model))
-	if paneOf(m).killID != "n1:s1" || !strings.Contains(ansi.Strip(m.currentFooter()), "kill session repo · %1? y/n") {
-		t.Fatalf("dd should ask to kill n1:s1: pending=%q footer=%q", paneOf(m).killID, m.currentFooter())
+	if confirmShown(m) != "kill-session" || confirmBody(m) != "Kill repo · %1?" {
+		t.Fatalf("dd should ask to kill n1:s1: popup=%q %q", confirmShown(m), confirmBody(m))
 	}
-	res, _ = m.runKey(tea.KeyPressMsg{Code: 'n', Text: "n"})
-	if mm := res.(model); paneOf(mm).killID != "" {
-		t.Error("any key but y should cancel")
-	}
-	res, cmd := m.runKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
-	if paneOf(res.(model)).killID != "" || cmd == nil {
-		t.Fatal("y should clear the prompt and kill")
-	}
+	_, cmd := answerConfirm(t, m, "kill-session")
 	cmd()
 	if p := rc.params[len(rc.params)-1].(api.SessionRef); p.SessionID != "n1:s1" {
 		t.Errorf("kill sent for %q, want n1:s1", p.SessionID)
@@ -976,19 +979,19 @@ type failingClient struct {
 
 func (c *failingClient) Call(string, any, any) error { return c.err }
 
-func TestRemovePromptNamesWorkspace(t *testing.T) {
+func TestRemovePopupNamesWorkspace(t *testing.T) {
 	m := projectsTestModel()
 	m.width, m.height = 120, 30
 	delete(m.sessions, "n1:s2") // w2 has no live sessions
 	m = selectRow(m, "n1:w2")
 	m = typeKeys(m, "dd")
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "remove workspace repo-feat (feature)? y/n") {
-		t.Errorf("remove prompt = %q", f)
+	if b := confirmBody(m); b != "Remove repo-feat (feature)?" {
+		t.Errorf("remove popup = %q", b)
 	}
 	m, _ = upd(m, keyMsg("n"))
 	m, _ = upd(m, keyMsg("D"))
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "force-remove workspace repo-feat (feature)? uncommitted changes are lost · y/n") {
-		t.Errorf("force-remove prompt = %q", f)
+	if b, out := confirmBody(m), viewText(m); b != "Force-remove repo-feat (feature)?" || !strings.Contains(out, "uncommitted changes are lost") {
+		t.Errorf("force-remove popup = %q:\n%s", b, out)
 	}
 }
 
@@ -1000,13 +1003,13 @@ func TestRemoveInFlightShowsAndBlocksRepeat(t *testing.T) {
 	delete(m.sessions, "n1:s2")
 	m = selectRow(m, "n1:w2")
 	m = typeKeys(m, "dd")
-	m, cmd := upd(m, keyMsg("y"))
+	m, cmd := confirmRemove(m)
 	if cmd == nil || !strings.Contains(ansi.Strip(m.View().Content), "removing…") {
 		t.Fatalf("a confirmed remove should show on its row:\n%s", ansi.Strip(m.View().Content))
 	}
 	m = typeKeys(m, "dd")
-	if m.left.tree.pendingRemove != "" || !strings.Contains(m.flash, "already removing repo-feat") {
-		t.Errorf("dd during a remove: pending=%q flash=%q", m.left.tree.pendingRemove, m.flash)
+	if confirmShown(m) != "" || !strings.Contains(m.flash, "already removing repo-feat") {
+		t.Errorf("dd during a remove: popup=%q flash=%q", confirmShown(m), m.flash)
 	}
 	m, _ = upd(m, cmd())
 	if strings.Contains(ansi.Strip(m.View().Content), "removing…") {
@@ -1020,8 +1023,8 @@ func TestRemoveRefusesLiveSessions(t *testing.T) {
 	m = selectRow(m, "n1:w2") // n1:s2 is live here
 	for _, k := range []string{"dd", "D"} {
 		mm := typeKeys(m, k)
-		if mm.left.tree.pendingRemove != "" || !strings.Contains(mm.flash, "repo-feat has 1 live session · kill it first") {
-			t.Errorf("%s with a live session: pending=%q flash=%q", k, mm.left.tree.pendingRemove, mm.flash)
+		if confirmShown(mm) != "" || !strings.Contains(mm.flash, "repo-feat has 1 live session · kill it first") {
+			t.Errorf("%s with a live session: popup=%q flash=%q", k, confirmShown(mm), mm.flash)
 		}
 	}
 }
@@ -1071,7 +1074,7 @@ func TestManageKeysDoNothingInThePane(t *testing.T) {
 	m = withFocus(m, mainPane)
 	for _, k := range []string{"a", "r", "H", "P", "T", "D"} {
 		mm, _ := upd(m, keyMsg(k))
-		if mm.flash != "" || createOpen(mm) || mm.left.tree.pendingRemove != "" {
+		if mm.flash != "" || createOpen(mm) || confirmShown(mm) != "" {
 			t.Errorf("%s in the pane: flash=%q", k, mm.flash)
 		}
 	}
@@ -1141,21 +1144,18 @@ func TestForgetProject(t *testing.T) {
 	m.width, m.height = 120, 30
 	m = selectRow(m, "n1:p1")
 	mm, _ := upd(m, keyMsg("F"))
-	if mm.left.tree.pendingForget != "" || !strings.Contains(mm.flash, "argus has 3 live sessions · kill them first") {
-		t.Errorf("F with live sessions: pending=%q flash=%q", mm.left.tree.pendingForget, mm.flash)
+	if confirmShown(mm) != "" || !strings.Contains(mm.flash, "argus has 3 live sessions · kill them first") {
+		t.Errorf("F with live sessions: popup=%q flash=%q", confirmShown(mm), mm.flash)
 	}
 	m.sessions = map[string]session.Session{}
 	m.order = nil
 	rc := &recordingClient{}
 	m.client = rc
 	m, _ = upd(m, keyMsg("F"))
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "forget project argus? it leaves the list; its files stay · y/n") {
-		t.Fatalf("forget prompt = %q", f)
+	if confirmShown(m) != "forget-project" || confirmBody(m) != "Forget argus? It leaves the list." {
+		t.Fatalf("forget popup = %q %q", confirmShown(m), confirmBody(m))
 	}
-	if mm, _ := upd(m, keyMsg("n")); mm.left.tree.pendingForget != "" {
-		t.Error("n should cancel")
-	}
-	m, cmd := upd(m, keyMsg("y"))
+	m, cmd := answerConfirm(t, m, "forget-project")
 	runCmd(cmd)
 	if p, ok := paramsFor(m, api.MethodProjectForget).(api.ProjectRef); !ok || p.ProjectID != "n1:p1" {
 		t.Errorf("y should forget n1:p1: calls=%v", rc.calls)
@@ -1238,7 +1238,7 @@ func TestRemoveSelectsANeighbor(t *testing.T) {
 	delete(m.sessions, "n1:s2")
 	m = selectRow(m, "n1:w2") // the last workspace of argus; zeta's rows follow
 	m = typeKeys(m, "dd")
-	m, cmd := upd(m, keyMsg("y"))
+	m, cmd := confirmRemove(m)
 	m, _ = upd(m, cmd())
 	tree := []api.ProjectNode{m.left.tree.data[0], m.left.tree.data[1]}
 	tree[0].Workspaces = tree[0].Workspaces[:1] // w2 is gone
@@ -1259,7 +1259,7 @@ func TestRemoveSelectsANeighborWhenTheTreeArrivesFirst(t *testing.T) {
 	delete(m.sessions, "n1:s2")
 	m = selectRow(m, "n1:w2")
 	m = typeKeys(m, "dd")
-	m, cmd := upd(m, keyMsg("y"))
+	m, cmd := confirmRemove(m)
 	reply := cmd()
 	tree := []api.ProjectNode{m.left.tree.data[0], m.left.tree.data[1]}
 	tree[0].Workspaces = tree[0].Workspaces[:1]
@@ -1285,7 +1285,7 @@ func removeW2WithZetaBelow(t *testing.T) (model, tea.Msg) {
 	delete(m.sessions, "n1:s2")
 	m = selectRow(m, "n1:w2")
 	m = typeKeys(m, "dd")
-	m, cmd := upd(m, keyMsg("y"))
+	m, cmd := confirmRemove(m)
 	return m, cmd()
 }
 
@@ -1391,8 +1391,8 @@ func TestKillFromWorkspaceNeedsTerminalControl(t *testing.T) {
 	m = selectRow(m, "n1:w1")
 	m = withFocus(m, mainPane)
 	res, _ := m.runKey(seqKey("dd"))
-	if mm := res.(model); paneOf(mm).killID != "" || mm.flash == "" {
-		t.Errorf("a session without terminal control should only show a hint: pending=%q flash=%q", paneOf(mm).killID, mm.flash)
+	if mm := res.(model); confirmShown(mm) != "" || mm.flash == "" {
+		t.Errorf("a session without terminal control should only show a hint: popup=%q flash=%q", confirmShown(mm), mm.flash)
 	}
 }
 

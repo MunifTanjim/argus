@@ -176,19 +176,19 @@ func TestSpawnReplyUnderTheLiveScreenWaitsForTheLeave(t *testing.T) {
 	assertSpawnClosed(t, "esc", m, n, focus)
 }
 
-func TestSpawnReplyDropsAnArmedHomeKill(t *testing.T) {
+func TestSpawnReplyKeepsTheKillPopupInFront(t *testing.T) {
 	m := killableHome()
 	m.client = &spawnPickClient{}
 	m = typeKeys(m, "jdd")
-	if homeOf(m).killID == "" {
-		t.Fatal("dd on Home should arm the kill")
+	if confirmShown(m) != "kill-session" {
+		t.Fatal("dd on Home should open the kill popup")
 	}
 	m, _ = upd(m, spawnNodesMsg{projects: []session.HistoryProject{{Label: "p", Cwd: "/p"}}})
-	if homeOf(m).killID != "" {
-		t.Error("the spawn reply should drop the kill hidden under the flow")
+	if confirmShown(m) != "kill-session" {
+		t.Error("the kill popup should stay in front of the flow")
 	}
 	m, _ = upd(m, spawnAgentsMsg{})
-	m = pressKeys(m, keyMsg("j"))
+	m = pressKeys(m, keyMsg("esc"), keyMsg("j"))
 	if s := spawnOf(m); !spawnOpen(m) || s.cursor != 1 {
 		t.Errorf("j after the spawn reply: spawn open=%v cursor=%d, want the flow's cursor on 1", spawnOpen(m), s.cursor)
 	}
