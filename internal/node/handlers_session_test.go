@@ -399,6 +399,11 @@ func TestWithCapsStampsCanPrompt(t *testing.T) {
 	if d.withCaps(working("claude", session.InputPane)).CanPrompt {
 		t.Fatal("working claude over keystrokes: can_prompt must be unset")
 	}
+	held := working("claude", session.InputPane)
+	held.TurnEnded = true
+	if !d.withCaps(held).CanPrompt {
+		t.Fatal("claude over keystrokes with its turn ended while subagents run: can_prompt should be set")
+	}
 	if d.withCaps(working("opencode", session.InputAPI)).CanPrompt {
 		t.Fatal("working opencode: can_prompt must be unset")
 	}
@@ -906,6 +911,22 @@ func TestSendPromptIsUsedWhenNoFillApplies(t *testing.T) {
 				t.Fatalf("called=%v text=%q filled=%q; want SendPrompt(%q) and no fill", ff.called, ff.gotText, ff.filled, tc.text)
 			}
 		})
+	}
+}
+
+func TestSendPromptIsUsedAfterAHeldTurnEnd(t *testing.T) {
+	d := newNode(map[session.TmuxServer]mux.Mux{})
+	ff := &fakeFiller{}
+	d.adapters["opencode"] = ff
+	h := apiHook("ses_4")
+	h.Server, h.PaneID = session.TmuxServerArgus, "%1"
+	s := heldSession(t, d, h)
+	params, _ := json.Marshal(api.InputParams{SessionID: s.ID, Text: "hi", Submit: true})
+	if _, err := d.handleSessionInput(context.Background(), params); err != nil {
+		t.Fatal(err)
+	}
+	if !ff.called || ff.filled != "" {
+		t.Fatalf("called=%v filled=%q; want SendPrompt and no fill", ff.called, ff.filled)
 	}
 }
 
