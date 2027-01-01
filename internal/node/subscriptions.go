@@ -78,12 +78,17 @@ func (cs *connSubs) closeAll() {
 }
 
 // registerConn / dropConn track per-connection subscription registries keyed by
-// the connection's Notifier (the *Peer). Called from OnConnect.
+// the connection's Notifier (the *Peer). Called from OnConnect. registerConn
+// keeps a registry that a subscribe created first: a replacement would drop
+// its subscriptions while their pollers run on.
 func (d *Node) registerConn(n api.Notifier) *connSubs {
-	cs := newConnSubs()
 	d.subsMu.Lock()
-	d.conns[n] = cs
-	d.subsMu.Unlock()
+	defer d.subsMu.Unlock()
+	cs, ok := d.conns[n]
+	if !ok {
+		cs = newConnSubs()
+		d.conns[n] = cs
+	}
 	return cs
 }
 

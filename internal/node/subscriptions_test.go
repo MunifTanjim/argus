@@ -15,6 +15,26 @@ import (
 	"github.com/MunifTanjim/argus/internal/transcript"
 )
 
+// TestRegisterConnKeepsAnEarlierSubscription pins that registerConn keeps the
+// registry a subscribe created first: a replacement would drop the
+// subscription while its poller runs on, past any unsubscribe.
+func TestRegisterConnKeepsAnEarlierSubscription(t *testing.T) {
+	d := newNode(nil)
+	tmp := writeTempTranscript(t)
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{AgentSessionID: "node1", TranscriptPath: tmp, Status: session.StatusIdle})
+	fn := &fakeNotifier{ch: make(chan api.Notification, 8)}
+	ctx, cancel := context.WithCancel(api.WithNotifier(context.Background(), fn))
+	defer cancel()
+	if _, err := d.handleTranscriptSubscribe(ctx, mustJSON(api.TranscriptSubscribeParams{SubID: "sub1", SessionID: s.ID})); err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	first := d.connSubsFor(fn)
+
+	if cs := d.registerConn(fn); cs != first || !cs.has("sub1") {
+		t.Fatalf("registerConn after a subscribe: registry replaced=%v has sub1=%v, want the same registry with sub1", cs != first, cs.has("sub1"))
+	}
+}
+
 // TestSubscribeWorksWithoutRegisterConn proves the gateway case: handleTranscriptSubscribe
 // must succeed when the connection Notifier was never pre-registered via OnConnect
 // (the gateway uplink path). It also confirms that cancelling the ctx tears the
