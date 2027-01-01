@@ -408,8 +408,9 @@ func (d *Node) sendPaneInput(ctx context.Context, s session.Session, p api.Input
 }
 
 // sendPromptInput delivers a prompt to an InputAPI session over its agent's API.
-// A working session whose agent fills its own input box gets the text filled
-// and submitted with Enter in its pane, so the agent queues it as typed there.
+// A session whose turn runs and whose agent fills its own input box gets the
+// text filled and submitted with Enter in its pane, so the agent queues it as
+// typed there.
 func (d *Node) sendPromptInput(ctx context.Context, s session.Session, p api.InputParams) (any, error) {
 	a := d.adapterFor(s.Agent)
 	if p.Text == "" {
@@ -422,7 +423,7 @@ func (d *Node) sendPromptInput(ctx context.Context, s session.Session, p api.Inp
 		}
 		return nil, d.submitInPane(ctx, s)
 	}
-	if f, ok := d.paneFiller(s); ok && s.Status == session.StatusWorking {
+	if f, ok := d.paneFiller(s); ok && s.TurnRunning() {
 		return nil, d.fillAndSubmit(ctx, s, f, p.Text)
 	}
 	pr, ok := a.(adapter.Prompter)

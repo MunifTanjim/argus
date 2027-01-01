@@ -165,3 +165,19 @@ func TestHeldTurnEndClearedOnRemove(t *testing.T) {
 		t.Fatal("the held turn end outlived its session")
 	}
 }
+
+func TestTurnEndedClearsOnNewTurnAndRelease(t *testing.T) {
+	r := New()
+	list := []session.RunningSubagent{{ID: "a1"}}
+	r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Status: session.StatusWorking, Subagents: &list})
+	r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Status: session.StatusAwaitingInput, TurnEnded: true})
+	s, _ := r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Status: session.StatusWorking})
+	if !s.TurnRunning() {
+		t.Fatal("a new turn still reads as ended")
+	}
+	r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Status: session.StatusAwaitingInput, TurnEnded: true})
+	s, _ = r.ApplyHook(HookUpdate{Agent: "a", AgentSessionID: "s1", Subagents: &[]session.RunningSubagent{}})
+	if s.Status != session.StatusAwaitingInput || s.TurnEnded {
+		t.Fatalf("released turn end: status=%s turnEnded=%v", s.Status, s.TurnEnded)
+	}
+}

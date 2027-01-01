@@ -37,10 +37,14 @@ func deliverNode(t *testing.T) (*Node, *fakePrompter) {
 	return d, fp
 }
 
+func apiHook(id string) registry.HookUpdate {
+	return registry.HookUpdate{Agent: "opencode", AgentSessionID: id, Input: session.InputAPI}
+}
+
 func apiSession(d *Node, id string, status session.Status, ix *session.Interaction) session.Session {
-	s, _ := d.reg.ApplyHook(registry.HookUpdate{
-		Agent: "opencode", AgentSessionID: id, Status: status, Interaction: ix, Input: session.InputAPI,
-	})
+	h := apiHook(id)
+	h.Status, h.Interaction = status, ix
+	s, _ := d.reg.ApplyHook(h)
 	return s
 }
 
@@ -86,6 +90,69 @@ func TestSendWaitsWhileWorking(t *testing.T) {
 	d.orchPass(t.Context())
 	if !fp.called || msgState(t, d, res.MessageID) != api.MessageDelivered {
 		t.Fatal("not delivered after idle")
+	}
+}
+
+// heldSession applies base with a subagent running, then ends the turn, so the
+// registry holds the turn end and the status stays working.
+func heldSession(t *testing.T, d *Node, base registry.HookUpdate) session.Session {
+	t.Helper()
+	base.Status, base.Subagents = session.StatusWorking, &[]session.RunningSubagent{{ID: "a1"}}
+	d.reg.ApplyHook(base)
+	s, _ := d.reg.ApplyHook(registry.HookUpdate{
+		Agent: base.Agent, AgentSessionID: base.AgentSessionID, Status: session.StatusAwaitingInput, TurnEnded: true,
+	})
+	if s.Status != session.StatusWorking || !s.TurnEnded {
+		t.Fatalf("status = %s, turnEnded = %v; want the turn end held as working", s.Status, s.TurnEnded)
+	}
+	return s
+}
+
+func TestSendDeliversWhileOnlySubagentsRun(t *testing.T) {
+	d, fp := deliverNode(t)
+	a := apiSession(d, "a", session.StatusIdle, nil)
+	b := heldSession(t, d, apiHook("b"))
+	m1, _ := d.send(t.Context(), d.localCallerRef(a), d.agentID(b), "one", "")
+	d.orchPass(t.Context())
+	if !fp.called || msgState(t, d, m1.MessageID) != api.MessageDelivered {
+		t.Fatalf("not delivered after the turn ended: called=%v", fp.called)
+	}
+	m2, _ := d.send(t.Context(), d.localCallerRef(a), d.agentID(b), "two", "")
+	d.orchPass(t.Context())
+	if msgState(t, d, m2.MessageID) != api.MessageQueued {
+		t.Fatal("second message went out before the first turn started")
+	}
+	// An update of the held session is no turn start.
+	h := apiHook("b")
+	h.Subagents = &[]session.RunningSubagent{{ID: "a1"}, {ID: "a2"}}
+	s, _ := d.reg.ApplyHook(h)
+	d.orchNoteEvent(registry.Event{Session: s})
+	d.orchPass(t.Context())
+	if msgState(t, d, m2.MessageID) != api.MessageQueued {
+		t.Fatal("second message went out on a subagents update")
+	}
+	s = apiSession(d, "b", session.StatusWorking, nil)
+	d.orchNoteEvent(registry.Event{Session: s})
+	d.orchPass(t.Context())
+	if msgState(t, d, m2.MessageID) != api.MessageQueued {
+		t.Fatal("delivered while the turn runs")
+	}
+	heldSession(t, d, apiHook("b"))
+	d.orchPass(t.Context())
+	if msgState(t, d, m2.MessageID) != api.MessageDelivered || !strings.Contains(fp.gotText, "two") {
+		t.Fatal("second message not delivered after the second turn ended")
+	}
+}
+
+func TestSendWaitsForADecisionWhileSubagentsRun(t *testing.T) {
+	d, fp := deliverNode(t)
+	a := apiSession(d, "a", session.StatusIdle, nil)
+	b := heldSession(t, d, apiHook("b"))
+	d.reg.PushDecision(b.ID, session.Interaction{Kind: session.InteractionPermission, RequestID: "r1"})
+	res, _ := d.send(t.Context(), d.localCallerRef(a), d.agentID(b), "hold", "")
+	d.orchPass(t.Context())
+	if fp.called || msgState(t, d, res.MessageID) != api.MessageQueued {
+		t.Fatalf("delivered with a subagent's pending prompt: called=%v", fp.called)
 	}
 }
 

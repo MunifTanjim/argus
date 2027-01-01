@@ -327,7 +327,7 @@ func (d *Node) drainOrchWakeups(events <-chan registry.Event) {
 
 // orchNoteEvent keeps a turn whose working and idle updates fold into one pass.
 func (d *Node) orchNoteEvent(ev registry.Event) {
-	if ev.Session.Status == session.StatusWorking {
+	if ev.Session.TurnRunning() {
 		d.orchWorked[ev.Session.ID] = true
 	}
 }
@@ -546,7 +546,7 @@ func (d *Node) orchRepublishParents(snap []session.Session) {
 func (d *Node) orchDeliver(ctx context.Context, snap []session.Session) {
 	now := time.Now()
 	for _, s := range snap {
-		if key := registry.SessionAgentKey(s); key != "" && (s.Status == session.StatusWorking || d.orchWorked[s.ID]) {
+		if key := registry.SessionAgentKey(s); key != "" && (s.TurnRunning() || d.orchWorked[s.ID]) {
 			delete(d.orchHeld, key)
 		}
 	}

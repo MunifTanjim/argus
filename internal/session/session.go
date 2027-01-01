@@ -278,7 +278,10 @@ type Session struct {
 	StatusLabel string `json:"status_label,omitempty"`
 	// StatusSince is when Status last changed (RFC 3339, UTC).
 	StatusSince string `json:"status_since,omitempty"`
-	Source      Source `json:"source"`
+	// TurnEnded marks a turn end the registry holds while subagents or
+	// workflows run: Status shows working, but the agent takes a prompt.
+	TurnEnded bool   `json:"-"`
+	Source    Source `json:"source"`
 
 	// Frontend classifies the session's UI host (tmux/vscode/external).
 	Frontend Frontend `json:"frontend,omitempty"`
@@ -377,9 +380,14 @@ func (s Session) ReadyForPrompt() bool {
 	return s.Status != StatusWorking && !s.InteractionPending()
 }
 
+// TurnRunning is a working Status that is not a held turn end (TurnEnded).
+func (s Session) TurnRunning() bool {
+	return s.Status == StatusWorking && !s.TurnEnded
+}
+
 // TakesPrompt computes CanPrompt; queues reports whether the agent takes
 // prompts while a turn runs.
 func (s Session) TakesPrompt(queues bool) bool {
 	return s.AcceptsInput() && s.Status != StatusStarting && !s.InteractionPending() &&
-		(s.Status != StatusWorking || queues)
+		(!s.TurnRunning() || queues)
 }

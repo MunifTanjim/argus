@@ -79,10 +79,11 @@ func (q *decisionQueue) index(requestID string) int {
 	return slices.IndexFunc(q.items, func(ix session.Interaction) bool { return ix.RequestID == requestID })
 }
 
-// view copies s with its oldest pending decision laid over the stored status
-// and interaction. Caller holds r.mu.
+// view copies s with its held turn end marked and its oldest pending decision
+// laid over the stored status and interaction. Caller holds r.mu.
 func (r *Registry) view(s *session.Session) session.Session {
 	v := *s
+	_, v.TurnEnded = r.held[s.ID]
 	q := r.decisions[s.ID]
 	if q == nil || len(q.items) == 0 {
 		return v
