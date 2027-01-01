@@ -28,22 +28,16 @@ type projectTreeComp struct {
 	showGone   bool
 	filter     string // case-insensitive match on project, workspace, and branch names
 
-	input              textinput.Model
-	inputMode          projInputMode
-	inputTarget        string // project id the input acts on
-	pendingRemove      string // workspace id awaiting a remove confirmation
-	pendingRemoveForce bool
-	pendingForget      string            // project id awaiting a forget confirmation
-	removing           map[string]bool   // workspaces with a remove in flight
-	neighbors          map[string]string // removed workspace → row to select once it leaves the tree
-	offerSpawn         *spawnOffer       // pending "start an agent with this issue?" answer
+	input       textinput.Model
+	inputMode   projInputMode
+	inputTarget string            // project id the input acts on
+	removing    map[string]bool   // workspaces with a remove in flight
+	neighbors   map[string]string // removed workspace → row to select once it leaves the tree
 
 	createSeq int // last create picker's seq, so a closed picker's late result can be told apart
 
 	asked map[string]bool // workspace ids a session named that the tree lacked
 }
-
-type spawnOffer struct{ nodeID, cwd, prompt string }
 
 func newProjectTree() projectTreeComp {
 	return projectTreeComp{collapsed: make(map[string]bool), loading: true, rows: []projectsRow{homeRow()}}
@@ -52,7 +46,7 @@ func newProjectTree() projectTreeComp {
 func (t projectTreeComp) section() string { return "project-tree" }
 
 func (t projectTreeComp) raw(*ctx) bool {
-	return t.inputMode != pmNone || t.pendingRemove != "" || t.pendingForget != "" || t.offerSpawn != nil
+	return t.inputMode != pmNone
 }
 
 func (t projectTreeComp) fullScreen(*ctx) fullLevel { return notFull }
@@ -82,24 +76,6 @@ func (t projectTreeComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.
 		var cmd tea.Cmd
 		t, cmd = t.inputKey(c, msg)
 		return t, cmd, true
-	case t.pendingRemove != "":
-		var cmd tea.Cmd
-		t, cmd = t.removeConfirm(c, msg)
-		return t, cmd, true
-	case t.pendingForget != "":
-		id := t.pendingForget
-		t.pendingForget = ""
-		if msg.String() == "y" {
-			return t, c.m.forgetProjectCmd(id), true
-		}
-		return t, nil, true
-	case t.offerSpawn != nil:
-		o := t.offerSpawn
-		t.offerSpawn = nil
-		if msg.String() == "y" {
-			return t, openPresetSpawn(c, o.nodeID, o.cwd, o.prompt), true
-		}
-		return t, nil, true
 	}
 	m, k, n := c.m, projectsKeys, len(t.rows)
 	var cmd tea.Cmd
@@ -297,6 +273,8 @@ func (t projectTreeComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 		}
 		c.setFlash(flash)
 		return t, nil
+	case removeConfirmedMsg:
+		return t.startRemove(c, msg.wsID, msg.force)
 	case createDoneMsg:
 		if p, ok := c.m.frontCreate(); !ok || p.seq != msg.seq {
 			// A closed picker's call finished: report it without touching a newer
@@ -316,7 +294,10 @@ func (t projectTreeComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 		c.setFlash(createdFlash(msg.res))
 		if msg.source == api.SourceIssue && msg.res.Prompt != "" {
 			nodeID, _, _ := session.SplitCompositeID(msg.res.WorkspaceID)
-			t.offerSpawn = &spawnOffer{nodeID: nodeID, cwd: msg.res.Dir, prompt: msg.res.Prompt}
+			dir, prompt := msg.res.Dir, msg.res.Prompt
+			c.openPopup(confirmPopup{popupID: "issue-spawn", title: "Start an agent", action: "Start",
+				body:   []string{"Start an agent with this issue?"},
+				accept: func(c *ctx) tea.Cmd { return openPresetSpawn(c, nodeID, dir, prompt) }})
 		}
 		cmd := t.load(c.m.client)
 		return t, cmd
@@ -324,20 +305,12 @@ func (t projectTreeComp) update(c *ctx, msg tea.Msg) (component, tea.Cmd) {
 	return t, nil
 }
 
-func (t projectTreeComp) footerPrompt(c *ctx) string {
-	m := c.m
+func (t projectTreeComp) footerPrompt(*ctx) string {
 	switch {
 	case t.inputMode == pmRename:
 		return asstStyle.Render("rename: " + t.input.View() + "  enter rename · esc cancel")
 	case t.inputMode == pmFilter:
 		return asstStyle.Render("filter: " + t.input.View() + "  enter keep · esc clear")
-	case t.pendingRemove != "":
-		return asstStyle.Render(m.removePrompt())
-	case t.pendingForget != "":
-		p, _ := m.findProject(t.pendingForget)
-		return asstStyle.Render("forget project " + p.Name + "? it leaves the list; its files stay · y/n")
-	case t.offerSpawn != nil:
-		return asstStyle.Render("start an agent with this issue? y/n")
 	}
 	return ""
 }
@@ -786,12 +759,8 @@ func (t projectTreeComp) inputKey(c *ctx, msg tea.KeyPressMsg) (projectTreeComp,
 	return t, cmd
 }
 
-func (t projectTreeComp) removeConfirm(c *ctx, msg tea.KeyPressMsg) (projectTreeComp, tea.Cmd) {
-	wsID, force := t.pendingRemove, t.pendingRemoveForce
-	t.pendingRemove, t.pendingRemoveForce = "", false
-	if msg.String() != "y" {
-		return t, nil
-	}
+// startRemove marks workspace wsID as in removal and removes it.
+func (t projectTreeComp) startRemove(c *ctx, wsID string, force bool) (projectTreeComp, tea.Cmd) {
 	if t.removing == nil {
 		t.removing = map[string]bool{}
 	}
@@ -852,7 +821,9 @@ func (t projectTreeComp) forgetProject(c *ctx) projectTreeComp {
 		c.setFlash(p.Name + " has " + plural(live, "live session") + " · kill " + it + " first")
 		return t
 	}
-	t.pendingForget = projID
+	c.openPopup(confirmPopup{popupID: "forget-project", title: "Forget project", action: "Forget", detail: "its files stay", cursor: 1,
+		body:   []string{"Forget " + p.Name + "? It leaves the list."},
+		accept: func(c *ctx) tea.Cmd { return c.m.forgetProjectCmd(projID) }})
 	return t
 }
 
@@ -907,7 +878,7 @@ func (t projectTreeComp) removeWorkspace(c *ctx, force bool) projectTreeComp {
 		c.setFlash(r.label + " has " + plural(n, "live session") + " · kill " + it + " first")
 		return t
 	}
-	t.pendingRemove, t.pendingRemoveForce = r.id, force
+	askRemove(c, r.id, force)
 	return t
 }
 

@@ -52,22 +52,31 @@ func (m model) fetchSetupLog(wsID string) tea.Cmd {
 
 func (m model) projectOfWorkspace(wsID string) string { return m.left.tree.projectOfWorkspace(wsID) }
 
-func (m model) removePrompt() string {
-	name := "this workspace"
-	teardown := ""
-	if r, ok := m.left.tree.row(m.left.tree.pendingRemove); ok {
+// askRemove opens a popup that asks before it removes workspace wsID. force
+// removes it with uncommitted changes.
+func askRemove(c *ctx, wsID string, force bool) {
+	m := c.m
+	name, teardown := "this workspace", ""
+	if r, ok := m.left.tree.row(wsID); ok {
 		name = r.label
 		if r.branch != "" {
 			name += " (" + r.branch + ")"
 		}
 		if p, ok := m.findProject(m.projectOfWorkspace(r.id)); ok && p.Scripts != nil && p.Scripts.Teardown != "" {
-			teardown = "runs teardown: " + commandLine(p.Scripts.Teardown) + " · "
+			teardown = "It runs the teardown: " + commandLine(p.Scripts.Teardown)
 		}
 	}
-	if m.left.tree.pendingRemoveForce {
-		return "force-remove workspace " + name + "? uncommitted changes are lost · " + teardown + "y/n"
+	verb, detail := "Remove", ""
+	if force {
+		verb, detail = "Force-remove", "uncommitted changes are lost"
 	}
-	return "remove workspace " + name + "? " + teardown + "y/n"
+	pop := confirmPopup{popupID: "remove-workspace", title: verb + " workspace", action: verb, detail: detail, cursor: 1,
+		body:   []string{verb + " " + name + "?"},
+		accept: func(*ctx) tea.Cmd { return func() tea.Msg { return removeConfirmedMsg{wsID: wsID, force: force} } }}
+	if teardown != "" {
+		pop.body = append(pop.body, teardown)
+	}
+	c.openPopup(pop)
 }
 
 // spawnSession fixes the new session's node and directory to row r's workspace.

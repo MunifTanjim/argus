@@ -9,17 +9,15 @@ import (
 	"github.com/MunifTanjim/argus/internal/session"
 )
 
-// killID is the session awaiting a kill confirmation.
 type workspaceComp struct {
 	ws     string
 	cursor int
-	killID string
 	rename renamePrompt
 	filter filterPrompt
 }
 
 func (p workspaceComp) section() string                           { return "workspace" }
-func (p workspaceComp) raw(*ctx) bool                             { return p.killID != "" || p.rename.on() || p.filter.on }
+func (p workspaceComp) raw(*ctx) bool                             { return p.rename.on() || p.filter.on }
 func (p workspaceComp) update(*ctx, tea.Msg) (component, tea.Cmd) { return p, nil }
 func (p workspaceComp) fullScreen(*ctx) fullLevel                 { return notFull }
 func (p workspaceComp) close(*ctx) tea.Cmd                        { return nil }
@@ -32,16 +30,6 @@ func (p workspaceComp) spins(c *ctx) bool                         { return c.m.a
 
 func (p workspaceComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bool) {
 	m := c.m
-	if id := p.killID; id != "" {
-		if msg.String() == "y" && !m.killReady(id) {
-			return p, nil, true
-		}
-		p.killID = ""
-		if msg.String() == "y" {
-			return p, m.killCmd(id), true
-		}
-		return p, nil, true
-	}
 	if p.rename.on() {
 		var cmd tea.Cmd
 		var id, name string
@@ -120,13 +108,7 @@ func (p workspaceComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cm
 	case c.statusFilterKey(msg, p.ws):
 	case m.matches(msg, listKeys.Kill):
 		if p.cursor < len(ss) {
-			s := ss[p.cursor]
-			if refusal := killRefusal(s); refusal != "" {
-				c.setFlash(refusal)
-			} else {
-				p.killID = s.ID
-				cmd = m.armKill(p.killID)
-			}
+			cmd = askKill(c, ss[p.cursor])
 		}
 	case m.matches(msg, listKeys.Rename):
 		if p.cursor < len(ss) {
@@ -247,10 +229,7 @@ func (p workspaceComp) sessions(c *ctx, w, avail int) string {
 	return block + strings.Join(l.window(c.below(strings.Count(block, "\n")), p.cursor, avail), "\n")
 }
 
-func (p workspaceComp) footerPrompt(c *ctx) string {
-	if p.killID != "" {
-		return asstStyle.Render(killPrompt(c.m.killCounts, c.m.sessions[p.killID]))
-	}
+func (p workspaceComp) footerPrompt(*ctx) string {
 	if p.rename.on() {
 		return p.rename.view()
 	}
@@ -270,16 +249,14 @@ func (p workspaceComp) footer(c *ctx) []binding {
 	return append(out, k.Help)
 }
 
-// disarmRoot drops a kill confirmation on the root pane before a component
+// disarmRoot drops a rename prompt on the root pane before a component
 // covers it, so an unseen prompt cannot take a later key.
 func (m *model) disarmRoot() {
 	switch p := m.rootComp().(type) {
 	case homeComp:
-		p.killID = ""
 		p.rename = renamePrompt{}
 		m.main = m.main.replaceAt(0, p)
 	case workspaceComp:
-		p.killID = ""
 		p.rename = renamePrompt{}
 		m.main = m.main.replaceAt(0, p)
 	}

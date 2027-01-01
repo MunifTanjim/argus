@@ -108,14 +108,28 @@ func TestTerminalsTabListsAndOpens(t *testing.T) {
 func TestTerminalsKillAsksFirst(t *testing.T) {
 	m, c := terminalsTab(t, twoTerminals, capable("n1"))
 	m = typeKeys(m, "dd")
-	if p := m.focusedComp().(footerPrompter).footerPrompt(&ctx{m: &m}); !strings.Contains(ansi.Strip(p), "kill terminal zsh") {
-		t.Fatalf("prompt = %q, want it to name the terminal", p)
+	if b := confirmBody(m); b != "Kill zsh?" {
+		t.Fatalf("popup = %q, want it to name the terminal", b)
 	}
-	m, cmd := upd(m, keyMsg("y"))
+	m, cmd := answerConfirm(t, m, "kill-terminal")
 	runCmd(cmd)
 	ps := c.paramsOf(api.MethodTerminalKill)
 	if len(ps) != 1 || ps[0].(api.TerminalRef).TerminalID != "n1:@1" {
 		t.Fatalf("terminal.kill params = %+v", ps)
+	}
+}
+
+func TestTerminalsKillPopupClosesWhenItsTerminalCloses(t *testing.T) {
+	m, c := terminalsTab(t, twoTerminals, capable("n1"))
+	m = typeKeys(m, "dd")
+	m.terminals = m.terminals[1:]
+	if b := confirmBody(m); b != "This terminal closed." {
+		t.Fatalf("popup = %q, want it to say the terminal closed", b)
+	}
+	m, cmd := upd(m, keyMsg("y"))
+	runCmd(cmd)
+	if confirmShown(m) != "" || len(c.paramsOf(api.MethodTerminalKill)) != 0 {
+		t.Errorf("y after the terminal closed: popup=%q kills=%v, want the popup closed and no kill", confirmShown(m), c.paramsOf(api.MethodTerminalKill))
 	}
 }
 

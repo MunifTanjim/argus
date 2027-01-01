@@ -134,14 +134,14 @@ func TestSetupLogKeyOpensTheLog(t *testing.T) {
 	}
 }
 
-func TestRemovePromptNamesTeardown(t *testing.T) {
+func TestRemovePopupNamesTeardown(t *testing.T) {
 	m := withScripts(projectsTestModel(), "", "docker compose down")
 	m.width, m.height = 120, 30
 	delete(m.sessions, "n1:s2")
 	m = selectRow(m, "n1:w2")
 	m = typeKeys(m, "dd")
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "remove workspace repo-feat (feature)? runs teardown: docker compose down · y/n") {
-		t.Errorf("remove prompt = %q", f)
+	if b := confirmBody(m); b != "Remove repo-feat (feature)? It runs the teardown: docker compose down" {
+		t.Errorf("remove popup = %q", b)
 	}
 }
 
@@ -295,8 +295,8 @@ func TestMultiLineCommandsStayOnOneLine(t *testing.T) {
 	delete(m.sessions, "n1:s2")
 	m = selectRow(m, "n1:w2")
 	m = typeKeys(m, "dd")
-	if f := m.currentFooter(); !strings.Contains(ansi.Strip(f), "runs teardown: pnpm install … · y/n") || strings.Contains(f, "\x1b[2J") {
-		t.Errorf("remove prompt = %q", f)
+	if b, out := confirmBody(m), m.View().Content; !strings.Contains(b, "It runs the teardown: pnpm install …") || strings.Contains(out, "\x1b[2J") {
+		t.Errorf("remove popup = %q", b)
 	}
 	m, _ = upd(m, keyMsg("n"))
 	m = withSetup(m, 1, &api.ScriptRun{State: "running", Command: cmd})
@@ -347,14 +347,14 @@ func TestSetupLogIsCleaned(t *testing.T) {
 	}
 }
 
-func TestForceRemovePromptNamesTeardown(t *testing.T) {
+func TestForceRemovePopupNamesTeardown(t *testing.T) {
 	m := withScripts(projectsTestModel(), "", "docker compose down")
 	m.width, m.height = 120, 30
 	delete(m.sessions, "n1:s2")
 	m = selectRow(m, "n1:w2")
 	m = typeKeys(m, "D")
-	if f := ansi.Strip(m.currentFooter()); !strings.Contains(f, "force-remove workspace repo-feat (feature)? uncommitted changes are lost · runs teardown: docker compose down · y/n") {
-		t.Errorf("force-remove prompt = %q", f)
+	if b := confirmBody(m); b != "Force-remove repo-feat (feature)? It runs the teardown: docker compose down" {
+		t.Errorf("force-remove popup = %q", b)
 	}
 }
 

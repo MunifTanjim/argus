@@ -85,12 +85,12 @@ func TestVimDDRemovesWorkspace(t *testing.T) {
 	delete(m.sessions, "n1:s2")
 	m = selectRow(m, "n1:w2")
 	m = typeKeys(m, "dd")
-	if m.left.tree.pendingRemove != "n1:w2" {
-		t.Fatalf("dd: pendingRemove = %q, want n1:w2", m.left.tree.pendingRemove)
+	if confirmShown(m) != "remove-workspace" {
+		t.Fatalf("dd: popup = %q, want the remove popup", confirmShown(m))
 	}
-	m, cmd := upd(m, keyMsg("y"))
-	if m.left.tree.pendingRemove != "" || cmd == nil {
-		t.Errorf("y after dd: pendingRemove = %q cmd = %v, want the remove to run", m.left.tree.pendingRemove, cmd != nil)
+	m, cmd := confirmRemove(m)
+	if confirmShown(m) != "" || cmd == nil {
+		t.Errorf("y after dd: popup = %q cmd = %v, want the remove to run", confirmShown(m), cmd != nil)
 	}
 }
 

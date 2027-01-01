@@ -25,8 +25,8 @@ func TestRunNamedSkipsHistory(t *testing.T) {
 	c := &ctx{m: &m}
 	c.runNamed(listKeys.Kill.name)
 	m.apply(c)
-	if h := m.main.top().(homeComp); h.killID != m.order[0] {
-		t.Fatalf("killID = %q, want the kill prompt for %q", h.killID, m.order[0])
+	if want := sessionRef(m.sessions[m.order[0]]); !strings.Contains(confirmBody(m), want) {
+		t.Fatalf("kill popup = %q, want it to ask about %q", confirmBody(m), want)
 	}
 	if len(m.cmdHistory) != 0 {
 		t.Errorf("history = %v, want empty", m.cmdHistory)
@@ -53,10 +53,10 @@ func TestContextMenuKeys(t *testing.T) {
 		t.Fatalf("cursor = %d, want 1", p.cursor)
 	}
 	m, _ = upd(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if len(m.popups) != 0 {
+	if _, ok := m.popups.front().(contextMenu); ok {
 		t.Fatal("enter must close the menu")
 	}
-	if h := m.main.top().(homeComp); h.killID == "" {
+	if confirmShown(m) != "kill-session" {
 		t.Error("enter must run the entry under the cursor")
 	}
 	if len(m.cmdHistory) != 0 {
@@ -106,7 +106,7 @@ func TestContextMenuClickRunsEntry(t *testing.T) {
 	m = withPopup(m, killMenu(m, uv.Pos(10, 5)))
 	x, y := itemCell(t, m, regPopup, 1)
 	m, _ = click(m, x, y)
-	if len(m.popups) != 0 || m.main.top().(homeComp).killID == "" {
+	if len(m.popups) != 1 || confirmShown(m) != "kill-session" {
 		t.Errorf("popups=%d; a left click on an entry must close the menu and run it", len(m.popups))
 	}
 }
@@ -237,8 +237,8 @@ func TestMenuRunsOnTheClickedPane(t *testing.T) {
 	m, _ = upd(m, keyMsg("j"))
 	m, _ = upd(m, keyMsg("j"))
 	m, _ = upd(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	if h := m.main.top().(homeComp); h.killID != m.order[2] {
-		t.Errorf("killID = %q, want the kill prompt for the clicked session %q", h.killID, m.order[2])
+	if want := sessionRef(m.sessions[m.order[2]]); !strings.Contains(confirmBody(m), want) {
+		t.Errorf("kill popup = %q, want it to ask about the clicked session %q", confirmBody(m), want)
 	}
 }
 
@@ -278,7 +278,7 @@ func TestRightClickGates(t *testing.T) {
 	if mm, _ := rightClick(off, x, y); len(mm.popups) != 0 {
 		t.Error("with the mouse off a right-click does nothing")
 	}
-	prompt := withHome(m, homeComp{killID: "n1:s1"})
+	prompt := withHome(m, homeComp{filter: filterPrompt{on: true}})
 	if mm, _ := rightClick(prompt, x, y); len(mm.popups) != 0 {
 		t.Error("during a footer prompt a right-click does nothing")
 	}
@@ -286,11 +286,11 @@ func TestRightClickGates(t *testing.T) {
 
 func TestNoMenuOnRawPane(t *testing.T) {
 	m := withMouse(homeTestModel())
-	m.left.tree.offerSpawn = &spawnOffer{nodeID: "n1", cwd: "/repo", prompt: "x"}
+	m.left.tree.inputMode = pmRename
 	x, y := itemCell(t, m, regTree, 2)
 	m, _ = rightClick(m, x, y)
 	if len(m.popups) != 0 {
-		t.Error("a pane that takes every key (a pending answer) opens no menu, as : refuses there")
+		t.Error("a pane that takes every key (a text input) opens no menu, as : refuses there")
 	}
 }
 

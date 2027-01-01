@@ -163,11 +163,11 @@ func TestPendingKeyDroppedWhenStateGoesRaw(t *testing.T) {
 	m := seqModel()
 	m, _ = upd(m, keyMsg("g")) // g waits
 	gen := m.keyGen
-	m.left.tree.offerSpawn = &spawnOffer{nodeID: "n1"} // inject a raw state
+	m.left.tree.inputMode = pmRename // inject a raw state
 	m, _ = upd(m, keyTimeoutMsg{gen: gen})
-	if m.left.tree.offerSpawn == nil || m.left.tree.cursor != 2 || len(m.keyBuf) != 0 {
-		t.Errorf("pending g must be dropped when state turns raw: offer=%v cursor=%d keyBuf=%d",
-			m.left.tree.offerSpawn, m.left.tree.cursor, len(m.keyBuf))
+	if m.left.tree.inputMode != pmRename || m.left.tree.cursor != 2 || len(m.keyBuf) != 0 {
+		t.Errorf("pending g must be dropped when state turns raw: input=%v cursor=%d keyBuf=%d",
+			m.left.tree.inputMode, m.left.tree.cursor, len(m.keyBuf))
 	}
 }
 

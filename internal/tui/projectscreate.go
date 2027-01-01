@@ -258,7 +258,7 @@ func (p createPicker) update(c *ctx, msg tea.Msg) (popup, tea.Cmd) {
 		case msg.err != nil:
 			p.creating, p.err = false, msg.err.Error()
 		default:
-			c.closePopup()
+			c.closePopupID(p.id())
 		}
 	}
 	return p, nil

@@ -355,16 +355,10 @@ func TestSidebarSessionsKill(t *testing.T) {
 	a.Tmux.PaneID = "%1"
 	m.sessions["n1:a"] = a
 	m = countedKills(typeKeys(m, "dd"))
-	if m.left.sessions.killID != "n1:a" {
-		t.Fatalf("dd asks to kill alpha, killID = %q", m.left.sessions.killID)
+	if confirmShown(m) != "kill-session" {
+		t.Fatalf("dd should open the kill popup: %q", confirmShown(m))
 	}
-	if n := typeKeys(m, "n"); n.left.sessions.killID != "" {
-		t.Error("any key but y should cancel")
-	}
-	m, cmd := typeKeysCmd(m, "y")
-	if m.left.sessions.killID != "" || cmd == nil {
-		t.Fatal("y should clear the prompt and kill")
-	}
+	m, cmd := answerConfirm(t, m, "kill-session")
 	cmd()
 	if p := rc.params[len(rc.params)-1].(api.SessionRef); p.SessionID != "n1:a" {
 		t.Errorf("kill sent for %q, want n1:a", p.SessionID)
@@ -374,8 +368,8 @@ func TestSidebarSessionsKill(t *testing.T) {
 func TestSidebarSessionsKillRefusesUncontrollable(t *testing.T) {
 	m := *sidebarSessionsCtx().m
 	m = typeKeys(m, "dd")
-	if m.left.sessions.killID != "" || m.flash == "" {
-		t.Errorf("dd on a session without terminal control should refuse: killID=%q flash=%q", m.left.sessions.killID, m.flash)
+	if confirmShown(m) != "" || m.flash == "" {
+		t.Errorf("dd on a session without terminal control should refuse: popup=%q flash=%q", confirmShown(m), m.flash)
 	}
 }
 

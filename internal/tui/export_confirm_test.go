@@ -18,36 +18,17 @@ func TestExportConfirmGate(t *testing.T) {
 		t.history.openAgent = "claude"
 	})
 
-	// First press arms the confirmation, makes no RPC.
-	res, cmd := m.baseKey(tea.KeyPressMsg{Code: 'E'})
-	m = res.(model)
-	if !trOf(m).pendingExport {
-		t.Fatal("export key should arm pendingExport")
+	// The first press opens the popup and makes no RPC.
+	asked, cmd := upd(m, tea.KeyPressMsg{Code: 'E'})
+	if confirmShown(asked) != "export" {
+		t.Fatal("the export key should open the export popup")
 	}
 	if cmd != nil {
-		t.Fatal("arming export must not return a command")
+		t.Fatal("the export popup must not return a command")
 	}
 
-	// A non-y key cancels.
-	res, cmd = m.baseKey(tea.KeyPressMsg{Code: 'n'})
-	m = res.(model)
-	if trOf(m).pendingExport {
-		t.Fatal("non-y key should clear pendingExport")
-	}
-	if cmd != nil {
-		t.Fatal("cancel must not return a command")
-	}
-
-	// Confirming with y runs the export.
-	m = withTr(m, func(t *transcriptComp) { t.pendingExport = true })
-	res, cmd = m.baseKey(tea.KeyPressMsg{Code: 'y'})
-	m = res.(model)
-	if trOf(m).pendingExport {
-		t.Fatal("y should clear pendingExport")
-	}
-	if cmd == nil {
-		t.Fatal("y should trigger the export command")
-	}
+	// n cancels, and y runs the export.
+	answerConfirm(t, asked, "export")
 }
 
 func TestExportConfirmGateSessionList(t *testing.T) {
@@ -55,25 +36,19 @@ func TestExportConfirmGateSessionList(t *testing.T) {
 		Items: []session.HistorySession{{SessionID: "s1", Agent: "claude", TranscriptPath: "/x/s1.jsonl"}},
 	})
 
-	res, cmd := m.baseKey(tea.KeyPressMsg{Code: 'E'})
-	m = res.(model)
-	if !historyOf(m).pendingExport || cmd != nil {
-		t.Fatalf("export key should arm confirm without a command: pending=%v cmd=%v", historyOf(m).pendingExport, cmd != nil)
+	m, cmd := upd(m, tea.KeyPressMsg{Code: 'E'})
+	if cmd != nil {
+		t.Fatal("the export key must not return a command")
 	}
-
-	res, cmd = m.baseKey(tea.KeyPressMsg{Code: 'y'})
-	m = res.(model)
-	if historyOf(m).pendingExport || cmd == nil {
-		t.Fatalf("y should clear pending and run export: pending=%v cmd=%v", historyOf(m).pendingExport, cmd != nil)
-	}
+	answerConfirm(t, m, "export")
 }
 
 func TestExportKeyInertOnViewer(t *testing.T) {
 	m := withView(model{viewer: true}, viewHistoryTranscript)
 	m = withTr(m, func(t *transcriptComp) { t.history.openPath = "/x/session.jsonl" })
 	res, cmd := m.baseKey(tea.KeyPressMsg{Code: 'E'})
-	if trOf(res.(model)).pendingExport {
-		t.Fatal("viewer must not arm export")
+	if confirmShown(res.(model)) != "" {
+		t.Fatal("viewer must not ask to export")
 	}
 	if cmd != nil {
 		t.Fatal("viewer export key must be inert")

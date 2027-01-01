@@ -3,28 +3,27 @@
  Projects  Sessions                 │ proj  
                                     │
 ▎󰋜 Home                          3  │  NO DATE                                                                     2 ⌄
- HOME                             ⌄ │
- ⌄ argus                            │ ▎first session                                                                   
-   󰉋 repo                  main  2  │ ▎                                                                                
-    repo-feat          feature  1  │
-                                    │  second session
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
-                                    │
+ HOME                             ⌄ │  ╭────────────────────────────────────────────────────────────────────────────╮
+ ⌄ argus                            │ ▎│ Export session                                                             │  
+   󰉋 repo                  main  2  │ ▎│                                                                            │  
+    repo-feat          feature  1  │  │ Export this session to a .argus file?                                      │
+                                    │  │                                                                            │
+                                    │  │ ❯ Export                                                                   │
+                                    │  │   Cancel                                                                   │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │                                                                            │
+                                    │  │ enter select · y yes · n/esc cancel                                        │
+                                    │  ╰────────────────────────────────────────────────────────────────────────────╯
                                     │
                                     │
                                     │
 ────────────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────
-                                                export this session? y/n

@@ -63,16 +63,6 @@ func TestMemoryRemembersHomeHistoryAndLogs(t *testing.T) {
 	}
 }
 
-func TestMemoryStoresHomeWithoutAKillPrompt(t *testing.T) {
-	m := synced(typeKeys(killableHome(), "jdd"))
-	if homeOf(m).killID == "" {
-		t.Fatal("dd should arm the Home kill prompt")
-	}
-	if m.memory.home.home.killID != "" || m.memory.home.home.cursor != 1 {
-		t.Errorf("stored Home = %+v, want cursor 1 and no kill prompt", m.memory.home.home)
-	}
-}
-
 func TestBackOutOfASessionForgetsIt(t *testing.T) {
 	m := pressKeys(homeTestModel(), keyMsg("enter"))
 	m = pressKeys(m, keyMsg("esc"))

@@ -17,28 +17,42 @@ type exportDoneMsg struct {
 	err  error
 }
 
-// actExportSession writes the open history transcript to a .argus file in the
-// working directory.
-func (m tview) actExportSession(tea.KeyPressMsg) tea.Cmd {
+// askExportSession asks before it writes the open history transcript to a
+// .argus file in the working directory.
+func (m tview) askExportSession() {
 	if m.c.m.viewer {
-		return nil
+		return
 	}
-	agent, path, nodeID, md, ok := m.exportTarget()
-	if !ok {
-		m.c.setFlash("export: no session open")
-		return nil
-	}
-	m.c.setFlash("exporting…")
-	return m.c.m.exportCmd(agent, path, nodeID, md)
+	askExport(m.c, m.exportTarget())
 }
 
-func (m model) exportCmd(agent, path, nodeID string, md bundle.Metadata) tea.Cmd {
+// exportTarget is the transcript an export writes. ok is false when no
+// session is open.
+type exportTarget struct {
+	params api.ExportBundleParams
+	ok     bool
+}
+
+// askExport opens a popup that asks before it exports t. If t is not ok, the
+// accept says that no session is open.
+func askExport(c *ctx, t exportTarget) {
+	c.openPopup(confirmPopup{popupID: "export", title: "Export session", action: "Export",
+		body: []string{"Export this session to a .argus file?"},
+		accept: func(c *ctx) tea.Cmd {
+			if !t.ok {
+				c.setFlash("export: no session open")
+				return nil
+			}
+			c.setFlash("exporting…")
+			return c.m.exportCmd(t)
+		}})
+}
+
+func (m model) exportCmd(t exportTarget) tea.Cmd {
 	client := m.client
 	return func() tea.Msg {
 		var res api.ExportBundleResult
-		err := client.Call(api.MethodSessionExport, api.ExportBundleParams{
-			NodeID: nodeID, Agent: agent, TranscriptPath: path, Metadata: md,
-		}, &res)
+		err := client.Call(api.MethodSessionExport, t.params, &res)
 		if err != nil {
 			return exportDoneMsg{err: err}
 		}
@@ -47,12 +61,13 @@ func (m model) exportCmd(agent, path, nodeID string, md bundle.Metadata) tea.Cmd
 	}
 }
 
-func (m tview) exportTarget() (agent, path, nodeID string, md bundle.Metadata, ok bool) {
+func (m tview) exportTarget() exportTarget {
 	if m.live || m.history.openPath == "" {
-		return "", "", "", bundle.Metadata{}, false
+		return exportTarget{}
 	}
-	md = historyExportMetadata(m.history.openSession, m.history.project)
-	return m.history.openAgent, m.history.openPath, m.history.openNodeID, md, true
+	h := m.history
+	return exportTarget{ok: true, params: api.ExportBundleParams{NodeID: h.openNodeID, Agent: h.openAgent,
+		TranscriptPath: h.openPath, Metadata: historyExportMetadata(h.openSession, h.project)}}
 }
 
 func historyExportMetadata(s session.HistorySession, p session.HistoryProject) bundle.Metadata {

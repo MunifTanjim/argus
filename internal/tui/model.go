@@ -79,7 +79,7 @@ type model struct {
 	rebuilding    bool
 	rebuildQueued bool // a rebuild waits for the running one to end
 	sessions      map[string]session.Session
-	killCounts    map[string]killCountMsg // session id -> the count its kill prompt waits for
+	killCounts    map[string]killCountMsg // session id -> the count its kill popup waits for
 	changeCounts  map[string]int          // workspace id -> its uncommitted changed files, for the changes chip
 	changeGens    map[string]int          // workspace id -> the last changes count fetch; older replies drop
 	changeSeq     int                     // the last changes count generation, across workspaces

@@ -23,13 +23,11 @@ func openInfo(c *ctx) {
 // infoPopup shows session sessionID's details. It reads the session on each
 // draw, so it follows the live session, and its keys are the session list's
 // (as the home screen maps them): rename, kill, and copy as visual mode maps
-// it, for the ID. pending holds the keys of a sequence such as dd; killing
-// waits for the kill confirmation.
+// it, for the ID. pending holds the keys of a sequence such as dd.
 type infoPopup struct {
 	sessionID string
 	rename    renamePrompt
 	pending   []tea.KeyPressMsg
-	killing   bool
 }
 
 // infoScreen is the section whose mappings the popup's rename and kill keys
@@ -49,16 +47,6 @@ func (p infoPopup) handleKey(c *ctx, msg tea.KeyPressMsg) (popup, tea.Cmd) {
 	s, ok := m.sessions[p.sessionID]
 	if !ok {
 		c.closePopup()
-		return p, nil
-	}
-	if p.killing {
-		if msg.String() == "y" && !m.killReady(s.ID) {
-			return p, nil
-		}
-		p.killing = false
-		if msg.String() == "y" {
-			return p, m.killCmd(s.ID)
-		}
 		return p, nil
 	}
 	if p.rename.on() {
@@ -83,12 +71,7 @@ func (p infoPopup) handleKey(c *ctx, msg tea.KeyPressMsg) (popup, tea.Cmd) {
 		p.rename, start = p.rename.start(s.ID, s.Name)
 		return p, start
 	case listKeys.Kill.name:
-		if refusal := killRefusal(s); refusal != "" {
-			c.setFlash(refusal)
-			return p, nil
-		}
-		p.killing = true
-		return p, m.armKill(s.ID)
+		return p, askKill(c, s)
 	case infoCopy.name:
 		return p, copyText(c, registry.SessionOutwardKey(s), "copied the session id")
 	}
@@ -180,8 +163,6 @@ func (p infoPopup) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
 	f := popupFrame{width: min(area.Dx(), maxCardWidth), title: "Session"}
 	iw := f.innerWidth()
 	switch {
-	case p.killing:
-		f.help = asstStyle.Render(killPrompt(c.m.killCounts, s))
 	case p.rename.on():
 		f.help = p.rename.view()
 	default:

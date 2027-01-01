@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log"
 	"maps"
 	"slices"
@@ -239,6 +238,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		mm := res.(model)
 		mm.refilter(mm.rootSessionID()) // project and workspace sections read the tree
 		return mm, tea.Batch(cmd, file, hist, mm.fetchListedChangesCount())
+	case removeConfirmedMsg:
+		return m.updateTree(msg)
 	case projectsActionMsg:
 		if msg.reloadChanges && msg.err == nil {
 			m.right.changes.reload()
@@ -736,19 +737,13 @@ func (m *model) refilter(sel string) {
 		return byActivity(a, b) < 0
 	})
 	clamp := func(c int) int { return max(0, min(c, len(m.order)-1)) }
-	present := func(id string) string {
-		if _, ok := m.sessions[id]; ok {
-			return id
-		}
-		return ""
-	}
 	m.memory.home.home.cursor = clamp(m.memory.home.home.cursor)
 	switch p := m.rootComp().(type) {
 	case homeComp:
-		p.cursor, p.killID = clamp(p.cursor), present(p.killID)
+		p.cursor = clamp(p.cursor)
 		m.main = m.main.replaceAt(0, p)
 	case workspaceComp:
-		p.cursor, p.killID = min(p.cursor, cursorBottom(len(m.wsSessions(p.ws)))), present(p.killID)
+		p.cursor = min(p.cursor, cursorBottom(len(m.wsSessions(p.ws))))
 		m.main = m.main.replaceAt(0, p)
 	}
 	// Sections shift as sessions change status or the tree loads; keep the
@@ -983,19 +978,37 @@ func killRefusal(s session.Session) string {
 	return ""
 }
 
-func killPrompt(counts map[string]killCountMsg, s session.Session) string {
-	c, counted := counts[s.ID]
+// askKill opens a popup that asks before it kills s and its child sessions,
+// and asks the node for the count of child sessions. The popup accepts only
+// once the count is in.
+func askKill(c *ctx, s session.Session) tea.Cmd {
+	if refusal := killRefusal(s); refusal != "" {
+		c.setFlash(refusal)
+		return nil
+	}
+	id := s.ID
+	c.openPopup(confirmPopup{popupID: "kill-session", title: "Kill session", action: "Kill", cursor: 1,
+		live:   func(c *ctx) confirmLive { return killQuestion(c.m.killCounts, c.m.sessions, id) },
+		accept: func(c *ctx) tea.Cmd { return c.m.killCmd(id) }})
+	return c.m.armKill(id)
+}
+
+func killQuestion(counts map[string]killCountMsg, sessions map[string]session.Session, id string) confirmLive {
+	s, ok := sessions[id]
+	if !ok {
+		return confirmLive{body: []string{"This session ended."}, gone: true}
+	}
+	ref := sessionRef(s)
+	c, counted := counts[id]
 	switch {
 	case !counted:
-		return "kill session " + sessionRef(s) + "? counting child sessions..."
+		return confirmLive{body: []string{"Kill " + ref + "?", "Counting child sessions..."}, wait: true}
 	case c.err != nil:
-		return "kill session " + sessionRef(s) + "? child sessions: unknown · y/n"
+		return confirmLive{body: []string{"Kill " + ref + "?", "The number of child sessions is unknown."}}
 	case c.n == 0:
-		return "kill session " + sessionRef(s) + "? y/n"
-	case c.n == 1:
-		return "kill session " + sessionRef(s) + " and its 1 child session? y/n"
+		return confirmLive{body: []string{"Kill " + ref + "?"}}
 	default:
-		return fmt.Sprintf("kill session %s and its %d child sessions? y/n", sessionRef(s), c.n)
+		return confirmLive{body: []string{"Kill " + ref + " and its " + plural(c.n, "child session") + "?"}}
 	}
 }
 
@@ -1005,8 +1018,7 @@ type killCountMsg struct {
 	err error
 }
 
-// armKill asks the node how many sessions a kill of id also kills. The kill
-// prompt takes y only once the answer is in.
+// armKill asks the node how many sessions a kill of id also kills.
 func (m *model) armKill(id string) tea.Cmd {
 	if m.killCounts == nil {
 		m.killCounts = map[string]killCountMsg{}
@@ -1018,11 +1030,6 @@ func (m *model) armKill(id string) tea.Cmd {
 		err := client.Call(api.MethodSessionDescendantCount, api.SessionRef{SessionID: id}, &res)
 		return killCountMsg{id: id, n: res.Count, err: err}
 	}
-}
-
-func (m *model) killReady(id string) bool {
-	_, ok := m.killCounts[id]
-	return ok
 }
 
 func sessionRef(s session.Session) string {
