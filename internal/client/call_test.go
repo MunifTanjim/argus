@@ -335,3 +335,14 @@ func TestCallAsyncFailedWriteErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestCallTimeoutForScreenStart(t *testing.T) {
+	for _, m := range []string{api.MethodScreenOpen, api.MethodScreenStart} {
+		if got := callTimeoutFor(m); got != api.ScreenStartTimeout || got <= callTimeout {
+			t.Errorf("%s: %v", m, got)
+		}
+	}
+	if got := callTimeoutFor(api.MethodScreenInput); got != callTimeout {
+		t.Errorf("screen.input: %v", got)
+	}
+}

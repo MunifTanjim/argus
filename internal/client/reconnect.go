@@ -269,6 +269,15 @@ func (c *ReconnectingE2EClient) NodeVias() map[string]string {
 	return map[string]string{}
 }
 
+// LinkID returns an identity of the live client's link to nodeID (see
+// E2EClient.LinkID), and false while disconnected.
+func (c *ReconnectingE2EClient) LinkID(nodeID string) (string, bool) {
+	if cur := c.current(); cur != nil {
+		return cur.LinkID(nodeID)
+	}
+	return "", false
+}
+
 // LinkFailureChanges reports node link failure changes, stable across
 // reconnects.
 func (c *ReconnectingE2EClient) LinkFailureChanges() <-chan string { return c.fails }
@@ -280,6 +289,31 @@ func (c *ReconnectingE2EClient) LinkFailures() map[string]LinkFailure {
 		return cur.LinkFailures()
 	}
 	return map[string]LinkFailure{}
+}
+
+// UpgradeTried reports whether the live client finished nodeID's first
+// direct-link attempt (see E2EClient.UpgradeTried); false while disconnected.
+func (c *ReconnectingE2EClient) UpgradeTried(nodeID string) bool {
+	if cur := c.current(); cur != nil {
+		return cur.UpgradeTried(nodeID)
+	}
+	return false
+}
+
+// P2PEnabled reports whether direct links are on (p2p.enabled).
+func (c *ReconnectingE2EClient) P2PEnabled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.p2p.Enabled
+}
+
+// NodeIneligible is why the live client opens no channel to nd (see
+// E2EClient.NodeIneligible); "" while disconnected.
+func (c *ReconnectingE2EClient) NodeIneligible(nd api.NodeDescriptor) string {
+	if cur := c.current(); cur != nil {
+		return cur.NodeIneligible(nd)
+	}
+	return ""
 }
 
 // SetP2POptions sets the direct-link options for the live client and every

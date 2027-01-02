@@ -165,7 +165,13 @@ type relayLink struct{ r *relayResponder }
 
 // acceptFrame drops p… ids: only direct links carry them.
 func (l relayLink) acceptFrame(f api.RelayFrame) bool {
-	return !strings.HasPrefix(f.Route.ChanID, "p")
+	return !isDirectChanID(f.Route.ChanID)
+}
+
+// isDirectChanID reports whether id names a channel of a direct client link;
+// those ids start with "p".
+func isDirectChanID(id string) bool {
+	return strings.HasPrefix(id, "p")
 }
 
 func (l relayLink) openChannel(chanID string) *chanState {

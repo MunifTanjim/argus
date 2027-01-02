@@ -575,3 +575,24 @@ func TestP2PNodeNamesDifferingByCaseRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestScreenConfigDefaults(t *testing.T) {
+	isolateConfigDir(t)
+	c := load(t, "")
+	want := config.ScreenConfig{
+		Connectors: map[string]string{"ios": "serve-sim"},
+		ServeSim:   config.ServeSimConfig{Command: []string{"npx", "-y", "serve-sim@0.1.51"}},
+	}
+	if !reflect.DeepEqual(c.Screen, want) || !reflect.DeepEqual(config.DefaultScreenConfig(), want) {
+		t.Fatalf("screen = %+v", c.Screen)
+	}
+}
+
+// TestScreenConfigNotFromFile: config.yaml has no screen settings.
+func TestScreenConfigNotFromFile(t *testing.T) {
+	isolateConfigDir(t)
+	c := load(t, writeConfig(t, "sim:\n  disabled: true\n  command: [bunx, serve-sim]\nscreen:\n  disabled: true\n"))
+	if !reflect.DeepEqual(c.Screen, config.DefaultScreenConfig()) {
+		t.Fatalf("screen = %+v", c.Screen)
+	}
+}

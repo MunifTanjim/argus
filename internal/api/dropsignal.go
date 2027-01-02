@@ -27,8 +27,12 @@ type EventsDropped struct {
 func (d EventsDropped) Empty() bool { return !d.Terminal && !d.State }
 
 // Add records that n was dropped. A dropped MethodEventsDropped adds what it
-// carried.
+// carried. A dropped link-scoped notification records nothing: it changes no
+// state the consumer lists, so a lost frame costs no refetch.
 func (d *EventsDropped) Add(n Notification) {
+	if IsLinkScoped(n.Method) {
+		return
+	}
 	switch n.Method {
 	case MethodTerminalOutput, MethodTerminalExited:
 		d.Merge(EventsDropped{Terminal: true, TermIDs: nonEmpty(n.TermID()), Count: 1})

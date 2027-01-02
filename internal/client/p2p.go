@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -102,6 +103,39 @@ func (m *E2EClient) NodeVias() map[string]string {
 		}
 	}
 	return out
+}
+
+// LinkID returns an identity of the link nodeID uses, which changes whenever
+// the link is replaced, and false when the node has no link. An empty nodeID
+// names the only node.
+func (m *E2EClient) LinkID(nodeID string) (string, bool) {
+	if nodeID == "" {
+		nodeID = m.soleNode()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	nc := m.linkLocked(nodeID)
+	if nc == nil || nc.dead {
+		return "", false
+	}
+	return strconv.FormatUint(nc.seq, 10), true
+}
+
+// UpgradeTried reports whether nodeID's first direct-link attempt has
+// finished, over every path it tries (ssh, then tcp). It is false while that
+// attempt runs and when no upgrade runs for the node.
+func (m *E2EClient) UpgradeTried(nodeID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	run := m.runLocked(nodeID)
+	return run != nil && run.tried
+}
+
+// P2PEnabled reports whether direct links are on (p2p.enabled).
+func (m *E2EClient) P2PEnabled() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.p2p.Enabled
 }
 
 // sendPath must be called with mu held, so every path is ordered with the

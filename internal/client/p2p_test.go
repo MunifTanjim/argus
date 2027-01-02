@@ -344,14 +344,15 @@ func (d *fakeDirect) paramsOf(method string) []json.RawMessage {
 	return append([]json.RawMessage(nil), d.params[method]...)
 }
 
-// notify sends a sealed notification on every live direct connection.
+// notify sends a sealed notification on every live direct connection. Like
+// the node, it sends link-scoped notifications unnumbered and out of the session.
 func (d *fakeDirect) notify(method string, params any) {
 	b, _ := json.Marshal(params)
 	d.mu.Lock()
 	conns := append([]*directConnState(nil), d.conns...)
 	d.mu.Unlock()
 	for _, st := range conns {
-		if d.fs != nil {
+		if d.fs != nil && !api.IsLinkScoped(method) {
 			if sess := st.sess.Load(); sess != nil {
 				d.fs.notify(sess, method, b)
 			}
