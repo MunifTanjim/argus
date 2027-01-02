@@ -551,6 +551,37 @@ func TestBridgeInputBlockedState(t *testing.T) {
 	}
 }
 
+func TestBridgeSendsOpenMessagesBeforeEarlyNotes(t *testing.T) {
+	fc := &fakeCaller{openGate: make(chan struct{})}
+	b, u := startBridge(t, fc, directLink)
+	c := dialViewer(t, u)
+	id := openStreamID(t, fc, 1)
+
+	// The node streams before the screen.open result reaches the bridge.
+	if !b.Deliver(frameNote(t, id, []byte{2, 0xAA})) {
+		t.Fatal("Deliver early frame = false")
+	}
+	if !b.Deliver(jsonNote(t, api.MethodScreenInputState, api.ScreenInputState{StreamID: id, Blocked: true})) {
+		t.Fatal("Deliver early input state = false")
+	}
+	close(fc.openGate)
+
+	want := []string{
+		`{"type":"config","screen":{"width":1206,"height":2622}}`,
+		"\x02\xaa",
+		`{"type":"input","blocked":true,"message":"Touch and keyboard input is blocked."}`,
+	}
+	for i, w := range want {
+		if _, data := readMsg(t, c); string(data) != w {
+			t.Fatalf("msg %d = %q, want %q", i, data, w)
+		}
+	}
+	// The note is newer than the open result, which said not blocked.
+	if blocked, known := b.InputBlocked(); !blocked || !known {
+		t.Fatalf("InputBlocked = %v, %v, want the note's blocked state", blocked, known)
+	}
+}
+
 func TestBridgeRelaysFramesAndInput(t *testing.T) {
 	fc := &fakeCaller{}
 	b, u := startBridge(t, fc, directLink)
@@ -882,6 +913,7 @@ func TestSendInputClosesQueueOnBackstop(t *testing.T) {
 	fc := &fakeCaller{inputErr: &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown stream_id: x"}}
 	b := NewBridge(fc, "n1", api.ScreenKindSimulator, "U1", directLink)
 	v := newViewer("s1", 4)
+	v.start()
 	in := newInputQueue(2)
 	key := append([]byte{0x06}, `{"type":"down","usage":4}`...)
 	in.push(key)
@@ -1008,6 +1040,7 @@ func TestIsTouchMove(t *testing.T) {
 
 func TestViewerQueueDropsDeltasUntilKeyframe(t *testing.T) {
 	v := newViewer("s1", 2)
+	v.start()
 	ok := func(data []byte) {
 		t.Helper()
 		if !v.enqueueFrame(data) {
@@ -1170,6 +1203,7 @@ func TestBridgeCloseDuringSlowOpen(t *testing.T) {
 func TestViewerWriterSkipsFramesAfterAbnormalFinish(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		v := newViewer("s1", 8)
+		v.start()
 		for j := 0; j < 4; j++ {
 			v.enqueueFrame([]byte{2, byte(j)})
 		}

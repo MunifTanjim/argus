@@ -216,6 +216,7 @@ func (b *Bridge) DeliverStream(stream string, n api.Notification) bool {
 		if n.Decode(&st) != nil {
 			return false
 		}
+		v.noteInput()
 		b.setInputBlocked(st.Blocked)
 		b.sendText(v, inputMsg(st.Blocked, st.Reason))
 		return true
@@ -414,13 +415,21 @@ func (b *Bridge) serveWS(w http.ResponseWriter, r *http.Request) {
 		msg, _ := json.Marshal(pageMsg{Type: "closed", Reason: api.ScreenClosedError})
 		v.finishWith(websocket.StatusInternalError, "Stream error", msg)
 	} else {
-		b.setInputBlocked(res.InputBlocked)
+		var first [][]byte
 		if res.InputBlocked {
-			b.sendText(v, inputMsg(true, res.InputBlockedReason))
+			first = append(first, inputMsg(true, res.InputBlockedReason))
 		}
 		// The viewer shows "Live" on this message, so it goes even with no
 		// screen.
-		b.sendText(v, configMsg(res.Screen))
+		first = append(first, configMsg(res.Screen))
+		// An input state note held during the open is newer than res.
+		sawInput, ok := v.start(first...)
+		if !sawInput {
+			b.setInputBlocked(res.InputBlocked)
+		}
+		if !ok {
+			b.dropSlow(v)
+		}
 	}
 
 	in := newInputQueue(inputQueueSize)
@@ -670,8 +679,15 @@ type viewer struct {
 	// and read under Bridge.mu.
 	linkID string
 
+	// mu guards the fields below it up to done.
 	mu         sync.Mutex
 	skipDeltas bool
+	// started is set once the screen.open result is queued. Until then,
+	// messages wait in held, so the page gets the open result first.
+	started bool
+	held    []outMsg
+	// sawInput is set when a screen.inputState is held.
+	sawInput bool
 
 	done        chan struct{}
 	endOnce     sync.Once
@@ -691,40 +707,84 @@ func newViewer(id string, queue int) *viewer {
 	return &viewer{id: id, out: make(chan outMsg, queue), done: make(chan struct{})}
 }
 
-// enqueueFrame queues one screen.frame payload. When the queue is full, a delta
-// frame is dropped and later deltas are skipped until a keyframe is queued, so
-// the decoder never sees a delta whose reference is missing. It returns false
-// when a frame that must not be dropped does not fit.
 func (v *viewer) enqueueFrame(data []byte) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	delta := len(data) > 0 && data[0] == api.ScreenTagDelta
-	if delta && v.skipDeltas {
-		return true
-	}
-	select {
-	case v.out <- outMsg{websocket.MessageBinary, data}:
-		if !delta {
-			v.skipDeltas = false
-		}
-		return true
-	default:
-		if delta {
-			v.skipDeltas = true
-			return true
-		}
-		return false
+	return v.put(outMsg{websocket.MessageBinary, data})
+}
+
+func (v *viewer) enqueueText(data []byte) bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.put(outMsg{websocket.MessageText, data})
+}
+
+// noteInput records that a screen.inputState came before start, so that the
+// older open result does not replace its state.
+func (v *viewer) noteInput() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.started {
+		v.sawInput = true
 	}
 }
 
-// enqueueText queues a text message; it returns false when the queue is full.
-func (v *viewer) enqueueText(data []byte) bool {
-	select {
-	case v.out <- outMsg{websocket.MessageText, data}:
-		return true
-	default:
-		return false
+// start queues first, then the messages held since the viewer was added, and
+// lets later messages go to the queue directly. sawInput reports a held
+// screen.inputState. ok is false when a message that must not be dropped does
+// not fit.
+func (v *viewer) start(first ...[]byte) (sawInput, ok bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.started = true
+	held, skip := v.held, v.skipDeltas
+	v.held, v.skipDeltas = nil, false
+	ok = true
+	for _, data := range first {
+		ok = ok && v.put(outMsg{websocket.MessageText, data})
 	}
+	for _, m := range held {
+		ok = ok && v.put(m)
+	}
+	// A delta held after a skipped delta needs a keyframe first.
+	v.skipDeltas = v.skipDeltas || skip
+	return v.sawInput, ok
+}
+
+// put queues m, or holds it before start. When the queue is full, a delta
+// frame is dropped and later deltas are skipped until a keyframe is queued, so
+// the decoder never sees a delta whose reference is missing. It returns false
+// when a message that must not be dropped does not fit. v.mu must be held.
+func (v *viewer) put(m outMsg) bool {
+	frame := m.typ == websocket.MessageBinary
+	delta := frame && len(m.data) > 0 && m.data[0] == api.ScreenTagDelta
+	if delta && v.skipDeltas {
+		return true
+	}
+	queued := false
+	if !v.started {
+		if len(v.held) < cap(v.out) {
+			v.held = append(v.held, m)
+			queued = true
+		}
+	} else {
+		select {
+		case v.out <- m:
+			queued = true
+		default:
+		}
+	}
+	if queued {
+		if frame && !delta {
+			v.skipDeltas = false
+		}
+		return true
+	}
+	if delta {
+		v.skipDeltas = true
+		return true
+	}
+	return false
 }
 
 // finish asks writeLoop to flush the queue and close the socket. Only the first

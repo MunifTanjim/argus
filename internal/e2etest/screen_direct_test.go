@@ -271,9 +271,7 @@ func TestScreenOverDirectLink(t *testing.T) {
 			}
 			t.Cleanup(func() { conn.CloseNow() })
 
-			// The viewer gets the config message and the fake's frames. The
-			// page needs no order between them: frames carry their own codec
-			// config, and the config message only marks the stream live.
+			// The viewer gets the config message, then the fake's frames.
 			var sawConfig bool
 			var frames int
 			for !sawConfig || frames == 0 {
@@ -302,6 +300,9 @@ func TestScreenOverDirectLink(t *testing.T) {
 				case websocket.MessageBinary:
 					if len(data) == 0 {
 						t.Fatal("empty binary frame")
+					}
+					if !sawConfig {
+						t.Fatal("frame before the config message")
 					}
 					frames++
 				}
