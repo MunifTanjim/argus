@@ -114,9 +114,10 @@ const (
 	MethodTerminalChanged = "terminal.changed" // notification: TerminalChanged (server→client); refetch terminal.list
 
 	// MethodEventsDropped is never on the wire: a client puts it on its own
-	// event stream after it dropped events for a slow consumer, which must then
-	// resync what the dropped events would have updated. Every client that
-	// drops events for the TUI emits it, through DropSignal.
+	// event stream when the consumer must resync what it may have missed.
+	// Every client that drops events for a slow consumer emits it, through
+	// DropSignal. The E2E client also emits it, with State set, when a node
+	// link starts a fresh session instead of a resume.
 	MethodEventsDropped = "client.eventsDropped" // notification: EventsDropped
 
 	// Client-token management (gateway only, admin/master-token connections).
