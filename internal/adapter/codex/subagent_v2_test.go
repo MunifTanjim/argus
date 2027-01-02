@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/transcript"
@@ -122,13 +121,7 @@ func connectV2Daemon(t *testing.T, d *discoverer, childRollout *string) {
 	d.sockPath = func() (string, error) { return f.sock, nil }
 	t.Cleanup(d.Close)
 	d.startPump()
-	deadline := time.Now().Add(3 * time.Second)
-	for d.conn() == nil {
-		if time.Now().After(deadline) {
-			t.Fatal("discoverer never connected")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitDiscovererConn(t, d)
 }
 
 // writeV2FixtureNoDB writes the v2 fixture without Codex's state DB, so only the

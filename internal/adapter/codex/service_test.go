@@ -279,7 +279,7 @@ func TestSpawnSessionStartsThreadAndTurn(t *testing.T) {
 	defer cancel()
 	d.ctx = ctx
 	_ = d.ScanOnce(ctx)
-	f.waitConns(t, 1)
+	waitDiscovererConn(t, d)
 
 	id, err := d.spawnSession(ctx, "/w/n1", adapter.SpawnOptions{Prompt: "do it"})
 	if err != nil || id != "n1" {
@@ -564,7 +564,7 @@ func TestListModelsPagesAndSkipsHidden(t *testing.T) {
 	defer cancel()
 	d.ctx = ctx
 	_ = d.ScanOnce(ctx)
-	f.waitConns(t, 1)
+	waitDiscovererConn(t, d)
 
 	got, err := d.listModels(ctx)
 	if err != nil {
@@ -621,7 +621,7 @@ func TestSpawnSessionSendsModel(t *testing.T) {
 	defer cancel()
 	d.ctx = ctx
 	_ = d.ScanOnce(ctx)
-	f.waitConns(t, 1)
+	waitDiscovererConn(t, d)
 
 	if _, err := d.spawnSession(ctx, "/w/n1", adapter.SpawnOptions{Model: "gpt-b"}); err != nil {
 		t.Fatal(err)
@@ -641,7 +641,7 @@ func TestSpawnSessionSetsName(t *testing.T) {
 	defer cancel()
 	d.ctx = ctx
 	_ = d.ScanOnce(ctx)
-	f.waitConns(t, 1)
+	waitDiscovererConn(t, d)
 
 	if _, err := d.spawnSession(ctx, "/w/n1", adapter.SpawnOptions{Name: "reviewer"}); err != nil {
 		t.Fatal(err)

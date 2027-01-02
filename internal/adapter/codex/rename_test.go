@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-	"time"
 )
 
 // renameSession renames the thread through thread/name/set.
@@ -12,13 +11,7 @@ func TestRenameSessionCallsThreadNameSet(t *testing.T) {
 	st := &daemonState{loaded: []string{"t1"}, threads: map[string]map[string]any{"t1": threadJSON("t1", "idle")}}
 	d, f, _ := startDiscoverer(t, st)
 
-	deadline := time.Now().Add(3 * time.Second)
-	for d.conn() == nil && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if d.conn() == nil {
-		t.Fatal("no daemon connection")
-	}
+	waitDiscovererConn(t, d)
 	if err := d.renameSession(context.Background(), "t1", "New name"); err != nil {
 		t.Fatalf("renameSession: %v", err)
 	}
