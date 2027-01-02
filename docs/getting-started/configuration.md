@@ -264,6 +264,15 @@ changed and `{ ok = false }` if not, for example if the pane has only one tab.
 `client.home.open` closes an open file and shows Home's session list. It
 returns `{ ok = true }` if the list was not already the only view, with the
 main pane focused and the tree cursor on the Home row.
+`node.screen.view` opens the booted simulator of the node in context in
+the browser, as the command `node screen` does. On a node with more than one
+screen kind, it opens a picker of the kinds instead, and when several
+simulators are booted, a picker of them follows the list. It returns
+`{ ok = true }` if it started to open the screen or opened the kind picker, and
+`{ ok = false }` if not, for example if the node cannot serve screens, or the
+client already knows that the node has no direct link. The open finishes
+later, and its result shows in the flash. See
+[Screens](/guide/screen).
 
 In these cases, the result is `nil` and the error tells why:
 
@@ -316,9 +325,11 @@ raise an error.
 
 `argus.set(key, value)`
 
-Sets an appearance setting. `argus.set` works at load and inside a bound
-function or an action. An unknown key or value raises an error, which is a load
-error at load, and leaves the setting unchanged.
+Sets an appearance setting or a screen setting. The keys below are the
+appearance keys. The TUI applies them, at load and inside a bound function or
+an action. An unknown appearance key or a bad value raises an error, which is a
+load error at load, and leaves the setting unchanged. The `screen.*` keys work
+differently; see the end of this section.
 
 | Key | Values | Default |
 |---|---|---|
@@ -343,6 +354,20 @@ shows more than one agent, the agent name moves beside the repo.
 ```lua
 argus.set("appearance.status_style", "dot")
 ```
+
+The node reads the `screen.*` keys, which control the screens it serves. It
+reads them once, when it starts, so a change needs a node restart. If one of
+them is unknown or has a bad value, or init.lua fails, the node logs an error
+and uses the default of every screen setting. The TUI ignores these keys and
+raises no error for them. A node that cannot serve screens does not read the
+`screen.*` keys; `argus config validate` still checks them. See
+[Screens](/guide/screen#settings) for the keys and their values.
+
+| Key | Values | Default |
+|---|---|---|
+| `screen.disabled` | `true`, `false` | `false` |
+| `screen.simulator.ios.connector` | a connector name | `"serve-sim"` |
+| `screen.simulator.ios.serve-sim.command` | a list of strings, not empty | `{"npx", "-y", "serve-sim@0.1.51"}` |
 
 ## Direct connections
 

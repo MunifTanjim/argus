@@ -114,6 +114,7 @@ export default defineConfig({
           { text: "TUI", link: "/guide/tui" },
           { text: "Themes", link: "/guide/themes" },
           { text: "Command Line", link: "/guide/cli" },
+          { text: "Screens", link: "/guide/screen" },
           { text: "Mobile App", link: "/guide/mobile-app" },
           { text: "PushPort", link: "/guide/pushport" },
         ],
