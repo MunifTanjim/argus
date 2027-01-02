@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/client"
 	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/e2e"
 	"github.com/MunifTanjim/argus/internal/trustpin"
@@ -285,6 +286,12 @@ func (b *settingsBackend) Reconnect() (tui.Client, error) {
 	}
 }
 
+// DialLocal connects to the node on this machine's socket, as a TUI without
+// a gateway does.
+func (b *settingsBackend) DialLocal() (tui.Client, error) {
+	return dialClient(b.ctx, b.cfg, "", b.cfg.Token, b.cfg.Socket, nil)
+}
+
 // cancelOnClose ends the context its client runs under once the client closes.
 type cancelOnClose struct {
 	tui.Client
@@ -294,6 +301,69 @@ type cancelOnClose struct {
 func (c cancelOnClose) Close() error {
 	defer c.cancel()
 	return c.Client.Close()
+}
+
+// The link methods below forward to the wrapped client, so a TUI sees its
+// links after a reconnect too. A wrapped client without them (a local
+// socket) answers as swapClient does for such a client: no links, nothing
+// to wait for.
+
+func (c cancelOnClose) NodeVias() map[string]string {
+	if ls, ok := c.Client.(interface{ NodeVias() map[string]string }); ok {
+		return ls.NodeVias()
+	}
+	return nil
+}
+
+func (c cancelOnClose) LinkID(nodeID string) (string, bool) {
+	if ls, ok := c.Client.(interface{ LinkID(string) (string, bool) }); ok {
+		return ls.LinkID(nodeID)
+	}
+	return "", true
+}
+
+func (c cancelOnClose) Paths() <-chan client.NodePath {
+	if ls, ok := c.Client.(interface{ Paths() <-chan client.NodePath }); ok {
+		return ls.Paths()
+	}
+	return nil
+}
+
+func (c cancelOnClose) LinkFailures() map[string]client.LinkFailure {
+	if fs, ok := c.Client.(interface {
+		LinkFailures() map[string]client.LinkFailure
+	}); ok {
+		return fs.LinkFailures()
+	}
+	return nil
+}
+
+func (c cancelOnClose) LinkFailureChanges() <-chan string {
+	if fs, ok := c.Client.(interface{ LinkFailureChanges() <-chan string }); ok {
+		return fs.LinkFailureChanges()
+	}
+	return nil
+}
+
+func (c cancelOnClose) UpgradeTried(nodeID string) bool {
+	if ts, ok := c.Client.(interface{ UpgradeTried(string) bool }); ok {
+		return ts.UpgradeTried(nodeID)
+	}
+	return true
+}
+
+func (c cancelOnClose) P2PEnabled() bool {
+	if ps, ok := c.Client.(interface{ P2PEnabled() bool }); ok {
+		return ps.P2PEnabled()
+	}
+	return true
+}
+
+func (c cancelOnClose) CallAsync(method string, params any) error {
+	if a, ok := c.Client.(interface{ CallAsync(string, any) error }); ok {
+		return a.CallAsync(method, params)
+	}
+	return c.Client.Call(method, params, nil)
 }
 
 func (b *settingsBackend) gatewayCall(ctx context.Context, method string, params, out any) error {

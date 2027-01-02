@@ -126,6 +126,13 @@ func (m model) focusKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		}
 		m.flash = "checking " + gatewayTarget.label + " for an upgrade"
 		return m, m.upgradeCheckCmd(gatewayTarget), true
+	case !m.bare() && m.listedMatch(msg, nodeKeys.Screen):
+		c := &ctx{m: &m}
+		cmd, ok := openContextScreen(c)
+		if !ok {
+			return m, nil, false
+		}
+		return m, tea.Batch(cmd, m.apply(c)), true
 	case !m.bare() && m.matches(msg, projectsKeys.Home):
 		c := &ctx{m: &m}
 		c.homeList()
@@ -348,7 +355,7 @@ func (m *model) focusCommands() []binding {
 	}
 	out = append(out, k.Palette, k.ToggleMouse, k.ToggleVerbose)
 	if !m.bare() {
-		out = append(out, upgradeKeys.Node, upgradeKeys.Gateway, settingsKeys.Open)
+		out = append(out, upgradeKeys.Node, upgradeKeys.Gateway, settingsKeys.Open, nodeKeys.Screen)
 	}
 	return slices.DeleteFunc(out, func(b binding) bool { return !screenHas(m.screen(), b.name) })
 }

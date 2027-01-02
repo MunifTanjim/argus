@@ -27,7 +27,10 @@ func TestValidateConfigReturnsEveryErrorInFull(t *testing.T) {
 	luaPath := filepath.Join(dir, "init.lua")
 	write(luaPath, `argus.set("no.such.key", 1)`)
 
-	errs, warnings := ValidateConfig(config.TUIConfig{}, luaPath)
+	errs, warnings, luaFailed := ValidateConfig(config.TUIConfig{}, luaPath)
+	if !luaFailed {
+		t.Error("luaFailed = false; the unknown key stops init.lua")
+	}
 	if len(warnings) != 0 {
 		t.Errorf("warnings = %q, want none", warnings)
 	}
@@ -48,8 +51,8 @@ func TestValidateConfigReturnsEveryErrorInFull(t *testing.T) {
 
 func TestValidateConfigNoErrors(t *testing.T) {
 	t.Cleanup(func() { loadUserThemes("") })
-	errs, warnings := ValidateConfig(config.TUIConfig{}, filepath.Join(t.TempDir(), "init.lua"))
-	if len(errs) != 0 || len(warnings) != 0 {
+	errs, warnings, luaFailed := ValidateConfig(config.TUIConfig{}, filepath.Join(t.TempDir(), "init.lua"))
+	if len(errs) != 0 || len(warnings) != 0 || luaFailed {
 		t.Errorf("errs = %q, warnings = %q, want none", errs, warnings)
 	}
 }
@@ -60,7 +63,7 @@ func TestValidateConfigKeepsWarningsApart(t *testing.T) {
 	if err := os.WriteFile(luaPath, []byte(`argus.set("appearance.palette", "nord")`+"\nerror(\"boom\")"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	errs, warnings := ValidateConfig(config.TUIConfig{}, luaPath)
+	errs, warnings, _ := ValidateConfig(config.TUIConfig{}, luaPath)
 	if len(errs) != 1 || !strings.Contains(errs[0], "boom") {
 		t.Errorf("errs = %q, want the init.lua error only", errs)
 	}

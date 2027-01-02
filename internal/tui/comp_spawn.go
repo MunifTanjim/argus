@@ -486,7 +486,7 @@ func nodeChoiceCards(nodes []api.NodeInfo, cursor, cardW int, sub func(api.NodeI
 		if sub != nil {
 			s = sub(n)
 		}
-		cards[i] = spawnChoiceRow(nodeName(n.Label, n.ID), s, i == cursor, cardW)
+		cards[i] = spawnChoiceRow(n.DisplayName(), s, i == cursor, cardW)
 	}
 	return cards
 }

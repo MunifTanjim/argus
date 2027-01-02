@@ -199,6 +199,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case linksChangedMsg:
 		m.nodeVias = linkVias(m.client)
 		m.linkFailures = nodeLinkFailures(m.client)
+		m.screenShares.linksChanged()
 		return m, nil
 	case sessionsRefreshedMsg:
 		m.refreshes--
@@ -326,6 +327,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	case hostInfoMsg, hostTickMsg, hostWakelockMsg:
 		return m.updateHost(msg)
+	case screenShareOpenedMsg, screenShareTickMsg:
+		return m.updateScreenShare(msg)
 	case upgradeCheckMsg, upgradeDoneMsg:
 		return m.updateUpgrade(msg)
 	case settingsMsg:

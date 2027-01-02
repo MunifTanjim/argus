@@ -7,11 +7,11 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
-	uv "github.com/charmbracelet/ultraviolet"
 	xansi "github.com/charmbracelet/x/ansi"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/client"
+	"github.com/MunifTanjim/argus/internal/session"
 )
 
 const hostPollEvery = 30 * time.Second
@@ -52,6 +52,13 @@ func openNodeSummary(c *ctx, nodeID string) tea.Cmd {
 func (m model) nodeHasWakelock(nodeID string) bool {
 	n, ok := m.node(nodeID)
 	return ok && n.Capabilities.HostWakelock
+}
+
+// screenShareNode is node nodeID when it serves screens. An unknown node
+// serves none.
+func (m model) screenShareNode(nodeID string) (api.NodeInfo, bool) {
+	n, ok := m.node(nodeID)
+	return n, ok && len(n.Capabilities.Screen) > 0
 }
 
 func (m model) showsNodeSummary(nodeID string) bool {
@@ -240,56 +247,106 @@ func openWakelockPicker(c *ctx, nodeID, label string) tea.Cmd {
 		c.setFlash("host info is not loaded yet")
 		return c.m.hostInfoCmd(nodeID)
 	}
-	c.openPopup(wakelockPicker{nodeID: nodeID, label: label, choices: wakelockChoices(e.info.Wakelock.Until != "")})
+	c.openPopup(wakelockPicker(nodeID, label, wakelockChoices(e.info.Wakelock.Until != "")))
 	return nil
 }
 
-type wakelockPicker struct {
-	nodeID  string
-	label   string
-	choices []wakelockChoice
-	cursor  int
-}
-
-func (p wakelockPicker) id() string                            { return "wakelock" }
-func (p wakelockPicker) keySection() string                    { return "" }
-func (p wakelockPicker) spins(*ctx) bool                       { return false }
-func (p wakelockPicker) update(*ctx, tea.Msg) (popup, tea.Cmd) { return p, nil }
-
-func (p wakelockPicker) handleKey(c *ctx, msg tea.KeyPressMsg) (popup, tea.Cmd) {
-	switch msg.String() {
-	case "esc":
-		c.closePopup()
-	case "up", "k":
-		p.cursor = cursorUp(p.cursor)
-	case "down", "j":
-		p.cursor = cursorDown(p.cursor, len(p.choices))
-	case "enter":
-		c.closePopup()
-		return p, c.m.setWakelockCmd(p.nodeID, p.choices[p.cursor].until(time.Now()))
+// wakelockPicker asks how long node nodeID, named label, stays awake.
+func wakelockPicker(nodeID, label string, choices []wakelockChoice) choicePicker {
+	labels := make([]string, len(choices))
+	for i, ch := range choices {
+		labels[i] = ch.label
 	}
-	return p, nil
+	return newChoicePicker("wakelock", "Keep "+label+" awake", labels, func(c *ctx, i int) tea.Cmd {
+		return c.m.setWakelockCmd(nodeID, choices[i].until(time.Now()))
+	})
 }
 
-func (p wakelockPicker) click(c *ctx, t hitTarget) (popup, tea.Cmd) {
-	p.cursor = t.index
-	return p.handleKey(c, enterKey)
-}
-
-func (p wakelockPicker) wheel(_ *ctx, d int) (popup, tea.Cmd) {
-	p.cursor = cursorBy(p.cursor, d, len(p.choices))
-	return p, nil
-}
-
-func (p wakelockPicker) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
-	area := c.m.mainRect()
-	f := pickerFrame(area)
-	f.title = "Keep " + p.label + " awake"
-	f.help = c.m.hints(f.innerWidth(), hint("enter", "select"), hint("esc", "cancel"))
-	l := itemLines{key: "wakelock-picker"}
-	for i, ch := range p.choices {
-		l.add(i, spawnChoiceRow(ch.label, "", i == p.cursor, f.innerWidth()))
+// contextNode is the node of what is in focus: a node row or a node summary;
+// else the node of the project, workspace, or session in focus, by its id, or
+// of a node's terminals. On a local socket, whose ids name no node, every item
+// is the local node's.
+// A focused sidebar list answers from its cursor row only.
+func (m *model) contextNode() (string, bool) {
+	switch f := m.focusedComp().(type) {
+	case projectTreeComp:
+		if r, ok := f.cursorRow(); ok {
+			return m.rowNode(r.kind, r.id)
+		}
+		return "", false
+	case sidebarSessionsComp:
+		c := &ctx{m: m}
+		if id, ok := f.selectedRow(c); ok {
+			return m.idNode(id)
+		}
+		if _, _, id, ok := f.cursor(c); ok {
+			return m.idNode(id)
+		}
+		return "", false
 	}
-	f.parts = l.window(f.bodyCtx(c), p.cursor, f.bodyHeight())
-	c.hitRect(drawCenter(scr, area, f.render()))
+	switch b := m.contextComp().(type) {
+	case summaryComp:
+		return m.rowNode(b.kind, b.id)
+	case terminalsComp:
+		if b.nodeID != "" {
+			return b.nodeID, true
+		}
+	case homeComp:
+		if b.cursor < len(m.order) {
+			return m.idNode(m.order[b.cursor])
+		}
+		return "", false
+	}
+	if m.inSession() {
+		return m.idNode(m.liveSessionID())
+	}
+	return m.idNode(m.currentWorkspace())
+}
+
+// rowNodeID is the node of a tree row, or a summary, of kind and id: a node's
+// id, else the node of a project or workspace id. plain is set for a project or
+// workspace id with no node, one of this machine; its node id is empty. A home
+// row has no node.
+func rowNodeID(kind projRowKind, id string) (nodeID string, plain, ok bool) {
+	switch kind {
+	case rowNode:
+		return id, false, true
+	case rowProject, rowWorkspace:
+		nodeID, _, composite := session.SplitCompositeID(id)
+		return nodeID, !composite, true
+	}
+	return "", false, false
+}
+
+// rowNode is rowNodeID for contextNode: a plain id is the local node's on a
+// local socket, and no node's otherwise.
+func (m *model) rowNode(kind projRowKind, id string) (string, bool) {
+	nodeID, plain, ok := rowNodeID(kind, id)
+	return nodeID, ok && (!plain || m.local())
+}
+
+// idNode is the node of a project, workspace, or session id: the node of a
+// composite id, or the local node on a local socket.
+func (m *model) idNode(id string) (string, bool) {
+	if m.local() {
+		return "", id != ""
+	}
+	nodeID, _, ok := session.SplitCompositeID(id)
+	return nodeID, ok
+}
+
+// local reports whether the TUI is on a local socket: its one node is the
+// local node, whose id is empty.
+func (m *model) local() bool {
+	_, ok := m.node("")
+	return ok
+}
+
+// screenNode is the node in context when it serves screens.
+func (m *model) screenNode() (api.NodeInfo, bool) {
+	id, ok := m.contextNode()
+	if !ok {
+		return api.NodeInfo{}, false
+	}
+	return m.screenShareNode(id)
 }

@@ -78,11 +78,27 @@ func (s sidebarSessionsComp) groups(c *ctx) []sidebarSessionGroup {
 	}
 	shown := map[string]session.Session{}
 	for id, ss := range c.m.sessions {
-		if (ws == "" || ss.WorkspaceID == ws) && (s.query == "" || c.m.sidebarSessionMatches(ss, s.query)) {
+		if s.shows(c, ws, ss) {
 			shown[id] = ss
 		}
 	}
 	return sidebarSessionGroups(shown)
+}
+
+// shows reports whether the workspace filter ws and the query keep ss.
+func (s sidebarSessionsComp) shows(c *ctx, ws string, ss session.Session) bool {
+	return (ws == "" || ss.WorkspaceID == ws) && (s.query == "" || c.m.sidebarSessionMatches(ss, s.query))
+}
+
+// selectedRow is the selected session when the list shows it as a row, found
+// without laying out the list.
+func (s sidebarSessionsComp) selectedRow(c *ctx) (string, bool) {
+	ss, ok := c.m.sessions[s.sel.id]
+	if s.sel.id == "" || !ok || !s.shows(c, s.workspace(c), ss) {
+		return "", false
+	}
+	sec, ok := sidebarSectionOf(ss)
+	return s.sel.id, ok && histOpen(sidebarSectionTitles[sec], s.folded, s.query != "")
 }
 
 func (s sidebarSessionsComp) workspace(c *ctx) string {

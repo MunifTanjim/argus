@@ -79,6 +79,30 @@ func TestSidebarSessionsCursorFollowsSession(t *testing.T) {
 	}
 }
 
+// The node in context of the sessions list is the node of its cursor row,
+// whether the selected session is listed, folded away, filtered out, or gone.
+func TestSidebarSessionsContextNode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		s    sidebarSessionsComp
+		node string
+	}{
+		"listed":        {sidebarSessionsComp{sel: sideRowKey{id: "n2:e"}}, "n2"},
+		"folded":        {sidebarSessionsComp{sel: sideRowKey{id: "n2:e"}, folded: map[string]bool{"IDLE": true}}, ""},
+		"folded, find":  {sidebarSessionsComp{sel: sideRowKey{id: "n2:e"}, folded: map[string]bool{"IDLE": true}, query: "eps"}, "n2"},
+		"filtered out":  {sidebarSessionsComp{sel: sideRowKey{id: "n2:e"}, at: 1, query: "alpha"}, "n1"},
+		"gone":          {sidebarSessionsComp{sel: sideRowKey{id: "n3:x"}, at: 1}, "n1"},
+		"folded header": {sidebarSessionsComp{sel: sideRowKey{group: "IDLE"}, folded: map[string]bool{"IDLE": true}}, ""},
+	} {
+		c := sidebarSessionsCtx()
+		c.m.sessions["n2:e"] = session.Session{ID: "n2:e", Name: "epsilon", Status: session.StatusIdle}
+		c.m.left.sessions = tc.s
+		node, ok := c.m.contextNode()
+		if node != tc.node || ok != (tc.node != "") {
+			t.Errorf("%s: node %q, %v; want %q", name, node, ok, tc.node)
+		}
+	}
+}
+
 // A selected session that moves into a folded section puts the cursor on that
 // section's header, not on the row that takes its old place.
 func TestSidebarSessionsCursorFollowsSessionIntoFoldedSection(t *testing.T) {

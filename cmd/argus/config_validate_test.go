@@ -76,3 +76,55 @@ func TestPrintProblemsIndentsLaterLines(t *testing.T) {
 		t.Errorf("got %q, want %q", b.String(), want)
 	}
 }
+
+func TestConfigValidateScreenSettings(t *testing.T) {
+	out, errOut, err := runValidate(t, `argus.set("screen.disabled", true)
+argus.set("screen.simulator.ios.serve-sim.command", {"bunx", "serve-sim"})`)
+	if err != nil || out != "config is valid\n" || errOut != "" {
+		t.Errorf("good values: err = %v, stdout = %q, stderr = %q", err, out, errOut)
+	}
+	out, errOut, err = runValidate(t, `argus.set("screen.disabled", "yes")`)
+	if !errors.Is(err, errSilent) {
+		t.Errorf("bad value: err = %v, want errSilent (exit 1)", err)
+	}
+	if out != "" || !strings.HasPrefix(errOut, "Errors (1)\n") || !strings.Contains(errOut, "screen.disabled must be a boolean") {
+		t.Errorf("bad value: stdout = %q, stderr = %q", out, errOut)
+	}
+}
+
+// TestConfigValidateLuaErrorOnce: the TUI and the node both stop at a Lua
+// error; validate lists it once.
+func TestConfigValidateLuaErrorOnce(t *testing.T) {
+	_, errOut, err := runValidate(t, `error("boom")`)
+	if !errors.Is(err, errSilent) || !strings.HasPrefix(errOut, "Errors (1)\n") {
+		t.Errorf("err = %v, stderr = %q", err, errOut)
+	}
+}
+
+// TestConfigValidateTimeoutOnce: both runs time out, and their messages may
+// differ; validate lists the TUI's only.
+func TestConfigValidateTimeoutOnce(t *testing.T) {
+	_, errOut, err := runValidate(t, `while true do local x = 1 end`)
+	if !errors.Is(err, errSilent) || !strings.HasPrefix(errOut, "Errors (1)\n") {
+		t.Errorf("err = %v, stderr = %q", err, errOut)
+	}
+}
+
+// TestConfigValidateNodeOnlyLuaError: a Lua error only the node meets is
+// listed. In the TUI, argus.exec runs; in the node it fails.
+func TestConfigValidateNodeOnlyLuaError(t *testing.T) {
+	_, errOut, err := runValidate(t, `assert(argus.exec({"true"}).ok, "exec failed")`)
+	if !errors.Is(err, errSilent) || !strings.HasPrefix(errOut, "Errors (1)\n") || !strings.Contains(errOut, "exec failed") {
+		t.Errorf("err = %v, stderr = %q", err, errOut)
+	}
+}
+
+func TestConfigValidateUnknownConnector(t *testing.T) {
+	out, errOut, err := runValidate(t, `argus.set("screen.simulator.ios.connector", "serve-simm")`)
+	if err == nil || out != "" {
+		t.Fatalf("got out %q, err %v; want an error", out, err)
+	}
+	if !strings.Contains(errOut, `screen.simulator.ios.connector: unknown connector "serve-simm" (valid: serve-sim)`) {
+		t.Errorf("stderr %q", errOut)
+	}
+}

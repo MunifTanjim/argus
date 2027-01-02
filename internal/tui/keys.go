@@ -145,9 +145,10 @@ var terminalKeys = struct {
 }
 
 var nodeKeys = struct {
-	Wakelock binding
+	Wakelock, Screen binding
 }{
 	Wakelock: nm("node wakelock", "w", "wakelock"),
+	Screen:   nm("node screen", "", "screen"),
 }
 
 var projectsKeys = struct {

@@ -139,7 +139,10 @@ func (q *eventQueue) take() (msgs []tea.Msg, done bool) {
 // pumpEvents hands the client's events and connection states to send until
 // either stream ends. Whatever waited while send was busy goes as one
 // eventBatchMsg, so the program runs one Update for it, not one per event.
-func pumpEvents(events <-chan api.Notification, states <-chan bool, send func(tea.Msg)) {
+// An event for which divert reports true goes to divert only; a nil divert
+// takes none. divert runs on the goroutine that drains events, so it must not
+// block.
+func pumpEvents(events <-chan api.Notification, states <-chan bool, send func(tea.Msg), divert func(api.Notification) bool) {
 	q := newEventQueue()
 	go func() {
 		defer q.close()
@@ -148,6 +151,9 @@ func pumpEvents(events <-chan api.Notification, states <-chan bool, send func(te
 			case ev, ok := <-events:
 				if !ok {
 					return // plain (non-reconnecting) client: connection ended
+				}
+				if divert != nil && divert(ev) {
+					continue
 				}
 				q.pushEvent(ev)
 			case connected, ok := <-states:

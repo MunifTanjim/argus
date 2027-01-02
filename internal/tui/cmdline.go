@@ -71,6 +71,9 @@ func (m model) actsOnRows(b binding, some func(func(projectsRow) bool) bool) boo
 	switch b.name {
 	case nodeKeys.Wakelock.name:
 		return some(func(r projectsRow) bool { return r.kind == rowNode })
+	case nodeKeys.Screen.name:
+		_, ok := m.screenNode()
+		return ok
 	case projectsKeys.TogglePin.name, projectsKeys.ToggleHidden.name:
 		// A workspace row acts on its project.
 		return some(func(r projectsRow) bool { return r.kind == rowProject || r.kind == rowWorkspace })

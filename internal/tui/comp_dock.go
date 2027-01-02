@@ -73,6 +73,10 @@ func (d dockComp) handleKey(c *ctx, msg tea.KeyPressMsg) (component, tea.Cmd, bo
 	case c.m.matches(msg, promptKeys.Back):
 		c.focusOn(mainPane)
 		return d, nil, true
+	case !c.m.bare() && c.m.matches(msg, nodeKeys.Screen):
+		if cmd, ok := openContextScreen(c); ok {
+			return d, cmd, true
+		}
 	}
 	if cmd, ok := sessionAction(c, msg); ok {
 		return d, cmd, true

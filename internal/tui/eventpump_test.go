@@ -34,7 +34,7 @@ func TestPumpBatchesEventsWhileBusy(t *testing.T) {
 				<-release // the program is busy with the first event
 			}
 			sent <- msg
-		})
+		}, nil)
 	}()
 
 	events <- tick(0)
@@ -167,4 +167,56 @@ func TestEventQueueDropsAFloodedAttach(t *testing.T) {
 	if msgs, _ := q.take(); len(msgs) != 1 {
 		t.Fatalf("after the take, flood's output goes through again; took %d messages", len(msgs))
 	}
+}
+
+func TestPumpDivertsSimEvents(t *testing.T) {
+	events := make(chan api.Notification, 2)
+	events <- api.Notification{Method: api.MethodScreenFrame, Params: []byte(`{}`)}
+	events <- api.Notification{Method: api.MethodSessionEvent, Params: []byte(`{}`)}
+	close(events)
+	var diverted int
+	var got []tea.Msg
+	pumpEvents(events, make(chan bool), func(m tea.Msg) { got = append(got, m) }, func(n api.Notification) bool {
+		if api.IsScreenMethod(n.Method) {
+			diverted++
+			return true
+		}
+		return false
+	})
+	if diverted != 1 || containsSimMsg(got) || len(flattenMsgs(got)) != 1 {
+		t.Fatalf("diverted %d, msgs %v", diverted, got)
+	}
+}
+
+// A nil divert keeps every event.
+func TestPumpNilDivertKeepsEvents(t *testing.T) {
+	events := make(chan api.Notification, 1)
+	events <- api.Notification{Method: api.MethodScreenFrame, Params: []byte(`{}`)}
+	close(events)
+	var got []tea.Msg
+	pumpEvents(events, make(chan bool), func(m tea.Msg) { got = append(got, m) }, nil)
+	if !containsSimMsg(got) {
+		t.Fatalf("msgs %v", got)
+	}
+}
+
+func flattenMsgs(msgs []tea.Msg) []tea.Msg {
+	var out []tea.Msg
+	for _, m := range msgs {
+		if b, ok := m.(eventBatchMsg); ok {
+			out = append(out, b...)
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func containsSimMsg(msgs []tea.Msg) bool {
+	for _, m := range flattenMsgs(msgs) {
+		if n, ok := m.(notificationMsg); ok && api.IsScreenMethod(n.Method) {
+			return true
+		}
+	}
+	return false
 }

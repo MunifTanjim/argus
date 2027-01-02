@@ -197,13 +197,30 @@ func (t projectTreeComp) wheel(_ *ctx, d int) (component, tea.Cmd) {
 	return t.move(cursorBy(t.cursor, d, len(t.rows))), nil
 }
 
+// nodeBindings are the node commands that apply on node nodeID.
+func nodeBindings(m *model, nodeID string) []binding {
+	out := nodeFooter(m, nodeID)
+	if _, ok := m.screenShareNode(nodeID); ok {
+		out = append(out, nodeKeys.Screen)
+	}
+	return out
+}
+
+// nodeFooter is nodeBindings less node screen, which has no default key.
+func nodeFooter(m *model, nodeID string) []binding {
+	if m.nodeHasWakelock(nodeID) {
+		return []binding{nodeKeys.Wakelock}
+	}
+	return nil
+}
+
 func (t projectTreeComp) menu(c *ctx) []binding {
 	k := projectsKeys
 	r, ok := t.cursorRow()
 	switch {
 	case !ok:
-	case r.kind == rowNode && c.m.nodeHasWakelock(r.id):
-		return []binding{nodeKeys.Wakelock}
+	case r.kind == rowNode:
+		return nodeBindings(c.m, r.id)
 	case r.kind == rowProject:
 		return []binding{k.Spawn, k.New, k.Rename, k.TogglePin, k.ToggleHidden, k.Forget}
 	case r.kind == rowWorkspace:
@@ -354,10 +371,7 @@ func (t projectTreeComp) rowBindings(c *ctx) []binding {
 	r, _ := t.cursorRow()
 	switch r.kind {
 	case rowNode:
-		if c.m.nodeHasWakelock(r.id) {
-			return []binding{nodeKeys.Wakelock, k.AddProject, k.Filter}
-		}
-		return []binding{k.AddProject, k.Filter}
+		return append(nodeFooter(c.m, r.id), k.AddProject, k.Filter)
 	case rowHome:
 		return []binding{k.Filter}
 	case rowWorkspace:

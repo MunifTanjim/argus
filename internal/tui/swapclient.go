@@ -80,6 +80,16 @@ func (s *swapClient) NodeVias() map[string]string {
 	return nil
 }
 
+// LinkID returns the current client's identity for its link to nodeID, and
+// false when it has no link. A client that reports no identity gives "" and
+// true: its links are NodeVias's to judge.
+func (s *swapClient) LinkID(nodeID string) (string, bool) {
+	if ls, ok := s.current().(interface{ LinkID(string) (string, bool) }); ok {
+		return ls.LinkID(nodeID)
+	}
+	return "", true
+}
+
 // LinkFailures returns why each node has no direct link, or nil when the
 // client does not report it.
 func (s *swapClient) LinkFailures() map[string]client.LinkFailure {
@@ -87,6 +97,25 @@ func (s *swapClient) LinkFailures() map[string]client.LinkFailure {
 		return fs.LinkFailures()
 	}
 	return nil
+}
+
+// UpgradeTried reports whether the current client finished nodeID's first
+// direct-link attempt; true when it does not report it, so its link failures
+// stand alone.
+func (s *swapClient) UpgradeTried(nodeID string) bool {
+	if ts, ok := s.current().(interface{ UpgradeTried(string) bool }); ok {
+		return ts.UpgradeTried(nodeID)
+	}
+	return true
+}
+
+// P2PEnabled reports whether the current client has direct links on; true
+// when it does not report it.
+func (s *swapClient) P2PEnabled() bool {
+	if ps, ok := s.current().(interface{ P2PEnabled() bool }); ok {
+		return ps.P2PEnabled()
+	}
+	return true
 }
 
 func (s *swapClient) Reconnect()        { s.current().Reconnect() }

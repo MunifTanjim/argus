@@ -97,6 +97,11 @@ func (f *fakeSettings) Reconnect() (Client, error) {
 	return f.client, f.recErr
 }
 
+func (f *fakeSettings) DialLocal() (Client, error) {
+	f.record("DialLocal")
+	return nil, errors.New("no local node")
+}
+
 func (f *fakeSettings) PairedDevices(context.Context) ([]api.ClientTokenInfo, error) {
 	f.record("PairedDevices")
 	return f.paired, f.pairErr

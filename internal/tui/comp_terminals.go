@@ -181,7 +181,7 @@ func (t terminalsComp) create(c *ctx) tea.Cmd {
 	case 1:
 		return m.createTerminalCmd(nodes[0].ID)
 	}
-	c.openPopup(terminalNodePicker{nodes: nodes})
+	c.openPopup(terminalNodePicker(nodes))
 	return nil
 }
 

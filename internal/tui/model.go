@@ -99,6 +99,9 @@ type model struct {
 	linkFailures  map[string]client.LinkFailure // node id -> why it has no direct link
 	terminalLoads *loadCoalescer                // coalesces terminal loads; nil runs each one
 	hostGen       int
+	screenShares  *screenShareBridges // the screen sharing bridges; shared with the event pump
+	shareTicking  bool                // the link recheck tick of the bridges runs
+	shareOpens    int                 // screen opens started; node.screen.view compares it
 	width         int
 	height        int
 	reconnecting  bool            // connection dropped; the client is retrying
@@ -230,6 +233,7 @@ func newModel(client Client, logs *logbuf.Buffer) model {
 		sessions:        make(map[string]session.Session),
 		hosts:           make(map[string]hostEntry),
 		nodeVias:        make(map[string]string),
+		screenShares:    newScreenShareBridges(),
 		terminalLoads:   &loadCoalescer{},
 		transcriptCache: make(map[string]cachedTranscript),
 		diskGen:         make(map[string]int),

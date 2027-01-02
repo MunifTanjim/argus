@@ -44,6 +44,9 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 	swap := newSwapClient(client)
 	m := newModel(swap, logs)
 	m.settings = settings
+	if settings != nil {
+		withLocalScreens(m, gatewayURL, settings.DialLocal)
+	}
 	m.statePath = config.GetStatePath("tui.json")
 	g, err := loadGroupBy(m.statePath)
 	if err != nil {
@@ -59,13 +62,27 @@ func Run(client Client, gatewayURL string, logs *logbuf.Buffer, cfg config.TUICo
 }
 
 // RunSession runs the TUI on the one live session s until the user quits;
-// see Run. It saves no UI state: the full TUI owns that.
-func RunSession(client Client, gatewayURL string, s session.Session, cfg config.TUIConfig, luaPath string) error {
+// see Run. It saves no UI state: the full TUI owns that. dialLocal connects
+// to the node on this machine's socket, for that node's screens when the TUI
+// has a gateway; nil when there is none.
+func RunSession(client Client, gatewayURL string, s session.Session, cfg config.TUIConfig, luaPath string, dialLocal func() (Client, error)) error {
 	quietLogs(nil)
 	swap := newSwapClient(client)
 	m := setupLive(newModel(swap, nil), gatewayURL, cfg, luaPath)
+	withLocalScreens(m, gatewayURL, dialLocal)
 	m, m.startCmd = m.openSingle(s)
 	return runLive(swap, m, nil)
+}
+
+// withLocalScreens lets the screens of m reach the node on this machine's
+// socket through dialLocal, on a TUI with a gateway, and starts to learn that
+// node's id in the background. The bridges close the connection on quit.
+func withLocalScreens(m model, gatewayURL string, dialLocal func() (Client, error)) {
+	if gatewayURL == "" || dialLocal == nil {
+		return
+	}
+	m.screenShares.dialLocal = dialLocal
+	go m.screenShares.learnLocal()
 }
 
 // quietLogs keeps the standard logger off the alt-screen: the client library
@@ -112,7 +129,7 @@ func runLive(swap *swapClient, m model, logs *logbuf.Buffer) error {
 	f := newInputFilter()
 	p := tea.NewProgram(m, tea.WithFilter(f.filter))
 	f.send = p.Send
-	go pumpEvents(swap.Events(), swap.States(), p.Send)
+	go pumpEvents(swap.Events(), swap.States(), p.Send, m.screenShares.deliver)
 	go func() {
 		for range swap.Links() {
 			p.Send(linksChangedMsg{})
@@ -126,6 +143,8 @@ func runLive(swap *swapClient, m model, logs *logbuf.Buffer) error {
 		}()
 	}
 	final, err := p.Run()
+	// The bridges call screen.close through swap, so they close before it does.
+	m.screenShares.closeWithin(screenShareQuitWait)
 	resetLightDark()
 	if fm, ok := final.(model); ok {
 		fm.flushDisk()

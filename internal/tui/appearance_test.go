@@ -74,6 +74,26 @@ func TestLuaSetRejects(t *testing.T) {
 	}
 }
 
+// The node reads the screen keys, so the TUI ignores them, even bad ones.
+func TestLuaSetIgnoresScreenKeys(t *testing.T) {
+	rt, errs := loadSrc(t, `
+argus.set("screen.disabled", true)
+argus.set("screen.simulator.ios.connector", "serve-sim")
+argus.set("screen.simulator.ios.serve-sim.command", {"bunx", "serve-sim"})
+argus.set("screen.browser.x.connector", 3)
+`)
+	if len(errs) != 0 || len(rt.warnings) != 0 {
+		t.Fatalf("errs = %v, warnings = %v", errs, rt.warnings)
+	}
+	if rt.appearance != defaultAppearance() {
+		t.Errorf("appearance = %+v", rt.appearance)
+	}
+	_, errs = loadSrc(t, `argus.set("screens.disabled", true)`)
+	if len(errs) != 1 || !strings.Contains(errs[0], `unknown key "screens.disabled"`) {
+		t.Errorf("errs = %v, want the unknown key", errs)
+	}
+}
+
 func runSetAction(t *testing.T, value string) model {
 	t.Helper()
 	return runSetOn(t, testModel(), "appearance.status_style", value)

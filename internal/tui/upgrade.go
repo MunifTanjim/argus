@@ -9,7 +9,6 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/selfupgrade"
-	"github.com/MunifTanjim/argus/internal/session"
 )
 
 // upgradeTarget is a node. An empty nodeID addresses the gateway, or the
@@ -80,18 +79,12 @@ func (m model) upgradeNodeTarget() (upgradeTarget, bool) {
 	var found bool
 	switch m.screen() {
 	case "node":
-		var s summaryComp
-		s, found = m.baseComp().(summaryComp)
-		id = s.id
+		if s, ok := m.baseComp().(summaryComp); ok {
+			id, _, found = rowNodeID(s.kind, s.id)
+		}
 	case "project-tree":
 		if r, ok := m.left.tree.cursorRow(); ok {
-			switch r.kind {
-			case rowNode:
-				id, found = r.id, true
-			case rowProject, rowWorkspace:
-				id, _, _ = session.SplitCompositeID(r.id)
-				found = true
-			}
+			id, _, found = rowNodeID(r.kind, r.id)
 		}
 	}
 	if !found {
@@ -102,7 +95,7 @@ func (m model) upgradeNodeTarget() (upgradeTarget, bool) {
 	}
 	label := id
 	if n, ok := m.node(id); ok {
-		label = nodeName(n.Label, id)
+		label = n.DisplayName()
 	}
 	return upgradeTarget{nodeID: id, label: label}, true
 }

@@ -277,3 +277,29 @@ func TestSwapClientReportsTheCurrentClientsLinks(t *testing.T) {
 	next.paths <- client.NodePath{NodeID: "n2", Via: "gateway"}
 	recv()
 }
+
+// swapLinkedClient reports a link identity.
+type swapLinkedClient struct {
+	*swapFakeClient
+	id string
+	ok bool
+}
+
+func (c swapLinkedClient) LinkID(string) (string, bool) { return c.id, c.ok }
+
+func TestSwapClientLinkIDUsesTheCurrentClient(t *testing.T) {
+	plain := newSwapFakeClient(false)
+	s := newSwapClient(plain)
+	defer s.Close()
+	if id, ok := s.LinkID("n1"); id != "" || !ok {
+		t.Fatalf("LinkID without an identity = %q, %v; want \"\", true", id, ok)
+	}
+	s.swap(swapLinkedClient{newSwapFakeClient(false), "7", true})
+	if id, ok := s.LinkID("n1"); id != "7" || !ok {
+		t.Fatalf("LinkID = %q, %v; want 7, true", id, ok)
+	}
+	s.swap(swapLinkedClient{newSwapFakeClient(false), "", false})
+	if _, ok := s.LinkID("n1"); ok {
+		t.Fatal("LinkID without a link = true")
+	}
+}
