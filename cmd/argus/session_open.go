@@ -64,18 +64,24 @@ resumed under the same agent session id. The argument is a session ID from
 // node that the running argus reaches. A connection error is already
 // reported and comes back as errSilent.
 func humanCallerFor(cmd *cobra.Command) (caller, func(), error) {
-	cfg, err := resolveConfig(cmd)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := applyLogLevel(cfg); err != nil {
-		return nil, nil, err
-	}
-	client, _, err := connectRunning(context.Background(), cmd, cfg)
+	client, err := humanClientFor(cmd)
 	if err != nil {
 		return nil, nil, err
 	}
 	return client.Call, func() { client.Close() }, nil
+}
+
+// humanClientFor is humanCallerFor's client.
+func humanClientFor(cmd *cobra.Command) (tui.Client, error) {
+	cfg, err := resolveConfig(cmd)
+	if err != nil {
+		return nil, err
+	}
+	if err := applyLogLevel(cfg); err != nil {
+		return nil, err
+	}
+	client, _, err := connectRunning(context.Background(), cmd, cfg)
+	return client, err
 }
 
 // pickSession resolves arg against the sessions that call lists.
