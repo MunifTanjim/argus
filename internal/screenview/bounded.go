@@ -48,23 +48,43 @@ func BoundedBy(c Caller, bounds map[string]time.Duration) Caller {
 	return boundedCaller{c: c, bounds: bounds}
 }
 
+// BoundedInlineBy is BoundedBy for an InlineCaller, whose CallInline is
+// bounded the same way. The inline of an abandoned call can still run.
+func BoundedInlineBy(c InlineCaller, bounds map[string]time.Duration) InlineCaller {
+	return boundedInline{boundedCaller{c: c, bounds: bounds}, c}
+}
+
 type boundedCaller struct {
 	c      Caller
 	bounds map[string]time.Duration
 }
 
 func (b boundedCaller) Call(method string, params, out any) error {
+	return b.within(method, func() error { return b.c.Call(method, params, out) })
+}
+
+// within runs call, failing it when it takes longer than method's bound.
+func (b boundedCaller) within(method string, call func() error) error {
 	timeout, ok := b.bounds[method]
 	if !ok {
-		return b.c.Call(method, params, out)
+		return call()
 	}
 	// The call's own error is the result, so that the only error CallWithin
 	// returns is the timeout.
 	err, timedOut := util.CallWithin(context.Background(), timeout, func(context.Context) (error, error) {
-		return b.c.Call(method, params, out), nil
+		return call(), nil
 	})
 	if timedOut != nil {
 		return fmt.Errorf("%s: no reply within %s", method, timeout)
 	}
 	return err
+}
+
+type boundedInline struct {
+	boundedCaller
+	ic InlineCaller
+}
+
+func (b boundedInline) CallInline(method string, params, out any, inline func(error)) error {
+	return b.within(method, func() error { return b.ic.CallInline(method, params, out, inline) })
 }

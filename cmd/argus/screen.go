@@ -23,11 +23,13 @@ import (
 	"github.com/MunifTanjim/argus/internal/client"
 	"github.com/MunifTanjim/argus/internal/screenview"
 	"github.com/MunifTanjim/argus/internal/shell"
+	"github.com/MunifTanjim/argus/internal/tui"
 )
 
 // screenClient is the part of a client the screen commands use.
 type screenClient interface {
 	Call(method string, params, out any) error
+	CallInline(method string, params, out any, inline func(error)) error
 	Events() <-chan api.Notification
 	Close() error
 }
@@ -43,11 +45,7 @@ type screenBridge interface {
 var (
 	// screenDialFn connects the way the TUI does, to the servers that already run.
 	screenDialFn = func(cmd *cobra.Command) (screenClient, error) {
-		c, err := humanClientFor(cmd)
-		if err != nil {
-			return nil, err
-		}
-		return c, nil
+		return screenClientOf(humanClientFor(cmd))
 	}
 	// screenLocalDialFn connects to the node on this machine's socket, as a
 	// TUI without a gateway does.
@@ -56,9 +54,9 @@ var (
 		if err != nil {
 			return nil, err
 		}
-		return dialClient(context.Background(), cfg, "", cfg.Token, cfg.Socket, nil)
+		return screenClientOf(dialClient(context.Background(), cfg, "", cfg.Token, cfg.Socket, nil))
 	}
-	screenBridgeFn = func(c screenview.Caller, nodeID, kind, id string, link screenview.Link) screenBridge {
+	screenBridgeFn = func(c screenview.InlineCaller, nodeID, kind, id string, link screenview.Link) screenBridge {
 		return screenview.NewBridge(c, nodeID, kind, id, link)
 	}
 )
@@ -188,7 +186,7 @@ shut down is booted first. It runs until interrupted.`,
 			defer cancel()
 			var connClosed atomic.Bool
 
-			caller := screenWarnCaller{c: sc.call, w: warner}
+			caller := screenWarnCaller{InlineCaller: sc.call, w: warner}
 			bridge := screenBridgeFn(caller, nodeID, kind, device, screenview.LinkOf(c, nodeID))
 			url, err := bridge.Start()
 			if err != nil {
@@ -407,14 +405,28 @@ func (w *screenBlockedWarner) warn(reason string) {
 	})
 }
 
+// screenClientOf is the client c as a screenClient. It closes a client that
+// has no inline call, since the viewer needs one.
+func screenClientOf(c tui.Client, err error) (screenClient, error) {
+	if err != nil {
+		return nil, err
+	}
+	sc, ok := c.(screenClient)
+	if !ok {
+		c.Close()
+		return nil, screenview.ErrNoInlineCall
+	}
+	return sc, nil
+}
+
 // screenWarnCaller warns when a screen.open result reports the input blocked.
 type screenWarnCaller struct {
-	c screenview.Caller
+	screenview.InlineCaller
 	w *screenBlockedWarner
 }
 
-func (s screenWarnCaller) Call(method string, params, out any) error {
-	err := s.c.Call(method, params, out)
+func (s screenWarnCaller) CallInline(method string, params, out any, inline func(error)) error {
+	err := s.InlineCaller.CallInline(method, params, out, inline)
 	if res, ok := out.(*api.ScreenOpenResult); ok && err == nil && method == api.MethodScreenOpen && res.InputBlocked {
 		s.w.warn(res.InputBlockedReason)
 	}
@@ -427,7 +439,7 @@ func (s screenWarnCaller) Call(method string, params, out any) error {
 // machine, else the one that reaches the node.
 type screenConn struct {
 	c      screenClient
-	call   screenview.Caller
+	call   screenview.InlineCaller
 	nodeID string
 	res    api.ScreenListResult
 	// node and name describe the node, when a gateway client looked it up
@@ -475,7 +487,7 @@ func screenConnect(cmd *cobra.Command, ref, kind string, probeInput bool) (*scre
 	if err == nil && viaGateway {
 		err = sc.route(c, sock)
 	}
-	sc.call = screenview.BoundedBy(sc.c, screenBoundsFn())
+	sc.call = screenview.BoundedInlineBy(sc.c, screenBoundsFn())
 	if err == nil {
 		err = sc.call.Call(api.MethodScreenList, api.ScreenListParams{NodeID: sc.nodeID, Kind: kind, ProbeInput: probeInput}, &sc.res)
 	}

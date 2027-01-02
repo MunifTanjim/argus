@@ -1995,14 +1995,9 @@ func (m *E2EClient) callNodeComposite(nodeID, method string, raw json.RawMessage
 // routeByNode routes by an explicit node_id (or the sole node) and composites any
 // session_id in the result for spawn/resume; stamps history-session pages.
 func (m *E2EClient) routeByNode(method string, raw json.RawMessage, out any) error {
-	nodeID, _ := nodeIDFromParams(raw)
-	if nodeID == "" {
-		if nodeID = m.soleNode(); nodeID == "" {
-			return &api.RPCError{Code: api.CodeInvalidRequest, Message: method + " requires node_id"}
-		}
-	}
-	if api.IsScreenMethod(method) && !api.ViaDirect(m.nodeVia(nodeID)) {
-		return api.ErrScreenNeedsDirect
+	nodeID, err := m.nodeFor(method, raw)
+	if err != nil {
+		return err
 	}
 	if method == api.MethodTerminalCreate {
 		var t api.Terminal
@@ -2162,6 +2157,52 @@ func (m *E2EClient) pickLinkLocked(nodeID string) (*nodeChan, error) {
 	}
 }
 
+// nodeFor is the node a node-addressed call goes to: its node_id, else the
+// only node. A screen method needs a direct link to it.
+func (m *E2EClient) nodeFor(method string, raw json.RawMessage) (string, error) {
+	nodeID, _ := nodeIDFromParams(raw)
+	if nodeID == "" {
+		if nodeID = m.soleNode(); nodeID == "" {
+			return "", &api.RPCError{Code: api.CodeInvalidRequest, Message: method + " requires node_id"}
+		}
+	}
+	if api.IsScreenMethod(method) && !api.ViaDirect(m.nodeVia(nodeID)) {
+		return "", api.ErrScreenNeedsDirect
+	}
+	return nodeID, nil
+}
+
+// CallInline is Call for a screen method, with inline run on the node link's
+// read loop with the reply decoded into out and the reply's error, before
+// the link delivers a later notification. inline does not run when no reply
+// comes.
+func (m *E2EClient) CallInline(method string, params, out any, inline func(error)) error {
+	if !api.IsScreenMethod(method) {
+		return fmt.Errorf("client: %s has no inline call", method)
+	}
+	raw, err := toRaw(params)
+	if err != nil {
+		return err
+	}
+	nodeID, err := m.nodeFor(method, raw)
+	if err != nil {
+		return err
+	}
+	nc, err := m.pickLink(nodeID)
+	if err != nil {
+		return err
+	}
+	var replyErr error
+	err = m.callCounted(nc, method, raw, nil, func(r pendingReply) {
+		replyErr = api.DecodeReply(r.enc, r.result, r.rpcErr, out)
+		inline(replyErr)
+	}, nil)
+	if err != nil {
+		return err
+	}
+	return replyErr
+}
+
 // callChan is callNode on a given channel. inline, when set, sees the reply
 // on the read loop (see pendingCall).
 func (m *E2EClient) callChan(nc *nodeChan, method string, params, out any, inline func(pendingReply)) error {
@@ -2194,13 +2235,7 @@ func (m *E2EClient) callCounted(nc *nodeChan, method string, params, out any, in
 	nodeID := nc.nodeID
 	select {
 	case reply := <-replyCh:
-		if reply.rpcErr != nil {
-			return reply.rpcErr
-		}
-		if out == nil || len(reply.result) == 0 {
-			return nil
-		}
-		return reply.enc.Unmarshal(reply.result, out)
+		return api.DecodeReply(reply.enc, reply.result, reply.rpcErr, out)
 	case <-nc.out.Done():
 		m.forget(id)
 		return fmt.Errorf("client: connection closed")

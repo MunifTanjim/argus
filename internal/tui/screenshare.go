@@ -59,7 +59,7 @@ type screenShareKey struct{ nodeID, kind, id string }
 // screenShareBridges holds a screen bridge for each screen of each node. The
 // model and the event pump share it, so it is safe for concurrent use.
 type screenShareBridges struct {
-	newBridge func(c screenview.Caller, nodeID string, t api.ScreenTarget, link screenview.Link) screenShareBridge
+	newBridge func(c screenview.InlineCaller, nodeID string, t api.ScreenTarget, link screenview.Link) screenShareBridge
 
 	mu      sync.Mutex
 	bridges map[screenShareKey]screenShareEntry
@@ -90,7 +90,7 @@ type screenShareBridges struct {
 
 func newScreenShareBridges() *screenShareBridges {
 	return &screenShareBridges{
-		newBridge: func(c screenview.Caller, nodeID string, t api.ScreenTarget, link screenview.Link) screenShareBridge {
+		newBridge: func(c screenview.InlineCaller, nodeID string, t api.ScreenTarget, link screenview.Link) screenShareBridge {
 			return screenview.NewBridge(c, nodeID, t.Kind, t.ID, link)
 		},
 		bridges: map[screenShareKey]screenShareEntry{},
@@ -178,7 +178,11 @@ func (s *screenShareBridges) open(c Client, nodeID string, t api.ScreenTarget) (
 	if e, ok := s.bridges[key]; ok {
 		return e.url, nil
 	}
-	b := s.newBridge(screenview.BoundedBy(c, screenShareCallBounds()), nodeID, t, screenview.LinkOf(c, nodeID))
+	ic, ok := inlineCallerOf(c)
+	if !ok {
+		return "", screenview.ErrNoInlineCall
+	}
+	b := s.newBridge(screenview.BoundedInlineBy(ic, screenShareCallBounds()), nodeID, t, screenview.LinkOf(c, nodeID))
 	// Start only listens on a loopback port, so it is quick under the lock.
 	url, err := b.Start()
 	if err != nil {

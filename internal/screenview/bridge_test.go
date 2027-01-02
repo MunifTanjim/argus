@@ -40,6 +40,27 @@ type fakeCaller struct {
 	openNoScreen bool
 	// openGate, when set, holds each screen.open until it is closed.
 	openGate chan struct{}
+	// afterInline, when set, runs after CallInline's inline, as the client
+	// read loop goes on to the notifications that follow the reply.
+	afterInline func()
+	// errAfterInline, when set, is CallInline's error after inline ran, as
+	// when the link closes right after the reply.
+	errAfterInline error
+}
+
+func (f *fakeCaller) CallInline(m string, p, out any, inline func(error)) error {
+	err := f.Call(m, p, out)
+	inline(err)
+	f.mu.Lock()
+	after := f.afterInline
+	f.mu.Unlock()
+	if after != nil {
+		after()
+	}
+	if f.errAfterInline != nil {
+		return f.errAfterInline
+	}
+	return err
 }
 
 func (f *fakeCaller) Call(m string, p, out any) error {
@@ -551,20 +572,22 @@ func TestBridgeInputBlockedState(t *testing.T) {
 	}
 }
 
-func TestBridgeSendsOpenMessagesBeforeEarlyNotes(t *testing.T) {
-	fc := &fakeCaller{openGate: make(chan struct{})}
+// The open result reaches the page, and sets the input state, before the
+// notifications the node sends after its reply.
+func TestBridgeSendsOpenResultBeforeLaterNotes(t *testing.T) {
+	fc := &fakeCaller{}
+	var b *Bridge
+	fc.afterInline = func() {
+		id := fc.find(api.MethodScreenOpen)[0].(api.ScreenOpenParams).StreamID
+		if !b.Deliver(frameNote(t, id, []byte{2, 0xAA})) {
+			t.Error("Deliver frame = false")
+		}
+		if !b.Deliver(jsonNote(t, api.MethodScreenInputState, api.ScreenInputState{StreamID: id, Blocked: true})) {
+			t.Error("Deliver input state = false")
+		}
+	}
 	b, u := startBridge(t, fc, directLink)
 	c := dialViewer(t, u)
-	id := openStreamID(t, fc, 1)
-
-	// The node streams before the screen.open result reaches the bridge.
-	if !b.Deliver(frameNote(t, id, []byte{2, 0xAA})) {
-		t.Fatal("Deliver early frame = false")
-	}
-	if !b.Deliver(jsonNote(t, api.MethodScreenInputState, api.ScreenInputState{StreamID: id, Blocked: true})) {
-		t.Fatal("Deliver early input state = false")
-	}
-	close(fc.openGate)
 
 	want := []string{
 		`{"type":"config","screen":{"width":1206,"height":2622}}`,
@@ -579,6 +602,24 @@ func TestBridgeSendsOpenMessagesBeforeEarlyNotes(t *testing.T) {
 	// The note is newer than the open result, which said not blocked.
 	if blocked, known := b.InputBlocked(); !blocked || !known {
 		t.Fatalf("InputBlocked = %v, %v, want the note's blocked state", blocked, known)
+	}
+}
+
+// An open whose reply arrived is a success, even when the call then fails: the
+// page got the open result, so it must not also get a stream error.
+func TestBridgeOpenWithReplyIsSuccess(t *testing.T) {
+	fc := &fakeCaller{errAfterInline: errors.New("link closed")}
+	b, u := startBridge(t, fc, directLink)
+	c := dialViewer(t, u)
+	id := openStreamID(t, fc, 1)
+	if _, data := readMsg(t, c); string(data) != `{"type":"config","screen":{"width":1206,"height":2622}}` {
+		t.Fatalf("first msg %s", data)
+	}
+	if !b.Deliver(frameNote(t, id, []byte{2, 0xAA})) {
+		t.Fatal("viewer gone after an open with a reply")
+	}
+	if typ, data := readMsg(t, c); typ != websocket.MessageBinary || !bytes.Equal(data, []byte{2, 0xAA}) {
+		t.Fatalf("msg %v %q, want the frame", typ, data)
 	}
 }
 
@@ -913,7 +954,6 @@ func TestSendInputClosesQueueOnBackstop(t *testing.T) {
 	fc := &fakeCaller{inputErr: &api.RPCError{Code: api.CodeInvalidRequest, Message: "unknown stream_id: x"}}
 	b := NewBridge(fc, "n1", api.ScreenKindSimulator, "U1", directLink)
 	v := newViewer("s1", 4)
-	v.start()
 	in := newInputQueue(2)
 	key := append([]byte{0x06}, `{"type":"down","usage":4}`...)
 	in.push(key)
@@ -1040,7 +1080,6 @@ func TestIsTouchMove(t *testing.T) {
 
 func TestViewerQueueDropsDeltasUntilKeyframe(t *testing.T) {
 	v := newViewer("s1", 2)
-	v.start()
 	ok := func(data []byte) {
 		t.Helper()
 		if !v.enqueueFrame(data) {
@@ -1203,7 +1242,6 @@ func TestBridgeCloseDuringSlowOpen(t *testing.T) {
 func TestViewerWriterSkipsFramesAfterAbnormalFinish(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		v := newViewer("s1", 8)
-		v.start()
 		for j := 0; j < 4; j++ {
 			v.enqueueFrame([]byte{2, byte(j)})
 		}

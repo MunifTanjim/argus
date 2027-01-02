@@ -5,6 +5,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/client"
+	"github.com/MunifTanjim/argus/internal/screenview"
 )
 
 // linkSource is a Client with links to nodes to report.
@@ -53,6 +54,29 @@ func (s *swapClient) current() Client {
 
 func (s *swapClient) Call(method string, params, out any) error {
 	return s.current().Call(method, params, out)
+}
+
+// CallInline is CallInline on the current client, which fails when that
+// client has none.
+func (s *swapClient) CallInline(method string, params, out any, inline func(error)) error {
+	ic, ok := inlineCallerOf(s.current())
+	if !ok {
+		return screenview.ErrNoInlineCall
+	}
+	return ic.CallInline(method, params, out, inline)
+}
+
+// inlineCallerOf is c as an InlineCaller. A swapClient is one only while its
+// current client is.
+func inlineCallerOf(c Client) (screenview.InlineCaller, bool) {
+	if s, ok := c.(*swapClient); ok {
+		if _, ok := inlineCallerOf(s.current()); !ok {
+			return nil, false
+		}
+		return s, true
+	}
+	ic, ok := c.(screenview.InlineCaller)
+	return ic, ok
 }
 
 // CallAsync sends on the current client without a wait for the reply when it

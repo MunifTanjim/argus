@@ -57,6 +57,13 @@ type fakeScreenClient struct {
 	once    sync.Once
 }
 
+// CallInline is Call, with inline run on its result.
+func (f *fakeScreenClient) CallInline(method string, params, out any, inline func(error)) error {
+	err := f.Call(method, params, out)
+	inline(err)
+	return err
+}
+
 func (f *fakeScreenClient) Call(method string, params, out any) error {
 	if api.IsScreenMethod(method) {
 		f.mu.Lock()
@@ -147,13 +154,13 @@ type fakeBridge struct {
 	// opens is how many times Start opens a stream through the caller, as
 	// browser tabs would.
 	opens  int
-	caller screenview.Caller
+	caller screenview.InlineCaller
 }
 
 func (b *fakeBridge) Start() (string, error) {
 	for range b.opens {
 		var res api.ScreenOpenResult
-		_ = b.caller.Call(api.MethodScreenOpen, api.ScreenOpenParams{NodeID: b.node, StreamID: "s1", Kind: b.kind, ID: b.device}, &res)
+		_ = b.caller.CallInline(api.MethodScreenOpen, api.ScreenOpenParams{NodeID: b.node, StreamID: "s1", Kind: b.kind, ID: b.device}, &res, func(error) {})
 	}
 	return "http://127.0.0.1:1/?t=x", b.startErr
 }
@@ -191,7 +198,7 @@ func stubScreen(t *testing.T, c screenClient) (*fakeBridge, *[]string) {
 	screenDialFn = func(*cobra.Command) (screenClient, error) { return c, nil }
 	screenLocalDialFn = func(*cobra.Command) (screenClient, error) { return nil, errors.New("no local node") }
 	fb := &fakeBridge{closed: make(chan struct{})}
-	screenBridgeFn = func(c screenview.Caller, node, kind, id string, link screenview.Link) screenBridge {
+	screenBridgeFn = func(c screenview.InlineCaller, node, kind, id string, link screenview.Link) screenBridge {
 		fb.mu.Lock()
 		fb.node, fb.kind, fb.device, fb.link, fb.caller = node, kind, id, link, c
 		fb.mu.Unlock()
@@ -875,6 +882,12 @@ func (g *upgradingGateway) setLink(nodeID, via string) {
 }
 
 // Call refuses screen calls to a node off a direct link, as the client does.
+func (g *upgradingGateway) CallInline(method string, params, out any, inline func(error)) error {
+	err := g.Call(method, params, out)
+	inline(err)
+	return err
+}
+
 func (g *upgradingGateway) Call(method string, params, out any) error {
 	if api.IsScreenMethod(method) {
 		g.linkMu.Lock()

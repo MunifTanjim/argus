@@ -228,6 +228,36 @@ func (p *Peer) CallContext(ctx context.Context, method string, params, out any) 
 	return p.CallContextWith(ctx, method, params, out, CallHooks{})
 }
 
+// CallInline is Call with inline, which runs on the read loop with the
+// reply decoded into out and the reply's error, before any later frame is
+// read. A notification the remote sends after its reply thus reaches OnNotify
+// after inline. inline does not run when no reply comes.
+func (p *Peer) CallInline(method string, params, out any, inline func(error)) error {
+	var replyErr error
+	err := p.CallContextWith(context.Background(), method, params, nil, CallHooks{
+		Inline: func(enc Encoding, result json.RawMessage, rpcErr *RPCError) {
+			replyErr = DecodeReply(enc, result, rpcErr, out)
+			inline(replyErr)
+		},
+	})
+	if err != nil {
+		return err
+	}
+	return replyErr
+}
+
+// DecodeReply is the error of a reply: rpcErr, else the error of decoding
+// result into out, which may be nil.
+func DecodeReply(enc Encoding, result json.RawMessage, rpcErr *RPCError, out any) error {
+	if rpcErr != nil {
+		return rpcErr
+	}
+	if out != nil && len(result) > 0 {
+		return enc.Unmarshal(result, out)
+	}
+	return nil
+}
+
 // CallHooks are a call's optional hooks.
 type CallHooks struct {
 	// Inline sees the reply on the read loop before any later frame is read.
@@ -277,13 +307,7 @@ func (p *Peer) CallContextWith(ctx context.Context, method string, params, out a
 
 	select {
 	case resp := <-resCh:
-		if resp.Error != nil {
-			return resp.Error
-		}
-		if out != nil && len(resp.Result) > 0 {
-			return resp.enc.Unmarshal(resp.Result, out)
-		}
-		return nil
+		return DecodeReply(resp.enc, resp.Result, resp.Error, out)
 	case <-ctx.Done():
 		forget()
 		return ctx.Err()

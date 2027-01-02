@@ -52,3 +52,33 @@ func TestBoundedPassesUnboundedCalls(t *testing.T) {
 		t.Fatalf("err %v, method %q", err, got)
 	}
 }
+
+// inlineFunc is an InlineCaller whose CallInline is f.
+type inlineFunc func(method string, params, out any, inline func(error)) error
+
+func (f inlineFunc) Call(m string, p, o any) error { return f(m, p, o, func(error) {}) }
+func (f inlineFunc) CallInline(m string, p, o any, inline func(error)) error {
+	return f(m, p, o, inline)
+}
+
+// BoundedInlineBy passes inline through, and cuts a CallInline at its bound.
+func TestBoundedInlineBy(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	c := BoundedInlineBy(inlineFunc(func(m string, _, _ any, inline func(error)) error {
+		if m == api.MethodScreenOpen {
+			<-block
+		}
+		inline(nil)
+		return nil
+	}), map[string]time.Duration{api.MethodScreenOpen: 20 * time.Millisecond})
+
+	ran := false
+	if err := c.CallInline(api.MethodScreenList, nil, nil, func(error) { ran = true }); err != nil || !ran {
+		t.Fatalf("unbounded call: err %v, inline ran %v", err, ran)
+	}
+	start := time.Now()
+	if err := c.CallInline(api.MethodScreenOpen, nil, nil, func(error) {}); err == nil || time.Since(start) > time.Second {
+		t.Fatalf("bounded call: err %v after %v", err, time.Since(start))
+	}
+}

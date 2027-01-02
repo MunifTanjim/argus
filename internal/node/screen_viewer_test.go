@@ -50,7 +50,7 @@ func TestScreenViewerOverLocalSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b := screenview.NewBridge(screenview.BoundedBy(c, screenview.CallBounds()), "", api.ScreenKindSimulator, "U1", screenview.LinkOf(c, ""))
+	b := screenview.NewBridge(screenview.BoundedInlineBy(c, screenview.CallBounds()), "", api.ScreenKindSimulator, "U1", screenview.LinkOf(c, ""))
 	pageURL, err := b.Start()
 	if err != nil {
 		t.Fatal(err)

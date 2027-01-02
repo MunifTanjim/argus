@@ -242,6 +242,16 @@ func (c *ReconnectingE2EClient) Call(method string, params, out any) error {
 	return cur.Call(method, params, out)
 }
 
+// CallInline is Call with inline run in reply order (see
+// E2EClient.CallInline).
+func (c *ReconnectingE2EClient) CallInline(method string, params, out any, inline func(error)) error {
+	cur := c.current()
+	if cur == nil {
+		return errors.New("client: disconnected")
+	}
+	return cur.CallInline(method, params, out, inline)
+}
+
 // CallAsync sends a terminal handle call on the live E2E client and returns
 // before the reply (see E2EClient.CallAsync).
 func (c *ReconnectingE2EClient) CallAsync(method string, params any) error {
