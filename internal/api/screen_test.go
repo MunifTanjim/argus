@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -160,5 +162,31 @@ func TestNodeCapabilitiesScreenRoundTrip(t *testing.T) {
 	b, _ = json.Marshal(NodeCapabilities{})
 	if strings.Contains(string(b), `"screen"`) {
 		t.Errorf("capabilities without screen kinds have a screen key: %s", b)
+	}
+}
+
+func TestScreenUnsupported(t *testing.T) {
+	for _, c := range []struct{ kind, msg, text string }{
+		{"", "screens not supported on this node", "no screens on gamma"},
+		{ScreenKindSimulator, "simulator screens not supported on this node", "no simulator screens on gamma"},
+	} {
+		err := ErrScreenUnsupported(c.kind)
+		if err.Code != CodeInvalidRequest || err.Message != c.msg {
+			t.Fatalf("ErrScreenUnsupported(%q) = %+v", c.kind, err)
+		}
+		// A reply decodes to a new *RPCError with the same message.
+		kind, ok := ScreenUnsupportedKind(fmt.Errorf("call: %w", &RPCError{Code: err.Code, Message: err.Message}))
+		if !ok || kind != c.kind {
+			t.Fatalf("ScreenUnsupportedKind(%q) = %q, %v", c.msg, kind, ok)
+		}
+		if got := ScreenUnsupportedText(kind, "gamma"); got != c.text {
+			t.Fatalf("ScreenUnsupportedText(%q) = %q, want %q", kind, got, c.text)
+		}
+	}
+	if _, ok := ScreenUnsupportedKind(ErrScreenNeedsDirect); ok {
+		t.Fatal("another screen error read as unsupported")
+	}
+	if _, ok := ScreenUnsupportedKind(errors.New("screens not supported on this node")); ok {
+		t.Fatal("a plain error read as unsupported")
 	}
 }

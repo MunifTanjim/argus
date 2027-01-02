@@ -343,6 +343,11 @@ func TestScreenKeyListError(t *testing.T) {
 	if m.flash != "screen sharing needs a direct link (Tailscale or SSH)" {
 		t.Fatalf("flash %q", m.flash)
 	}
+	c.listErr = api.ErrScreenUnsupported(api.ScreenKindSimulator)
+	m = pressScreen(m)
+	if m.flash != "no simulator screens on home" {
+		t.Fatalf("flash %q", m.flash)
+	}
 }
 
 // The command returns a command and calls nothing on the Update loop.
