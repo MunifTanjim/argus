@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/MunifTanjim/argus/internal/config"
+	"github.com/MunifTanjim/argus/internal/node"
 	"github.com/MunifTanjim/argus/internal/shell"
 	"github.com/MunifTanjim/argus/internal/tui"
 )
@@ -32,7 +33,8 @@ func newConfigValidateCmd() *cobra.Command {
 		Use:   "validate",
 		Short: "Check config.yaml, the theme files, and init.lua",
 		Long: `Loads config.yaml (with tui.keymap), the theme files, and init.lua the way
-the TUI does, and prints every error and warning in full. Exits 1 if there is
+the TUI does, reads the screen settings of init.lua the way the node does,
+and prints every error and warning in full. Exits 1 if there is
 an error. Warnings alone do not change the exit code.`,
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
@@ -42,7 +44,14 @@ an error. Warnings alone do not change the exit code.`,
 			if err != nil {
 				return fail(cmd, err)
 			}
-			errs, warnings := tui.ValidateConfig(cfg.TUI, cfg.LuaPath)
+			errs, warnings, luaFailed := tui.ValidateConfig(cfg.TUI, cfg.LuaPath)
+			screenCfg, screenErrs := node.LoadScreenConfig(cfg.LuaPath, cfg.Screen)
+			// A Lua error most often stops both runs; list the TUI's only.
+			if screenErrs.Lua != "" && !luaFailed {
+				errs = append(errs, screenErrs.Lua)
+			}
+			errs = append(errs, screenErrs.Keys...)
+			errs = append(errs, node.UnknownConnectors(screenCfg)...)
 			stderr := cmd.ErrOrStderr()
 			printProblems(stderr, "Errors", lipgloss.Red, errs)
 			printProblems(stderr, "Warnings", lipgloss.Yellow, warnings)

@@ -26,6 +26,20 @@ var actions = map[string]builtinAction{
 	"client.home.open": {projectsKeys.Home, homeListChanged},
 
 	"session.workspace.open": {sessionKeys.Workspace, leftSession},
+
+	"node.screen.view": {nodeKeys.Screen, screenViewStarted},
+}
+
+// screenViewStarted reports that the command started to open a screen, or
+// opened the picker of a node's screen kinds. The open finishes later; its
+// result shows in the flash.
+func screenViewStarted(before, after model) bool {
+	return after.shareOpens != before.shareOpens || screenKindPickerOpen(after) && !screenKindPickerOpen(before)
+}
+
+func screenKindPickerOpen(m model) bool {
+	p := m.popups.front()
+	return p != nil && p.id() == screenKindPickerID
 }
 
 func homeListChanged(before, after model) bool {

@@ -50,7 +50,20 @@ var sectionOffers = func() map[string]offer {
 	}
 }()
 
-func focusFor(s string) []binding { return slices.Concat(focusMoves, sectionOffers[s].all()) }
+// nodeContextSections are the sections where a node can be in context (see
+// contextNode). Their focus manager runs the node screen command.
+var nodeContextSections = map[string]bool{
+	"project-tree": true, "sidebar-sessions": true, "workspace": true, "project": true, "node": true,
+	"file": true, "file-tree": true, "changes": true, "transcript": true, "visual": true, "terminals": true, "home": true,
+}
+
+func focusFor(s string) []binding {
+	out := slices.Concat(focusMoves, sectionOffers[s].all())
+	if nodeContextSections[s] {
+		out = append(out, nodeKeys.Screen)
+	}
+	return out
+}
 
 // focusWithout is focusFor less drop, for a section where they do nothing.
 func focusWithout(s string, drop ...any) []binding {
@@ -203,7 +216,7 @@ var sectionLists = map[string]sectionList{
 		own: bindingsOf(choiceListKeys...),
 	},
 	"session-dock": {
-		own: bindingsOf(slices.Concat([]any{promptKeys, sessionKeys.FocusTranscript}, sharedSessionKeys, []any{paneKeys})...),
+		own: bindingsOf(slices.Concat([]any{promptKeys, sessionKeys.FocusTranscript}, sharedSessionKeys, []any{paneKeys, nodeKeys.Screen})...),
 	},
 }
 

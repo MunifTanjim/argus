@@ -15,6 +15,7 @@ import (
 	lua "github.com/yuin/gopher-lua"
 
 	"github.com/MunifTanjim/argus/internal/config"
+	"github.com/MunifTanjim/argus/internal/luasandbox"
 )
 
 func loadSrc(t *testing.T, src string) (*luaRuntime, []string) {
@@ -315,8 +316,8 @@ func TestLuaErrTextPrefix(t *testing.T) {
 		"open x: init.lua:3: bad": "init.lua: open x: init.lua:3: bad",
 	}
 	for in, want := range cases {
-		if got := luaErrText(errors.New(in)); got != want {
-			t.Errorf("luaErrText(%q) = %q, want %q", in, got, want)
+		if got := luasandbox.ErrText(errors.New(in)); got != want {
+			t.Errorf("ErrText(%q) = %q, want %q", in, got, want)
 		}
 	}
 	_, errs := loadSrc(t, "\n\nerror(\"boom\")")

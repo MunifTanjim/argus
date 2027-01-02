@@ -45,7 +45,9 @@ func TestFlagsAreMappedToConfigKeys(t *testing.T) {
 		"no-download":      true, // `upgrade` only: per-invocation step selection
 		"beta":             true, // `upgrade` only: per-invocation channel selection
 		"cwd":              true, // `session spawn` and `pi-host`: per-invocation working directory
-		"node":             true, // `session spawn` only: per-invocation target node
+		"node":             true, // `session spawn` and `screen`: per-invocation target node
+		"output":           true, // `screen screenshot` only: per-invocation output file
+		"kind":             true, // `screen` only: per-invocation screen kind
 		"name":             true, // `session spawn` only: per-invocation session name
 		"model":            true, // `session spawn` only: per-invocation model
 		"prompt":           true, // `session spawn` only: per-invocation first prompt

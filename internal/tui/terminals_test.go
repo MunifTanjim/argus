@@ -173,7 +173,7 @@ func TestTerminalsNewOnTheOnlyNodeOpensIt(t *testing.T) {
 func TestTerminalsNewPicksANode(t *testing.T) {
 	m, c := terminalsTab(t, twoTerminals, capable("n1", "n2"))
 	m = typeKeys(m, "a")
-	if _, ok := m.popups.front().(terminalNodePicker); !ok {
+	if p, ok := m.popups.front().(choicePicker); !ok || p.id() != "terminal-node" {
 		t.Fatalf("a with two nodes: popup = %T, want the node picker", m.popups.front())
 	}
 	m = typeKeys(m, "j")
@@ -182,6 +182,23 @@ func TestTerminalsNewPicksANode(t *testing.T) {
 	ps := c.paramsOf(api.MethodTerminalCreate)
 	if len(ps) != 1 || ps[0].(api.TerminalCreateParams).NodeID != "n2" {
 		t.Fatalf("terminal.create params = %+v, want n2", ps)
+	}
+}
+
+// The node picker draws each node's via from the current model.
+func TestTerminalsNodePickerDrawsCurrentVia(t *testing.T) {
+	m, _ := terminalsTab(t, twoTerminals, capable("n1", "n2"))
+	m.nodeVias = map[string]string{"n1": api.ViaGateway, "n2": api.ViaGateway}
+	m = typeKeys(m, "a")
+	if p, ok := m.popups.front().(choicePicker); !ok || p.id() != "terminal-node" {
+		t.Fatalf("popup = %T, want the node picker", m.popups.front())
+	}
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "via "+api.ViaGateway) || strings.Contains(v, "via "+api.ViaTCP) {
+		t.Fatalf("before the link changed, want via gateway and no via tcp:\n%s", v)
+	}
+	m.nodeVias = map[string]string{"n1": api.ViaGateway, "n2": api.ViaTCP}
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "via "+api.ViaTCP) {
+		t.Fatalf("the picker does not show the new via:\n%s", v)
 	}
 }
 

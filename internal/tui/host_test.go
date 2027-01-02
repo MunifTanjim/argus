@@ -143,11 +143,11 @@ func loadedNodeModel(t *testing.T, until string, capable bool) (model, *hostClie
 func TestWakelockKeyOpensPicker(t *testing.T) {
 	m, _ := loadedNodeModel(t, "", true)
 	m, _ = upd(m, keyMsg("w"))
-	p, ok := m.popups.front().(wakelockPicker)
-	if !ok {
-		t.Fatalf("popup %T, want wakelockPicker", m.popups.front())
+	p, ok := m.popups.front().(choicePicker)
+	if !ok || p.id() != "wakelock" {
+		t.Fatalf("popup %T, want the wakelock picker", m.popups.front())
 	}
-	if n := len(p.choices); n != 5 {
+	if n := len(p.labels); n != 5 {
 		t.Fatalf("%d choices, want 5 (no Off while off)", n)
 	}
 	assertGolden(t, "wakelock-picker", m)
@@ -156,9 +156,9 @@ func TestWakelockKeyOpensPicker(t *testing.T) {
 func TestWakelockPickerOffWhenOn(t *testing.T) {
 	m, _ := loadedNodeModel(t, api.HostWakelockIndefinite, true)
 	m, _ = upd(m, keyMsg("w"))
-	p := m.popups.front().(wakelockPicker)
-	if last := p.choices[len(p.choices)-1]; last.label != "Off" {
-		t.Fatalf("last choice %q, want Off", last.label)
+	p := m.popups.front().(choicePicker)
+	if last := p.labels[len(p.labels)-1]; last != "Off" {
+		t.Fatalf("last choice %q, want Off", last)
 	}
 }
 
@@ -287,9 +287,9 @@ func TestWakelockPickerLabelForNodeWithoutProjects(t *testing.T) {
 	c := &ctx{m: &m}
 	summaryComp{kind: rowNode, id: "n9"}.handleKey(c, keyMsg("w"))
 	for _, a := range c.actions {
-		if p, ok := a.pop.(wakelockPicker); ok {
-			if p.label != "n9" {
-				t.Fatalf("label %q, want the node id", p.label)
+		if p, ok := a.pop.(choicePicker); ok && p.id() == "wakelock" {
+			if p.title != "Keep n9 awake" {
+				t.Fatalf("title %q, want the node id", p.title)
 			}
 			return
 		}

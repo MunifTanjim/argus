@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http/httptest"
 	"os"
@@ -14,8 +15,10 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/client"
 	"github.com/MunifTanjim/argus/internal/config"
 	"github.com/MunifTanjim/argus/internal/e2e"
+	"github.com/MunifTanjim/argus/internal/screenview"
 	"github.com/MunifTanjim/argus/internal/tui"
 )
 
@@ -623,5 +626,67 @@ func TestSettingsSummaryTUIUnsigned(t *testing.T) {
 
 	if s.TUISign != tui.TUIUnsigned || !s.CanSignTUI || s.TUISignFix != lockSignHint(kp.Public) {
 		t.Errorf("Summary = %+v", s)
+	}
+}
+
+// linkedReconnectClient is a gateway client with links to report.
+type linkedReconnectClient struct {
+	tui.Client
+	paths chan client.NodePath
+	fails chan string
+}
+
+func (linkedReconnectClient) NodeVias() map[string]string {
+	return map[string]string{"n1": api.ViaGateway}
+}
+func (linkedReconnectClient) LinkID(string) (string, bool) { return "7", true }
+func (linkedReconnectClient) LinkFailures() map[string]client.LinkFailure {
+	return map[string]client.LinkFailure{"n1": {Kind: api.ViaTCP, Reason: "r"}}
+}
+func (c linkedReconnectClient) Paths() <-chan client.NodePath     { return c.paths }
+func (c linkedReconnectClient) LinkFailureChanges() <-chan string { return c.fails }
+func (linkedReconnectClient) UpgradeTried(string) bool            { return false }
+func (linkedReconnectClient) P2PEnabled() bool                    { return false }
+func (linkedReconnectClient) CallAsync(string, any) error         { return errAsync }
+
+var errAsync = errors.New("async")
+
+// The client a reconnect returns keeps the link methods of the client it
+// wraps, so screens still see the gateway links after a reconnect.
+func TestReconnectClientForwardsLinks(t *testing.T) {
+	inner := linkedReconnectClient{paths: make(chan client.NodePath), fails: make(chan string)}
+	var c tui.Client = cancelOnClose{Client: inner, cancel: func() {}}
+	if direct, _ := screenview.LinkOf(c, "n1")(); direct {
+		t.Fatal("a gateway link reads as direct through the wrapper")
+	}
+	ls, ok := c.(interface {
+		NodeVias() map[string]string
+		LinkID(string) (string, bool)
+		LinkFailures() map[string]client.LinkFailure
+		Paths() <-chan client.NodePath
+		LinkFailureChanges() <-chan string
+		UpgradeTried(string) bool
+		P2PEnabled() bool
+		CallAsync(string, any) error
+	})
+	if !ok {
+		t.Fatal("the wrapper hides link methods")
+	}
+	if ls.NodeVias()["n1"] != api.ViaGateway || ls.LinkFailures()["n1"].Reason != "r" || ls.UpgradeTried("n1") || ls.P2PEnabled() {
+		t.Fatal("link state not forwarded")
+	}
+	if id, ok := ls.LinkID("n1"); id != "7" || !ok {
+		t.Fatalf("LinkID = %q, %v", id, ok)
+	}
+	if ls.Paths() != inner.paths || ls.LinkFailureChanges() != inner.fails || ls.CallAsync("m", nil) != errAsync {
+		t.Fatal("channels or CallAsync not forwarded")
+	}
+	// A wrapped local-socket client keeps reading as the local socket.
+	plain := cancelOnClose{Client: closeCountClient{}, cancel: func() {}}
+	if plain.NodeVias() != nil || !plain.UpgradeTried("n1") || !plain.P2PEnabled() || plain.Paths() != nil {
+		t.Fatal("a plain client gains links through the wrapper")
+	}
+	if id, ok := plain.LinkID("n1"); id != "" || !ok {
+		t.Fatalf("plain LinkID = %q, %v", id, ok)
 	}
 }

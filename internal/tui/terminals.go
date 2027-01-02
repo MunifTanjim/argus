@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	tea "charm.land/bubbletea/v2"
-	uv "github.com/charmbracelet/ultraviolet"
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -190,52 +189,17 @@ func attachTerminal(c *ctx, t api.Terminal, row string) tea.Cmd {
 }
 
 // terminalNodePicker asks which node a new terminal runs on.
-type terminalNodePicker struct {
-	nodes  []api.NodeInfo
-	cursor int
-}
-
-func (p terminalNodePicker) id() string                            { return "terminal-node" }
-func (p terminalNodePicker) keySection() string                    { return "" }
-func (p terminalNodePicker) spins(*ctx) bool                       { return false }
-func (p terminalNodePicker) update(*ctx, tea.Msg) (popup, tea.Cmd) { return p, nil }
-
-func (p terminalNodePicker) handleKey(c *ctx, msg tea.KeyPressMsg) (popup, tea.Cmd) {
-	switch msg.String() {
-	case "esc":
-		c.closePopup()
-	case "up", "k":
-		p.cursor = cursorUp(p.cursor)
-	case "down", "j":
-		p.cursor = cursorDown(p.cursor, len(p.nodes))
-	case "enter":
-		c.closePopup()
-		return p, c.m.createTerminalCmd(p.nodes[p.cursor].ID)
+func terminalNodePicker(nodes []api.NodeInfo) choicePicker {
+	labels := make([]string, len(nodes))
+	for i, n := range nodes {
+		labels[i] = n.DisplayName()
 	}
-	return p, nil
-}
-
-func (p terminalNodePicker) click(c *ctx, t hitTarget) (popup, tea.Cmd) {
-	p.cursor = t.index
-	return p.handleKey(c, enterKey)
-}
-
-func (p terminalNodePicker) wheel(_ *ctx, d int) (popup, tea.Cmd) {
-	p.cursor = cursorBy(p.cursor, d, len(p.nodes))
-	return p, nil
-}
-
-func (p terminalNodePicker) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
-	area := c.m.mainRect()
-	f := pickerFrame(area)
-	f.title = "New terminal on which node?"
-	f.help = c.m.hints(f.innerWidth(), hint("enter", "select"), hint("esc", "cancel"))
-	l := itemLines{key: "terminal-node-picker"}
-	for i, n := range p.nodes {
-		l.add(i, spawnChoiceRow(nodeName(n.Label, n.ID), viaLabel(c.m.nodeVias[n.ID]), i == p.cursor, f.innerWidth()))
-	}
-	f.parts = l.window(f.bodyCtx(c), p.cursor, f.bodyHeight())
-	c.hitRect(drawCenter(scr, area, f.render()))
+	via := func(m *model, i int) string { return viaLabel(m.nodeVias[nodes[i].ID]) }
+	p := newChoicePicker("terminal-node", "New terminal on which node?", labels, func(c *ctx, i int) tea.Cmd {
+		return c.m.createTerminalCmd(nodes[i].ID)
+	})
+	p.info = via
+	return p
 }
 
 type nodeTab int

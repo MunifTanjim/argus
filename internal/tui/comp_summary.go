@@ -30,7 +30,7 @@ func (s summaryComp) layer() layer                              { return baseLay
 func (s summaryComp) pageStep(c *ctx) int                       { return cardPageStep(c.m.paneRows()) }
 func (s summaryComp) spins(c *ctx) bool                         { return c.m.anyWorking() }
 
-func (s summaryComp) commands(*ctx) []binding {
+func (s summaryComp) commands(c *ctx) []binding {
 	if s.kind == rowNode {
 		return append(slices.Clone(summaryKeys), nodeKeys.Wakelock)
 	}
@@ -124,10 +124,11 @@ func (s summaryComp) click(c *ctx, t hitTarget, _ bool) (component, tea.Cmd) {
 }
 
 func (s summaryComp) footer(c *ctx) []binding {
-	if s.kind == rowNode && c.m.nodeHasWakelock(s.id) {
-		return []binding{nodeKeys.Wakelock, projectsKeys.Help}
+	var out []binding
+	if s.kind == rowNode {
+		out = nodeFooter(c.m, s.id)
 	}
-	return []binding{projectsKeys.Help}
+	return append(out, projectsKeys.Help)
 }
 
 // rowHeader names the node or project of a summary pane in the top bar.

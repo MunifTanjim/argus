@@ -12,6 +12,71 @@ func pickerFrame(area uv.Rectangle) popupFrame {
 	return popupFrame{width: min(area.Dx(), maxCardWidth), height: min(area.Dy(), pickerMaxHeight)}
 }
 
+// choicePicker asks the user to choose one of labels. info, if set, gives
+// row i an info column from the model at each draw. Enter closes the picker
+// and runs pick with the chosen row's index.
+type choicePicker struct {
+	popupID string
+	itemKey string // the key of the picker's rows, set by newChoicePicker
+	title   string
+	labels  []string
+	info    func(m *model, i int) string
+	pick    func(c *ctx, i int) tea.Cmd
+	cursor  int
+}
+
+// newChoicePicker is a choicePicker, with popup id popupID, of labels.
+func newChoicePicker(popupID, title string, labels []string, pick func(c *ctx, i int) tea.Cmd) choicePicker {
+	return choicePicker{popupID: popupID, itemKey: popupID + "-picker", title: title, labels: labels, pick: pick}
+}
+
+func (p choicePicker) id() string                            { return p.popupID }
+func (p choicePicker) keySection() string                    { return "" }
+func (p choicePicker) spins(*ctx) bool                       { return false }
+func (p choicePicker) update(*ctx, tea.Msg) (popup, tea.Cmd) { return p, nil }
+
+func (p choicePicker) handleKey(c *ctx, msg tea.KeyPressMsg) (popup, tea.Cmd) {
+	switch msg.String() {
+	case "esc":
+		c.closePopup()
+	case "up", "k":
+		p.cursor = cursorUp(p.cursor)
+	case "down", "j":
+		p.cursor = cursorDown(p.cursor, len(p.labels))
+	case "enter":
+		c.closePopup()
+		return p, p.pick(c, p.cursor)
+	}
+	return p, nil
+}
+
+func (p choicePicker) click(c *ctx, t hitTarget) (popup, tea.Cmd) {
+	p.cursor = t.index
+	return p.handleKey(c, enterKey)
+}
+
+func (p choicePicker) wheel(_ *ctx, d int) (popup, tea.Cmd) {
+	p.cursor = cursorBy(p.cursor, d, len(p.labels))
+	return p, nil
+}
+
+func (p choicePicker) draw(c *ctx, scr uv.Screen, _ uv.Rectangle) {
+	area := c.m.mainRect()
+	f := pickerFrame(area)
+	f.title = p.title
+	f.help = c.m.hints(f.innerWidth(), hint("enter", "select"), hint("esc", "cancel"))
+	l := itemLines{key: p.itemKey}
+	for i, label := range p.labels {
+		info := ""
+		if p.info != nil {
+			info = p.info(c.m, i)
+		}
+		l.add(i, spawnChoiceRow(label, info, i == p.cursor, f.innerWidth()))
+	}
+	f.parts = l.window(f.bodyCtx(c), p.cursor, f.bodyHeight())
+	c.hitRect(drawCenter(scr, area, f.render()))
+}
+
 func (p createPicker) id() string         { return "create" }
 func (p createPicker) keySection() string { return "project-tree" }
 func (p createPicker) spins(*ctx) bool    { return p.creating || p.listLoading() }

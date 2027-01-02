@@ -115,6 +115,7 @@ var helpEntries = []helpEntry{
 	{"toggle show-hidden", helpAct, "show hidden projects"},
 	{"toggle show-gone", helpAct, "show gone workspaces"},
 	{"node wakelock", helpAct, "keep node awake"},
+	{"node screen", helpAct, "open screen in browser"},
 	{"settings sign", helpAct, "sign device"},
 	{"settings sign-tui", helpAct, "sign this TUI"},
 	{"settings pair", helpAct, "pair device"},

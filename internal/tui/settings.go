@@ -18,6 +18,9 @@ type Settings interface {
 	Unpin(ctx context.Context) (PinResult, error)
 	// Reconnect builds a new client for the rest of the session.
 	Reconnect() (Client, error)
+	// DialLocal connects to the node on this machine's socket, for the
+	// screens of that node on a TUI that reaches it through a gateway.
+	DialLocal() (Client, error)
 	PairedDevices(ctx context.Context) ([]api.ClientTokenInfo, error)
 	RemovePairedDevice(ctx context.Context, token string) error
 	StartPairing(ctx context.Context) (PairingOffer, error)

@@ -15,6 +15,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	lua "github.com/yuin/gopher-lua"
+
+	"github.com/MunifTanjim/argus/internal/luasandbox"
 )
 
 type luaKey struct {
@@ -164,7 +166,7 @@ func loadLua(path string) (*luaRuntime, []string) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, []string{luaErrText(err)}
+		return nil, []string{luasandbox.ErrText(err)}
 	}
 	return loadLuaSource(string(src), filepath.Dir(path))
 }
@@ -173,60 +175,8 @@ func loadLuaSource(src, dir string) (*luaRuntime, []string) {
 	L := lua.NewState()
 	rt := &luaRuntime{L: L, loading: true, actions: map[string]luaAction{}, appearance: defaultAppearance()}
 
-	disabled := func(msg string) *lua.LFunction {
-		return L.NewFunction(func(L *lua.LState) int {
-			L.RaiseError("%s", msg)
-			return 0
-		})
-	}
-	disable := func(table, name, hint string) {
-		if t, ok := L.GetGlobal(table).(*lua.LTable); ok {
-			L.SetField(t, name, disabled(table+"."+name+" is disabled"+hint))
-		}
-	}
-	disable("os", "execute", "; use argus.exec")
-	disable("os", "exit", "")
-	disable("io", "popen", "; use argus.exec")
-	disable("io", "write", "")
-	disable("io", "read", "")
-	disable("io", "input", "")
-	disable("io", "output", "")
-	// Without a file, these read stdin or close stdout.
-	requireArg := func(t *lua.LTable, name, msg string) {
-		fn := L.GetField(t, name)
-		L.SetField(t, name, L.NewFunction(func(L *lua.LState) int {
-			n := L.GetTop()
-			if first := L.Get(1); n == 0 || first == lua.LNil || first == lua.LString("") {
-				L.RaiseError("%s", msg)
-			}
-			L.Insert(fn, 1)
-			L.Call(n, lua.MultRet)
-			return L.GetTop()
-		}))
-	}
-	requireArg(L.G.Global, "dofile", "dofile is disabled without a file name")
-	requireArg(L.G.Global, "loadfile", "loadfile is disabled without a file name")
-	if io, ok := L.GetGlobal("io").(*lua.LTable); ok {
-		for _, name := range []string{"stdin", "stdout", "stderr"} {
-			f := L.NewTable()
-			for _, method := range []string{"write", "read", "lines", "close", "flush", "seek", "setvbuf"} {
-				L.SetField(f, method, disabled("io."+name+" is disabled"))
-			}
-			L.SetField(io, name, f)
-		}
-		requireArg(io, "lines", "io.lines is disabled without a file name")
-		requireArg(io, "close", "io.close is disabled without a file")
-	}
+	luasandbox.Apply(L, dir)
 	L.SetGlobal("print", L.NewFunction(luaPrint))
-
-	// channel operations block without checking the call deadline.
-	L.SetGlobal(lua.ChannelLibName, lua.LNil)
-	if pkg, ok := L.GetGlobal("package").(*lua.LTable); ok {
-		if loaded, ok := L.GetField(pkg, "loaded").(*lua.LTable); ok {
-			L.SetField(loaded, lua.ChannelLibName, lua.LNil)
-		}
-		L.SetField(pkg, "path", lua.LString(dir+"/?.lua;"+dir+"/?/init.lua"))
-	}
 
 	argus := L.NewTable()
 	L.SetField(argus, "action", L.NewFunction(rt.action))
@@ -246,7 +196,7 @@ func loadLuaSource(src, dir string) (*luaRuntime, []string) {
 		rt.keys[i].title = rt.actions[k.action].title
 	}
 	if err != nil {
-		return rt, []string{luaErrText(err)}
+		return rt, []string{luasandbox.ErrText(err)}
 	}
 	return rt, nil
 }
@@ -403,7 +353,7 @@ func (rt *luaRuntime) invoke(L *lua.LState) int {
 func (rt *luaRuntime) invokeCustom(L *lua.LState, a luaAction, args *lua.LTable) int {
 	pushActionCall(L, a, luaCtx(L, *rt.cur), args)
 	if err := L.PCall(2, 1, nil); err != nil {
-		return luaFail(L, luaErrText(err))
+		return luaFail(L, luasandbox.ErrText(err))
 	}
 	L.Push(lua.LNil)
 	return 2
@@ -588,7 +538,7 @@ func (rt *luaRuntime) call(m model, key luaKey) (model, tea.Cmd, bool) {
 	cmd := tea.Batch(rt.cmds...)
 	rt.cmds = nil
 	if err != nil {
-		m.flash = luaErrText(err)
+		m.flash = luasandbox.ErrText(err)
 		return m, cmd, true
 	}
 	ret := L.Get(-1)
@@ -606,18 +556,4 @@ func luaFail(L *lua.LState, msg string) int {
 	L.Push(lua.LNil)
 	L.Push(lua.LString(msg))
 	return 2
-}
-
-// luaErrText drops the traceback, which does not fit the footer.
-func luaErrText(err error) string {
-	msg := err.Error()
-	if ae, ok := err.(*lua.ApiError); ok {
-		msg = ae.Object.String()
-	}
-	msg = strings.TrimSpace(msg)
-	// Syntax errors read "init.lua line:1(column:5) ...".
-	if !strings.HasPrefix(msg, "init.lua:") && !strings.HasPrefix(msg, "init.lua line:") {
-		msg = "init.lua: " + msg
-	}
-	return msg
 }

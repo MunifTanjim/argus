@@ -83,6 +83,10 @@ const deprecatedThemeKey = "appearance.palette"
 // set is argus.set(key, value).
 func (rt *luaRuntime) set(L *lua.LState) int {
 	key := L.CheckString(1)
+	// The node reads and checks the screen keys.
+	if strings.HasPrefix(key, "screen.") {
+		return 0
+	}
 	if err := rt.appearance.set(key, L.Get(2)); err != nil {
 		var w fallbackWarning
 		if errors.As(err, &w) {

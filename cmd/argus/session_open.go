@@ -50,7 +50,8 @@ resumed under the same agent session id. The argument is a session ID from
 				client.Close()
 				return fail(cmd, err)
 			}
-			if err := tui.RunSession(client, gatewayURL, s, cfg.TUI, cfg.LuaPath); err != nil {
+			dialLocal := func() (tui.Client, error) { return dialClient(ctx, cfg, "", cfg.Token, cfg.Socket, nil) }
+			if err := tui.RunSession(client, gatewayURL, s, cfg.TUI, cfg.LuaPath, dialLocal); err != nil {
 				return fail(cmd, err)
 			}
 			return nil
