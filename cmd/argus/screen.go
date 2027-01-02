@@ -591,6 +591,10 @@ func (sc *screenConn) fail(cmd *cobra.Command, err error) error {
 		name = screenNodeName(sc.c, sc.nodeID)
 	}
 	var nc *screenview.NotConnectedError
+	if kind, ok := api.ScreenUnsupportedKind(err); ok {
+		shell.StdErrF("argus: %s\n", api.ScreenUnsupportedText(kind, name))
+		return errSilent
+	}
 	switch {
 	case api.IsScreenNeedsDirect(err):
 		var reason string
@@ -613,13 +617,10 @@ func (sc *screenConn) fail(cmd *cobra.Command, err error) error {
 	return errSilent
 }
 
-// screenNodeName names the node for a message: nodeID when set, else the label
-// (or ID) of the only node the client knows, else "the node".
+// screenNodeName names the node for a message: the label (or ID) of nodeID,
+// or of the only node the client knows when nodeID is empty, else "the node".
 func screenNodeName(c screenClient, nodeID string) string {
-	if nodeID != "" {
-		return nodeID
-	}
-	if n := screenNode(c, ""); n.ID != "" {
+	if n := screenNode(c, nodeID); n.ID != "" {
 		return n.DisplayName()
 	}
 	return "the node"

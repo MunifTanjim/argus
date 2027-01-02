@@ -17,7 +17,7 @@ import (
 // makes the stream resync at a keyframe rather than fall behind.
 const screenQueue = 32
 
-var errScreenUnsupported = &api.RPCError{Code: api.CodeInvalidRequest, Message: "screens not supported on this node"}
+var errScreenUnsupported = api.ErrScreenUnsupported("")
 
 // screenBackend serves the targets of one screen kind. *sim.Manager is the
 // backend of the simulator kind.
@@ -53,7 +53,7 @@ func (d *Node) screenKind(kind string) (screenBackend, error) {
 	}
 	b := d.screens[kind]
 	if b == nil {
-		return nil, &api.RPCError{Code: api.CodeInvalidRequest, Message: kind + " screens not supported on this node"}
+		return nil, api.ErrScreenUnsupported(kind)
 	}
 	return b, nil
 }

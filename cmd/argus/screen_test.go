@@ -376,6 +376,18 @@ func TestScreenDirectHint(t *testing.T) {
 	}
 }
 
+// A node that serves no screens, or not the kind, is named by its label.
+func TestScreenUnsupportedNamesTheNode(t *testing.T) {
+	nodes := []api.NodeDescriptor{{ID: "n1", Online: true}, {ID: "n2", Label: "gamma", Online: true}}
+	for kind, want := range map[string]string{"": "argus: no screens on gamma\n", api.ScreenKindSimulator: "argus: no simulator screens on gamma\n"} {
+		stubScreen(t, &fakeScreenClient{listErr: api.ErrScreenUnsupported(kind), nodes: nodes})
+		_, stderr, err := runScreen(t, context.Background(), "list", "--node", "gamma")
+		if err == nil || stderr != want {
+			t.Fatalf("kind %q: err %v, stderr %q, want %q", kind, err, stderr, want)
+		}
+	}
+}
+
 // Without --node, the hint names the node when the client knows only one.
 func TestScreenDirectHintNamesTheOnlyNode(t *testing.T) {
 	hint := func(name string) string {

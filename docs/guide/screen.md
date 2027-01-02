@@ -171,6 +171,7 @@ The TUI reports these problems in the status line:
 | `screen sharing needs a direct link (Tailscale or SSH)` | The client reaches the node only through the gateway. A reason after the message says why the client has no direct link; `(local socket: <error>)` says that this machine's node did not answer. |
 | `screen failed: <node> is not connected`                | The client has no link to the node, for example because it is offline.  |
 | `no booted simulator on <node>`                         | Boot a device (for example `xcrun simctl boot <udid>`), then try again. |
+| `no simulator screens on <node>`                        | The node serves no simulators, for example because it is not a Mac. Pick another node with `--node`. |
 | `screen failed: <error>`                                | The node could not list or open the screen.                             |
 
 ## Agents on the Node

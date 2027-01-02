@@ -292,6 +292,39 @@ var (
 	ErrScreenNeedsCBOR   = &RPCError{Code: CodeInvalidRequest, Message: "screen requires CBOR"}
 )
 
+// screenUnsupported ends the reply of a node that serves no screens, or no
+// screens of a kind.
+const screenUnsupported = "screens not supported on this node"
+
+// ErrScreenUnsupported is the reply of a node that serves no screens of kind,
+// or no screens at all for an empty kind.
+func ErrScreenUnsupported(kind string) *RPCError {
+	msg := screenUnsupported
+	if kind != "" {
+		msg = kind + " " + msg
+	}
+	return &RPCError{Code: CodeInvalidRequest, Message: msg}
+}
+
+// ScreenUnsupportedKind reports whether err is an ErrScreenUnsupported reply,
+// and its kind: empty for a node that serves no screens at all.
+func ScreenUnsupportedKind(err error) (kind string, ok bool) {
+	rpcErr, isRPC := errors.AsType[*RPCError](err)
+	if !isRPC || rpcErr.Code != CodeInvalidRequest || !strings.HasSuffix(rpcErr.Message, screenUnsupported) {
+		return "", false
+	}
+	return strings.TrimSpace(strings.TrimSuffix(rpcErr.Message, screenUnsupported)), true
+}
+
+// ScreenUnsupportedText says, for people, that node serves no screens of kind,
+// or none at all for an empty kind.
+func ScreenUnsupportedText(kind, node string) string {
+	if kind == "" {
+		return "no screens on " + node
+	}
+	return "no " + kind + " screens on " + node
+}
+
 // IsScreenNeedsDirect reports whether err is ErrScreenNeedsDirect, as returned
 // locally or decoded from a reply.
 func IsScreenNeedsDirect(err error) bool {

@@ -536,7 +536,7 @@ func openScreenShare(c *ctx, n api.NodeInfo, kind string, want *api.ScreenTarget
 		}
 		res, err := list(probed)
 		if err != nil {
-			return screenShareOpenedMsg{err: err}
+			return screenShareOpenedMsg{err: err, label: label}
 		}
 		gone := shares.drop(nodeID, kind, res.Targets)
 		var ready []api.ScreenTarget
@@ -569,7 +569,7 @@ func openScreenShare(c *ctx, n api.NodeInfo, kind string, want *api.ScreenTarget
 		}
 		if !probed {
 			if res, err = list(true); err != nil {
-				return screenShareOpenedMsg{err: err, gone: goneName}
+				return screenShareOpenedMsg{err: err, label: label, gone: goneName}
 			}
 			i := slices.IndexFunc(res.Targets, func(x api.ScreenTarget) bool { return x.ID == t.ID && x.Ready() })
 			if i < 0 {
@@ -579,7 +579,7 @@ func openScreenShare(c *ctx, n api.NodeInfo, kind string, want *api.ScreenTarget
 		}
 		url, err := shares.open(cl, nodeID, t)
 		if err != nil {
-			return screenShareOpenedMsg{err: err, gone: goneName}
+			return screenShareOpenedMsg{err: err, label: label, gone: goneName}
 		}
 		msg.url, msg.started, msg.blocked, msg.openFailed = url, true, t.InputBlocked, screenShareOpenURL(url) != nil
 		return msg
@@ -591,6 +591,9 @@ func openScreenShare(c *ctx, n api.NodeInfo, kind string, want *api.ScreenTarget
 func screenShareErrFlash(err error, label string, localErr error) string {
 	var flash string
 	var nc *screenview.NotConnectedError
+	if kind, ok := api.ScreenUnsupportedKind(err); ok && label != "" {
+		return api.ScreenUnsupportedText(kind, label)
+	}
 	switch {
 	case api.IsScreenNeedsDirect(err):
 		flash = screenShareNeedsDirectFlash
