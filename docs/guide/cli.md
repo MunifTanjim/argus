@@ -114,6 +114,13 @@ A node that the client has no link to fails with:
 argus: node <node> is not connected: the node is offline
 ```
 
+A node that serves no screens, or none of the kind, fails with
+`argus: no screens on <node>` or `argus: no simulator screens on <node>`.
+
+The `session` and `screen` commands print the client's warnings, such as a
+direct link to another node that failed, only at log level `debug`. The
+command reports the failures that matter in its own errors.
+
 If this machine's socket has a node that fails to answer, a second line
 follows: `argus: the local node's socket failed: <error>`.
 

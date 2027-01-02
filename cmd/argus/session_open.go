@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -81,8 +84,18 @@ func humanClientFor(cmd *cobra.Command) (tui.Client, error) {
 	if err := applyLogLevel(cfg); err != nil {
 		return nil, err
 	}
+	quietClientLogs()
 	client, _, err := connectRunning(context.Background(), cmd, cfg)
 	return client, err
+}
+
+// quietClientLogs keeps the client's warnings, such as a failed direct link to
+// a node the command does not use, off a command's output below log level
+// debug. A command reports the failures that matter in its own errors.
+func quietClientLogs() {
+	if config.LogLevel.Level() > slog.LevelDebug {
+		log.SetOutput(io.Discard)
+	}
 }
 
 // pickSession resolves arg against the sessions that call lists.
