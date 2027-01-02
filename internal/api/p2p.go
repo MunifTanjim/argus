@@ -20,6 +20,13 @@ const (
 	ViaSSH     = "ssh"
 )
 
+// ViaDirect reports whether a link of kind via is a direct link: tcp or ssh.
+// The gateway relay, and no link (an empty via), are not. Only direct links
+// carry screen.* calls.
+func ViaDirect(via string) bool {
+	return via == ViaTCP || via == ViaSSH
+}
+
 // tokenNonceSize is the size of a token challenge nonce, before base64.
 const tokenNonceSize = 32
 

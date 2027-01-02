@@ -11,6 +11,8 @@ import (
 
 	"github.com/spf13/viper"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/MunifTanjim/argus/internal/api"
 )
 
 // Config is the resolved argus configuration. Precedence: flags > env > file > defaults.
@@ -34,6 +36,7 @@ type Config struct {
 	TUI       TUIConfig
 	MCP       MCPConfig
 	P2P       P2PConfig
+	Screen    ScreenConfig
 	// LuaPath is the init.lua to load; empty when config is off.
 	LuaPath string
 }
@@ -202,6 +205,30 @@ type P2PConfig struct {
 	Endpoints  map[string][]string
 	SSH        map[string]string
 	SSHCommand string
+}
+
+// ScreenConfig configures the screen kinds a node serves. It is not read from
+// config.yaml: FromViper fills it with DefaultScreenConfig, and the node
+// reads the screen.* keys of init.lua at start (node.LoadScreenConfig).
+type ScreenConfig struct {
+	Disabled bool
+	// Connectors names the active connector of each platform.
+	Connectors map[string]string
+	ServeSim   ServeSimConfig
+}
+
+// ServeSimConfig configures the serve-sim iOS connector.
+type ServeSimConfig struct {
+	Command []string // serve-sim launcher; the device UDID and flags are appended
+}
+
+// DefaultScreenConfig returns the screen settings every node uses: not
+// disabled, iOS through serve-sim, serve-sim 0.1.51 through npx.
+func DefaultScreenConfig() ScreenConfig {
+	return ScreenConfig{
+		Connectors: map[string]string{api.ScreenPlatformIOS: api.ScreenConnectorServeSim},
+		ServeSim:   ServeSimConfig{Command: []string{"npx", "-y", "serve-sim@0.1.51"}},
+	}
 }
 
 // Lock.Genesis is the base64 trust-log genesis this install is pinned to; "" = not configured (open/TOFU).
@@ -484,6 +511,7 @@ func FromViper(v *viper.Viper) Config {
 			SSH:        v.GetStringMapString("p2p.ssh"),
 			SSHCommand: v.GetString("p2p.ssh-command"),
 		},
+		Screen: DefaultScreenConfig(),
 	}
 }
 

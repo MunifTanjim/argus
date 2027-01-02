@@ -669,6 +669,9 @@ type NodeCapabilities struct {
 	CrossNodeOrch int `json:"cross_node_orch"`
 	// P2P reports whether the node accepts channel.opened and token.list.changed.
 	P2P bool `json:"p2p"`
+	// Screen lists the screen kinds the node can serve (screen.*), such as
+	// "simulator". An empty list means no screen support.
+	Screen []string `json:"screen,omitempty"`
 
 	// unknown keeps the keys this build does not know, so a gateway relays the
 	// capabilities of a newer node unchanged.
@@ -823,7 +826,27 @@ type CBORNegotiator interface {
 }
 
 // CBORMethods are the methods whose messages travel as CBOR frames once negotiated.
-var CBORMethods = map[string]bool{MethodTerminalOutput: true, MethodTerminalInput: true, MethodFileUpload: true}
+var CBORMethods = map[string]bool{
+	MethodTerminalOutput:   true,
+	MethodTerminalInput:    true,
+	MethodFileUpload:       true,
+	MethodScreenFrame:      true,
+	MethodScreenInput:      true,
+	MethodScreenScreenshot: true,
+}
+
+// LinkScopedMethods are the notifications that belong to one link, not to a
+// session: the node sends them unnumbered and out of the resume buffer, and
+// only the link they arrive on delivers them.
+var LinkScopedMethods = map[string]bool{
+	MethodScreenFrame:      true,
+	MethodScreenConfig:     true,
+	MethodScreenClosed:     true,
+	MethodScreenInputState: true,
+}
+
+// IsLinkScoped reports whether method is one of LinkScopedMethods.
+func IsLinkScoped(method string) bool { return LinkScopedMethods[method] }
 
 // ServerInfo carries server-wide metadata for a connected client: server version
 // and connected nodes. Served by the gateway.
@@ -883,6 +906,14 @@ type NodeInfo struct {
 	Label        string           `json:"label"`
 	Version      string           `json:"version"` // node's binary version
 	Capabilities NodeCapabilities `json:"capabilities"`
+}
+
+// DisplayName names n for people: its label, or its id without one.
+func (n NodeInfo) DisplayName() string {
+	if n.Label != "" {
+		return n.Label
+	}
+	return n.ID
 }
 
 // HostWakelockIndefinite is the HostWakelock.Until value for "until turned off".
@@ -1527,6 +1558,14 @@ type NodeDescriptor struct {
 	// P2PEndpoints are direct URLs the node accepts clients on. Gateway-forgeable:
 	// a hint for where to dial; the Noise handshake still authenticates the node.
 	P2PEndpoints []string `json:"p2p_endpoints,omitempty"`
+}
+
+// DisplayName names n for people: its label, or its id without one.
+func (n NodeDescriptor) DisplayName() string {
+	if n.Label != "" {
+		return n.Label
+	}
+	return n.ID
 }
 
 type NodesListResult struct {

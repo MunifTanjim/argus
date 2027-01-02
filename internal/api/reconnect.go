@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,8 +33,13 @@ type ReconnectingClient struct {
 	kick   chan struct{}
 
 	mu   sync.Mutex
-	peer *Peer // nil while disconnected
+	peer *Peer  // nil while disconnected
+	gen  uint64 // the live connection's number, for LinkID
 }
+
+// connSeq numbers the connections of every ReconnectingClient in the process,
+// so no two connections share a LinkID.
+var connSeq atomic.Uint64
 
 // NewReconnectingClient dials once (so startup failure surfaces immediately) and
 // then maintains the connection until Close.
@@ -70,6 +77,7 @@ func (c *ReconnectingClient) setPeer(conn net.Conn) {
 	go negotiateCBOR(p)
 	c.mu.Lock()
 	c.peer = p
+	c.gen = connSeq.Add(1)
 	c.mu.Unlock()
 }
 
@@ -161,6 +169,18 @@ func (c *ReconnectingClient) Reconnect() {
 
 // Quarantined is always false: the plaintext client never enforces trust-log locking.
 func (c *ReconnectingClient) Quarantined() bool { return false }
+
+// LinkID returns an identity of the live connection, unique in the process
+// and new on every reconnect, and false while disconnected. The connection reaches one node,
+// so nodeID is ignored.
+func (c *ReconnectingClient) LinkID(string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.peer == nil {
+		return "", false
+	}
+	return strconv.FormatUint(c.gen, 10), true
+}
 
 // Call routes to the live peer, erroring promptly when disconnected rather than blocking.
 func (c *ReconnectingClient) Call(method string, params, out any) error {

@@ -154,6 +154,31 @@ func TestDropSignalCarriesKinds(t *testing.T) {
 	waitIdle(t, &s)
 }
 
+// A dropped screen notification records nothing, so it sends no signal and
+// costs the consumer no refetch.
+func TestDroppedScreenNotificationRecordsNothing(t *testing.T) {
+	for _, method := range []string{MethodScreenFrame, MethodScreenConfig, MethodScreenInputState, MethodScreenClosed} {
+		var d EventsDropped
+		d.Add(Notification{Method: method})
+		if !d.Empty() || d.Count != 0 {
+			t.Errorf("a dropped %s records %+v", method, d)
+		}
+	}
+	events := make(chan Notification, 1)
+	done := make(chan struct{})
+	defer close(done)
+	var s DropSignal
+	events <- Notification{Method: MethodSessionEvent}
+	s.Dropped(Notification{Method: MethodScreenFrame}, events, done)
+	recvEvent(t, events)
+	waitIdle(t, &s)
+	select {
+	case n := <-events:
+		t.Fatalf("a dropped screen.frame sent %s %s", n.Method, n.Params)
+	default:
+	}
+}
+
 // A dropped signal passes what it carried on to the next one.
 func TestDropSignalKeepsTheKindsOfADroppedSignal(t *testing.T) {
 	events := make(chan Notification, 1)

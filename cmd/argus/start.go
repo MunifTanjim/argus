@@ -33,6 +33,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/selfupgrade"
 	"github.com/MunifTanjim/argus/internal/tailnet"
 	"github.com/MunifTanjim/argus/internal/tunnel"
+	"github.com/MunifTanjim/argus/internal/util"
 )
 
 // Run topology. --mode is authoritative when set; an empty --mode infers from
@@ -181,6 +182,18 @@ func runStart(ctx context.Context, stop context.CancelFunc, cmd *cobra.Command, 
 			logger.Scoped("p2p").Warn("p2p.advertise is set without p2p.listen; announcing no direct endpoints")
 		}
 		d.SetTailnet(tn)
+		// No connector can run on this host, so the platform stays off
+		// whatever init.lua says: skip reading it. argus config validate
+		// still checks the settings.
+		screenCfg := cfg.Screen
+		if node.ScreenHostSupported() {
+			var errs []string
+			screenCfg, errs = loadScreenSettings(cfg.LuaPath, cfg.Screen, screenSettingsTimeout, node.LoadScreenConfig)
+			for _, e := range errs {
+				logger.Scoped("node").Error("screen: bad init.lua; every screen setting uses its default", "err", e)
+			}
+		}
+		d.EnableScreen(screenCfg) // before connectGateway: identify sends caps
 		// Listen first, so the first uplink announces the addresses that bound.
 		if len(cfg.P2P.Listen) > 0 {
 			d.ListenP2P(ctx, cfg.P2P.Listen)
@@ -639,4 +652,27 @@ func setupManagedChild(parent io.Reader, stop context.CancelFunc, watch bool) {
 	if watch {
 		go watchParent(parent, stop)
 	}
+}
+
+// screenSettingsTimeout bounds the node's read of init.lua at start. The
+// loader's own limit counts only Lua instructions, not a read or a large
+// allocation that stalls.
+const screenSettingsTimeout = 3 * time.Second
+
+// loadScreenSettings runs load in a goroutine and returns its screen config
+// and errors. If load takes longer than timeout, it returns defaults and an
+// error, and leaves the goroutine to finish on its own.
+func loadScreenSettings(path string, defaults config.ScreenConfig, timeout time.Duration, load func(string, config.ScreenConfig) (config.ScreenConfig, node.ScreenConfigErrors)) (config.ScreenConfig, []string) {
+	type result struct {
+		cfg  config.ScreenConfig
+		errs []string
+	}
+	r, err := util.CallWithin(context.Background(), timeout, func(context.Context) (result, error) {
+		cfg, errs := load(path, defaults)
+		return result{cfg, errs.All()}, nil
+	})
+	if err != nil {
+		return defaults, []string{fmt.Sprintf("init.lua: reading the screen settings took longer than %v", timeout)}
+	}
+	return r.cfg, r.errs
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
 	"github.com/MunifTanjim/argus/internal/transcript"
+	"github.com/MunifTanjim/argus/internal/util"
 )
 
 // interactionSig identifies a pending interaction across registry updates, as
@@ -248,7 +249,7 @@ func (d *Node) turnEnded(ctx context.Context, s session.Session, link api.Link) 
 	if !ok {
 		return
 	}
-	view, err := callWithin(ctx, orchCallTimeout, func(context.Context) (transcript.TranscriptView, error) {
+	view, err := util.CallWithin(ctx, orchCallTimeout, func(context.Context) (transcript.TranscriptView, error) {
 		return d.transcriptView(s)
 	})
 	if err != nil {

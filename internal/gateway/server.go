@@ -486,6 +486,10 @@ func (s *Server) logger() *slog.Logger {
 	return discardLog
 }
 
+// relayScreenReason is the drop reason for a channel that carried screen
+// traffic; forwardFrame logs it at warn.
+const relayScreenReason = "screen traffic is not allowed on the relay"
+
 // relayQueueDepth bounds a channel's per-direction pump queue. On overflow the
 // channel is torn down (a dropped Noise record would desync the AEAD counter),
 // isolated from other channels.
@@ -554,24 +558,45 @@ func (s *Server) dropChannel(chanID, reason string) {
 // dropChannelOn is dropChannel with uplinkGone: the node uplink closed or was
 // replaced, which the roster reports to clients on its own.
 func (s *Server) dropChannelOn(chanID, reason string, uplinkGone bool) {
-	s.relayMu.Lock()
-	ch, ok := s.channels[chanID]
-	if ok {
-		delete(s.channels, chanID)
-	}
-	s.relayMu.Unlock()
-	if ok {
-		ch.stopOnce.Do(func() { close(ch.stop) })
+	if ch := s.takeChannel(chanID); ch != nil {
 		s.logger().Info("relay channel dropped", "chan", chanID, "reason", reason)
-		// Both ends hold per-channel state that only they can free: the node its
-		// event stream and transcript pollers, the opener its channel to the node.
-		// Fails harmlessly on the end whose uplink is what closed. A client opener
-		// is not told of an uplink drop: the roster's offline event already makes
-		// it drop the channel, and a reopen on this notice would race it.
-		go func() { _ = ch.node.Notify(api.MethodRelayClosed, api.RelayCloseParams{ChanID: chanID}) }()
-		if ch.fromNode || !uplinkGone {
-			go func() { _ = ch.client.Notify(api.MethodRelayClosed, api.RelayCloseParams{ChanID: chanID}) }()
-		}
+		s.closeChannel(ch, uplinkGone)
+	}
+}
+
+// takeChannel removes and returns the channel chanID, or nil when it is gone.
+func (s *Server) takeChannel(chanID string) *relayChannel {
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	ch := s.channels[chanID]
+	delete(s.channels, chanID)
+	return ch
+}
+
+// takeCurrentChannel removes ch and reports true only while it is still the
+// channel of its id, so a newer channel that reuses the id stays.
+func (s *Server) takeCurrentChannel(ch *relayChannel) bool {
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	if s.channels[ch.chanID] != ch {
+		return false
+	}
+	delete(s.channels, ch.chanID)
+	return true
+}
+
+// closeChannel stops a channel takeChannel removed and tells its ends.
+func (s *Server) closeChannel(ch *relayChannel, uplinkGone bool) {
+	ch.stopOnce.Do(func() { close(ch.stop) })
+	// Both ends hold per-channel state that only they can free: the node its
+	// event stream and transcript pollers, the opener its channel to the node.
+	// Fails harmlessly on the end whose uplink is what closed. A client opener
+	// is not told of an uplink drop: the roster's offline event already makes
+	// it drop the channel, and a reopen on this notice would race it.
+	chanID := ch.chanID
+	go func() { _ = ch.node.Notify(api.MethodRelayClosed, api.RelayCloseParams{ChanID: chanID}) }()
+	if ch.fromNode || !uplinkGone {
+		go func() { _ = ch.client.Notify(api.MethodRelayClosed, api.RelayCloseParams{ChanID: chanID}) }()
 	}
 }
 
@@ -620,6 +645,16 @@ func (s *Server) forwardFrame(src *api.Peer, f api.RelayFrame) {
 	s.relayMu.Lock()
 	ch := s.channels[f.Route.ChanID]
 	s.relayMu.Unlock()
+	// Screen traffic needs a direct link. The method is in the clear even on an
+	// encrypted channel, but one frame cannot be dropped without breaking the
+	// sealed stream, so the whole channel goes.
+	if ch != nil && (src == ch.client || src == ch.node) && api.IsScreenMethod(f.Method) {
+		if s.takeCurrentChannel(ch) {
+			s.logger().Warn("relay channel dropped", "chan", ch.chanID, "reason", relayScreenReason)
+			s.closeChannel(ch, false)
+		}
+		return
+	}
 	switch {
 	case ch == nil:
 	case src == ch.client:

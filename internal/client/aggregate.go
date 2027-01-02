@@ -75,6 +75,13 @@ var nodeAddressed = map[string]bool{
 	api.MethodHostInfo:                  true,
 	api.MethodHostSetWakelock:           true,
 	api.MethodHostCompleteDir:           true,
+	api.MethodScreenList:                true,
+	api.MethodScreenStart:               true,
+	api.MethodScreenStop:                true,
+	api.MethodScreenScreenshot:          true,
+	api.MethodScreenOpen:                true,
+	api.MethodScreenInput:               true,
+	api.MethodScreenClose:               true,
 }
 
 // serverAddressed methods go to the node named by node_id, or to the gateway

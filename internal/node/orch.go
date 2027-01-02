@@ -17,6 +17,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/orch"
 	"github.com/MunifTanjim/argus/internal/registry"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/util"
 )
 
 const (
@@ -44,29 +45,6 @@ var errPaneBusy = errors.New("pane busy")
 // orchCallTimeout bounds each agent call of an orch pass: a delivery, or a
 // transcript read. A variable so tests can shorten it.
 var orchCallTimeout = 15 * time.Second
-
-// callWithin runs fn with a deadline of d. It returns when fn does or when the
-// deadline passes; a fn that ignores its context keeps running on its own.
-func callWithin[T any](ctx context.Context, d time.Duration, fn func(context.Context) (T, error)) (T, error) {
-	ctx, cancel := context.WithTimeout(ctx, d)
-	defer cancel()
-	type result struct {
-		v   T
-		err error
-	}
-	done := make(chan result, 1)
-	go func() {
-		v, err := fn(ctx)
-		done <- result{v, err}
-	}()
-	select {
-	case r := <-done:
-		return r.v, r.err
-	case <-ctx.Done():
-		var zero T
-		return zero, ctx.Err()
-	}
-}
 
 // SetOrchStore with nil disables orch.* and message.*. Call before Run.
 func (d *Node) SetOrchStore(s *orch.Store) {
@@ -597,7 +575,7 @@ func (d *Node) orchDeliver(ctx context.Context, snap []session.Session) {
 		go func() {
 			defer func() { <-sem; wg.Done() }()
 			// One deadline covers the pane check and the delivery.
-			_, results[i] = callWithin(ctx, orchCallTimeout, func(ctx context.Context) (struct{}, error) {
+			_, results[i] = util.CallWithin(ctx, orchCallTimeout, func(ctx context.Context) (struct{}, error) {
 				if j.s.Input == session.InputPane && d.paneBusy(ctx, j.s) {
 					return struct{}{}, errPaneBusy
 				}

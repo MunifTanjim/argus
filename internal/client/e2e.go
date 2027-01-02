@@ -44,8 +44,11 @@ const heldNoteOverhead = 64
 const upgradeCallTimeout = selfupgrade.Timeout + time.Minute
 
 func callTimeoutFor(method string) time.Duration {
-	if method == api.MethodServerUpgrade {
+	switch method {
+	case api.MethodServerUpgrade:
 		return upgradeCallTimeout
+	case api.MethodScreenOpen, api.MethodScreenStart:
+		return api.ScreenStartTimeout
 	}
 	return callTimeout
 }
@@ -107,13 +110,19 @@ type nodeChan struct {
 	// dead is set, under mu, on a dropped direct link still the node's while
 	// the relay is retried: the node has no link.
 	dead bool
+	// seq numbers the link among every link of the process, for LinkID.
+	seq uint64
 }
+
+// linkSeq numbers the links, so a replaced link never shares a LinkID with
+// the link it replaced.
+var linkSeq atomic.Uint64
 
 // newNodeChan returns a link to nodeID whose identity key is pub, with init
 // for its Noise handshake (nil without one). A standby link holds its
 // notifications until switchLink settles it.
 func newNodeChan(nd api.NodeDescriptor, standby bool, pub []byte, init *e2e.Initiator) *nodeChan {
-	nc := &nodeChan{nodeID: nd.ID, standby: standby, hold: noteHold{on: standby}, identityPub: bytes.Clone(pub), init: init, hs: make(chan error, 1)}
+	nc := &nodeChan{seq: linkSeq.Add(1), nodeID: nd.ID, standby: standby, hold: noteHold{on: standby}, identityPub: bytes.Clone(pub), init: init, hs: make(chan error, 1)}
 	nc.desc.Store(&nd)
 	nc.sess.Store(&nodeSession{})
 	return nc
@@ -691,34 +700,46 @@ func (m *E2EClient) Connect() error {
 	return nil
 }
 
+// NodeIneligible is why the client opens no channel to nd, the roster entry
+// of a node, or "" when it opens one. openIfEligible skips nd for the same
+// reasons.
+func (m *E2EClient) NodeIneligible(nd api.NodeDescriptor) string {
+	if m.gate.Tripped() {
+		return "this device is not pinned to the network's trust log: run argus lock pin"
+	}
+	if !nd.Online {
+		return "the node is offline" // within grace: no live relay peer, relay.open would fail
+	}
+	if nd.IdentityPubKey == "" {
+		if !m.plaintext {
+			return "the node has no identity key" // cannot open an E2E channel to it
+		}
+		return ""
+	}
+	pub, err := base64.StdEncoding.DecodeString(nd.IdentityPubKey)
+	if err != nil {
+		return "the node's identity key is invalid" // fail-closed
+	}
+	if m.trust != nil && !m.trust.Disabled() && !m.trust.DeviceAuthorized(pub) {
+		return "the node is not authorized in the trust log" // silent exclusion (fail-closed)
+	}
+	if m.selfUnauthorized() && !nd.LockDisabled {
+		return "this device is not authorized in the trust log" // the node would drop our handshake
+	}
+	return ""
+}
+
 // openIfEligible opens a channel to nd unless it is offline, keyless, or (in
 // locked mode) unauthorized — the silent-skip cases are not errors. Returns the
 // open error otherwise.
 func (m *E2EClient) openIfEligible(nd api.NodeDescriptor) error {
-	if m.gate.Tripped() {
+	if m.NodeIneligible(nd) != "" {
 		return nil
 	}
-	if !nd.Online {
-		return nil // offline within-grace node: no live relay peer, relay.open would fail
-	}
+	// plaintext without a key: pub stays nil and is ignored by openRelay.
 	var pub []byte
-	if nd.IdentityPubKey == "" {
-		if !m.plaintext {
-			return nil // no key: cannot open an E2E channel to this node
-		}
-		// plaintext: no Noise key needed; pub stays nil and is ignored by openRelay
-	} else {
-		var err error
-		pub, err = base64.StdEncoding.DecodeString(nd.IdentityPubKey)
-		if err != nil {
-			return nil // bad key: skip (fail-closed; also can't open a channel anyway)
-		}
-		if m.trust != nil && !m.trust.Disabled() && !m.trust.DeviceAuthorized(pub) {
-			return nil // unauthorized node: silent exclusion (fail-closed)
-		}
-		if m.selfUnauthorized() && !nd.LockDisabled {
-			return nil // the node would drop our handshake
-		}
+	if nd.IdentityPubKey != "" {
+		pub, _ = base64.StdEncoding.DecodeString(nd.IdentityPubKey)
 	}
 	// A node's link is registered only once its handshake finishes, so the
 	// in-flight map is what keeps a roster event landing mid-handshake from opening
@@ -1118,6 +1139,17 @@ func (m *E2EClient) deliverNote(nc *nodeChan, n api.Notification) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if nc.retired.Load() {
+		return
+	}
+	if n.Seq == 0 && api.IsLinkScoped(n.Method) {
+		// Unnumbered and out of the resume buffer: no part of the session,
+		// so never held, and only the node's link delivers them.
+		m.mu.Lock()
+		current := m.linkLocked(nc.nodeID) == nc
+		m.mu.Unlock()
+		if current {
+			m.emitNote(nc, n)
+		}
 		return
 	}
 	switch s.accept(n) {
@@ -1969,6 +2001,9 @@ func (m *E2EClient) routeByNode(method string, raw json.RawMessage, out any) err
 			return &api.RPCError{Code: api.CodeInvalidRequest, Message: method + " requires node_id"}
 		}
 	}
+	if api.IsScreenMethod(method) && !api.ViaDirect(m.nodeVia(nodeID)) {
+		return api.ErrScreenNeedsDirect
+	}
 	if method == api.MethodTerminalCreate {
 		var t api.Terminal
 		if err := m.callNode(nodeID, method, raw, &t); err != nil {
@@ -1989,6 +2024,18 @@ func (m *E2EClient) routeByNode(method string, raw json.RawMessage, out any) err
 		return assign(out, page)
 	}
 	return m.callNodeComposite(nodeID, method, raw, out)
+}
+
+// nodeVia returns the via of nodeID's live link, or "" when it has none. An
+// empty via (the node is opening or gone) refuses screen calls on purpose,
+// rather than waiting for a link that may turn out to be the relay.
+func (m *E2EClient) nodeVia(nodeID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if nc := m.linkLocked(nodeID); nc != nil && !nc.dead {
+		return nc.via
+	}
+	return ""
 }
 
 func (m *E2EClient) soleNode() string {
@@ -2129,6 +2176,12 @@ func (m *E2EClient) callCounted(nc *nodeChan, method string, params, out any, in
 	defer nc.calls.end()
 	if sent == nil {
 		sent = func(error) {}
+	}
+	// routeByNode checked the node's link earlier; the link this call picked
+	// may have fallen back to the relay since.
+	if api.IsScreenMethod(method) && !api.ViaDirect(nc.via) {
+		sent(api.ErrScreenNeedsDirect)
+		return api.ErrScreenNeedsDirect
 	}
 	if nc.via == api.ViaSSH {
 		return m.callSSH(nc, method, params, out, inline, sent)

@@ -659,20 +659,6 @@ func TestStuckDeliveryDoesNotBlockOthers(t *testing.T) {
 	}
 }
 
-func TestCallWithinReturnsOnTimeout(t *testing.T) {
-	start := time.Now()
-	_, err := callWithin(t.Context(), 50*time.Millisecond, func(ctx context.Context) (int, error) {
-		select {}
-	})
-	if err == nil || time.Since(start) > time.Second {
-		t.Fatalf("err = %v after %s", err, time.Since(start))
-	}
-	v, err := callWithin(t.Context(), time.Second, func(context.Context) (int, error) { return 7, nil })
-	if err != nil || v != 7 {
-		t.Fatalf("v = %d err = %v", v, err)
-	}
-}
-
 func TestHoldStartsWhenTheDeliveryEnds(t *testing.T) {
 	d, _ := deliverNode(t)
 	d.deliverFn = func(context.Context, session.Session, string) error {

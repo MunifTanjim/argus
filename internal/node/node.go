@@ -129,6 +129,9 @@ type Node struct {
 
 	caps api.NodeCapabilities // what this node supports (e.g. spawn = tmux present)
 
+	screens       map[string]screenBackend // by screen kind; nil when the node serves no screens
+	screenStreams screenStreams            // screen.open streams per link
+
 	wakelock *host.Wakelock
 
 	log *slog.Logger // operational logging; discards by default (see SetLogger)
@@ -975,6 +978,7 @@ func (d *Node) Run(ctx context.Context, socketPath string) error {
 	defer d.bg.Stop() // before the discoverers close: rescans use them
 	defer d.scripts.Close()
 	defer d.dropAllTerms()
+	defer d.closeScreens() // deferred last so it runs first, before the other cleanups
 	d.log.Info("serving local API", "socket", socketPath)
 	d.wakelock.SetLogger(d.log)
 	d.wakelock.Restore()

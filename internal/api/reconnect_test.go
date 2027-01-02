@@ -323,3 +323,60 @@ func TestReconnectingClientSignalsDroppedEvents(t *testing.T) {
 	}
 	waitNotify(t, c, MethodEventsDropped)
 }
+
+func TestReconnectLinkID(t *testing.T) {
+	srv := newFlapSrv(t)
+	dial := func(ctx context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", srv.socket)
+	}
+	c, err := NewReconnectingClient(context.Background(), dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	waitNotify(t, c, "hello")
+	id1, ok := c.LinkID("any")
+	if !ok || id1 == "" {
+		t.Fatalf("LinkID = %q, %v", id1, ok)
+	}
+	if id, _ := c.LinkID(""); id != id1 {
+		t.Fatalf("LinkID depends on the node: %q vs %q", id, id1)
+	}
+	srv.stop()
+	if recvState(t, c) {
+		t.Fatal("expected disconnected state")
+	}
+	if id, ok := c.LinkID(""); ok {
+		t.Fatalf("LinkID while disconnected = %q, true", id)
+	}
+	srv.start(t)
+	c.Reconnect()
+	if !recvState(t, c) {
+		t.Fatal("expected reconnected state")
+	}
+	if id2, ok := c.LinkID(""); !ok || id2 == id1 {
+		t.Fatalf("LinkID after reconnect = %q, %v; before %q", id2, ok, id1)
+	}
+}
+
+func TestReconnectLinkIDUnique(t *testing.T) {
+	srv := newFlapSrv(t)
+	dial := func(ctx context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", srv.socket)
+	}
+	a, err := NewReconnectingClient(context.Background(), dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := NewReconnectingClient(context.Background(), dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	ida, _ := a.LinkID("")
+	idb, _ := b.LinkID("")
+	if ida == "" || ida == idb {
+		t.Fatalf("two clients report link ids %q and %q", ida, idb)
+	}
+}
