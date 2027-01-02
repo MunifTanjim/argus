@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/MunifTanjim/argus/internal/api"
+	"github.com/MunifTanjim/argus/internal/registry"
+	"github.com/MunifTanjim/argus/internal/session"
 )
 
 func requireScreenNeedsDirect(t *testing.T, err error) {
@@ -234,5 +236,68 @@ func TestUnnumberedScreenNoteOnResumableLink(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "notifications lost") {
 		t.Fatalf("logged a gap: %s", logs.String())
+	}
+}
+
+// noEvent fails when c delivers a method event within wait.
+func noEvent(t *testing.T, c *E2EClient, method string, wait time.Duration) {
+	t.Helper()
+	for _, n := range drainEvents(c, wait) {
+		if n.Method == method {
+			t.Fatalf("%s delivered while inline ran", method)
+		}
+	}
+}
+
+// CallInline runs inline with the reply on a tcp link, and the link delivers
+// no later notification until inline returns.
+func TestCallInlineOrdersReplyOnTCP(t *testing.T) {
+	s := connectP2P(t, true, nil)
+	s.c.SetP2POptions(P2POptions{Enabled: true, dialable: alwaysDialable})
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "n1", Via: "tcp"})
+	drainEvents(s.c, 100*time.Millisecond)
+
+	ran := false
+	err := s.c.CallInline(api.MethodScreenList, api.ScreenListParams{NodeID: "n1"}, nil, func(err error) {
+		ran = err == nil
+		s.d.notify(api.MethodScreenFrame, map[string]any{"screen_id": "s1"})
+		noEvent(t, s.c, api.MethodScreenFrame, 100*time.Millisecond)
+	})
+	if err != nil || !ran {
+		t.Fatalf("CallInline: err %v, inline ran %v", err, ran)
+	}
+	awaitEvent(t, s.c, api.MethodScreenFrame, func(json.RawMessage) bool { return true })
+}
+
+// CallInline runs inline with the reply's error on an ssh link, and the link
+// delivers no later notification until inline returns.
+func TestCallInlineOrdersReplyOnSSH(t *testing.T) {
+	s := startSSHFleet(t, "ssh-node", "ssh-node", false)
+	installFakeSSH(t, map[string]string{"u@box": s.sock})
+	s.c.SetP2POptions(P2POptions{Enabled: true, SSH: map[string]string{"ssh-node": "ssh://u@box:2222"}})
+	awaitPath(t, s.c.Paths(), NodePath{NodeID: "ssh-node", Via: "ssh"})
+	drainEvents(s.c, 100*time.Millisecond)
+
+	// The node serves no screens, so it replies with an error.
+	var inlineErr error
+	err := s.c.CallInline(api.MethodScreenList, api.ScreenListParams{NodeID: "ssh-node"}, nil, func(err error) {
+		inlineErr = err
+		s.n.Registry().ApplyHook(registry.HookUpdate{
+			Agent: "claude", Server: session.TmuxServerDefault, PaneID: "%11",
+			AgentSessionID: "late-session", Status: session.StatusIdle,
+		})
+		noEvent(t, s.c, api.MethodSessionEvent, 100*time.Millisecond)
+	})
+	if _, ok := api.ScreenUnsupportedKind(err); !ok || inlineErr != err {
+		t.Fatalf("err %v, inline err %v, want the node's unsupported error in both", err, inlineErr)
+	}
+	awaitAddedSession(t, s.c, "ssh-node", "late-session")
+}
+
+func TestCallInlineRefusesOtherMethods(t *testing.T) {
+	s := connectP2P(t, true, nil)
+	err := s.c.CallInline(api.MethodSessionsList, nil, nil, func(error) { t.Error("inline ran") })
+	if err == nil || s.d.callCount(api.MethodSessionsList) != 0 {
+		t.Fatalf("err %v, want a refusal before any call", err)
 	}
 }

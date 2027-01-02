@@ -26,6 +26,13 @@ type screenFakeClient struct {
 	listErr error
 }
 
+// CallInline is Call, with inline run on its result.
+func (c *screenFakeClient) CallInline(method string, params, out any, inline func(error)) error {
+	err := c.Call(method, params, out)
+	inline(err)
+	return err
+}
+
 func (c *screenFakeClient) Call(method string, params, out any) error {
 	_ = c.viasClient.Call(method, params, out)
 	if method == api.MethodScreenList {
@@ -152,7 +159,7 @@ func TestScreenKeyOpensBridge(t *testing.T) {
 		urls := stubBrowser(t)
 		var tg api.ScreenTarget
 		newBridge := m.screenShares.newBridge
-		m.screenShares.newBridge = func(c screenview.Caller, nodeID string, t api.ScreenTarget, link screenview.Link) screenShareBridge {
+		m.screenShares.newBridge = func(c screenview.InlineCaller, nodeID string, t api.ScreenTarget, link screenview.Link) screenShareBridge {
 			tg = t
 			return newBridge(c, nodeID, t, link)
 		}
@@ -220,7 +227,7 @@ func TestScreenKeyReuseFlagsLatestInputState(t *testing.T) {
 			m, _ := screenNodeModel(t, api.ViaTCP, true,
 				api.ScreenTarget{Kind: api.ScreenKindSimulator, ID: "U1", State: api.ScreenStateOn, InputBlocked: c.listBlocked})
 			b := &stateBridge{}
-			m.screenShares.newBridge = func(screenview.Caller, string, api.ScreenTarget, screenview.Link) screenShareBridge { return b }
+			m.screenShares.newBridge = func(screenview.InlineCaller, string, api.ScreenTarget, screenview.Link) screenShareBridge { return b }
 			stubBrowser(t)
 			m = pressScreen(m)
 			if c.bridge != nil {
@@ -279,7 +286,7 @@ func TestScreenKeyReplacesBridgeOfStoppedTarget(t *testing.T) {
 	m, c := screenNodeModel(t, api.ViaTCP, true, booted)
 	var bridges []*closeBridge
 	var opened []string
-	m.screenShares.newBridge = func(_ screenview.Caller, _ string, tg api.ScreenTarget, _ screenview.Link) screenShareBridge {
+	m.screenShares.newBridge = func(_ screenview.InlineCaller, _ string, tg api.ScreenTarget, _ screenview.Link) screenShareBridge {
 		b := &closeBridge{url: "http://127.0.0.1:1/?t=" + tg.ID, closed: make(chan struct{})}
 		bridges = append(bridges, b)
 		opened = append(opened, tg.ID)
@@ -387,7 +394,7 @@ func TestScreenLinksRecheck(t *testing.T) {
 	m, _ := screenNodeModel(t, api.ViaTCP, true, booted)
 	stubBrowser(t)
 	b := &countingBridge{}
-	m.screenShares.newBridge = func(screenview.Caller, string, api.ScreenTarget, screenview.Link) screenShareBridge { return b }
+	m.screenShares.newBridge = func(screenview.InlineCaller, string, api.ScreenTarget, screenview.Link) screenShareBridge { return b }
 	m, cmd := upd(m, cmdMsg(nodeKeys.Screen.name))
 	msgs := execCmd(cmd)
 	if len(msgs) != 1 {
@@ -465,7 +472,7 @@ func TestScreenBridgesDeliverToOwner(t *testing.T) {
 	defer s.close()
 	var calls []string
 	fakes := map[string]*streamBridge{"n1": {stream: "a", calls: &calls}, "n2": {stream: "b", calls: &calls}}
-	s.newBridge = func(_ screenview.Caller, nodeID string, _ api.ScreenTarget, _ screenview.Link) screenShareBridge {
+	s.newBridge = func(_ screenview.InlineCaller, nodeID string, _ api.ScreenTarget, _ screenview.Link) screenShareBridge {
 		return fakes[nodeID]
 	}
 	c := &screenFakeClient{viasClient: viasClient{vias: map[string]string{"n1": api.ViaTCP, "n2": api.ViaTCP}}}
@@ -554,7 +561,7 @@ func TestScreenBridgesOpenConcurrent(t *testing.T) {
 	defer s.close()
 	var mu sync.Mutex
 	made := 0
-	s.newBridge = func(c screenview.Caller, nodeID string, tg api.ScreenTarget, link screenview.Link) screenShareBridge {
+	s.newBridge = func(c screenview.InlineCaller, nodeID string, tg api.ScreenTarget, link screenview.Link) screenShareBridge {
 		mu.Lock()
 		made++
 		mu.Unlock()
@@ -599,7 +606,7 @@ func TestScreenBridgesOpenPassesTheClientLink(t *testing.T) {
 	s := newScreenShareBridges()
 	defer s.close()
 	var link screenview.Link
-	s.newBridge = func(c screenview.Caller, nodeID string, tg api.ScreenTarget, l screenview.Link) screenShareBridge {
+	s.newBridge = func(c screenview.InlineCaller, nodeID string, tg api.ScreenTarget, l screenview.Link) screenShareBridge {
 		link = l
 		return screenview.NewBridge(c, nodeID, tg.Kind, tg.ID, l)
 	}
@@ -745,7 +752,7 @@ func screenKindsNode(t *testing.T, kinds []string, devices ...api.ScreenTarget) 
 	m.nodeInfo[0].Capabilities.Screen = kinds
 	var tg api.ScreenTarget
 	newBridge := m.screenShares.newBridge
-	m.screenShares.newBridge = func(c screenview.Caller, nodeID string, t api.ScreenTarget, link screenview.Link) screenShareBridge {
+	m.screenShares.newBridge = func(c screenview.InlineCaller, nodeID string, t api.ScreenTarget, link screenview.Link) screenShareBridge {
 		tg = t
 		return newBridge(c, nodeID, t, link)
 	}
@@ -1048,6 +1055,12 @@ func newScreenLocalClient(identity string, devices ...api.ScreenTarget) *screenL
 	}
 }
 
+func (c *screenLocalClient) CallInline(method string, params, out any, inline func(error)) error {
+	err := c.Call(method, params, out)
+	inline(err)
+	return err
+}
+
 func (c *screenLocalClient) Call(method string, params, out any) error {
 	if method == api.MethodNodeIdentify {
 		if p, ok := out.(*api.IdentifyResult); ok {
@@ -1093,7 +1106,7 @@ func TestScreenLocalNodeThroughGatewayUsesSocket(t *testing.T) {
 	b := &notifiedBridge{got: make(chan api.Notification, 1)}
 	var link screenview.Link
 	var caller screenview.Caller
-	m.screenShares.newBridge = func(c screenview.Caller, _ string, _ api.ScreenTarget, l screenview.Link) screenShareBridge {
+	m.screenShares.newBridge = func(c screenview.InlineCaller, _ string, _ api.ScreenTarget, l screenview.Link) screenShareBridge {
 		caller, link = c, l
 		return b
 	}
@@ -1419,7 +1432,7 @@ func targetPicker(t *testing.T, m model) choicePicker {
 func recordBridges(m model) (*[]*closeBridge, *[]string) {
 	var bridges []*closeBridge
 	var opened []string
-	m.screenShares.newBridge = func(_ screenview.Caller, _ string, tg api.ScreenTarget, _ screenview.Link) screenShareBridge {
+	m.screenShares.newBridge = func(_ screenview.InlineCaller, _ string, tg api.ScreenTarget, _ screenview.Link) screenShareBridge {
 		b := &closeBridge{url: "http://127.0.0.1:1/?t=" + tg.ID, closed: make(chan struct{})}
 		bridges = append(bridges, b)
 		opened = append(opened, tg.ID)

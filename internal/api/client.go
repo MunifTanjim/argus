@@ -82,6 +82,11 @@ func (c *Client) Call(method string, params, out any) error {
 	return c.peer.Call(method, params, out)
 }
 
+// CallInline is Call with inline run in reply order (see Peer.CallInline).
+func (c *Client) CallInline(method string, params, out any, inline func(error)) error {
+	return c.peer.CallInline(method, params, out, inline)
+}
+
 // CallContext is Call bounded by ctx: on cancel or deadline it abandons the request
 // and closes the connection so the peer does not serve a stale response.
 func (c *Client) CallContext(ctx context.Context, method string, params, out any) error {

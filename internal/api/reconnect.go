@@ -191,6 +191,15 @@ func (c *ReconnectingClient) Call(method string, params, out any) error {
 	return p.Call(method, params, out)
 }
 
+// CallInline is Call with inline run in reply order (see Peer.CallInline).
+func (c *ReconnectingClient) CallInline(method string, params, out any, inline func(error)) error {
+	p := c.currentPeer()
+	if p == nil {
+		return errors.New("api: disconnected")
+	}
+	return p.CallInline(method, params, out, inline)
+}
+
 // Close stops reconnecting and terminates the current connection.
 func (c *ReconnectingClient) Close() error {
 	c.cancel()

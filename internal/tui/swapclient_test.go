@@ -7,6 +7,7 @@ import (
 
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/client"
+	"github.com/MunifTanjim/argus/internal/screenview"
 )
 
 type swapFakeClient struct {
@@ -301,5 +302,41 @@ func TestSwapClientLinkIDUsesTheCurrentClient(t *testing.T) {
 	s.swap(swapLinkedClient{newSwapFakeClient(false), "", false})
 	if _, ok := s.LinkID("n1"); ok {
 		t.Fatal("LinkID without a link = true")
+	}
+}
+
+// inlineSwapFakeClient is a swapFakeClient that can call inline.
+type inlineSwapFakeClient struct{ *swapFakeClient }
+
+func (c inlineSwapFakeClient) CallInline(method string, params, out any, inline func(error)) error {
+	err := c.Call(method, params, out)
+	inline(err)
+	return err
+}
+
+// A swapClient can show screens only while its current client can.
+func TestSwapClientInlineFollowsTheCurrentClient(t *testing.T) {
+	plain := newSwapClient(newSwapFakeClient(false))
+	defer plain.Close()
+	if _, ok := inlineCallerOf(plain); ok {
+		t.Fatal("swapClient over a client without CallInline is an InlineCaller")
+	}
+	if err := plain.CallInline(api.MethodScreenOpen, nil, nil, func(error) { t.Error("inline ran") }); err != screenview.ErrNoInlineCall {
+		t.Fatalf("CallInline err = %v, want ErrNoInlineCall", err)
+	}
+
+	fc := inlineSwapFakeClient{newSwapFakeClient(false)}
+	s := newSwapClient(fc)
+	defer s.Close()
+	ic, ok := inlineCallerOf(s)
+	if !ok || ic != s {
+		t.Fatalf("inlineCallerOf = %v, %v, want the swapClient", ic, ok)
+	}
+	ran := false
+	if err := ic.CallInline(api.MethodScreenOpen, nil, nil, func(error) { ran = true }); err != nil || !ran {
+		t.Fatalf("CallInline: err %v, inline ran %v", err, ran)
+	}
+	if got := fc.callLog(); len(got) != 1 || got[0] != api.MethodScreenOpen {
+		t.Fatalf("calls %v, want screen.open on the current client", got)
 	}
 }

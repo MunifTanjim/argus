@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"path/filepath"
 	"testing"
@@ -234,5 +235,57 @@ func TestServerOnServeWrapsRequests(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatalf("no %q", want)
 		}
+	}
+}
+
+// CallInline runs inline with the decoded reply before the client delivers a
+// notification sent after the reply, and returns the reply's error.
+func TestClientCallInline(t *testing.T) {
+	s := NewServer()
+	s.OnServe(func(p *Peer) ConnHooks {
+		return ConnHooks{Request: func(ctx context.Context, _ string) (context.Context, func()) {
+			return ctx, func() { _ = p.Notify("after", nil) }
+		}}
+	})
+	s.Handle("echo", func(context.Context, json.RawMessage) (any, error) { return "v", nil })
+	s.Handle("fail", func(context.Context, json.RawMessage) (any, error) {
+		return nil, &RPCError{Code: CodeInvalidRequest, Message: "no"}
+	})
+	nodeEnd, clientEnd := net.Pipe()
+	go s.ServeConn(nodeEnd)
+	c := NewClient(clientEnd)
+	defer c.Close()
+
+	var got, sawInline string
+	if err := c.CallInline("echo", nil, &got, func(err error) {
+		if err != nil {
+			t.Errorf("inline err = %v", err)
+		}
+		sawInline = got
+		select {
+		case n := <-c.Events():
+			t.Errorf("notification %q before inline", n.Method)
+		default:
+		}
+	}); err != nil {
+		t.Fatalf("CallInline: %v", err)
+	}
+	if got != "v" || sawInline != "v" {
+		t.Fatalf("out %q, inline saw %q, want v", got, sawInline)
+	}
+	select {
+	case n := <-c.Events():
+		if n.Method != "after" {
+			t.Fatalf("notification %q, want after", n.Method)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no notification after the reply")
+	}
+
+	var inlineErr error
+	err := c.CallInline("fail", nil, nil, func(err error) { inlineErr = err })
+	var rpcErr *RPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Message != "no" || inlineErr != err {
+		t.Fatalf("err %v, inline err %v, want the reply's error in both", err, inlineErr)
 	}
 }

@@ -34,6 +34,19 @@ type Caller interface {
 	Call(method string, params, out any) error
 }
 
+// InlineCaller is a Caller that can also run inline on the reply in wire
+// order: on the client's read loop, with the reply decoded into out and the
+// reply's error, before the client delivers a later notification. inline
+// does not run when no reply comes.
+type InlineCaller interface {
+	Caller
+	CallInline(method string, params, out any, inline func(error)) error
+}
+
+// ErrNoInlineCall is the error for a client that is not an InlineCaller,
+// which a bridge needs.
+var ErrNoInlineCall = errors.New("this connection cannot show screens")
+
 const (
 	contentSecurityPolicy = "default-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
@@ -52,7 +65,7 @@ const (
 
 // Bridge serves the viewer page for one screen target and relays its streams.
 type Bridge struct {
-	c      Caller
+	c      InlineCaller
 	nodeID string
 	kind   string
 	id     string
@@ -83,7 +96,7 @@ type Bridge struct {
 // NewBridge returns a bridge for the target of kind with id on nodeID. link
 // reports the client's link to the node; screen streams run only on direct
 // links, and end when the link is replaced.
-func NewBridge(c Caller, nodeID, kind, id string, link Link) *Bridge {
+func NewBridge(c InlineCaller, nodeID, kind, id string, link Link) *Bridge {
 	return &Bridge{
 		c:         c,
 		nodeID:    nodeID,
@@ -216,7 +229,6 @@ func (b *Bridge) DeliverStream(stream string, n api.Notification) bool {
 		if n.Decode(&st) != nil {
 			return false
 		}
-		v.noteInput()
 		b.setInputBlocked(st.Blocked)
 		b.sendText(v, inputMsg(st.Blocked, st.Reason))
 		return true
@@ -407,29 +419,13 @@ func (b *Bridge) serveWS(w http.ResponseWriter, r *http.Request) {
 	if v.ended() {
 		// LinkChanged or Close finished the viewer before the stream opened.
 		v.streamEnded.Store(true)
-	} else if res, err := b.open(v); err != nil {
+	} else if err := b.open(v); err != nil {
 		// streamEnded stays unset: an open that timed out or was abandoned
 		// here may still finish on the node, so the stream is closed below
 		// all the same.
 		b.remove(id)
 		msg, _ := json.Marshal(pageMsg{Type: "closed", Reason: api.ScreenClosedError})
 		v.finishWith(websocket.StatusInternalError, "Stream error", msg)
-	} else {
-		var first [][]byte
-		if res.InputBlocked {
-			first = append(first, inputMsg(true, res.InputBlockedReason))
-		}
-		// The viewer shows "Live" on this message, so it goes even with no
-		// screen.
-		first = append(first, configMsg(res.Screen))
-		// An input state note held during the open is newer than res.
-		sawInput, ok := v.start(first...)
-		if !sawInput {
-			b.setInputBlocked(res.InputBlocked)
-		}
-		if !ok {
-			b.dropSlow(v)
-		}
 	}
 
 	in := newInputQueue(inputQueueSize)
@@ -470,31 +466,51 @@ func (b *Bridge) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// open sends screen.open for v's stream. A viewer that finishes first, as
-// on Close, abandons the call, which finishes on its own goroutine.
-func (b *Bridge) open(v *viewer) (api.ScreenOpenResult, error) {
-	type reply struct {
-		res api.ScreenOpenResult
-		err error
-	}
-	done := make(chan reply, 1)
+// open sends screen.open for v's stream. The result goes to the page, and
+// sets the input state, on the client's read loop, so it comes before the
+// stream's notifications, which the node sends after its reply. An open
+// whose reply arrived is a success, even when the call then fails, and a
+// reply after open failed does nothing. A viewer that finishes first, as on
+// Close, abandons the call, which finishes on its own goroutine.
+func (b *Bridge) open(v *viewer) error {
+	const (
+		pending int32 = iota
+		replied
+		failed
+	)
+	var state atomic.Int32
+	done := make(chan error, 1)
 	go func() {
-		var r reply
-		r.err = b.c.Call(api.MethodScreenOpen, api.ScreenOpenParams{NodeID: b.nodeID, StreamID: v.id, Kind: b.kind, ID: b.id}, &r.res)
-		done <- r
+		var res api.ScreenOpenResult
+		done <- b.c.CallInline(api.MethodScreenOpen, api.ScreenOpenParams{NodeID: b.nodeID, StreamID: v.id, Kind: b.kind, ID: b.id}, &res, func(err error) {
+			if err != nil || !state.CompareAndSwap(pending, replied) || v.ended() {
+				return
+			}
+			b.setInputBlocked(res.InputBlocked)
+			if res.InputBlocked {
+				b.sendText(v, inputMsg(true, res.InputBlockedReason))
+			}
+			// The viewer shows "Live" on this message, so it goes even with
+			// no screen.
+			b.sendText(v, configMsg(res.Screen))
+		})
 	}()
 	select {
-	case r := <-done:
-		return r.res, r.err
+	case err := <-done:
+		if err != nil && state.CompareAndSwap(pending, failed) {
+			return err
+		}
+		return nil
 	case <-v.done:
+		state.CompareAndSwap(pending, failed)
 		// The node can finish the open after the viewer's screen.close, so a
 		// late success closes the stream again.
 		go func() {
-			if r := <-done; r.err == nil {
+			if err := <-done; err == nil {
 				b.closeStream(v.id)
 			}
 		}()
-		return api.ScreenOpenResult{}, errors.New("screenview: viewer ended during screen.open")
+		return errors.New("screenview: viewer ended during screen.open")
 	}
 }
 
@@ -679,15 +695,8 @@ type viewer struct {
 	// and read under Bridge.mu.
 	linkID string
 
-	// mu guards the fields below it up to done.
 	mu         sync.Mutex
 	skipDeltas bool
-	// started is set once the screen.open result is queued. Until then,
-	// messages wait in held, so the page gets the open result first.
-	started bool
-	held    []outMsg
-	// sawInput is set when a screen.inputState is held.
-	sawInput bool
 
 	done        chan struct{}
 	endOnce     sync.Once
@@ -707,84 +716,40 @@ func newViewer(id string, queue int) *viewer {
 	return &viewer{id: id, out: make(chan outMsg, queue), done: make(chan struct{})}
 }
 
+// enqueueFrame queues one screen.frame payload. When the queue is full, a delta
+// frame is dropped and later deltas are skipped until a keyframe is queued, so
+// the decoder never sees a delta whose reference is missing. It returns false
+// when a frame that must not be dropped does not fit.
 func (v *viewer) enqueueFrame(data []byte) bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return v.put(outMsg{websocket.MessageBinary, data})
-}
-
-func (v *viewer) enqueueText(data []byte) bool {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.put(outMsg{websocket.MessageText, data})
-}
-
-// noteInput records that a screen.inputState came before start, so that the
-// older open result does not replace its state.
-func (v *viewer) noteInput() {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if !v.started {
-		v.sawInput = true
-	}
-}
-
-// start queues first, then the messages held since the viewer was added, and
-// lets later messages go to the queue directly. sawInput reports a held
-// screen.inputState. ok is false when a message that must not be dropped does
-// not fit.
-func (v *viewer) start(first ...[]byte) (sawInput, ok bool) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.started = true
-	held, skip := v.held, v.skipDeltas
-	v.held, v.skipDeltas = nil, false
-	ok = true
-	for _, data := range first {
-		ok = ok && v.put(outMsg{websocket.MessageText, data})
-	}
-	for _, m := range held {
-		ok = ok && v.put(m)
-	}
-	// A delta held after a skipped delta needs a keyframe first.
-	v.skipDeltas = v.skipDeltas || skip
-	return v.sawInput, ok
-}
-
-// put queues m, or holds it before start. When the queue is full, a delta
-// frame is dropped and later deltas are skipped until a keyframe is queued, so
-// the decoder never sees a delta whose reference is missing. It returns false
-// when a message that must not be dropped does not fit. v.mu must be held.
-func (v *viewer) put(m outMsg) bool {
-	frame := m.typ == websocket.MessageBinary
-	delta := frame && len(m.data) > 0 && m.data[0] == api.ScreenTagDelta
+	delta := len(data) > 0 && data[0] == api.ScreenTagDelta
 	if delta && v.skipDeltas {
 		return true
 	}
-	queued := false
-	if !v.started {
-		if len(v.held) < cap(v.out) {
-			v.held = append(v.held, m)
-			queued = true
-		}
-	} else {
-		select {
-		case v.out <- m:
-			queued = true
-		default:
-		}
-	}
-	if queued {
-		if frame && !delta {
+	select {
+	case v.out <- outMsg{websocket.MessageBinary, data}:
+		if !delta {
 			v.skipDeltas = false
 		}
 		return true
+	default:
+		if delta {
+			v.skipDeltas = true
+			return true
+		}
+		return false
 	}
-	if delta {
-		v.skipDeltas = true
+}
+
+// enqueueText queues a text message; it returns false when the queue is full.
+func (v *viewer) enqueueText(data []byte) bool {
+	select {
+	case v.out <- outMsg{websocket.MessageText, data}:
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // finish asks writeLoop to flush the queue and close the socket. Only the first
