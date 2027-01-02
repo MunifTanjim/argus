@@ -8,6 +8,7 @@ import (
 	"github.com/MunifTanjim/argus/internal/api"
 	"github.com/MunifTanjim/argus/internal/procwalk"
 	"github.com/MunifTanjim/argus/internal/session"
+	"github.com/MunifTanjim/argus/internal/sim"
 )
 
 // The hooks below let tests outside this package drive agent orchestration
@@ -67,3 +68,11 @@ func (d *Node) NoHostForTest() {
 	d.caps.Terminal = false
 	d.paneOf = func(context.Context, int) (session.TmuxServer, string, error) { return "", "", nil }
 }
+
+// AddScreenKindForTest has the node serve screens of kind through m, as
+// EnableScreen does on a host that runs a connector. Call it before
+// ConnectGateway; the caller closes m. Test-only.
+func (d *Node) AddScreenKindForTest(kind string, m *sim.Manager) { d.addScreenKind(kind, m) }
+
+// ScreenStreamCountForTest reports the screen streams the node serves. Test-only.
+func (d *Node) ScreenStreamCountForTest() int { return d.screenStreamCountForTest() }
