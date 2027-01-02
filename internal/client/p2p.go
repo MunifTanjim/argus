@@ -33,6 +33,10 @@ type P2POptions struct {
 	SSH        map[string]string
 	SSHCommand string
 	Token      string
+	// Tailnet is the tailscaled that direct dials are checked against and
+	// whose network changes are watched; nil is the system's. The watch
+	// starts with the first SetP2POptions that enables p2p.
+	Tailnet tailnet.Daemon
 
 	// dialable overrides the tailnet reachability check, returning the IP to
 	// dial or why host cannot be dialed; nil asks tailscaled.
@@ -245,11 +249,19 @@ func (m *E2EClient) refreshDesc(nd api.NodeDescriptor) {
 	}
 }
 
-// watchNet follows the local tailscaled until the client closes: when its
-// state or this device's tailnet name or addresses change, every upgrade
-// restarts its backoff and a node on the relay retries at once.
+// watchNet follows the local tailscaled, or P2POptions.Tailnet when set,
+// until the client closes: when its state or this device's tailnet name or
+// addresses change, every upgrade restarts its backoff and a node on the
+// relay retries at once. The caller holds mu.
 func (m *E2EClient) watchNet() {
 	watcher := m.hooks.watcher
+	if watcher == nil && m.p2p.Tailnet != nil {
+		d := m.p2p.Tailnet
+		watcher = func() tailnet.Watcher {
+			w, _ := d.(tailnet.Watcher)
+			return w
+		}
+	}
 	if watcher == nil {
 		watcher = systemWatcher
 	}
@@ -661,7 +673,11 @@ func (m *E2EClient) dialTCP(nd api.NodeDescriptor, run *upgradeRun) (*nodeChan, 
 	}
 	dialable := o.dialable
 	if dialable == nil {
-		dialable = tailnetChecker(tailnet.Local())
+		d := o.Tailnet
+		if d == nil {
+			d = tailnet.Local()
+		}
+		dialable = tailnetChecker(d)
 	}
 	var nc *nodeChan
 	err = tailnet.DialEndpoints(m.trustCtx, eps, dialable, func(raw string, ip netip.Addr) error {
