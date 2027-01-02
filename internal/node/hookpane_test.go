@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/MunifTanjim/argus/internal/adapter"
+	"github.com/MunifTanjim/argus/internal/adapter/claudecode"
 	"github.com/MunifTanjim/argus/internal/mux"
 	"github.com/MunifTanjim/argus/internal/rexmux"
 	"github.com/MunifTanjim/argus/internal/session"
@@ -118,6 +119,9 @@ func TestModEventFromRexBlock(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	t.Setenv("HOME", t.TempDir())
+	// No Claude runs, so the startup scan, which can end after the event,
+	// would prune s1. A failed ps skips the reconcile.
+	t.Cleanup(claudecode.SetRunPSForTest(func() (string, error) { return "", errors.New("no ps in this test") }))
 
 	d := newNode(map[session.TmuxServer]mux.Mux{})
 	d.paneOf = func(context.Context, int) (session.TmuxServer, string, error) {
