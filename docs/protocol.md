@@ -176,8 +176,10 @@ frame, `body` is `seal(CBOR(params))`. The sealed value of a CBOR response is a
 CBOR map with exactly one of `result` or `error`. The gateway sees the same
 cleartext fields as for a JSON relay frame. `e2e.handshake` always uses JSON.
 
-Only these methods use CBOR frames: `terminal.output`, `terminal.input`, and
-`file.upload`. `terminal.input` and `file.upload` are still requests. The
+Only these methods use CBOR frames: `terminal.output`, `terminal.input`,
+`file.upload`, `screen.frame`, `screen.input`, and `screen.screenshot`.
+`terminal.input`, `file.upload`, `screen.input`, and `screen.screenshot` are
+still requests. The
 response of `terminal.input` has `result: null` or an error, and the response
 of `file.upload` has `{ id }` or an error. A receiver accepts JSON and CBOR
 frames for these methods at any time. All other methods use JSON.
@@ -1487,6 +1489,196 @@ Errors: `terminals not supported on this node`, `unknown terminal: <id>`,
 `session_id or terminal_id required`, and
 `this terminal holds your client; use it directly`.
 
+### Screens
+
+A node with a non-empty `capabilities.screen` can stream a screen and take
+touch, key, and button input. Each screen target has a `kind`, and
+`capabilities.screen` lists the kinds the node serves. The only kind now is
+`simulator`: a simulator device. Every request that names a target carries its
+`kind` and `id`. The node refuses an empty or unknown `kind` with an error
+that names the valid kinds, for example `-32600 unknown screen kind "desktop";
+valid kinds: simulator`, and a valid kind it does not serve with
+`-32600 <kind> screens not supported on this node`. `screen.list` takes an optional
+`kind`; without one it lists the targets of every kind the node serves. With
+`probe_input` set, it also checks the input state of each target that is `on`
+(see below).
+
+The protocol does not depend on the device's platform or on how the node
+reaches it. A node serves simulators through connectors. A connector serves
+the devices of one platform, and a platform can have more than one connector,
+but a node runs only one connector for each platform. `screen.list` names each
+simulator's `platform` and `connector`. The connector translates its devices
+into the frame and input formats below, so a client handles every target the
+same way. A target `id` is opaque to clients; the node routes a simulator `id`
+to the connector that lists the device. The node lists `simulator` in
+`capabilities.screen` when it runs at least one connector. Today the only
+connector is `serve-sim` for the `ios` platform: it runs only on an Apple
+silicon Mac with Xcode tools and the serve-sim launcher installed. See
+[Screens](/guide/screen).
+
+1. The client calls `screen.list` to find a target. Call `screen.start` to
+   start a target that is not `on`: it boots a simulator that is `off` and
+   waits for one that is `starting`. `screen.open` does not start a target: on
+   a simulator that is not `on`, it fails at once with `-32600 simulator not
+   booted: <id>`.
+2. The client picks a `stream_id` and calls `screen.open` with the target's
+   `kind` and `id`. The result holds the screen.
+3. The node sends `screen.frame` notifications, `screen.config` when the screen
+   changes, and `screen.input_state` when touch and keyboard input becomes
+   blocked or unblocked.
+4. The client sends input with `screen.input`.
+5. The client calls `screen.close` to stop. The node ends the stream with
+   `screen.closed`.
+
+`screen.start` returns the target as a `ScreenTarget`. `screen.screenshot`
+returns a PNG of a target without a stream. `screen.stop` closes the streams
+that the link opened on a target and releases the link's hold on its server.
+
+#### Transport
+
+A screen carries video, and it needs a link with no gateway in the path.
+
+- The node serves `screen.*` on the unix socket and on a direct TCP channel (a
+  channel id that starts with `p`). It refuses a relay channel, a channel that
+  another node opened, and a request that arrives on no link, with `-32600
+  screen requires a direct connection`. SSH direct links arrive on the unix
+  socket and work.
+- The gateway also closes a relay channel that carries a `screen.*` frame. The
+  method is in the clear even on an encrypted channel, and one frame cannot be
+  dropped without breaking the sealed stream, so the gateway drops the whole
+  channel, with the reason `screen traffic is not allowed on the relay`. Do not
+  send `screen.*` on a relay channel.
+- `screen.open` needs CBOR on the link. The client must have declared `cbor` in
+  `node.identify` for the channel or connection. Otherwise the call fails with
+  `-32600 screen requires CBOR`. See [CBOR frames](#cbor-frames). The methods
+  `screen.frame`, `screen.input`, and `screen.screenshot` use CBOR frames, and a
+  receiver accepts JSON for them too. The other `screen.*` methods use JSON.
+- A stream belongs to the link that opened it. The frames are not numbered and
+  do not enter the resume buffer, so they never follow a session to another
+  link. When the link closes, the node closes its streams without a
+  `screen.closed`, and the client must open them again on the next link. A
+  `screen.input` for such a stream on the next link fails with `unknown
+  stream_id: <id>`. See [Resuming a channel](#resuming-a-channel).
+- A `stream_id` is chosen by the client and is scoped to the link. A second
+  `screen.open` with the same `stream_id` on the same link replaces the first
+  stream, and the node sends no `screen.closed` for the replaced stream.
+
+#### Frames and input
+
+These formats are Argus's own. Every connector produces and reads them,
+whatever its device sends.
+
+`screen.frame` carries `data`: one frame. Byte 0 is the tag and the rest is the
+payload.
+
+| Tag | Payload                                                           |
+| --- | ----------------------------------------------------------------- |
+| `1` | The H.264 decoder config (AVC decoder configuration record)       |
+| `2` | An H.264 keyframe, AVCC (length-prefixed NAL units)               |
+| `3` | An H.264 delta frame, AVCC                                        |
+| `4` | A seed: a JPEG of the current screen, to show before a keyframe   |
+
+The first frames of a stream are the seed, the config, and a keyframe. A
+client starts decoding at a keyframe.
+
+`screen.input` carries `data`: one input message, whose byte 0 is the tag and
+whose remaining bytes are a JSON object. The node accepts only these tags and
+fails any other with `-32600 input refused`:
+
+| Tag    | Input       | JSON                                                           |
+| ------ | ----------- | -------------------------------------------------------------- |
+| `0x03` | touch       | `{ type: "begin" \| "move" \| "end", x, y }`, `x` and `y` in 0..1 |
+| `0x04` | button      | `{ button }`, for example `"home"`                             |
+| `0x06` | key         | `{ type: "down" \| "up", usage }`, a USB HID keyboard usage     |
+| `0x07` | orientation | `{ orientation }`, one of the `ScreenGeometry` orientations    |
+
+The screen of `screen.open` and `screen.config` is a `ScreenGeometry`: its
+`width` and `height` in pixels, and its `orientation` when known.
+
+#### Blocked input
+
+A connector can find that a target refuses touch and keyboard input. The node
+reports this state with a human-readable reason and remedy that the connector
+writes, and a client shows that text as it is. The node does not repair it.
+
+- `screen.list` with `probe_input` sets `input_blocked` and
+  `input_blocked_reason` on such a target that is `on`. A check that fails leaves
+  both unset. Without `probe_input` the node makes no check and leaves both
+  unset.
+- `screen.open` sets them in its result in the same way.
+- When the state changes, the node sends `screen.input_state` with `blocked` and,
+  while blocked, the `reason`. Like `screen.config`, it is not numbered and goes
+  only to the link of the stream. The state starts from the check that
+  `screen.open` made, so the first `screen.input_state` is a change from the
+  `input_blocked` of the result.
+
+For the `serve-sim` connector, Xcode's Device Hub can disconnect a simulator's
+legacy touch and keyboard input. serve-sim then refuses touch and keyboard
+input, and the Home button does nothing either. The reason says so and names
+the command that repairs it: `repair-input -d <udid>` run through the node's
+serve-sim command, for example `npx -y serve-sim@0.1.51 repair-input -d <udid>`.
+
+- The connector finds the state on a booted device when the guest notify
+  flag `com.apple.coredevice.dtuhidd.active` is 1. The node reads the flag with
+  `xcrun simctl spawn <udid> notifyutil -g`, for each booted device at the same
+  time when `screen.list` has `probe_input`, and waits at most 5 seconds for each. A check that fails or times out
+  leaves `input_blocked` unset.
+- `screen.open` checks the flag in the same way.
+- The node adds a numeric `ack` id to the JSON object of each touch, key, and
+  button input it forwards, except the Home button. An `ack` that the client
+  set is replaced. serve-sim replies on its input socket with tag `0x84` and
+  `{ ack, ok, error? }`. A reply with `ok` false and an `error` means input is
+  blocked, and the next reply with `ok` true means it is unblocked. The node
+  reads only the newest reply to an id it sent. The Home button gets no id
+  because serve-sim acks it as delivered even while input is blocked. The
+  reason in `screen.input_state` is the connector's, not serve-sim's `error`.
+
+#### Back-pressure
+
+Each stream has a queue of 32 frames. If the client does not read fast enough
+and the queue fills, the node drops the frames it holds and restarts the video
+from the connector (for `serve-sim`, a new video request). The client then receives a seed, a config, and a keyframe
+again, and it resumes at that keyframe. The client sends nothing to ask for
+this.
+
+#### Closing
+
+The node sends `screen.closed` when a stream ends, unless the link is gone:
+
+| `reason` | Meaning                                                          |
+| -------- | ---------------------------------------------------------------- |
+| `closed` | The client ended it with `screen.close` or `screen.stop`.              |
+| `exited` | The target's screen server went away and did not come back.      |
+| `error`  | The stream failed for another reason, for example a failed send. |
+| `link`   | Reserved. The node does not send it.                             |
+
+`screen.close` sends `screen.closed` with `closed` before its reply. It is not an
+error to close a `stream_id` that is unknown, because the stream may have
+ended.
+
+#### Servers
+
+A connector may run a server for each target it streams. A `screen.start` holds
+the server until `screen.stop` or until the link closes, and a stream holds it
+until the stream ends. The node stops the server 2 minutes after the last hold
+ends, and when the node stops.
+
+The `serve-sim` connector starts one serve-sim server for each device it streams, on `127.0.0.1`
+and a free port, with `--no-preview`. It never starts it with `--detach` or
+`--allow-exec`, and it forwards only the video, config, and input routes to the
+server. If a serve-sim server for the device already runs, found through
+`$TMPDIR/serve-sim/server-<udid>.json`, the node uses it and never stops it.
+Agents on the node can share a server in this way.
+
+Errors: `screens not supported on this node`, `<kind> screens not supported on
+this node`, `missing kind; valid kinds: <kinds>`, `unknown screen kind
+"<kind>"; valid kinds: <kinds>`, `unknown simulator: <id>`, `simulator not
+booted: <id>`, `missing id`, `missing stream_id`, `unknown stream_id: <id>`,
+`invalid params: <error>`, `input refused`, `screen requires a direct
+connection`, and `screen requires CBOR`. When a simulator connector failed to
+list, `unknown simulator` also names the connectors that failed, for example
+`unknown simulator: <id>; failed to list: ios/serve-sim: <error>`.
+
 ### Projects and workspaces
 
 `project.changed` is a notification with empty params. It tells the client to
@@ -1788,6 +1980,7 @@ Capabilities {
   cbor:            boolean   // the side accepts CBOR frames
   cross_node_orch: number    // the node-to-node orch protocol version; 0 means none (see Cross-node orchestration)
   p2p:             boolean   // the node speaks the direct-connection protocol (see Direct connections)
+  screen?:         string[]  // the screen kinds the node serves, for example ["simulator"]; absent for none (see Screens)
 }
 
 ServerInfo {
@@ -2246,6 +2439,48 @@ Terminal {
   workspace_id?: string   // the workspace it was created in
   node_id?:      string
   node_label?:   string
+}
+```
+
+### Screen methods
+
+The node serves these methods on the unix socket and on direct TCP channels.
+It refuses them on a relay channel. See [Screens](#screens).
+
+| Method               | Kind         | Params                                | Result                                              |
+| -------------------- | ------------ | ------------------------------------- | --------------------------------------------------- |
+| `screen.list`        | request      | `{ node_id?, kind?, probe_input? }`   | `{ targets: ScreenTarget[] }`                       |
+| `screen.start`       | request      | `{ node_id?, kind, id }`              | `ScreenTarget`                                      |
+| `screen.stop`        | request      | `{ node_id?, kind, id }`              | `null`                                              |
+| `screen.screenshot`  | request      | `{ node_id?, kind, id }`              | `{ png: bytes }`                                    |
+| `screen.open`        | request      | `{ node_id?, stream_id, kind, id }`   | `{ screen, input_blocked?, input_blocked_reason? }` |
+| `screen.input`       | request      | `{ node_id?, stream_id, data }`       | `null`                                              |
+| `screen.close`       | request      | `{ node_id?, stream_id }`             | `null`                                              |
+| `screen.frame`       | notification | `{ stream_id, data }`                 | —                                                   |
+| `screen.config`      | notification | `{ stream_id, screen }`               | —                                                   |
+| `screen.closed`      | notification | `{ stream_id, reason }`               | —                                                   |
+| `screen.input_state` | notification | `{ stream_id, blocked, reason? }`     | —                                                   |
+
+`kind` and `id` are those of a `ScreenTarget`. `screen` is a `ScreenGeometry`.
+
+```ts
+ScreenTarget {
+  kind:                  string    // the screen kind: "simulator"
+  id:                    string    // opaque; pass it with kind
+  platform?:             string    // simulator: for example "ios"
+  connector:             string    // the node's connector for the platform, for example "serve-sim"
+  name:                  string
+  runtime?:              string    // simulator: for example "iOS 26.5"
+  state:                 "off" | "starting" | "on" | "stopping"   // a client can watch a target that is "on"
+  streaming:             boolean   // a client has a stream of the target open
+  input_blocked?:        boolean   // on, and touch and keyboard input is blocked
+  input_blocked_reason?: string    // why, and how to fix it, written by the connector
+}
+
+ScreenGeometry {
+  width:        number    // pixels
+  height:       number    // pixels
+  orientation?: string    // "portrait", "portrait_upside_down", "landscape_left" or "landscape_right"
 }
 ```
 

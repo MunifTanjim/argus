@@ -54,6 +54,69 @@ argus session kill fix-login
 
 This kills the session and every session it started, and prints their IDs.
 
+## Screens
+
+```sh
+argus screen list [--kind <kind>] [--node <node>]
+argus screen view [<id>] [--kind <kind>] [--node <node>]
+argus screen screenshot [<id>] [--kind <kind>] [--node <node>] [-o <file.png>]
+```
+
+`argus screen list` lists the screens of a node, and `argus screen view` shows
+one in your browser. A screen has a kind; the only kind is `simulator`, and
+`--kind` defaults to it. `view` boots a shut-down simulator that you name.
+`argus screen screenshot` saves a PNG of a screen, by default to
+`<kind>-<id>.png`, such as `simulator-<id>.png`, in the current directory.
+Without an ID, `view` and `screenshot` use the screen of the kind that is
+`on`. If several are `on`, they print a numbered list of them (name, ID and
+runtime) and ask which one to use, when stdin and stdout are terminals.
+Otherwise they fail and list the IDs:
+
+```text
+argus screen view: several simulators are on; pass an ID: <id> (<name>), ...
+```
+
+All three take `--node`, by ID or label; it defaults to this node. `list` takes
+`--json`. A client needs a direct link to the
+node, or the node must run on this machine: with a gateway, the commands send
+the screen calls for the local node over its socket. For another node, they
+wait up to about 10 seconds for the client's direct link, and fail at once
+when the client knows that none will come. See [Screens](/guide/screen).
+
+`list` prints one line per screen: the kind, ID, name, platform, runtime and
+state (`off`, `starting`, `on` or `stopping`), then `streaming` if a client streams the screen and `input-blocked` if
+its touch and keyboard input is blocked:
+
+```text
+simulator  6F2B1A3C-...  iPhone 17  ios  iOS 26.5  on  streaming  input-blocked
+```
+
+For such a screen, `view` prints a warning to stderr with the node's reason:
+
+```text
+argus: touch and keyboard input is blocked on <id>: <reason>
+```
+
+Without a direct link, the commands fail with:
+
+```text
+argus: screen sharing needs a direct link to <node> (Tailscale or SSH); see "Direct connections" in the multi-machine guide
+```
+
+When the client knows why the node has no direct link, the reason follows
+`(Tailscale or SSH)`, for example
+`(Tailscale or SSH): the node announces no direct endpoints;` or
+`(Tailscale or SSH): direct links are off (p2p.enabled);`.
+
+A node that the client has no link to fails with:
+
+```text
+argus: node <node> is not connected: the node is offline
+```
+
+If this machine's socket has a node that fails to answer, a second line
+follows: `argus: the local node's socket failed: <error>`.
+
 ## Inside an Agent Session
 
 Run from inside an agent session, `spawn`, `send` and `kill` act for that

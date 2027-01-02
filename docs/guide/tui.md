@@ -40,6 +40,10 @@ See [Single Machine](/guide/single-machine) for the node it connects to,
   exists. In History, `/` filters only the sessions that are loaded. Press
   `m` to load more.
 - **Terminals**: shells on a node or in a workspace.
+- **Screens**: run the command `node screen` to open the screen of the node
+  in context, such as the booted iOS Simulator of a Mac node, in your browser.
+  When several are booted, it asks which one to open. It needs a direct link.
+  See [Screens](/guide/screen).
 
 ## Sessions
 
@@ -331,6 +335,7 @@ To run Lua code on a key, see [Lua](/getting-started/configuration#lua).
 | `next` |  | add-project, changes, file-tree, history, home, project-tree, session-dock, settings, sidebar-sessions, spawn, terminals, transcript, workspace | `<Down>` `j` (not session-dock) |  |
 | `next diff-file` |  | file |  | `]f` |
 | `next prompt` |  | transcript | `}` |  |
+| `node screen` | `node.screen.view` | changes, file, file-tree, home, node, project, project-tree, session-dock, sidebar-sessions, terminals, transcript, visual, workspace |  |  |
 | `node wakelock` |  | node, project-tree |  | `w` |
 | `open` |  | add-project, changes, file-tree, history, home, project-tree, sidebar-sessions, spawn, terminals, transcript, workspace | `<CR>` |  |
 | `open home` | `client.home.open` | changes, file, file-tree, history, home, logs, node, project, project-tree, settings, sidebar-sessions, terminals, transcript, visual, workspace |  |  |
