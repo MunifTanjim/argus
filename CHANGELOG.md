@@ -1,5 +1,75 @@
 # Changelog
 
+## [0.1.11](https://github.com/MunifTanjim/argus/compare/0.1.10...0.1.11) (2027-01-02)
+
+
+### Features
+
+* add ssh links ([910297f](https://github.com/MunifTanjim/argus/commit/910297fbc9af70024c4bbcaa7ce30b7eded6de74))
+* **app:** attach images to prompts ([095a922](https://github.com/MunifTanjim/argus/commit/095a922355149229dc49eb5e9214ab2fc1c0ea99))
+* **cli:** add argus screen commands and browser viewer ([7468c81](https://github.com/MunifTanjim/argus/commit/7468c81163405de075646cd0281383597908842f))
+* **client:** resume node links on switch ([d0b03b1](https://github.com/MunifTanjim/argus/commit/d0b03b146fe963ffbb92e37515146660bc682fab))
+* **client:** upgrade node links to tcp ([1b09c29](https://github.com/MunifTanjim/argus/commit/1b09c292d9a112fad10aded5f2cc8bcbdeab1d18))
+* find and control agents in Rex ([51c570c](https://github.com/MunifTanjim/argus/commit/51c570c9ffd37556f32889feba194dfaa63756ba))
+* **gateway:** send p2p tokens and endpoints ([22d6b97](https://github.com/MunifTanjim/argus/commit/22d6b9701dbd1c384fa284da4333516e5fdd1c26))
+* image paste into Rex sessions ([0ae22a0](https://github.com/MunifTanjim/argus/commit/0ae22a06a61895f5da41cd10b89aff17c84bc3f9))
+* live terminal, spawn, and bash mode on Rex ([07ce2ac](https://github.com/MunifTanjim/argus/commit/07ce2acf631b623119e688594455f94e6ca2f436))
+* node terminal shells on Rex ([7815600](https://github.com/MunifTanjim/argus/commit/7815600af825102811f7b4cb00fa23de0d708924))
+* **node:** add p2p listener ([20510d9](https://github.com/MunifTanjim/argus/commit/20510d9c6121e655b89d44df58dbb7926637db50))
+* **node:** add resumable link sessions ([f568479](https://github.com/MunifTanjim/argus/commit/f568479160b240ed56f4ffea4ca748ae04ce0c8f))
+* **node:** name a spawned session in its agent ([a97c964](https://github.com/MunifTanjim/argus/commit/a97c9643691878d53b90bb7b91c1958caedd8588))
+* **node:** open peer channels directly ([562c5e6](https://github.com/MunifTanjim/argus/commit/562c5e655c70e9d0e9bc4a90083161c4742d31ce))
+* **node:** serve simulator screens over direct links ([902979e](https://github.com/MunifTanjim/argus/commit/902979e5b21c1dd18bcc106df6f4e4bc4e23623a))
+* **opencode:** answer subagent prompts from the root session ([8fb81d9](https://github.com/MunifTanjim/argus/commit/8fb81d9138f710467b7895fde2c3bb286302435b))
+* **opencode:** hide subagent sessions from the session list ([3e6e006](https://github.com/MunifTanjim/argus/commit/3e6e006614e2160dc181ddfda925caa36bd3ab60))
+* **opencode:** show running subagents on the root session ([9213bfe](https://github.com/MunifTanjim/argus/commit/9213bfe67aacd24978264bf4135cd7d6c878db0a))
+* **tui:** add a name field to the spawn form ([9101f23](https://github.com/MunifTanjim/argus/commit/9101f23924e62dd1ed0230c20fd535926d455a2d))
+* **tui:** ask for confirmations in popups ([a31bbb7](https://github.com/MunifTanjim/argus/commit/a31bbb7ea57e7d9b664fadb8baebef62bfe5181b))
+* **tui:** dim focus colors while the terminal is blurred ([ea4ea98](https://github.com/MunifTanjim/argus/commit/ea4ea98e14f4396116dda75cb603f63de8fa71f8))
+* **tui:** dim the dock rules when the terminal loses focus ([be87939](https://github.com/MunifTanjim/argus/commit/be87939942f1d5d55f9b7ec26f3f025c34fac661))
+* **tui:** follow node paths ([ba88080](https://github.com/MunifTanjim/argus/commit/ba880803d00cae25e1ebb9ecbc72dc10d16794b8))
+* **tui:** go to Home's session list with open home ([7ff9dd5](https://github.com/MunifTanjim/argus/commit/7ff9dd5ed4a246bb02cfcd1e75d7ed8f27349095))
+* **tui:** make the spawn prompt optional ([f9f8dd8](https://github.com/MunifTanjim/argus/commit/f9f8dd84d138628a1680bc00a79c7020e49c44d8))
+* **tui:** mark the session card cursor with a wide stripe ([458d7d7](https://github.com/MunifTanjim/argus/commit/458d7d73da63c6a712f34948906dd18606f0c830))
+* **tui:** open a node screen from the node in context ([d6237ce](https://github.com/MunifTanjim/argus/commit/d6237ce2d9ee4f0b1eb150b1b934d0850203befe))
+* **tui:** refresh the transcript with gr ([629822c](https://github.com/MunifTanjim/argus/commit/629822c1cfe7236338e761cbce7293787841feb0))
+* **tui:** render the live screen with libghostty ([296f20d](https://github.com/MunifTanjim/argus/commit/296f20d66292b1641eaf8dbcaea1416b05ae1622))
+
+
+### Bug Fixes
+
+* **claude:** make scans safe to stop and swap ([5f5c2ed](https://github.com/MunifTanjim/argus/commit/5f5c2ed8a7970491bb1da633f9abe4dd0fd6fa9c))
+* **claude:** match the session status to Claude's status line ([413942e](https://github.com/MunifTanjim/argus/commit/413942e2de6cdfc48ca6d93f802b89af559de4e7))
+* **claude:** skip caching unsettled file stamps ([a09d516](https://github.com/MunifTanjim/argus/commit/a09d5163e726bfce846475c5cf5676dba4417bac))
+* **cli:** keep client warnings off command output below debug ([aaa4a1f](https://github.com/MunifTanjim/argus/commit/aaa4a1fd1052ee94ae43561959b96860efbf01e2))
+* **cli:** send the open result before early stream messages ([10bb9c1](https://github.com/MunifTanjim/argus/commit/10bb9c129c44032ab3b014b7628aa5ce5b433d24))
+* **codex:** ask the owning node's daemon ([f08e4fc](https://github.com/MunifTanjim/argus/commit/f08e4fc6dc032174beeb46b00899c992155ed46a))
+* name the node that serves no screens ([b664f09](https://github.com/MunifTanjim/argus/commit/b664f097a3b0232f26730a36172d38976f2c5d49))
+* **node:** deliver messages while only subagents run ([1494dd9](https://github.com/MunifTanjim/argus/commit/1494dd9f8bd463778a9aed6db1713570611da280))
+* **node:** do not replace a subscription registry ([b876690](https://github.com/MunifTanjim/argus/commit/b8766905ad64f5516a39c216d54e112795dee901))
+* **node:** group a mirror with a session that stays ([02e1c55](https://github.com/MunifTanjim/argus/commit/02e1c552300e4c4c461c34dacc4bd7943db718fd))
+* **node:** handle a channel's terminal input in order ([f8b7506](https://github.com/MunifTanjim/argus/commit/f8b7506da685f6d3beda95f4df3ca03d292b4ff0))
+* **node:** keep a spawned claude starting until it reports its transcript ([c3dbee9](https://github.com/MunifTanjim/argus/commit/c3dbee957d4f51e4e4e8be595e50433b4866d59d))
+* **node:** keep a stream resubscribed under the same id ([90524c6](https://github.com/MunifTanjim/argus/commit/90524c6759aee1d5b904ee96a4200ae1dd6d2226))
+* **node:** report a new terminal's directory ([adbf0d6](https://github.com/MunifTanjim/argus/commit/adbf0d6d27b976c0c2335c5247ed9a3f50d6ca3b))
+* **node:** send one notice for a child's claude question ([4d3133f](https://github.com/MunifTanjim/argus/commit/4d3133f8a219b0981266f0c54256e532a60ec366))
+* **node:** show a spawned opencode or pi session without a prompt as idle ([bfd43be](https://github.com/MunifTanjim/argus/commit/bfd43bebff2369fbebb6f197cfc1bd5ee90a6249))
+* **node:** stop discoverer pumps and rescans ([76f8f28](https://github.com/MunifTanjim/argus/commit/76f8f28dd2c512ba94ce046238d9345592d32f51))
+* **tui:** hide the composer in a subagent's trace ([6cec56b](https://github.com/MunifTanjim/argus/commit/6cec56b4fe5e1a468b904826380d9acdeaae920d))
+* **tui:** load a node that joins after the reconnect ([33fb59e](https://github.com/MunifTanjim/argus/commit/33fb59e2b8c3dfdb42da39465f5a2f16a40ceccd))
+* **tui:** paste only plain text ([8671501](https://github.com/MunifTanjim/argus/commit/8671501deff6f9fb01978bfa168dc35684709c48))
+* **tui:** read any clipboard image type ([d9f3be6](https://github.com/MunifTanjim/argus/commit/d9f3be64681ce15121c67b810a20f82f13a5becb))
+* **tui:** resync after the client drops events ([38d2594](https://github.com/MunifTanjim/argus/commit/38d2594873a5996dedd769597637566c5140a04e))
+* **tui:** send live screen keys without a wait for each reply ([ed310a8](https://github.com/MunifTanjim/argus/commit/ed310a8132de6c1dea7ae999fbd54013717bd681))
+* **tui:** show the agent session id in the session hovercard ([07a9a0e](https://github.com/MunifTanjim/argus/commit/07a9a0e7b28ee4f060fec0fb187537f8c6152d21))
+* **tui:** type a space in a multi-select question's custom answer ([2b2fcf0](https://github.com/MunifTanjim/argus/commit/2b2fcf0152b0c5cb82ee2ae70ef98019d8970c2a))
+* use mux-neutral wording for tmux and Rex ([d6699b9](https://github.com/MunifTanjim/argus/commit/d6699b9fa8d5cd7c5e116d5a7838f04c2d6e6327))
+
+
+### Performance Improvements
+
+* **tui:** read the model through a pointer ([5e91fcd](https://github.com/MunifTanjim/argus/commit/5e91fcde09981e9a5951ba2b2eeb1bb1a75e5271))
+
 ## [0.1.10](https://github.com/MunifTanjim/argus/compare/0.1.9...0.1.10) (2026-12-20)
 
 
