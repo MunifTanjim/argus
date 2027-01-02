@@ -144,3 +144,17 @@ func (f *fakeDaemon) waitConns(t *testing.T, n int) {
 	}
 	t.Fatalf("timed out waiting for %d daemon connections", n)
 }
+
+// waitDiscovererConn waits until d has its daemon connection. The fake counts
+// a connection when it accepts it, but d sets it only after initialize, and a
+// call in between starts a real daemon.
+func waitDiscovererConn(t *testing.T, d *discoverer) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for d.conn() == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("discoverer never connected")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
